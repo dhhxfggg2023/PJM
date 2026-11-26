@@ -10,9 +10,9 @@ import kotlinx.coroutines.flow.Flow
  * 被接管应用的读写入口。
  *
  * 读操作有两种形态：
- * - [observeAll] 给设置页用（列表随增删实时刷新）
- * - [getAll] 给后台接管服务用（每次扫描前取一次快照，不做常驻订阅）
- *   服务需要 addedAt 做「只接管加入之后新保存的文件」的判定，所以取整行而不是只取包名
+ * - [observeAll]：设置页用，列表随增删实时刷新
+ * - [getAll]：后台接管服务用，每次扫描前取一次快照，不做常驻订阅；
+ *   需要 addedAt 判定「只接管加入之后新保存的文件」，因此取整行而非只取包名
  */
 @Dao
 interface ManagedAppDao {

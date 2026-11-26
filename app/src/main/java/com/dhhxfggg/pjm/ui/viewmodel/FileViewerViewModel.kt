@@ -28,19 +28,23 @@ import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Represents an item in the file list, either a date header or a file.
+ * 文件列表中的一项：日期表头或文件本身。
  */
 @Immutable
 sealed class FileListItem {
     /**
-     * A header displaying a specific date.
+     * 日期表头。
+     *
+     * @param date 该组的本地日历日期，已格式化
      */
     data class Header(
         val date: String,
     ) : FileListItem()
 
     /**
-     * A file item displaying file metadata.
+     * 文件行。
+     *
+     * @param file 文件实体
      */
     data class FileItem(
         val entity: FileEntity,
@@ -48,14 +52,13 @@ sealed class FileListItem {
 
     companion object {
         /**
-         * 与 [com.dhhxfggg.pjm.domain.util.FileUtils.formatFileTime]（默认本地时区的
-         * SimpleDateFormat）一致的「本地日历日」桶键。
+         * 「本地日历日」桶键，与 [com.dhhxfggg.pjm.domain.util.FileUtils.formatFileTime]
+         * 默认本地时区的 SimpleDateFormat 保持一致。
          *
-         * 旧实现用 `floorDiv(lastModified, 86_400_000)` 按 UTC 切天：UTC+8 下本地
-         * 0–8 点的文件会被归到前一天，表头日期与文件显示日期自相矛盾
-         * （还会出现重复 / 缺失表头）。
+         * 不能用 `floorDiv(lastModified, 86_400_000)` 按 UTC 切天：UTC+8 下本地 0–8 点的
+         * 文件会被归到前一天，表头日期与文件显示日期自相矛盾，还会出现重复或缺表头。
          *
-         * [cal] 由调用方复用，避免 4 万条文件时每条都新建一个 Calendar。
+         * [cal] 由调用方复用，避免四万条文件每条都新建一个 Calendar。
          */
         internal fun localDayBucket(
             cal: Calendar,
@@ -70,9 +73,9 @@ sealed class FileListItem {
 }
 
 /**
- * UI State for the File Viewer Screen.
+ * 文件库页面的界面状态。
  *
- * @property isBatchMode Whether the UI is in multi-select batch mode.
+ * @property isBatchMode 是否处于多选批处理模式
  */
 @Immutable
 data class FileViewerUiState(
@@ -80,7 +83,7 @@ data class FileViewerUiState(
 )
 
 /**
- * ViewModel for viewing and managing files within a specific vault category.
+ * 单个分类下文件列表的状态：浏览、搜索、重命名、删除与解包。
  */
 @HiltViewModel
 class FileViewerViewModel
@@ -92,26 +95,26 @@ class FileViewerViewModel
         private val _uiState = MutableStateFlow(FileViewerUiState())
 
         /**
-         * UI state for the file viewer.
+         * 文件库的界面状态。
          */
         val uiState: StateFlow<FileViewerUiState> = _uiState.asStateFlow()
 
-        // 内存管理说明：不再在 ViewModel 中持有 Bitmap。
-        // 缩略图统一交由 Coil 的三级缓存（内存 → 磁盘）管理，ViewModel 只暴露文件实体，
-        // UI 通过 FileThumbnail 的 AsyncImage 按需加载。此举避免 Bitmap 长时间强引用导致的 OOM。
-        // 半永久磁盘缩略图仍由 ThumbnailSyncManager 后台补齐，配合 Coil 磁盘缓存可保证滚动流畅。
+        // 内存管理：ViewModel 不持有 Bitmap。缩略图统一由 Coil 的缓存管理，ViewModel 只暴露
+        // 文件实体，UI 通过 FileThumbnail 的 AsyncImage 按需加载，避免 Bitmap 被长期强引用而 OOM。
+        // 半永久磁盘缩略图仍由 ThumbnailSyncManager 在后台补齐，配合 Coil 缓存保证滚动流畅。
 
         /**
-         * 每个「分类 + 大小区间」只建一条列表流：重复调用（同一 VM 内重组 / 返回页面）复用同一条，
-         * 避免每次调用都新建一个 stateIn 并重复订阅数据库。
+         * 每个「分类 + 大小区间」只建一条列表流：重复调用（重组、返回页面）复用同一条，
+         * 避免每次调用都新建 stateIn 并重复订阅数据库。
          *
-         * key 必须连区间一起带上：只按 category 做 key 时，从热力图「单个文件大小分布」
-         * 点进某个大小档后，筛选结果会被写进这个分类的缓存，退回普通文件库看到的
-         * 就是一条被过滤过的列表（缓存污染）。
+         * key 必须带上区间：只按 category 做 key 时，从热力图「单个文件大小分布」点进某个
+         * 大小档后，筛选结果会写进该分类的缓存，退回普通文件库看到的就是被过滤过的列表。
          */
         private val flattenedFlows = ConcurrentHashMap<FlowKey, StateFlow<List<FileListItem>?>>()
 
-        /** 列表流的缓存键：分类 + 大小区间（区间为 null 表示整个分类） */
+        /**
+         * 列表流的缓存键：分类 + 大小区间（区间为 null 表示整个分类）。
+         */
         private data class FlowKey(
             val category: String,
             val minSize: Long?,
@@ -119,13 +122,11 @@ class FileViewerViewModel
         )
 
         /**
-         * Returns a flattened list of items (headers and files) for a specific category,
-         * filtered by the current search query.
+         * 取指定分类展开后的条目列表（日期表头 + 文件），并按当前搜索词过滤。
          *
-         * @param category The category of files to retrieve.
-         * @param minSize 只要「单个文件不小于它」的文件（左闭下界）。为 null 时不按大小过滤 ——
-         *                区间是左闭右开的，只有上界没有下界没有意义，这里按「不过滤」处理。
-         * @param maxSize 只要「单个文件小于它」的文件（右开上界）。null 表示无上限（最后一档「X 以上」）。
+         * @param category 目标分类
+         * @param minSize 下界（含）。为 null 时不按大小过滤 —— 区间左闭右开，只有上界没有下界没有意义
+         * @param maxSize 上界（不含）。null 表示无上限，对应最后一档「X 以上」
          */
         fun getFlattenedFiles(
             category: String,
@@ -142,12 +143,11 @@ class FileViewerViewModel
         /**
          * 建一条分类列表流（每个分类只建一次，见 [getFlattenedFiles]）。
          *
-         * 首帧不再在调用线程（主线程）上同步跑 [buildFlattened]：把「4 万条实体 →
-         * 带日期表头的列表」这一步挪到后台线程（[warmFlow]），建好之前先发 null，
-         * 界面据此显示加载态而不是「暂无资源」。
+         * 首帧不在调用线程（主线程）上同步跑 [buildFlattened]：「几万条实体 → 带日期表头的列表」
+         * 这一步挪到后台线程（[warmFlow]），建好之前先发 null，界面据此显示加载态而不是「暂无资源」。
          *
-         * 命中分类实体缓存时，预热结果会先于数据库结果发出（主线程全程不参与），
-         * 首屏几乎立即就绪；真正的列表仍以数据库流为准。
+         * 命中分类实体缓存时，预热结果先于数据库结果发出（主线程全程不参与），首屏几乎立即就绪；
+         * 最终列表仍以数据库流为准。
          */
         private fun createFlattenedFlow(
             category: String,
@@ -155,9 +155,9 @@ class FileViewerViewModel
         ): StateFlow<List<FileListItem>?> {
             // 区间文案只用于日志，方便排查「为什么这个列表这么短」
             val scope = range?.let { " [" + it.first + "≤size<" + it.second + ")" } ?: ""
-            // 预热：只把「建列表」挪到后台线程，数据来源不变（分类缓存 → 数据库）。
-            // CategoryListCache 里存的是**整个分类**的列表，拿它顶替筛选结果会先把不属于
-            // 该区间的文件显示出来，所以只有不过滤时才走预热。
+            // 预热只把「建列表」挪到后台线程，数据来源不变（分类缓存 → 数据库）。
+            // CategoryListCache 存的是整个分类的列表，拿它顶替筛选结果会先显示区间外的文件，
+            // 因此只有不过滤时才走预热。
             val warmFlow =
                 flow {
                     if (range == null) {
@@ -175,9 +175,9 @@ class FileViewerViewModel
                 }
             val liveFlow =
                 source
-                    // 导入/接管会在短时间内连续写库：合并成一次列表重建，避免 4 万条列表反复重建
+                    // 导入与接管会在短时间内连续写库，合并成一次列表重建，避免几万条列表反复重建
                     .debounce(200)
-                    // 只把「整个分类」的列表写回缓存：筛选结果写回去会把下一次普通浏览喂成错数据
+                    // 只把整个分类的列表写回缓存：写回筛选结果会让下一次普通浏览拿到错数据
                     .onEach { if (range == null) CategoryListCache.put(category, it) }
                     .map { files -> withContext(Dispatchers.Default) { buildFlattened(category, files, scope) } }
                     .distinctUntilChanged()
@@ -187,15 +187,15 @@ class FileViewerViewModel
                     emitAll(warmFlow)
                     emitAll(liveFlow)
                 }
-            // initialValue = null 表示「还没查到」：界面据此显示加载而不是「暂无资源」
-            // 核心修复：Eagerly 让页面不可见时 4 万行列表仍持续重建；改生命周期感知的订阅
+            // initialValue = null 表示「还没查到」，界面据此显示加载态而不是「暂无资源」。
+            // 订阅改为生命周期感知：Eagerly 会让页面不可见时几万行列表仍持续重建。
             return merged.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
         }
 
         /**
          * 按【天】分桶后再格式化日期。
          *
-         * 旧写法对每条文件都跑一次 Date/SimpleDateFormat，4 万条时单次就要上百毫秒；
+         * 对每条文件都跑一次 Date 与 SimpleDateFormat，几万条时单次就要上百毫秒；
          * 分桶后格式化次数从 O(文件数) 降到 O(天数)。
          */
         private fun buildFlattened(
@@ -224,7 +224,7 @@ class FileViewerViewModel
         }
 
         /**
-         * Toggles batch select mode on or off.
+         * 切换多选批处理模式。
          */
         fun setBatchMode(enabled: Boolean) {
             _uiState.update { it.copy(isBatchMode = enabled) }
@@ -234,7 +234,7 @@ class FileViewerViewModel
          * 重命名「库内显示名」。
          *
          * 只改数据库里的 name，磁盘文件名永远是 UUID —— 显示名与物理名彻底分开：
-         * 用户能按自己起的名字找文件，磁盘那一侧的命名规则不会被任何人打乱。
+         * 用户可以按自己起的名字找文件，磁盘侧的命名规则也不会被打乱。
          */
         fun renameDisplayName(
             entity: FileEntity,
@@ -249,11 +249,14 @@ class FileViewerViewModel
         }
 
         /**
-         * Deletes a single file from the vault.
+         * 从保险库删除单个文件。
+         *
+         * @param category 文件所属分类，删除后用于刷新对应列表
+         * @param relativePath 相对 pjm_vault 的路径
          */
         suspend fun deleteFile(entity: FileEntity) =
             withContext(VaultManager.PjmDispatchers.IO) {
-                // 核心修复：多任务并发 —— 同任务（删除）防连点；查重/扫描等不同任务可并行进行
+                // 同一任务（删除）防连点；查重、扫描等不同任务可并行
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
                     withContext(
                         Dispatchers.Main,
@@ -273,8 +276,8 @@ class FileViewerViewModel
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    // viewModelScope 没有全局 CoroutineExceptionHandler：只有 finally 时，
-                    // 删除失败（文件被占用 / 权限异常）会直接闪退。
+                    // viewModelScope 没有全局 CoroutineExceptionHandler：只靠 finally 时，
+                    // 删除失败（文件被占用、权限异常）会直接闪退。
                     PjmLogger.e("FileViewerVM", "删除文件失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
                     VaultManager.endOperation(VaultManager.TASK_DELETE)
@@ -282,12 +285,15 @@ class FileViewerViewModel
             }
 
         /**
-         * Deletes multiple files from the vault in a single operation.
+         * 批量删除多个文件。
+         *
+         * @param category 文件所属分类，删除后用于刷新对应列表
+         * @param relativePaths 待删除文件的相对路径
          */
         suspend fun deleteFiles(entities: List<FileEntity>) =
             withContext(VaultManager.PjmDispatchers.IO) {
                 if (entities.isEmpty()) return@withContext
-                // 核心修复：多任务并发 —— 同任务（删除）防连点；其他任务可并行
+                // 同一任务（删除）防连点，其他任务可并行
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
                     withContext(
                         Dispatchers.Main,
@@ -295,7 +301,7 @@ class FileViewerViewModel
                     return@withContext
                 }
                 try {
-                    // 顶部横幅：批量删除进度（独立进度条）
+                    // 顶部横幅：批量删除进度，使用独立进度条
                     VaultManager.updateProgress(0.2f, app.getString(R.string.status_shredding), taskId = VaultManager.TASK_DELETE)
                     val loader = app.imageLoader
                     val pathsToRemove = mutableSetOf<String>()
@@ -320,11 +326,11 @@ class FileViewerViewModel
             }
 
         /**
-         * Extracts the contents of a PJM archive back into the general vault.
+         * 把 .pjm 容器解开，内容放回普通分类。
          */
         fun extractPjmToVault(entity: FileEntity) {
             viewModelScope.launch {
-                // 核心修复：多任务并发 —— 同任务防连点，其他任务可并行
+                // 同一任务防连点，其他任务可并行
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_EXTRACT)) {
                     withContext(
                         Dispatchers.Main,
@@ -336,7 +342,7 @@ class FileViewerViewModel
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    // 解包失败（容器损坏 / 空间不足）不能变成闪退
+                    // 解包失败（容器损坏、空间不足）不能变成闪退
                     PjmLogger.e("FileViewerVM", "提取容器失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
                     VaultManager.endOperation(VaultManager.TASK_EXTRACT)
@@ -345,15 +351,14 @@ class FileViewerViewModel
         }
 
         /**
-         * Triggers a database synchronization if the vault or category appears to be empty,
-         * helping to recover files that exist physically but are missing from the index.
+         * 分类为空时触发一次数据库同步，找回磁盘上存在但索引里缺失的文件。
          */
         fun syncIfEmpty(category: String) {
             viewModelScope.launch(VaultManager.PjmDispatchers.IO) {
-                // 核心修复：多任务并发 —— 同任务防连点，其他任务可并行
+                // 同一任务防连点，其他任务可并行
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_RECOVER)) return@launch
                 try {
-                    // 判空只需要一次聚合查询：原来把该分类的实体全读进内存，只为看 size 是否为 0
+                    // 判空只需一次聚合查询，不必把该分类的实体全读进内存只看 size 是否为 0
                     val dbCount = repository.categoryCounts.first()[category] ?: 0
                     PjmLogger.d("FileViewerVM", "Checking category [$category], DB count: $dbCount")
 
@@ -382,7 +387,7 @@ class FileViewerViewModel
                         } else {
                             // 如果当前分类文件夹为空，尝试扫描所有分类
                             PjmLogger.d("FileViewerVM", "Category folder empty, trying full sync check...")
-                            // 核心修复：为了判空把全库 4 万条实体读进内存，改用 COUNT
+                            // 判空改用 COUNT，不再把全库几万条实体读进内存
                             if (repository.totalFileCount() == 0L) {
                                 val root = VaultManager.getCategoryDir(app, VaultManager.CAT_OTHERS).parentFile
                                 val anyPhysical =
@@ -410,7 +415,7 @@ class FileViewerViewModel
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    // 自动找回是进入空分类时触发的后台动作，失败只能提示，不能闪退
+                    // 自动找回是进入空分类时触发的后台动作，失败时只能提示，不能闪退
                     PjmLogger.e("FileViewerVM", "自动找回失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
                     VaultManager.endOperation(VaultManager.TASK_RECOVER)

@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -26,27 +25,13 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.fileIconForExtension
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**
- * Returns an appropriate icon vector based on the file extension.
- */
-private fun getIconForExtension(
-    extension: String,
-    iconPack: com.dhhxfggg.pjm.ui.theme.IconPack,
-): ImageVector =
-    when (extension.lowercase()) {
-        "jpg", "jpeg", "png", "gif", "webp" -> iconPack.fileImage
-        "mp4", "avi", "mov", "mkv", "wmv", "flv", "webm" -> iconPack.fileVideo
-        "mp3", "wav", "flac", "aac", "m4a" -> iconPack.fileAudio
-        "pdf", "doc", "docx", "txt" -> iconPack.fileDoc
-        "zip", "rar", "7z", "pjm" -> iconPack.fileArchive
-        "apk" -> iconPack.fileApk
-        else -> iconPack.fileGeneric
-    }
-
-/**
- * A selectable file card component, typically used in batch operations.
+ * 可多选的文件卡片，用于批量操作场景。
+ *
+ * 与 [FileCard] 保持同一套缩略图与图标兜底逻辑，只额外增加选中态与勾选语义。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -54,8 +39,8 @@ fun SelectableFileCard(
     fileEntity: FileEntity,
     isSelected: Boolean,
     onClick: () -> Unit,
-    // lint ModifierParameter：modifier 必须是第一个可选参数。
-    // 调用方（FileViewerScreen）全部用具名参数，调换顺序不影响它们。
+    // lint ModifierParameter 要求 modifier 是第一个可选参数；
+    // 调用方均使用具名参数，调整顺序不影响调用。
     modifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
     imageOnly: Boolean = false,
@@ -71,7 +56,7 @@ fun SelectableFileCard(
         targetValue = if (isSelected) 2.dp else 0.dp,
         label = "stroke_width",
     )
-    val icon = remember(fileEntity.extension, iconPack) { getIconForExtension(fileEntity.extension, iconPack) }
+    val icon = remember(fileEntity.extension, iconPack) { fileIconForExtension(fileEntity.extension, iconPack) }
 
     Card(
         modifier =
@@ -95,8 +80,8 @@ fun SelectableFileCard(
             ),
     ) {
         if (imageOnly) {
-            // 缩略图和兜底图标都把 contentDescription 设成 null，读屏逐格只会念「按钮」。
-            // 给根 Box 一个明确名字，选中态交给 selected，不用勾选图标重复播报。
+            // 缩略图与兜底图标的 contentDescription 都置空，避免逐格重复播报；
+            // 由根 Box 提供完整描述，选中态交给 selected 语义表达。
             Box(
                 modifier =
                     Modifier
@@ -107,8 +92,8 @@ fun SelectableFileCard(
                             selected = isSelected
                         },
             ) {
-                // 能显示封面的类型才加载缩略图；否则完整显示原来的类型图标，
-                // 和 FileCard 的网格行为保持一致，也省掉一次无意义的图片请求。
+                // 只有能出封面的类型才加载缩略图，其余直接显示类型图标：
+                // 与 FileCard 的网格行为保持一致，也省掉一次无意义的图片请求。
                 val hasCover = fileEntity.isImage || FileUtils.isVideoFile(fileEntity.name)
                 if (hasCover) {
                     FileThumbnail(
@@ -152,7 +137,7 @@ fun SelectableFileCard(
                     }
                 }
 
-                // 核心修复：根据用户要求，网格模式下不再显示任何文字（时间或名字）
+                // 网格模式不显示任何文字（时间或名字），把空间全部留给缩略图
             }
         } else {
             Box(modifier = Modifier.fillMaxSize()) {

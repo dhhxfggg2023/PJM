@@ -26,10 +26,10 @@ internal fun BiliScanResultDialog(
     onDismiss: () -> Unit,
     onConfirm: (List<BiliBridge.BiliCacheItem>) -> Unit,
 ) {
-    // 核心修复：remember 必须以 items 为 key —— 否则重新扫描得到新结果时，
-    // 选中集合仍是上一批的陈旧对象（既勾不上新项，又可能把已不存在的项带进导入列表）。
+    // remember 必须以 items 为 key：重新扫描得到新结果时若不重建，选中集合里仍是
+    // 上一批的陈旧对象，既勾不上新项，也可能把已不存在的项带进导入列表。
     val selectedItems = remember(items) { mutableStateListOf<BiliBridge.BiliCacheItem>().apply { addAll(items) } }
-    // 勾选判定用路径集合，避免行内对 SnapshotStateList 做线性扫描
+    // 勾选判定用路径集合，避免行内对 SnapshotStateList 做线性扫描（全选后列表可达上万项）
     val selectedKeys by remember { derivedStateOf { selectedItems.mapTo(HashSet()) { it.videoM4s.toString() } } }
     PjmAeroDialog(
         onDismissRequest = onDismiss,
@@ -45,8 +45,8 @@ internal fun BiliScanResultDialog(
             Text(stringResource(R.string.dialog_msg_bili_found_count, items.size), style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 核心修复：用 items(key = ...) 而不是 items(count) ——
-                // 索引身份在列表变化时会让行状态错位，且无法复用已组合的项。
+                // 用 items(key = ...) 而非 items(count)：索引身份在列表变化时会让行状态错位，
+                // 也无法复用已组合的项。
                 items(items, key = { it.videoM4s.toString() }) { item ->
                     val isSelected = item.videoM4s.toString() in selectedKeys
                     Row(
@@ -84,7 +84,7 @@ internal fun BiliMergedResultDialog(
     onDismiss: () -> Unit,
     onConfirm: (List<BiliBridge.MergedVideoItem>) -> Unit,
 ) {
-    // 核心修复：同 BiliScanResultDialog —— remember 以 items 为 key，且用稳定 key 标识行。
+    // 同上：remember 以 items 为 key，且用稳定 key 标识行，避免选中集合与行状态错位。
     val selectedItems = remember(items) { mutableStateListOf<BiliBridge.MergedVideoItem>().apply { addAll(items) } }
     val selectedKeys by remember { derivedStateOf { selectedItems.mapTo(HashSet()) { it.uri.toString() } } }
     PjmAeroDialog(

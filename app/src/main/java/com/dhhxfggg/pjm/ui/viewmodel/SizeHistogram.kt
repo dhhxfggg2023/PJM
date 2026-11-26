@@ -16,8 +16,8 @@ data class SizeBucket(
 /**
  * 某个分类下所有文件的「大小分布」统计结果。
  *
- * [total] 是**真实**参与统计的文件条数（即传入列表的 size），不是抽样后的样本数；
- * 各档 [SizeBucket.count] 之和恒等于 [total]。界面上的「共 N 个文件」直接用 [total]。
+ * [total] 是真实参与统计的文件条数（即传入列表的 size），不是抽样后的样本数；
+ * 各档 [SizeBucket.count] 之和恒等于 [total]，界面上的「共 N 个文件」直接用 [total]。
  */
 data class SizeHistogram(
     val total: Int,
@@ -36,15 +36,15 @@ data class SizeHistogram(
  * 按数据本身切档，而不是写死「<0.5 MB / 0.5–1 MB / …」那一套。
  *
  * 固定档位有两个毛病：
- *  1. 没有代表性 —— 图片几乎全在 1 MB 以下，用固定的十档，前两档就吃掉 95%，
- *     后八档永远接近 0，看不出"到底集中在哪里"；
+ *  1. 没有代表性 —— 图片几乎全在 1 MB 以下，固定十档时前两档就吃掉 95%，
+ *     后八档永远接近 0，看不出真正集中的区间；
  *  2. 浪费显示空间 —— 中间夹着若干计数为 0 的档，白白占掉好几行。
  *
- * 这里改成：取真实的最小/最大字节数，在两者之间按**几何级数**（对数刻度）等分，
- * 再把计数为 0 的档并进邻居里 —— 每行都有数据，且档宽随数量级自适应。
+ * 改为取真实的最小、最大字节数，在两者之间按几何级数（对数刻度）等分，
+ * 再把计数为 0 的档并入邻居：每行都有数据，档宽也随数量级自适应。
  *
- * 纯函数：输入**全量** size 列表，输出直方图，不抽样、不丢数据；
- * 调用方（ViewModel）算完即丢原始列表，UI State 里只留 [SizeHistogram]。
+ * 纯函数：输入全量 size 列表，输出直方图，不抽样、不丢数据；
+ * 调用方（ViewModel）算完即丢弃原始列表，UI State 里只留 [SizeHistogram]。
  */
 fun buildSizeHistogram(
     sizes: List<Long>,
@@ -83,8 +83,7 @@ fun buildSizeHistogram(
     sorted.forEach { size ->
         // 分档语义是 [unique[i], unique[i+1])，与点击后 SQL 的 size >= start AND size < end 一致。
         // binarySearch 命中时返回的就是 i（该值恰为下界，属于第 i 档），必须直接用 i；
-        // 旧实现统一再减 1，导致「正好落在档边界上」的文件被计入下一档的计数，
-        // 但点进去用该档区间查不到它（计数与内容对不上）。
+        // 若统一再减 1，落在档边界上的文件会记进下一档，而点进去又查不到它，计数与内容对不上。
         val hit = unique.binarySearch(size)
         val index =
             if (hit >= 0) {

@@ -147,7 +147,7 @@ class VaultService : Service() {
         val taskId = if (action == ACTION_ENCRYPT) TASK_ENCRYPT else TASK_STORE
 
         // 前台服务契约：必须 5 秒内 startForeground，否则系统直接杀进程。
-        // 核心修复：已有任务在跑时不能把它的进度通知覆盖成「准备中」——
+        // 已有任务在跑时不能把它的进度通知覆盖成「准备中」——
         // 有运行中的通知就原样复用，只有没有时才显示准备文案。
         val foregroundNotification =
             (if (jobs.isNotEmpty()) lastNotification else null)
@@ -164,7 +164,7 @@ class VaultService : Service() {
 
         if (!VaultManager.tryBeginOperation(taskId)) {
             PjmLogger.w("VaultService", "Operation already in progress, taskId=" + taskId)
-            // 核心修复：同 taskId 的第二次触发不再静默丢弃 —— 明确告知用户。
+            // 同 taskId 的第二次触发不再静默丢弃 —— 明确告知用户。
             VaultManager.notifyResult(
                 OperationResult.Error(action, getString(R.string.toast_operation_in_progress)),
             )
@@ -241,7 +241,7 @@ class VaultService : Service() {
                 } finally {
                     VaultManager.clearProgress(taskId)
                     VaultManager.endOperation(taskId)
-                    // 核心修复：移除 job / 判空 / 停服必须回到主线程串行执行，
+                    // 移除 job / 判空 / 停服必须回到主线程串行执行，
                     // 与 onStartCommand 里的 jobs[taskId] = job 互斥；否则旧任务在
                     // 判空之后才 stopSelf()，会把主线程刚启动的并发任务一起杀掉。
                     mainHandler.post {

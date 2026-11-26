@@ -17,8 +17,9 @@ import com.composables.icons.lucide.ShieldAlert
 import com.dhhxfggg.pjm.R
 
 /**
- * High-authority Permission Screen for PJM.
- * Designed for personal use with zero-friction redirection to system settings.
+ * 权限申请页：列出缺失的高危权限，并直接跳系统设置。
+ *
+ * 用途是个人自用场景，不做权限用途讲解的展开页，只给「缺什么、去哪儿开」。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("UNUSED_PARAMETER")

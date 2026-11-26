@@ -29,6 +29,7 @@
     <string name="app_backup_result_summary">成功 %1$d 个 / 失败 %2$d 个</string>
     <string name="app_backup_result_apks">已存入「其他」分类，共 %1$d 个 APK</string>
     <string name="app_backup_result_reason">失败原因：%1$s</string>
+    <string name="app_backup_result_reason_sep">；</string>
 
     <string name="app_backup_error_not_installed">应用未安装</string>
     <string name="app_backup_error_no_apk">找不到安装包</string>

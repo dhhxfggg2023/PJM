@@ -12,7 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 /**
@@ -40,29 +42,54 @@ class TakeoverJobService : JobService() {
     /** 当前这一轮的扫描（onStopJob 要能取消它） */
     private var scanJob: Job? = null
 
+    /**
+     * 系统是否已经要求停止本次任务。
+     *
+     * 每个 JobParameters 独立记录停止请求，避免旧 job 被 onStopJob 标记后，新 job 重置全局标志，
+     * 旧协程 finally 反而用旧 params 调 jobFinished，误把新任务当成已完成。
+     * 但若协程是被别的路径取消（onDestroy / scope.cancel），jobFinished 仍必须调用，
+     * 否则系统会一直认为任务在跑，直到它自己的超时兜底。
+     */
+    private val stopRequested = ConcurrentHashMap<JobParameters, Boolean>()
+
     override fun onStartJob(params: JobParameters?): Boolean {
         if (!TakeoverPrefs.isEnabled(this)) {
             PjmLogger.i(TAG, "接管总开关已关闭，跳过定时扫描")
             jobFinished(params, false)
             return false
         }
+        val currentParams = params
+        if (currentParams != null) stopRequested.remove(currentParams)
         PjmLogger.i(TAG, "定时任务触发，直接执行一轮接管扫描")
         TakeoverNotifications.ensureChannels(this)
         scanJob =
             scope.launch {
                 try {
-                    TakeoverScanEngine.scanOnce(
-                        context = this@TakeoverJobService,
-                        managedAppDao = managedAppDao,
-                        takeoverJobDao = takeoverJobDao,
-                        fileDao = fileDao,
-                        doSweep = true,
-                    )
+                    // 一轮最多 50（媒体）+ 50（目录）个文件，剩下的必须在这里续跑 ——
+                    // 任务本身 15 分钟才被唤醒一次，不续跑就等于"这一批文件要等下次唤醒"。
+                    // 每次循环开头检查 isActive：onStopJob 取消协程后立刻收尾，
+                    // 不会再多跑一整轮存储 IO（旧实现取消后仍在后台跑完当前轮）。
+                    var rounds = 0
+                    while (isActive && rounds < MAX_ROUNDS_PER_JOB) {
+                        val outcome =
+                            TakeoverScanEngine.scanOnce(
+                                context = this@TakeoverJobService,
+                                managedAppDao = managedAppDao,
+                                takeoverJobDao = takeoverJobDao,
+                                fileDao = fileDao,
+                                doSweep = true,
+                            )
+                        rounds++
+                        if (!outcome.budgetExhausted) break
+                        PjmLogger.i(TAG, "兜底任务第 " + rounds + " 轮用尽预算（已处理 " + outcome.handled + " 个），继续下一轮")
+                    }
                 } catch (e: Throwable) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     PjmLogger.e(TAG, "兜底扫描失败", e as? Exception)
                 } finally {
-                    jobFinished(params, false)
+                    if (currentParams != null) {
+                        if (stopRequested.remove(currentParams) != true) jobFinished(currentParams, false)
+                    }
                 }
             }
         // 返回 true：工作仍在继续，完成后再调 jobFinished
@@ -76,6 +103,7 @@ class TakeoverJobService : JobService() {
      */
     override fun onStopJob(params: JobParameters?): Boolean {
         PjmLogger.i(TAG, "系统要求停止定时扫描，取消当前轮次")
+        if (params != null) stopRequested[params] = true
         scanJob?.cancel()
         scanJob = null
         return true
@@ -88,5 +116,14 @@ class TakeoverJobService : JobService() {
 
     companion object {
         private const val TAG = "TakeoverJobService"
+
+        /**
+         * 一次唤醒里最多连跑几轮。
+         *
+         * 任务时限是 10 分钟，单轮最多 100 个文件；没有这个上限时，一个持续写入的目录
+         * 会让任务一直在"续跑"里循环到系统强杀。4 轮（约 400 个文件）足够覆盖一次爆发，
+         * 剩下的交给下一次 15 分钟唤醒。
+         */
+        private const val MAX_ROUNDS_PER_JOB = 4
     }
 }

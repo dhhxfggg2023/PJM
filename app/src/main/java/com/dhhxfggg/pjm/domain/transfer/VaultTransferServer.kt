@@ -11,6 +11,7 @@ import java.net.URLDecoder
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -44,6 +45,8 @@ class VaultTransferServer(
     private val authTokenProvider: () -> String? = { null },
 ) {
     private var serverSocket: ServerSocket? = null
+
+    @Volatile
     private var pool = newPool()
     private val connectionId = AtomicInteger(0)
 
@@ -54,7 +57,7 @@ class VaultTransferServer(
         /** 请求行/请求头单行字符上限：无上限时一行 10MB 的头就能把解析线程撑爆 */
         const val MAX_LINE_CHARS = 8192
 
-        /** 索引页每页条数：旧实现固定 take(20000)，4 万条的库第一页就要渲染 2 万行 */
+        /** 索引页每页条数：限制首屏 DOM 规模，四万条的库也不至于一次渲染两万行。 */
         const val PAGE_SIZE = 200
     }
 
@@ -64,9 +67,8 @@ class VaultTransferServer(
             POOL_SIZE,
             30L,
             java.util.concurrent.TimeUnit.SECONDS,
-            // 核心修复：原 FixedThreadPool 用无界 LinkedBlockingQueue —— 只连不发的客户端
-            // 可以无限排队占住 fd，8 个 worker 卡 15s 后服务整体假死。改为有界队列，
-            // 队列满时直接拒绝（AbortPolicy 抛异常），由 accept 循环关掉这个连接。
+            // 有界队列让「只连不发」的客户端无法无限占用 fd；饱和时直接拒绝，
+            // 由 accept 循环关闭该连接，避免 worker 全被慢连接占满后服务假死。
             java.util.concurrent.ArrayBlockingQueue(POOL_SIZE * 2),
             { r -> Thread(r, "pjm-transfer-worker").apply { isDaemon = true } },
         )
@@ -75,22 +77,30 @@ class VaultTransferServer(
     var isRunning: Boolean = false
         private set
 
+    /** 传输层自身的最近错误：队列饱和等连接级失败也写在这里，UI 能据此判断是否要重试。 */
+    @Volatile
+    var lastTransferError: String? = null
+        private set
+
     val port: Int
         get() = serverSocket?.localPort ?: preferredPort
 
     fun start(): Boolean {
         if (isRunning) return true
-        // 停止时线程池已关闭，重新开启要换一个新的
-        if (pool.isShutdown) pool = newPool()
+        lastTransferError = null
+        // 先建新池再关旧池：volatile 让 accept 循环看到的是完整的新池，
+        // 不会在 stop/start 并发时拿到一个已关闭的旧池而直接退出。
+        val previous = pool
+        val replacement = if (previous.isShutdown) newPool() else previous
+        pool = replacement
+        if (previous !== replacement) runCatching { previous.shutdownNow() }
         val socket =
             runCatching {
                 // 只绑回环：PC 端通过 adb forward 接 127.0.0.1:8787，
                 // 同一 Wi-Fi/局域网的任何人都连不上这台手机。
                 //
-                // 核心修复：**只绑 preferredPort，不再漂移到 8788..8795**。
-                // PC 端 forward 固定在 8787，端口漂移后手机页面显示「运行中」，
-                // 电脑却永远连不上（adbd 转发到一个没人监听的端口）。
-                // 端口被占用时直接返回 false，由 UI 提示「端口被占用」。
+                // PC 端 adb forward 固定到 preferredPort；端口漂移会让手机显示「运行中」
+                // 而电脑连到无人监听的端口。占用时直接失败，由 UI 提示用户处理。
                 val loopback = java.net.InetAddress.getByName("127.0.0.1")
                 ServerSocket(preferredPort, 50, loopback)
             }.getOrNull() ?: return false
@@ -109,7 +119,17 @@ class VaultTransferServer(
                             runCatching { handle(client) }.onFailure { PjmLogger.w("Transfer", "request failed", it) }
                         }
                     }
-                if (queued.isFailure) runCatching { client.close() }
+                if (queued.isFailure) {
+                    // 队列饱和时连接必须关闭，否则 fd 会一直挂着；日志与状态同时留痕，
+                    // UI 才能告诉用户「传输服务忙」而不是一直显示假的运行中。
+                    val reason =
+                        (queued.exceptionOrNull() as? RejectedExecutionException)?.message
+                            ?: queued.exceptionOrNull()?.message
+                            ?: "worker queue rejected"
+                    lastTransferError = reason
+                    PjmLogger.w("Transfer", "connection rejected: $reason")
+                    runCatching { client.close() }
+                }
             }
         }, "pjm-transfer-accept").start()
         return true
@@ -244,7 +264,7 @@ class VaultTransferServer(
         val from = query["from"].orEmpty()
         val to = query["to"].orEmpty()
         val fromMs = parseDate(from)
-        // 核心修复：to 解析出来是当天 00:00，用 stamp <= toMs 会把「今天」入库的文件全过滤掉
+        // 结束日期表示「当天全天」，比较时必须包含 24 点之前的时间戳。
         val toMs = parseDate(to)?.let { it + 86_399_999L }
         val all = filesProvider()
         val filtered =
@@ -256,7 +276,7 @@ class VaultTransferServer(
                     (toMs == null || stamp <= toMs)
             }
         val totalBytes = filtered.sumOf { it.size }
-        // 分页：每页 PAGE_SIZE 条，默认第 0 页。旧实现固定 take(20000)，
+        // 分页：每页 PAGE_SIZE 条，默认第 0 页。一次只渲染一页，
         // 4 万条的库光第一页就要拼 2 万行 HTML，PC 浏览器打开明显变慢。
         val pageCount = if (filtered.isEmpty()) 1 else (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE
         val page = (query["page"]?.toIntOrNull() ?: 0).coerceIn(0, pageCount - 1)
@@ -286,7 +306,7 @@ class VaultTransferServer(
             body.append(">").append(label).append("</option>")
         }
         body.append("</select> ")
-        // 核心修复：from/to 直接来自 query 参数，原样拼进属性会被注入（反射型 XSS）
+        // 查询参数不可信，拼进 HTML 属性前必须转义，否则会形成反射型 XSS。
         body.append("<input type='date' name='from' value='").append(escape(from)).append("'> ")
         body.append("<input type='date' name='to' value='").append(escape(to)).append("'> ")
         body.append("<button type='submit'>筛选</button></form><ul>")
@@ -338,7 +358,7 @@ class VaultTransferServer(
         relativePath: String,
         range: String?,
     ) {
-        if (relativePath.isEmpty() || relativePath.contains("..")) {
+        if (relativePath.isEmpty() || relativePath.contains("..") || relativePath.startsWith("/")) {
             writeText(out, 400, "text/plain; charset=utf-8", "bad path")
             return
         }
@@ -348,13 +368,23 @@ class VaultTransferServer(
             return
         }
         val file = File(vaultRoot, entity.relativePath)
+        // 绝对路径会绕过 vaultRoot 前缀；canonicalPath 同时挡住符号链接逃逸。
+        val rootCanonical = vaultRoot.canonicalPath
+        val fileCanonical = file.canonicalPath
+        if (
+            !fileCanonical.startsWith(rootCanonical + File.separator) &&
+            fileCanonical != rootCanonical
+        ) {
+            writeText(out, 400, "text/plain; charset=utf-8", "bad path")
+            return
+        }
         if (!file.exists() || !file.isFile) {
             writeText(out, 404, "text/plain; charset=utf-8", "missing on disk")
             return
         }
         val length = file.length()
         if (length == 0L) {
-            // 核心修复：空文件是合法资产，旧实现统一走 416，PC 端永远下不下来
+            // 0 字节文件也是有效资产，Range 请求不能把它一律当成越界。
             writeText(out, 200, "application/octet-stream", "")
             return
         }
@@ -430,7 +460,7 @@ class VaultTransferServer(
                 out.write(buffer, 0, read)
                 remaining -= read
             }
-            // 核心修复：边读边发必须校验实际发出的字节数。文件在发送过程中被并发删除/改写
+            // 边读边发时文件可能被并发改写，必须按实际写出的字节数记账，
             // （入库、清理、改名都可能）时，读循环会提前 break，PC 拿到的是**截断包**。
             // 此时响应头已发出，改不了状态码；至少记日志，绝不静默当成功。
             if (remaining != 0L) {

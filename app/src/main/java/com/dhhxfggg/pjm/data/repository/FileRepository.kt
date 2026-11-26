@@ -6,6 +6,12 @@ import com.dhhxfggg.pjm.domain.util.IngestionSummary
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 
+/**
+ * 库内文件的读写出口：视图模型与后台任务都经由它与数据层交互。
+ *
+ * 读侧以 [Flow] 暴露列表与聚合值，写侧是挂起函数；具体落盘与加密由
+ * 实现类委托给 domain/util 中的 VaultManager 与 IngestionEngine。
+ */
 interface FileRepository {
     val allFiles: Flow<List<FileEntity>>
     val categoryCounts: Flow<Map<String, Int>>
@@ -15,10 +21,10 @@ interface FileRepository {
     fun getFilesByCategory(category: String): Flow<List<FileEntity>>
 
     /**
-     * 只要「分类 + 大小区间」的文件流（左闭右开）。
+     * 分类 + 大小区间（左闭右开）的文件流。
      *
      * [maxSize] 传 [Long.MAX_VALUE] 表示无上限（热力图最后一档「X 以上」），
-     * 这样调用方不用为「有没有上界」准备两条不同的查询链。
+     * 调用方无需为「有没有上界」准备两条查询链。
      */
     fun getFilesByCategoryAndSizeRange(
         category: String,
@@ -30,7 +36,11 @@ interface FileRepository {
 
     suspend fun deleteFiles(entities: List<FileEntity>)
 
-    // 允许传入进度监听，用于启动时的自动找回展示
+    /**
+     * 启动时的全量扫描：把磁盘与数据库对齐。
+     *
+     * [onProgress] 是 0..1 的进度回调，供启动页的自动找回展示。
+     */
     suspend fun initialize(onProgress: (Float) -> Unit = {})
 
     suspend fun syncDatabase()
@@ -42,8 +52,9 @@ interface FileRepository {
     )
 
     /**
-     * 用音频文件内嵌标签里的标题改写「库内显示名」（磁盘上的文件名不动）。
-     * 只处理显示名仍等于磁盘 UUID 名的条目，已改过的不会重复处理。
+     * 用音频内嵌标签的标题改写库内显示名，不改磁盘文件名。
+     *
+     * 只处理显示名仍是机器名（UUID/哈希/纯数字）的条目，已改过的跳过。
      */
     suspend fun backfillAudioNames()
 
@@ -52,8 +63,7 @@ interface FileRepository {
     /**
      * 取一张封面。
      *
-     * @param daySeed 非空时按「日期种子」固定挑选（同一天封面不变，实现"每日一换"）；
-     *                为空时就是原来的随机挑。
+     * @param daySeed 非空时按日期种子确定性挑选，同一天取到同一张；为空则随机挑。
      */
     suspend fun getCoverFile(
         category: String,
@@ -63,9 +73,15 @@ interface FileRepository {
     /** 库内文件总数（启动判断用，不加载实体） */
     suspend fun totalFileCount(): Long
 
-    /** 大库优化：取分类最近文件作封面（替代 RANDOM，O(log n)） */
+    /** 取分类内最新的文件，可直接作封面；按主键查询，O(log n) */
     suspend fun getLatestFileByCategory(category: String): FileEntity?
 
+    /**
+     * 入库：把 [uris] 指向的文件搬进保险库并按需加密。
+     *
+     * 返回值汇总成功、重复、失败与不支持的数量；失败与不支持分别通过
+     * [onUnsupported] 与 [onStatus] 回传给界面。
+     */
     suspend fun storeFiles(
         uris: List<Uri>,
         password: String?,

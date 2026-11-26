@@ -46,7 +46,7 @@ import com.dhhxfggg.pjm.ui.viewmodel.MainViewModel
 import java.io.File
 
 /**
- * The main entry screen of the application, displaying a summary of the vault's contents.
+ * 应用主入口：展示保险库总览与各分类入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,8 +62,8 @@ fun MainScreen(
 
     val iconPack = rememberIconPack()
 
-    // 可读性修复：原为 alpha 0.7，在浅色花纹壁纸下卡片与背景糊在一起。
-    // 提到 0.82 后既保留玻璃质感，内容区又足够清晰。
+    // 0.82 而非更低的 alpha：浅色花纹壁纸下再透一点，卡片与背景就会糊在一起；
+    // 0.82 既保留玻璃质感，内容区又足够清晰。
     val glassColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
     val glassBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
 
@@ -146,8 +146,8 @@ fun getCategoryInfo(
         VaultManager.CAT_BILI_VIDEOS -> Triple(stringResource(R.string.mode_bili_videos), iconPack.catBiliVideos, PresetBiliPink)
         VaultManager.CAT_IMAGES -> Triple(stringResource(R.string.cat_images_display), iconPack.catImages, PresetForest)
         VaultManager.CAT_VIDEOS -> Triple(stringResource(R.string.cat_videos_display), iconPack.catVideos, PresetAmber)
-        // 核心修复：音频库原先用 PresetRose(#FF6B9C)，与 B站视频的 PresetBiliPink(#FB7299)
-        // 几乎同色 —— 两张分类卡并排时看起来像重复的分类。改用淡紫，六个分类颜色即可完全区分。
+        // 音频库用淡紫而不是 PresetRose(#FF6B9C)：后者与 B站视频的 PresetBiliPink(#FB7299)
+        // 几乎同色，两张分类卡并排时会像重复的分类。这样六个分类颜色才能完全区分。
         VaultManager.CAT_AUDIOS -> Triple(stringResource(R.string.cat_audios_display), iconPack.catAudios, PresetLavender)
         VaultManager.CAT_TEXTS -> Triple(stringResource(R.string.cat_texts_display), iconPack.catTexts, PresetRose)
         else -> Triple(stringResource(R.string.cat_others_display), iconPack.catOthers, PresetDustyBlue)
@@ -155,7 +155,7 @@ fun getCategoryInfo(
 }
 
 /**
- * Displays an overview of storage usage by category.
+ * 按分类展示存储占用概览。
  */
 @Composable
 fun StorageUsageModule(
@@ -202,9 +202,9 @@ fun StorageUsageModule(
                             val categoryInfo = getCategoryInfo(category, iconPack)
                             val color = categoryInfo.third
 
-                            // 核心修复：animateFloatAsState 必须按分类 key() ——
-                            // 直接放在 forEach 里时，分类从「0 个非空」变「1 个非空」会复用同一个
-                            // 动画槽位，前一分类的动画状态被后一分类继承，出现权重错位。
+                            // animateFloatAsState 必须按分类 key()：写在 forEach 里时，分类从
+                            // 「0 个非空」变成「1 个非空」会复用同一个动画槽位，
+                            // 前一分类的动画状态被后一分类继承，权重出现错位。
                             key(category) {
                                 val animatedWeight by animateFloatAsState(
                                     targetValue = weight,
@@ -271,11 +271,10 @@ private fun FlowRow(
 }
 
 /**
- * A card representing a category in the vault.
+ * 分类卡片。
  *
- * 视觉改版：图标底从「主色 15% 淡色块」改为「主色渐变实心块 + 白色图标」，
- * 右侧补一个箭头，副标题同时给出文件数与占用体积 —— 三处改动让卡片有明确的
- * 「可点击 → 进入分类」的视觉引导，而不是一块静态色块。
+ * 图标底用「主色渐变实心块 + 白色图标」，右侧带箭头，副标题同时给出文件数与占用体积，
+ * 三者共同给出「可点击 → 进入分类」的引导，避免变成一块静态色块。
  */
 @Composable
 fun VaultCategoryCard(
@@ -297,13 +296,13 @@ fun VaultCategoryCard(
         border = androidx.compose.foundation.BorderStroke(0.5.dp, glassBorderColor),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 核心修复：不在组合期做 latestFile.exists() 的 stat 调用（滚动/重组时每次都碰磁盘）。
-            // 文件被删/不可读时交给 Coil 的 error 分支（封面不显示，图标兜底）。
+            // 不在组合期做 latestFile.exists()：滚动与重组时每次都会碰磁盘。
+            // 文件被删或不可读时交给 Coil 的 error 分支，封面不显示、由图标兜底。
             if (latestFile != null &&
                 (FileUtils.isImageFile(latestFile.name) || FileUtils.isVideoFile(latestFile.name))
             ) {
-                // 核心优化：用 remember 缓存 ImageRequest 对象，避免每次重组重建；
-                // 并结合 .size(400x400) 限制解码尺寸，避免封面解码整张原图（OOM 风险）。
+                // 用 remember 缓存 ImageRequest，避免每次重组重建；
+                // 同时用 .size(400x400) 限制解码尺寸，避免按原图解码带来 OOM 风险。
                 val context = LocalContext.current
                 val coverRequest =
                     remember(latestFile, context) {
@@ -326,7 +325,7 @@ fun VaultCategoryCard(
                 modifier = Modifier.padding(horizontal = 16.dp).fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 彩色渐变图标底（白图标）：比淡色底更有分量，也让六个分类一眼可辨
+                // 彩色渐变图标底配白色图标：比淡色底更有分量，六个分类也能一眼区分
                 Box(
                     modifier =
                         Modifier

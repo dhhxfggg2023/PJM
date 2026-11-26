@@ -79,7 +79,7 @@ object BiliBridge {
             // 1. 尝试直接扫描输入路径
             try {
                 if (rootUri.scheme == "content") {
-                    // 核心修复：输入可能是 tree URI（ACTION_OPEN_DOCUMENT_TREE 返回）或 document URI（
+                    // 输入可能是 tree URI（ACTION_OPEN_DOCUMENT_TREE 返回）或 document URI（
                     // buildDocumentUriUsingTree 产生），fromTreeUri 只认 tree，需双路兜底。
                     val doc = DocumentFile.fromTreeUri(context, rootUri) ?: DocumentFile.fromSingleUri(context, rootUri)
                     doc?.let { scanDocDir(context, it, finalResults, onProgress, traceId) }
@@ -104,7 +104,7 @@ object BiliBridge {
                 PjmLogger.w(TAG, "直接路径扫描受阻: ${e.message}", traceId = traceId)
             }
 
-            // 2. 核心修复：更鲁棒的令牌识别逻辑 (针对 Android 15 + 根授权穿透)
+            // 2. 更鲁棒的令牌识别逻辑 (针对 Android 15 + 根授权穿透)
             // 根授权 (tree/primary%3A 或 /tree/primary) 可穿透到任意 Android/data/<pkg>；
             // 历史版本可能已授权具体包目录或 Android/data 目录，一并兼容。
             val hasRootAuth =
@@ -150,7 +150,7 @@ object BiliBridge {
                             }?.uri
                         ?: return@forEach
 
-                // 核心修复：分层穿透，兼容根授权 (primary:) / Android/data 授权 / 包目录授权
+                // 分层穿透，兼容根授权 (primary:) / Android/data 授权 / 包目录授权
                 listOf("download", "files/download").forEach { relPath ->
                     try {
                         val dir = penetrate(context, treeUri, pkg, relPath) ?: return@forEach
@@ -204,7 +204,7 @@ object BiliBridge {
                 try {
                     val jsonStr = ShizukuBridge.readTextFile(context, entryPath) ?: return@forEach
                     val json = JSONObject(jsonStr)
-                    // 核心修复：标题二次 unescape + 净化，空值回退文件夹名
+                    // 标题二次 unescape + 净化，空值回退文件夹名
                     val folderName = entryPath.substringBeforeLast('/').substringAfterLast('/')
                     val title = sanitizeBiliTitle(json.optString("title", ""), folderName)
                     val partName =
@@ -259,7 +259,7 @@ object BiliBridge {
      * 3. 不删 download 根目录本身，也不删 Android/data/<pkg> 上层。
      * 4. 一切异常捕获，列表失败视为"含音视频"（安全优先，不误删）。
      *
-     * 核心修复：改为 internal 公开 —— 扫描与【导入完成后】都会调用，
+     * 改为 internal 公开 —— 扫描与【导入完成后】都会调用，
      * 确保导入删掉源文件夹后，download 下其余残留空文件夹也被一并清理。
      *
      * @return 清理的文件夹数量
@@ -288,6 +288,36 @@ object BiliBridge {
             path == root || path.startsWith("$root/")
         }
 
+    /**
+     * 已合并视频的父目录是否允许整目录删除。
+     *
+     * 与 scanMergedVideos 使用同一 B 站下载根守卫；同目录里只要出现非音视频文件，
+     * 说明用户可能在同一路径放了其它资料，此时整目录删除必须退化为只删已导入文件。
+     */
+    suspend fun canDeleteMergedFolder(
+        context: Context,
+        items: List<MergedVideoItem>,
+    ): Boolean =
+        withContext(VaultManager.PjmDispatchers.IO) {
+            if (items.isEmpty()) return@withContext false
+            val paths = items.mapNotNull { it.shizukuPath ?: (it.uri.path?.takeIf { p -> p.startsWith("/") }) }
+            if (paths.isEmpty() || paths.any { !isInsideBiliDownload(it.substringBeforeLast('/')) }) return@withContext false
+            runCatching {
+                paths.all { path ->
+                    val parent = path.substringBeforeLast('/')
+                    // 列目录失败必须 fail-closed：读不到时 orEmpty() 会让 all 对空集恒真，
+                    // 把含非媒体文件的目录误判成可整删。
+                    val listed =
+                        if (ShizukuBridge.isEmbeddedAvailable(context)) {
+                            EmbeddedPrivilegedIo.listFiles(context, parent)?.map { it.name }
+                        } else {
+                            File(parent).listFiles()?.map { it.name }
+                        } ?: return@all false
+                    listed.all { name -> name == path.substringAfterLast('/') || isMediaFileName(name) }
+                }
+            }.getOrDefault(false)
+        }
+
     /** 判断文件是否为音视频（B站 m4s 碎片 / 常规视频 / 常规音频） */
     private fun isMediaFileName(name: String): Boolean {
         val lower = name.lowercase()
@@ -310,7 +340,7 @@ object BiliBridge {
     ): Int {
         // 纵深防御：即使调用方漏判，也只允许清理 B 站下载目录内的树
         if (!isInsideBiliDownload(base)) return 0
-        // 核心修复：isAvailable 每次都要写请求文件 + 轮询 sleep(100)，旧实现每个目录调 3 次；
+        // isAvailable 每次都要写请求文件 + 轮询 sleep(100)，旧实现每个目录调 3 次；
         // 500 个目录就是上千次 IPC（最低 100 秒）。整个清理只算一次。
         val privileged = runCatching { EmbeddedPrivilegedIo.isAvailable(context) }.getOrDefault(false)
         // 列表读取失败时绝不能把"读不到"当成"没有音视频"继续删
@@ -388,7 +418,7 @@ object BiliBridge {
         // 任一目录读取失败就放弃本轮清理（安全优先：绝不因"读不到"误删用户数据）
         if (listingFailed) return 0
 
-        // 核心修复：旧实现对每个待删目录都扫一遍 mediaFiles（O(目录数 × 文件数)，
+        // 旧实现对每个待删目录都扫一遍 mediaFiles（O(目录数 × 文件数)，
         // 几千目录 × 两万文件 = 千万级字符串比较）。预先展开媒体文件的祖先目录集合，查询 O(1)。
         val mediaAncestorDirs: Set<String> =
             buildSet {
@@ -442,7 +472,7 @@ object BiliBridge {
         withContext(VaultManager.PjmDispatchers.IO) {
             val results = mutableListOf<MergedVideoItem>()
             try {
-                // 核心修复：特权服务可用时，用 shell 身份扫描（拿到真实路径，删除可靠）。
+                // 特权服务可用时，用 shell 身份扫描（拿到真实路径，删除可靠）。
                 // 覆盖 SAF/File API 在 Android 14+ 看不到 Android/data 的限制。
                 val selectedPath =
                     rootUri.path?.let { raw ->
@@ -684,7 +714,7 @@ object BiliBridge {
             }
                 ?: return null
         val json = JSONObject(jsonStr)
-        // 核心修复：B站 entry.json 的标题常为双重转义（字面 \uXXXX），直接 optString 会得到乱码，
+        // B站 entry.json 的标题常为双重转义（字面 \uXXXX），直接 optString 会得到乱码，
         // 必须二次 unescape + 过滤非法文件名字符；空值时回退文件夹名。
         val title = sanitizeBiliTitle(json.optString("title", ""), folder.name ?: "Unknown")
         val partName =
@@ -766,7 +796,7 @@ object BiliBridge {
                 return null
             }
         val json = JSONObject(jsonStr)
-        // 核心修复：标题二次 unescape + 净化，空值回退文件夹名
+        // 标题二次 unescape + 净化，空值回退文件夹名
         val title = sanitizeBiliTitle(json.optString("title", ""), folder.name ?: "Unknown")
         val partName =
             json.optJSONObject("page_data")?.optString("part")?.let { sanitizeBiliTitle(it, "") }

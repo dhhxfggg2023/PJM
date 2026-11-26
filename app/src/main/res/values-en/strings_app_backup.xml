@@ -29,6 +29,7 @@
     <string name="app_backup_result_summary">%1$d succeeded / %2$d failed</string>
     <string name="app_backup_result_apks">Saved to Others — %1$d APK file(s)</string>
     <string name="app_backup_result_reason">Reason: %1$s</string>
+    <string name="app_backup_result_reason_sep">; </string>
 
     <string name="app_backup_error_not_installed">App is not installed</string>
     <string name="app_backup_error_no_apk">Installation package not found</string>

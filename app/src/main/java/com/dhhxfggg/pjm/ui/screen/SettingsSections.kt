@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -46,10 +45,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** 目录递归求和：诊断页显示缓存 / 日志占用 */
+/**
+ * 递归求目录总大小，用于诊断页显示缓存与日志占用。
+ *
+ * @return 累计字节数，目录不可读时为 0
+ */
 private fun dirSizeBytes(dir: File?): Long = dir?.listFiles()?.sumOf { if (it.isFile) it.length() else dirSizeBytes(it) } ?: 0L
 
-/** 均衡器面板：5 根纵向推子（拖动时不会被页面滚动抢走手势） */
+/**
+ * 均衡器面板：5 根纵向推子。
+ * 独立成面板而不是塞进设置列表，是为了让推子独享手势，拖动时不会被页面滚动抢走。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EqualizerPanel(
@@ -70,39 +76,42 @@ private fun EqualizerPanel(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                // 一键把 5 段推子全部归零（±0 dB），不用一段一段拖回去
+                // 一键把 5 段推子归零（±0 dB），省去一段段拖回去
                 TextButton(onClick = onReset) { Text(stringResource(R.string.eq_reset)) }
             }
-            // 推子长度跟着可用空间走：竖向推子太短根本没法微调，所以至少 220dp
+            // 推子长度跟随可用空间：竖向推子太短就没法微调，因此保底 200dp
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 // 面板整体占屏约 0.6，推子只占其中一段：太高反而不方便拇指够到顶
                 val travel = (maxHeight * 0.45f).coerceIn(200.dp, 300.dp)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AudioSettings.BAND_FREQS.indices.forEach { index ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        // 每段等分列宽；推子自己 fillMaxWidth 撑满列宽。
+                        // 不用「横向度量 + rotate(-90°)」摆成竖向：旋转只改绘制，布局尺寸与点击命中区
+                        // 仍留在横向上，窄容器里还得靠 requiredWidth 绕开父约束，结果是轨道画得比容器长、
+                        // 手指按下去命中的却是别的位置。直接给一根竖向推子，三者才能一致。
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                             Text(
                                 text = (if (gains[index] >= 0f) "+" else "") + gains[index].toInt().toString(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Box(
-                                modifier = Modifier.height(travel).width(56.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                PjmSlider(
-                                    value = gains[index],
-                                    valueRange = -12f..12f,
-                                    onValueChange = { gains[index] = it },
-                                    onValueChangeFinished = { onCommit(index, gains[index]) },
-                                    // 必须用 requiredWidth：父 Box 只有 56dp 宽，普通 width(travel)
-                                    // 会被父约束夹成 56dp —— 之前只把外框拉高了，里面那根线一直没变长。
-                                    modifier = Modifier.requiredWidth(travel).rotate(-90f),
-                                )
-                            }
+                            PjmSlider(
+                                value = gains[index],
+                                valueRange = -12f..12f,
+                                onValueChange = { gains[index] = it },
+                                onValueChangeFinished = { onCommit(index, gains[index]) },
+                                vertical = true,
+                                // 高度由布局给（travel），宽度填满本列 —— 真正的纵向推子，
+                                // 拖动方向、轨道长度、命中区三者一致
+                                modifier = Modifier.fillMaxWidth().height(travel),
+                            )
                             Text(
                                 text = AudioSettings.BAND_LABELS[index],
                                 style = MaterialTheme.typography.labelSmall,
@@ -132,7 +141,7 @@ internal fun MainCategoryList(
     onOpenAppBackup: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        // 「通用」：日常最常改的两项（外观 + 接管），按大多数软件的层级习惯放在最上面
+        // 「通用」：日常最常改的两项（外观 + 接管），按常规层级习惯放在最上面
         SettingsCategory(title = stringResource(R.string.settings_group_general)) {
             SettingsButton(
                 icon = Lucide.Palette,
@@ -173,7 +182,7 @@ internal fun MainCategoryList(
                 accent = PresetForest,
             )
         }
-        // 「内容与导入」：决定"文件怎么进库"
+        // 「内容与导入」：决定文件怎么进库
         SettingsCategory(title = stringResource(R.string.settings_group_content)) {
             SettingsButton(
                 icon = Lucide.Database,
@@ -205,7 +214,7 @@ internal fun MainCategoryList(
                 onClick = { onNavigate(SettingsPage.Discovery) },
                 accent = PresetLavender,
             )
-            // 备份已安装应用：产物落在「其他」分类，和「文件怎么进库」同组最容易被找到
+            // 备份已安装应用：产物落在「其他」分类，与「文件怎么进库」同组最容易找到
             SettingsButton(
                 icon = Lucide.Package,
                 title = stringResource(R.string.app_backup_settings_title),
@@ -224,14 +233,17 @@ internal fun MainCategoryList(
                 accent = PresetAmber,
             )
         }
-        // 列表铺到屏幕底部（底栏是透明的），末尾补出底栏高度，
-        // 保证「系统诊断与维护」这类最后一项仍能完整滚出来、点得到
+        // 列表铺到屏幕底部（底栏透明），末尾补出底栏高度，
+        // 保证「系统诊断与维护」这类最后一项能完整滚出来并点到
         Spacer(Modifier.height(24.dp))
         SettingsBottomSpacer()
     }
 }
 
-/** 音频播放设置：5 段均衡器 + 应用内音量（全局生效，后台助眠也吃这套） */
+/**
+ * 音频播放设置：5 段均衡器与应用内音量。
+ * 两者都全局生效，后台播放同样走这套配置。
+ */
 @Composable
 internal fun AudioPlaybackSettings() {
     val context = LocalContext.current
@@ -256,8 +268,8 @@ internal fun AudioPlaybackSettings() {
                 },
                 accent = PresetLavender,
             )
-            // 5 段均衡器改成独立面板里的纵向推子：列表里一长排横向滑块，滚动时手指
-            // 滚动时很容易被误触到就把频段改了。面板里没有滚动，推子互不干扰。
+            // 均衡器放在独立面板里用纵向推子：列表里的横向滑块在滚动时很容易被误触，
+            // 面板内没有滚动，各推子互不干扰。
             var showEqPanel by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
@@ -307,7 +319,9 @@ internal fun AudioPlaybackSettings() {
     }
 }
 
-/** 发现页设置：默认分类（图片 / 视频 / B站视频 / 音频），和其它设置页保持同一套层级 */
+/**
+ * 发现页设置：默认分类选择（图片、视频、B站视频、音频），与其它设置项保持同一套层级。
+ */
 @Composable
 internal fun DiscoverySettings(
     settings: Settings.AppSettings,
@@ -329,7 +343,7 @@ internal fun DiscoverySettings(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                // 原来四个选项被 weight(1f) 拉满宽度，又宽又扁。改成按内容宽度、居中排布。
+                // 选项按内容宽度居中排布，不用 weight(1f) 拉满宽度，避免又宽又扁
                 options.chunked(2).forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -446,7 +460,7 @@ internal fun AppearanceSettings(
                 onValueChange = { settingsViewModel.updateSetting(Settings.KEY_GLOBAL_UI_SCALE, it) },
             )
         }
-        // 「库封面」：首页分类卡片上的那张随机封面图
+        // 「库封面」：首页分类卡片上使用的随机封面图
         SettingsCategory(title = stringResource(R.string.settings_cat_vault_cover)) {
             SettingsSwitch(
                 icon = Lucide.Image,
@@ -540,16 +554,16 @@ internal fun BilibiliSettings(
 ) {
     val context = LocalContext.current
     var showPrivilegedAdbDialog by remember { mutableStateOf(false) }
-    // 文案在组合期取好：用 LocalContext.getString 读资源不会跟随语言/配置变化
-    // （lint 的 LocalContextResources）；下面的回调里直接用这几个值。
+    // 文案在组合期取好：LocalContext.getString 读出的资源不会跟随语言与配置变化
+    // （lint 的 LocalContextResources），下面的回调直接复用这些值。
     val privilegedReadyMsg = stringResource(R.string.toast_privileged_ready_all)
     val privilegedNotRunningMsg = stringResource(R.string.toast_privileged_not_running)
     val authRecordsDestroyedMsg = stringResource(R.string.toast_auth_records_destroyed)
     val copiedMsg = stringResource(R.string.toast_copied_to_clipboard)
 
     // 检测 PJM 内置特权服务（shell 身份）是否在线。
-    // 核心修复：只在页面可见（STARTED）时轮询 —— 原来 while(true) 在页面离屏后仍每 3 秒
-    // ping 一次特权进程，且没有停止路径。现在用 repeatOnLifecycle，退到后台即停止。
+    // 轮询只在页面可见（STARTED）时进行：while(true) 在离屏后仍会每 3 秒 ping 一次特权进程
+    // 且没有停止路径，改用 repeatOnLifecycle 后，退到后台即停止。
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var privilegedReady by remember { mutableStateOf(false) }
     LaunchedEffect(lifecycle) {
@@ -657,14 +671,14 @@ internal fun BilibiliSettings(
             )
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_post_process)) {
-            // 核心修复：两个自动删除开关合并为一个 —— 未合并/已合并视频导入后统一删除源文件
+            // 未合并与已合并视频共用一个自动删除开关，导入后统一删除源文件
             SettingsSwitch(
                 icon = Lucide.Eraser,
                 title = stringResource(R.string.settings_title_bili_auto_delete),
                 description = stringResource(R.string.settings_desc_bili_auto_delete),
                 checked = settings.biliAutoDelete,
                 onCheckedChange = { checked ->
-                    // 同时同步两个键，保证未合并/已合并两条导入路径行为一致
+                    // 两个存储键同步写入，保证未合并与已合并两条导入路径行为一致
                     settingsViewModel.updateSetting(Settings.KEY_BILI_AUTO_DELETE, checked)
                     settingsViewModel.updateSetting(Settings.KEY_BILI_MERGED_AUTO_DELETE, checked)
                 },
@@ -673,9 +687,9 @@ internal fun BilibiliSettings(
         SettingsBottomSpacer()
     }
 
-    // 电脑 adb 启动 PJM 内置特权服务命令对话框（命令带设备序列号，避免模拟器混淆）
+    // 电脑 adb 启动内置特权服务的命令对话框（命令带设备序列号，避免多设备时发错目标）
     if (showPrivilegedAdbDialog) {
-        // 先弹窗、再算命令：取设备序列号要走系统调用，不能挡在弹窗第一帧前面
+        // 先弹窗、再算命令：取设备序列号要走系统调用，不能拖慢弹窗第一帧
         val adbCommand by produceState(initialValue = "") {
             value = withContext(Dispatchers.IO) { EmbeddedPrivilegedIo.getStartCommand(context) }
         }
@@ -772,12 +786,12 @@ internal fun MaintenanceSettings(
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_diagnostics)) {
             val ctx = LocalContext.current
-            // 显示各自现在占多大：缓存 = 缩略图 + 临时文件 + 阅读器分页缓存；日志 = files/logs
-            // 显示的只是「点一下能被清掉」的部分：cacheDir 里的临时文件与阅读器分页缓存。
-            // 缩略图（filesDir/thumbnails、filesDir/pjm_thumbnail_cache）不在这里，也不会被「清除缓存」删除：
-            // 它们由 ThumbnailCache 跟着源文件走，源文件删掉时同步删除，不需要用户手动清。
-            // 核心修复：旧实现 while(true) 每 2 秒递归遍历 cacheDir + logs 并触发整块重组，
-            // 只要设置页在屏上就持续抢 IO。改为 refreshToken 变化时单次计算（清除缓存/日志已刷新它）。
+            // 显示各自当前占用：缓存 = 临时文件 + 阅读器分页缓存；日志 = files/logs。
+            // 只统计「点一下能被清掉」的部分；缩略图（filesDir/thumbnails、filesDir/pjm_thumbnail_cache）
+            // 不在其列，也不会被「清除缓存」删除 —— 它们由 ThumbnailCache 跟随源文件，
+            // 源文件删掉时同步删除，不需要用户手动清理。
+            // 统计只在 refreshToken 变化时算一次：每 2 秒递归遍历 cacheDir 与 logs 并重组，
+            // 只要设置页在屏上就会持续抢占 IO。
             val cacheBytes by
                 produceState(0L, refreshToken) {
                     value = withContext(Dispatchers.IO) { dirSizeBytes(ctx.cacheDir) }
@@ -786,7 +800,7 @@ internal fun MaintenanceSettings(
                 produceState(0L, refreshToken) {
                     value = withContext(Dispatchers.IO) { dirSizeBytes(File(ctx.filesDir, "logs")) }
                 }
-            // 核心修复：清除缓存与清除日志分离
+            // 清除缓存与清除日志是两个独立入口，互不牵连
             SettingsButton(
                 icon = Lucide.Brush,
                 title = stringResource(R.string.settings_title_clear_cache_all),

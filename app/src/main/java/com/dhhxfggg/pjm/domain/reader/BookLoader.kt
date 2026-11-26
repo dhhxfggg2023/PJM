@@ -46,9 +46,11 @@ object BookLoader {
 
     private fun loadText(file: File): BookDocument? {
         val truncated = file.length() > TEXT_READ_LIMIT_BYTES
-        val charset = TextDecoding.detectCharset(file)
         val bytes = readLimited(file, TEXT_READ_LIMIT_BYTES)
-        val text = runCatching { String(bytes, charset) }.getOrDefault(TextDecoding.decode(bytes))
+        // 统一走 decode：它按 BOM 跳过前 2/3 字节。
+        // 旧路径用 detectCharset + String(bytes, charset) 会把 BOM 解成首字符 \uFEFF，
+        // 影响搜索/章节正则，且与同项目的其它解码路径不一致。
+        val text = TextDecoding.decode(bytes)
         val paragraphs = toParagraphs(text)
         if (paragraphs.isEmpty()) return null
         return BookDocument(
@@ -228,19 +230,48 @@ object BookLoader {
                 .ifBlank { null }
         val paragraphs = ArrayList<String>()
         val chapters = ArrayList<BookChapter>()
-        // 按 section 切章：FB2 的 section/title 就是天然目录
-        val sectionRe = Regex("<section[^>]*>(.*?)</section>", RegexOption.DOT_MATCHES_ALL)
+        // 按 section 切章：FB2 的 section 允许嵌套。
+        // 旧的非贪婪正则会在内层第一个 </section> 处截断，内层之后、外层结束前的正文
+        // 不属于任何匹配，被静默丢弃（不报错、也不标记 truncated）。改为手写深度扫描：
+        // 只在「顶层 section」边界切章，内层标签及其正文原样留在 chunk 中，一字不丢。
         val bodyRe = Regex("<body[^>]*>(.*?)</body>", RegexOption.DOT_MATCHES_ALL)
         val body = bodyRe.find(text)?.groupValues?.get(1) ?: text
-        sectionRe.findAll(body).forEach { m ->
-            val chunk = m.groupValues[1]
+        val sectionOpen = Regex("<section(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+        val sectionClose = Regex("</section\\s*>", RegexOption.IGNORE_CASE)
+        var cursor = 0
+        while (cursor < body.length) {
+            val open = sectionOpen.find(body, cursor) ?: break
+            val start = open.range.last + 1
+            var depth = 1
+            var pos = start
+            var end = -1
+            while (depth > 0) {
+                val nextOpen = sectionOpen.find(body, pos)
+                val nextClose = sectionClose.find(body, pos)
+                when {
+                    nextClose == null -> break
+                    nextOpen != null && nextOpen.range.first < nextClose.range.first -> {
+                        depth++
+                        pos = nextOpen.range.last + 1
+                    }
+                    else -> {
+                        depth--
+                        pos = nextClose.range.last + 1
+                        if (depth == 0) end = nextClose.range.first
+                    }
+                }
+            }
+            if (end < 0) break
+            val chunk = body.substring(start, end)
             val sectionTitle = XmlText.firstTagText(chunk, "title")?.replace(Regex("\\s+"), " ")?.trim()
             val plain = HtmlText.toPlainText(chunk)
-            if (plain.isEmpty()) return@forEach
-            if (sectionTitle != null && sectionTitle.isNotBlank()) {
-                chapters.add(BookChapter(sectionTitle, paragraphs.size))
+            if (plain.isNotEmpty()) {
+                if (sectionTitle != null && sectionTitle.isNotBlank()) {
+                    chapters.add(BookChapter(sectionTitle, paragraphs.size))
+                }
+                paragraphs.addAll(plain)
             }
-            paragraphs.addAll(plain)
+            cursor = pos
         }
         if (paragraphs.isEmpty()) {
             val plain = HtmlText.toPlainText(body)

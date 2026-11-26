@@ -1,8 +1,9 @@
 package com.dhhxfggg.pjm.domain.util
 
 /**
- * 与 ExoPlayer.Player.REPEAT_MODE_* 保持同一组常量值；领域层不依赖 media3。
- * 放在文件顶层而不是枚举 companion 里：枚举常量初始化时 companion 尚未就绪。
+ * 取值与 ExoPlayer.Player.REPEAT_MODE_* 一致，使领域层不必依赖 media3。
+ *
+ * 必须放在文件顶层：枚举常量初始化时 companion 尚未就绪。
  */
 object PlayerRepeatMode {
     const val OFF = 0
@@ -11,11 +12,11 @@ object PlayerRepeatMode {
 }
 
 /**
- * 音频播放模式的单一四态定义（纯 Kotlin，无 Android/Compose 依赖）。
+ * 音频播放模式的四态定义，纯 Kotlin、无 Android/Compose 依赖。
  *
- * 为什么抽到领域层：ExoPlayer 的 shuffle / repeat 两个开关自由组合会出现
- * 「随机 + 单曲循环」这种自相矛盾的状态，UI 只暴露这四个语义明确的模式。
- * 轮换顺序和反推规则是纯逻辑，放到这里才能在 JVM 单测里钉住，不必起 Compose。
+ * ExoPlayer 的 shuffle 与 repeat 两个开关自由组合会出现「随机 + 单曲循环」这类
+ * 自相矛盾的状态，因此界面只暴露这四种语义明确的模式。
+ * 轮换顺序与开关反推都是纯逻辑，放在这里才能在 JVM 单测里固定住。
  */
 enum class PlayMode(
     val shuffle: Boolean,
@@ -39,9 +40,9 @@ enum class PlayMode(
 
     companion object {
         /**
-         * 把播放器上成对的两个开关还原成一个模式（锁屏 / 通知栏切换后也能对上）。
+         * 把播放器上的一对开关还原成模式，用于锁屏、通知栏切换后回读状态。
          *
-         * 随机优先于 repeat：四个模式里只有 SHUFFLE 会打开 shuffle。
+         * 随机优先于 repeat：四个模式里只有 [SHUFFLE] 会打开 shuffle。
          */
         fun fromPlayerFlags(
             shuffleEnabled: Boolean,

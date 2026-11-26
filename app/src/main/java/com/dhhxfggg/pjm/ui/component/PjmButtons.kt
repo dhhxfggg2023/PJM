@@ -32,10 +32,8 @@ import com.dhhxfggg.pjm.ui.theme.PrimaryDark
 /**
  * PJM 统一按钮层级（五级）。
  *
- * 改版前的问题：同一个界面里 `Button` / `OutlinedButton` / `TextButton` 混着用，
- * 主次不分 —— 用户不知道该点哪个，破坏性操作（删除）也不够醒目。
- *
- * 现在固定成五级，**新代码请一律用本文件的组件**，不要直接调 Material 的 Button：
+ * 固定五级是为了让每个界面的主次一眼可辨，破坏性操作也足够醒目。
+ * **新代码一律用本文件的组件**，不要直接调 Material 的 Button：
  *
  * | 层级 | 组件 | 用在哪 |
  * |---|---|---|
@@ -262,10 +260,8 @@ fun pjmPrimaryBrush(): Brush {
 /**
  * 工具栏用的图标按钮。
  *
- * ## 样式选择
- * 试过「圆角色块 + 白图标」的方案，但顶栏里四个色块并排会显得很吵，
- * 而且和左边的裸返回箭头不搭。最终采用**纯图标、无底色** ——
- * Signal / Immich / Aegis 这类应用的工具条都是这个样子：克制、不抢内容。
+ * 采用纯图标、无底色的形式：顶栏里多个色块并排会与左侧裸返回箭头冲突，
+ * 也会抢走内容本身的注意力。
  *
  * 只有 [danger] 会改变图标颜色（删除用错误红），其余统一中性色。
  * 点击反馈交给 Material 自带的水波纹，不额外加容器。
@@ -278,16 +274,18 @@ fun PjmIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     danger: Boolean = false,
-    /** 传了就在图标下面补一行 10sp 功能小字；默认 null = 行为与以前完全一致 */
+    /** 图标下方的 10sp 功能小字；为 null 时只显示图标 */
     caption: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val tint = if (danger) scheme.error else scheme.onSurfaceVariant
     val button: @Composable () -> Unit = {
+        // 命中区 48dp、图标仍是 21dp：Material 建议的最小触控目标是 48dp，
+        // 42dp 的容器在工具条里并排多项时容易点偏。视觉尺寸不变，只有可点范围变大。
         IconButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.size(42.dp),
+            modifier = modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = icon,

@@ -14,22 +14,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 多任务并发进度模型 + 全局信号中心。
+ * 多任务并发进度模型与全局信号中心。
  *
- * 从 VaultManager 拆出的职责块：
- * - 不同 taskId 的任务可【同时进行】，各自维护独立进度（UI 并行显示多个进度条）；
- * - 同一 taskId 的任务防连点（tryBeginOperation 返回 false）；
- * - 任务可请求取消（进度条卡住时点 × 中断）。
- * - 全局刷新 / 缓存清除 / 操作结果 三类信号。
+ * - 不同 taskId 的任务可同时进行，各自维护独立进度，界面并行显示多条进度
+ * - 同一 taskId 防连点：[tryBeginOperation] 返回 false
+ * - 任务可请求取消：进度卡住时由界面中断
+ * - 另提供全局刷新、缓存清除、操作结果三类信号
  */
 object VaultTasks {
-    // 多任务并发进度 id：不同任务可并行（各自进度条独立显示），同任务防连点
+    // 任务 id：不同 id 可并行且进度条独立，同 id 用于防连点
     const val TASK_DEFAULT = "default"
     const val TASK_DELETE = "delete"
 
-    // 查重是【一个】任务，同一条进度条贯穿四个阶段。
-    // 历史实现拆成 duplicates_exact / duplicates_perceptual 两个 taskId，UI 上会并排出现
-    // 两条进度条，且第二条从 0% 重新起跳 —— 用户看到"第一条刚满、又归零重来一遍"。
+    // 查重是单个任务，同一条进度贯穿四个阶段：拆成两个 taskId 会并排出现两条进度条，
+    // 第二条还会从 0 重新起跳
     const val TASK_DUPLICATES = "duplicates"
     const val TASK_SYNC = "sync"
     const val TASK_STORE = "store"
@@ -52,28 +50,26 @@ object VaultTasks {
     private val _refreshSignal = MutableSharedFlow<Unit>(replay = 1)
     val refreshSignal = _refreshSignal.asSharedFlow()
 
-    // 缓存清除信号：用户点击清除缓存后广播，各 ViewModel 据此清空内存缓存（如缩略图 LRU）
+    // 缓存清除信号：清除缓存后广播，各 ViewModel 据此释放内存缓存（如缩略图 LRU）
     private val _cacheClearedSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val cacheClearedSignal = _cacheClearedSignal.asSharedFlow()
 
-    // 核心修复：多任务并发进度模型（见对象级注释）
+    // 并发任务的当前进度列表（模型说明见对象级注释）
     private val _activeTasks = MutableStateFlow<List<OperationTask>>(emptyList())
     val activeTasks = _activeTasks.asStateFlow()
 
-    // 核心新增：任务取消机制 —— 进度条卡住时用户可点 × 中断任务
+    // 任务取消标志：进度卡住时由界面中断
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
 
     /**
      * 任务 id 的原子占位集合。
      *
-     * 核心修复：`tryBeginOperation` 旧实现只读 `_activeTasks`，而任务要等第一次
-     * `updateProgress` 才会进入那个列表 —— 也就是说守卫存在一个「已开始但尚未登记」的窗口。
-     * 同一秒内两次触发（快速双击导出、两条分享 SEND 几乎同时到达）都能通过守卫，
-     * 两条协程随后算出**完全相同**的目标文件名与临时文件名，交叉写同一个临时文件，
-     * 各自 rename 之后一个容器的内容被销毁。
+     * 不能只以 [_activeTasks] 作为守卫：任务要等第一次 [updateProgress] 才会进入该列表，
+     * 「已开始但尚未登记」的窗口里两次触发（双击导出、两条分享同时到达）都能通过守卫，
+     * 随后算出相同的目标名与临时名、交叉写同一临时文件，各自主 rename 后其中一份被销毁。
      *
-     * 现在用 `ConcurrentHashMap.putIfAbsent` 原子占位；释放点与原来的任务生命周期一致
-     * （[endOperation] / [clearProgress]），不会引入新的锁死路径。
+     * 用 `ConcurrentHashMap.putIfAbsent` 原子占位；释放点与任务生命周期一致
+     * （[endOperation] 与 [clearProgress]），不引入新的锁死路径。
      */
     private val activeTaskIds = ConcurrentHashMap<String, Boolean>()
 
@@ -94,15 +90,15 @@ object VaultTasks {
     }
 
     /**
-     * 尝试开始一个任务。同 taskId 已有进行中任务 → false（防连点）；
-     * 不同 taskId 允许并发（如查重进行中仍可删除文件）。
+     * 尝试开始一个任务。同一 taskId 已有进行中任务时返回 false（防连点），
+     * 不同 taskId 允许并发（查重进行中仍可删除文件）。
      *
-     * 占位是**原子**的（见 [activeTaskIds]），因此并发触发只会有一个成功。
+     * 占位是原子的（见 [activeTaskIds]），并发触发只有一个成功。
      * 调用方必须在所有退出路径上调用 [endOperation] 或 [clearProgress] 释放占位。
      */
     fun tryBeginOperation(taskId: String = "default"): Boolean {
         if (activeTaskIds.putIfAbsent(taskId, true) != null) return false
-        clearTaskCancel(taskId) // 重新开始前清除旧取消标志
+        clearTaskCancel(taskId) // 重新开始前清掉上一次的取消标志
         return true
     }
 
@@ -118,8 +114,9 @@ object VaultTasks {
     val isOperationActive: Boolean get() = _activeTasks.value.any { it.isActive }
 
     /**
-     * 更新指定任务的进度。任务不存在则自动创建。
-     * 完成态（progress>=1 / 错误 / 非活跃）自动 2.5s 后清除该任务，不影响其他任务。
+     * 更新指定任务的进度，任务不存在时自动创建。
+     *
+     * 进入完成态（progress >= 1、出错或非活跃）后 2.5 秒自动清除该任务，不影响其他任务。
      */
     fun updateProgress(
         progress: Float,
@@ -130,8 +127,7 @@ object VaultTasks {
         isIndeterminate: Boolean = false,
         stages: List<Float>? = null,
     ) {
-        // stages 传 null 表示「沿用该任务上一次的分段边界」：
-        // 调用方只在任务起步时传一次，之后每帧进度更新不必重复构造列表。
+        // stages 为 null 表示沿用该任务上一次的分段边界，调用方只需在任务起步时传一次
         val previous = _activeTasks.value.firstOrNull { it.taskId == taskId }
         val task =
             OperationTask(
@@ -164,10 +160,10 @@ object VaultTasks {
         }
     }
 
-    /** 清除指定任务（默认 "default"）。不影响其他进行中的任务。同时释放其占位。 */
+    /** 清除指定任务并释放其占位，不影响其他进行中的任务 */
     fun clearProgress(taskId: String = "default") {
-        // 也释放占位：存在「只 clearProgress 不 endOperation」的调用路径，
-        // 不释放会让该 taskId 被永久拦住。
+        // 必须同时释放占位：存在只调 clearProgress 而不调 endOperation 的路径，
+        // 不释放会让该 taskId 被永久拦住
         activeTaskIds.remove(taskId)
         autoClearJobs.remove(taskId)?.cancel()
         _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
@@ -178,14 +174,16 @@ object VaultTasks {
 
     fun currentDataVersion(): Long = dataVersion.get()
 
+    /** 数据变更：版本号自增并广播刷新信号 */
     fun triggerRefresh() {
         dataVersion.incrementAndGet()
         _refreshSignal.tryEmit(Unit)
     }
 
+    /** 广播缓存清除，并同时清掉常驻的分类列表缓存 */
     fun notifyCacheCleared() {
-        // 核心修复：清缓存信号必须真正清掉常驻的分类列表缓存，
-        // 否则 CategoryListCache.invalidate() 永远无人调用、过期条目一直占内存。
+        // 必须在这里真正清空分类列表缓存：只发信号而无人调用 invalidate()，
+        // 缓存条目会一直占着内存
         com.dhhxfggg.pjm.data.repository.CategoryListCache
             .invalidate()
         _cacheClearedSignal.tryEmit(Unit)

@@ -15,10 +15,15 @@ import java.nio.channels.FileChannel
 import java.util.Arrays
 import kotlin.coroutines.coroutineContext
 
+/**
+ * 压缩包解压：按扩展名分派到 7z、rar 与 zip 三条通道，统一输出条目流。
+ *
+ * 解压前校验剩余空间与膨胀比；条目内容由调用方回调接收，失败时不做任何静默降级。
+ */
 object SevenZipUtils {
     private const val TAG = "SevenZipUtils"
 
-    /** 解压总体积上限 / 压缩包体积 的倍数（压缩炸弹防护） */
+    /** 解压总体积相对压缩包体积的上限倍数，用于压缩炸弹防护 */
     private const val MAX_EXPANSION_RATIO = 50L
 
     class EncryptedArchiveException(
@@ -30,13 +35,12 @@ object SevenZipUtils {
     ) : Exception(context.getString(R.string.error_insufficient_storage_extract))
 
     /**
-     * 无法从 URI 打开输入流（provider 失效 / 权限撤销 / 文件已被删）。
+     * 无法从 URI 打开输入流（provider 失效、权限撤销、文件已删除）。
      *
-     * 旧实现 `openInputStream(uri)?.use { ... }` 在 null 时静默跳过复制，
-     * 却仍对空的临时文件执行解压 —— 结果是不可预期的 junrar 异常，
-     * 甚至可能被当成「解压中失败」向用户报错。
-     * 现在显式抛出，并由 [isNotArchiveError] 归类为 [ExtractOutcome.NOT_AN_ARCHIVE]，
-     * 让调用方回退为「按普通文件入库」。
+     * 必须在打开失败时抛出：静默跳过会让后续逻辑对着空临时文件解压，
+     * 得到不可预期的解析异常，甚至被误报成「解压中失败」。
+     * [isNotArchiveError] 会把它归类为 [ExtractOutcome.NOT_AN_ARCHIVE]，
+     * 使调用方回退为按普通文件入库。
      */
     class NotAnArchiveException(
         message: String,
@@ -45,20 +49,20 @@ object SevenZipUtils {
     /**
      * 解压结果。
      *
-     * 核心修复：原来 `extractArchive` 只返回 `Boolean`，把两种完全不同的情况都压成 `false` ——
-     *  1. 「这个文件不是我能解开的压缩包」（应回退为按普通文件入库）；
-     *  2. 「解压到一半失败了」（损坏 / 空间不足，应报错，绝不能静默降级）。
-     * 调用方无法区分，于是把失败当成功：已解出的部分条目入库、原始压缩包又存了一份，
-     * 而 `failedCount` 不增加，用户界面显示「全部成功」。
+     * 必须区分两种情况，用布尔返回值无法表达：
+     * 1. 文件不是可解开的压缩包 —— 应回退为按普通文件入库
+     * 2. 解压中途失败（损坏、空间不足）—— 必须报错，不得静默降级
+     * 混为一谈会把失败当成功：部分条目已入库、原压缩包又存一份，失败计数不增加，
+     * 界面显示全部成功。
      */
     enum class ExtractOutcome {
         /** 已按压缩包解出内容 */
         EXTRACTED,
 
-        /** 不是本工具支持的压缩包（或根本打不开）→ 调用方应按普通文件入库 */
+        /** 不是本工具支持的压缩包或根本打不开；调用方应按普通文件入库 */
         NOT_AN_ARCHIVE,
 
-        /** 解压过程中失败 → 调用方必须回滚已解出的条目并向用户报错 */
+        /** 解压过程中失败；调用方必须回滚已解出的条目并向用户报错 */
         FAILED,
     }
 
@@ -72,18 +76,16 @@ object SevenZipUtils {
     ): ExtractOutcome {
         val appContext = context.applicationContext
         val fileName = FileUtils.getFileName(appContext, uri)
-        // 核心修复：password 是调用方在多个并发解压任务间共享的数组。若各任务直接用同一个
-        // 数组，第一个结束的任务在 finally 里清零就会把其余任务正在读的密码抹成 '0'，
-        // 造成「密码正确却报需要密码 / 解压失败」。每个任务只操作自己的副本。
+        // password 是调用方在多个并发任务间共享的数组，各任务必须只操作自己的副本：
+        // 否则先结束的任务在 finally 里清零，会把其余任务正在读的密码抹成 '0'，
+        // 表现为密码正确却报需要密码
         val localPassword = password?.copyOf()
 
         return try {
             appContext.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                // 核心修复：显式关闭这个 FileInputStream。
-                // 原来它被创建后从不关闭，而外层 `pfd.use` 关闭的是同一个 fd ——
-                // 该流会持有已失效的 fd 号，GC 终结时可能关掉被复用的其它 fd。
-                // 现在所有者的顺序是明确的：ZipFile/SevenZFile 先关 channel，
-                // 然后 fis 自己关（幂等），最后由 pfd 关 fd。
+                // 必须显式关闭这个 FileInputStream：外层 pfd.use 关闭的是同一个 fd，
+                // 流本身不关会持有已失效的 fd 号，GC 终结时可能关掉被复用的其它 fd。
+                // 关闭顺序固定：ZipFile 或 SevenZFile 先关 channel，再由 fis 自己关（幂等），最后 pfd 关 fd。
                 java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
                     val channel = fis.channel
                     val lowerName = fileName.lowercase()
@@ -105,16 +107,16 @@ object SevenZipUtils {
         } catch (e: Exception) {
             coroutineContext.ensureActive()
             PjmLogger.e(TAG, "解压失败: $fileName", e)
-            // 关键：区分「根本不是压缩包」与「解压中失败」。
-            // ZipException/SecurityException/EOF 等说明文件本身不是有效的压缩包，回退普通入库；
-            // 其余（IO 错误、空间不足、压缩炸弹）属于真失败，必须上报。
+            // 区分「根本不是压缩包」与「解压中失败」：
+            // ZipException、EOF 等说明文件本身无效，回退普通入库；
+            // IO 错误、空间不足、压缩炸弹属于真失败，必须上报
             if (isNotArchiveError(e)) ExtractOutcome.NOT_AN_ARCHIVE else ExtractOutcome.FAILED
         } finally {
             localPassword?.let { Arrays.fill(it, '0') }
         }
     }
 
-    /** 判断异常是否意味着「这个文件压根不是有效的压缩包」 */
+    /** 判断异常是否表示「该文件根本不是有效压缩包」 */
     internal fun isNotArchiveError(e: Exception): Boolean =
         e is NotAnArchiveException ||
             e is java.util.zip.ZipException ||
@@ -124,10 +126,9 @@ object SevenZipUtils {
             e.message?.contains("Bad signature", ignoreCase = true) == true
 
     /**
-     * zip 解压前校验可用空间与膨胀比。
+     * zip 解压前校验剩余空间与膨胀比。
      *
-     * 核心修复：此前只有 rar 路径做了磁盘空间预检，zip/7z 完全没有 ——
-     * 压缩包把 filesDir 写满后会退化成「部分解压成功」的静默假成功。
+     * 缺少预检时，写满 filesDir 会退化成「部分解压成功」的静默假成功。
      */
     private fun precheckZip(
         context: Context,
@@ -157,9 +158,8 @@ object SevenZipUtils {
 
         val tempFile = File(context.cacheDir, "ext_idx_${System.nanoTime()}")
         try {
-            // 核心修复：拿不到输入流时绝不能继续对空临时文件解压。
-            // 抛 NotAnArchiveException → extractArchive 归类为 NOT_AN_ARCHIVE →
-            // 调用方回退「按普通文件入库」，而不是对着空文件跑 junrar 或误报失败。
+            // 拿不到输入流时不能继续对空临时文件解压：
+            // 抛 NotAnArchiveException 会被归为 NOT_AN_ARCHIVE，调用方改为按普通文件入库
             val input =
                 context.contentResolver.openInputStream(uri)
                     ?: throw NotAnArchiveException("Cannot open input stream for $fileName")
@@ -206,14 +206,18 @@ object SevenZipUtils {
     private suspend fun extractZip(
         context: Context,
         channel: FileChannel,
-        _password: CharArray?,
+        password: CharArray?,
         fileName: String,
         onStatus: (String) -> Unit,
         onProgress: (Long) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ) {
         try {
-            ZipFile.builder().setSeekableByteChannel(channel).get().use { zipFile ->
+            // commons-compress 的 ZipFile.Builder 没有 setPassword；支持密码的是构造器
+            // ZipFile(channel, charset, password, useUnicodeExtraFields)。
+            // 之前形参改名成 _password 后从不使用，加密 ZIP 永远解不开、只报「需要密码」。
+            val passwordString = password?.let { String(it) }
+            ZipFile(channel, null, passwordString, true).use { zipFile ->
                 precheckZip(context, zipFile, channel.size())
                 val entries = zipFile.entries
                 while (entries.hasMoreElements()) {
@@ -270,7 +274,7 @@ object SevenZipUtils {
             (e.message?.contains("decrypt", ignoreCase = true) == true)
 
     /**
-     * 性能优化：每 64KB 汇报一次进度，减少回调开销
+     * 每 64KB 汇报一次进度，降低回调开销
      */
     private class BatchProgressInputStream(
         val input: InputStream,

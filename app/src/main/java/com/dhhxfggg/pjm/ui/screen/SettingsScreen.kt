@@ -62,7 +62,8 @@ internal enum class SettingsPage {
 }
 
 /**
- * 工业级分级设置页面 - 解决功能膨胀，提升操作效率。
+ * 设置页。分层组织全部设置项，二级页面以「滑入一层」的方式打开而不是走路由跳转：
+ * 列表始终留在下层，返回手势可以跟手，页面状态也不会丢。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,8 +149,8 @@ fun SettingsScreen(
     var showMergedFolderPicker by remember { mutableStateOf(false) }
     // 授权后的目标动作："cache"=回到缓存选择器 / "merged"=回到已合并选择器 / null=同样回到缓存选择器
     var pendingSafAction by remember { mutableStateOf<String?>(null) }
-    // 核心修复：刚授权成功的 tree URI（会话内有效，即使未持久化），
-    // 传给选择器用于穿透进入应用目录 —— 解决"授权后打不开应用内部文件夹"。
+    // 刚授权成功的 tree URI（即使尚未持久化也在本会话内有效），
+    // 传给选择器用于穿透进入应用目录。
     var lastSafTreeUri by remember { mutableStateOf<Uri?>(null) }
     val biliAuthLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -164,16 +165,16 @@ fun SettingsScreen(
                         persisted = true
                         settingsViewModel.updateSetting(Settings.KEY_BILI_ROOT_URI, uri.toString())
                     } catch (e: Exception) {
-                        // 核心修复：Android 13+ 禁止持久化 Android/data 子树的权限，
-                        // 此异常是预期的 —— 但授权在【本会话内有效】，uri 仍可用于穿透浏览。
+                        // Android 13+ 不允许持久化 Android/data 子树的权限，这里抛异常是预期行为：
+                        // 授权在本会话内依然有效，uri 仍可用于穿透浏览。
                         PjmLogger.w("SettingsScreen", "Android/data 授权无法持久化（13+ 预期），会话内仍有效", e)
                         settingsViewModel.updateSetting(Settings.KEY_BILI_ROOT_URI, uri.toString())
                     }
                     // 记录会话内授权树，重开选择器时传入，用户可立即点开应用内部文件夹
                     lastSafTreeUri = uri
                     // 回到对应选择器（用户可自由浏览应用内部，选目录后确定扫描）
-                    // 注意：这里只构造「稍后要执行」的 lambda。原实现在分支里先赋值再返回 lambda，
-                    // 而下面两行立刻把两个 picker 都置 false —— 那次赋值是永远被覆盖的死代码。
+                    // 注意：这里只构造「稍后要执行」的 lambda，不要顺手把 uri 写进外层变量 ——
+                    // 紧接着两行会把两个 picker 都置 false，提前赋值只会被覆盖。
                     val reopenPicker: () -> Unit =
                         when (action) {
                             "merged" -> {
@@ -200,14 +201,12 @@ fun SettingsScreen(
             }
         }
 
-    // 核心修复：MT 管理器同款授权方式 —— 最朴素的 ACTION_OPEN_DOCUMENT_TREE。
-    // 之前反复失败的根因：
-    //   1. setPackage("com.google.android.documentsui") 强制指定 AOSP 包名，
-    //      国产 ROM（MIUI/ColorOS/EMUI 等）的定制文件管理器不认，污染 intent。
-    //   2. EXTRA_INITIAL_URI 定位参数，厂商定制文件管理器大多不支持，
-    //      收到后反而打开到错误位置/空白，看不到 Android 目录。
-    // MT 的做法就是不指定包、不传初始定位，让系统文件管理器用默认行为，
-    // 用户自己导航到「内部存储 → Android」目录后授权。
+    // 授权一律用最朴素的 ACTION_OPEN_DOCUMENT_TREE：
+    //   1. 不用 setPackage("com.google.android.documentsui") 指定 AOSP 包名，
+    //      国产 ROM（MIUI/ColorOS/EMUI 等）的定制文件管理器不认，会污染 intent；
+    //   2. 不传 EXTRA_INITIAL_URI，厂商定制文件管理器大多不支持，
+    //      收到后反而会打开到错误位置或空白页。
+    // 交给系统文件管理器的默认行为，由用户自行导航到「内部存储 → Android」后授权。
     val launchSafAuth: (String?) -> Unit = { _ ->
         val intent =
             Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
@@ -223,9 +222,8 @@ fun SettingsScreen(
             uri?.let {
                 scope.launch(Dispatchers.IO) {
                     try {
-                        // 核心修复：背景图文件名带时间戳，确保每次选择后 URI 都不同，
-                        // 从而让 AppTheme 的 remember 依赖失效、Coil 缓存键变化，真正更换背景。
-                        // （原来固定写 custom_background.jpg，URI 不变 → 换图后仍显示旧图）
+                        // 背景图文件名带时间戳：每次选择后 URI 都不同，
+                        // AppTheme 的 remember 依赖才会失效、Coil 缓存键才会变，新图才会真正生效。
                         val bgFile = File(context.filesDir, "custom_background_${System.currentTimeMillis()}.jpg")
                         context.contentResolver.openInputStream(it)?.use { input ->
                             bgFile.outputStream().use { output -> input.copyTo(output) }
@@ -248,6 +246,8 @@ fun SettingsScreen(
 
     // 对话框状态
     var integrityResults by remember { mutableStateOf<Map<String, List<FileEntity>>?>(null) }
+    // 检查未完成（任务被占用 / 读取异常）时结果为空，不能走「一切正常」分支。
+    var integrityCheckFailed by remember { mutableStateOf(false) }
     var showBiliAuthExplanation by remember { mutableStateOf(false) }
     var showFactoryResetConfirm by remember { mutableStateOf(false) }
     var showRandomShareDialog by remember { mutableStateOf(false) }
@@ -257,9 +257,8 @@ fun SettingsScreen(
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateCheckResult by remember { mutableStateOf<UpdateChecker.CheckResult?>(null) }
 
-    // 应用内下载状态：统一由进程级的 UpdateController 持有。
-    // 原来这些状态都在本页的 remember 里，离开设置页/旋转屏幕就丢，
-    // 且下载协程绑在 rememberCoroutineScope() 上会被直接取消。
+    // 应用内下载状态统一由进程级的 UpdateController 持有：状态若放在本页的 remember 里，
+    // 离开设置页或旋转屏幕就会丢，挂在 rememberCoroutineScope() 上的下载协程也会被取消。
     val updateDownloadProgress by UpdateController.downloadProgress.collectAsStateWithLifecycle()
     val updateDownloadMessage by UpdateController.message.collectAsStateWithLifecycle()
 
@@ -302,8 +301,8 @@ fun SettingsScreen(
         // 和首页保持一致：内容铺满整屏、一直滚到底，
         // 每条列表末尾用 SettingsBottomSpacer() 补出底栏高度。
         //
-        // 之前这里是把内容区整体裁到「底栏胶囊上方」—— 底栏那条永远是空白壁纸，
-        // 三个按钮看起来像单独浮在外面，和下面的内容不是一张纸。
+        // 若把内容区裁到「底栏胶囊上方」，底栏那条永远是空白壁纸，
+        // 底栏会和下方内容割裂开。
         Box(
             modifier =
                 Modifier
@@ -333,8 +332,8 @@ fun SettingsScreen(
                     onOpenAppBackup = onOpenAppBackup,
                 )
             }
-            // 二级页面：只有真的打开了页面才组合。之前这里还组合了一份设置列表
-            // （AnimatedContent 的 null 分支），返回时两层列表同时滑入 = 同一画面闪两次。
+            // 二级页面：只有真的打开了页面才组合。null 分支若也组合一份设置列表，
+            // 返回时两层列表会同时滑入，同一画面闪两次。
             // 二级页面层：打开时从右侧滑入，关闭时滑出去再撤掉
             val shownPage = lastPage
             if (shownPage != null) {
@@ -346,9 +345,9 @@ fun SettingsScreen(
                                 translationX = size.width * (1f - pageOpen.value)
                             },
                 ) {
-                    // 二级页面自己不再画背景：底下的列表层已经有同一张壁纸，
-                    // 预测性返回拖到一半时两层都画，就会看到"两个同样的自定义背景叠在一起"。
-                    // 这里保持透明，动的是上面这层内容本身。
+                    // 二级页面自己不画背景：底下的列表层已经有同一张壁纸，
+                    // 预测性返回拖到一半时两层都会绘制，再画一次就会看到两个同样的背景叠在一起。
+                    // 这里保持透明，移动的只是上层内容本身。
                     when (shownPage) {
                         SettingsPage.Appearance ->
                             AppearanceSettings(
@@ -394,13 +393,22 @@ fun SettingsScreen(
                                 },
                                 onCheckIntegrity = {
                                     scope.launch(VaultManager.PjmDispatchers.IO) {
-                                        settingsViewModel.checkIntegrity { results -> integrityResults = results }
+                                        settingsViewModel.checkIntegrity { results ->
+                                            if (results.isEmpty()) {
+                                                // 空结果只可能来自「任务占用 / 读取失败」，不是「库里没文件」。
+                                                integrityCheckFailed = true
+                                                integrityResults = null
+                                            } else {
+                                                integrityCheckFailed = false
+                                                integrityResults = results
+                                            }
+                                        }
                                     }
                                 },
                                 onExportLogs = { exportPjmLogs(context, shareLogsTitle, exportFailedMsg) },
                                 onClearCache = {
                                     scope.launch(VaultManager.PjmDispatchers.IO) {
-                                        // 核心修复：多任务并发 —— 同任务防连点，其他任务可并行
+                                        // 同一任务防连点，不同任务可并发
                                         if (!VaultManager.tryBeginOperation(VaultManager.TASK_CLEAR_CACHE)) return@launch
                                         try {
                                             // 顶部横幅：与其它功能一致的完成提示
@@ -409,12 +417,11 @@ fun SettingsScreen(
                                                 clearingCacheMsg,
                                                 taskId = VaultManager.TASK_CLEAR_CACHE,
                                             )
-                                            // 核心修复：清除缓存【只清临时缓存目录 cacheDir】——
-                                            // 绝不删除 filesDir 下的半永久缓存：
-                                            //   · thumbnails/（视频/图片缩略图）
+                                            // 清除缓存只清临时的 cacheDir，绝不碰 filesDir 下的半永久缓存：
+                                            //   · thumbnails/（视频、图片缩略图）
                                             //   · pjm_thumbnail_cache/（Coil 磁盘缓存）
-                                            //   · image_fingerprints/（感知指纹 .txt + 灰度 .g32）
-                                            // 这些是耗时生成的数据，删除后需重新解码/计算（用户痛点）。
+                                            //   · image_fingerprints/（感知指纹 .txt 与灰度 .g32）
+                                            // 这些数据生成代价高，删掉就要重新解码与计算。
                                             context.cacheDir.deleteRecursively()
                                             // 磁盘目录删了不代表内存里没有：Coil 的内存缓存还留着旧缩略图，
                                             // 不清掉的话列表看起来「清了缓存还是老样子」。
@@ -437,7 +444,7 @@ fun SettingsScreen(
                                 },
                                 onClearLogs = {
                                     scope.launch(VaultManager.PjmDispatchers.IO) {
-                                        // 核心修复：多任务并发 —— 同任务防连点，其他任务可并行
+                                        // 同一任务防连点，不同任务可并发
                                         if (!VaultManager.tryBeginOperation(VaultManager.TASK_CLEAR_LOGS)) return@launch
                                         try {
                                             // 清除日志（与清除缓存分离）
@@ -549,7 +556,7 @@ fun SettingsScreen(
                         showFactoryResetConfirm = false
                         // 顶部横幅：与其它功能一致的完成提示
                         scope.launch(VaultManager.PjmDispatchers.IO) {
-                            // 核心修复：多任务并发 —— 同任务防连点，其他任务可并行
+                            // 同一任务防连点，不同任务可并发
                             if (!VaultManager.tryBeginOperation(VaultManager.TASK_RESET)) return@launch
                             try {
                                 VaultManager.updateProgress(
@@ -635,7 +642,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(16.dp))
                 Text(stringResource(R.string.label_random_count), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                // 常用数量快捷选择（核心修复：加横向滚动，避免 UI 缩放/窄屏时 chips 溢出挤压）
+                // 常用数量快捷选择：横向可滚动，避免 UI 缩放或窄屏时 chips 溢出挤压
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -671,9 +678,8 @@ fun SettingsScreen(
         }
     }
 
-    // 检查更新：一个弹窗贯穿「检查中 → 结果」。
-    // 先显示（点按钮立刻弹窗、弹窗里转圈），再加载（结果回填到同一个弹窗里）——
-    // 原实现是「检查中弹窗」+「结果弹窗」两个：前者消失、后者弹出，视觉上闪两次窗口。
+    // 检查更新：一个弹窗贯穿「检查中 → 结果」。先显示弹窗（点按钮立刻弹出、里面转圈），
+    // 结果回来再回填到同一个弹窗里。拆成两个弹窗会让窗口一闪一换，视觉上闪两次。
     if (showUpdateDialog) {
         val result = updateCheckResult
         PjmAeroDialog(
@@ -819,13 +825,30 @@ fun SettingsScreen(
         }
     }
 
+    if (integrityCheckFailed) {
+        PjmAeroDialog(
+            onDismissRequest = { integrityCheckFailed = false },
+            title = stringResource(R.string.dialog_title_integrity_results),
+            confirmButton = {
+                Button(onClick = { integrityCheckFailed = false }) { Text(stringResource(R.string.action_dismiss)) }
+            },
+        ) {
+            Text(stringResource(R.string.msg_integrity_failed), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
     integrityResults?.let { results ->
         val missing = results["missing"] ?: emptyList()
         val corrupted = results["corrupted"] ?: emptyList()
+        val unchecked = results["unchecked"] ?: emptyList()
+        // 结论只有在「确实比过了」时才算没有问题：未覆盖项也要计入判断，
+        // 否则库里一条指纹都没算时 missing/corrupted 为空，会误报「系统一切正常」。
+        val nothingWrong = missing.isEmpty() && corrupted.isEmpty() && unchecked.isEmpty()
         PjmAeroDialog(
             onDismissRequest = { integrityResults = null },
             title = stringResource(R.string.dialog_title_integrity_results),
             confirmButton = {
+                // 只有 missing/corrupted 才是「修复」能处理的；unchecked 只是没算指纹，
+                // syncDatabase 只重建索引不会计算指纹，给unchecked-only显示「立即修复」会误导。
                 if (missing.isEmpty() && corrupted.isEmpty()) {
                     Button(onClick = { integrityResults = null }) { Text(stringResource(R.string.action_dismiss)) }
                 } else {
@@ -838,33 +861,46 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { integrityResults = null }) { Text(stringResource(R.string.action_cancel)) } },
         ) {
             Column {
-                if (missing.isEmpty() && corrupted.isEmpty()) {
-                    Text(stringResource(R.string.msg_integrity_ok))
-                } else {
-                    if (missing.isNotEmpty()) {
-                        Text(
-                            stringResource(R.string.msg_integrity_missing, missing.size),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                when {
+                    !nothingWrong -> {
+                        if (missing.isNotEmpty()) {
+                            Text(
+                                stringResource(R.string.msg_integrity_missing, missing.size),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (corrupted.isNotEmpty()) {
+                            Text(
+                                stringResource(R.string.msg_integrity_corrupted, corrupted.size),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.msg_integrity_advice), style = MaterialTheme.typography.bodySmall)
+                        // 未比对的条目与真正的问题并列说明：用户要能一眼看出「结论只覆盖了一部分」
+                        if (unchecked.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                stringResource(R.string.msg_integrity_unchecked, unchecked.size),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
-                    if (corrupted.isNotEmpty()) {
-                        Text(
-                            stringResource(R.string.msg_integrity_corrupted, corrupted.size),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    unchecked.isNotEmpty() -> {
+                        Text(stringResource(R.string.msg_integrity_unchecked_only, unchecked.size))
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.msg_integrity_unchecked_advice), style = MaterialTheme.typography.bodySmall)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(stringResource(R.string.msg_integrity_advice), style = MaterialTheme.typography.bodySmall)
+                    else -> Text(stringResource(R.string.msg_integrity_ok))
                 }
             }
         }
     }
 
     val duplicateGroups = uiState.duplicateFiles
-    // 核心修复：副作用必须移出组合函数体。
-    // 原写法在组合期直接 Toast + 写状态：组合是可重入/可丢弃的，在状态传播回来之前
-    // 每次重组都会再弹一次 Toast，且在组合期写被本组合读取的状态属于 Compose 禁忌
-    // （可能触发额外重组循环）。
+    // 副作用必须移出组合函数体：组合是可重入、可丢弃的，若在组合期 Toast 并写状态，
+    // 状态传播回来之前每次重组都会再弹一次；组合期写本组合读取的状态同样属于 Compose 禁忌，
+    // 可能引发额外的重组循环。
     LaunchedEffect(duplicateGroups) {
         if (duplicateGroups != null && duplicateGroups.isEmpty()) {
             Toast.makeText(context, noDuplicatesMsg, Toast.LENGTH_SHORT).show()
@@ -874,7 +910,7 @@ fun SettingsScreen(
 
     duplicateGroups?.let { groups ->
         if (groups.isNotEmpty()) {
-            // 核心修复：对比确认弹窗 —— 每行两张并排展示，确认无误后再勾选删除
+            // 对比确认弹窗：每行两张并排展示，确认无误后再勾选删除
             PjmDuplicateCompareDialog(
                 groups = groups,
                 onDismiss = { settingsViewModel.clearDuplicateState() },
@@ -899,11 +935,11 @@ fun SettingsScreen(
 /**
  * 把随机抽取到的源文件交给系统分享。
  *
- * 与"打包成 .pjm"的区别只在最后一步：这里不改动文件字节，接收方拿到的是原始图片。
+ * 与「打包成 .pjm」的区别只在最后一步：这里不改动文件字节，接收方拿到的是原始图片。
  * 读权限通过 [ShareUtils]（FileProvider + ClipData）授予，直接传 `file://` 在
  * Android 7+ 会抛 FileUriExposedException。
  *
- * 抽到但已不在磁盘上的会先被告知，避免"以为发了 N 张、实际少了"。
+ * 抽到但已不在磁盘上的会先提示，避免出现「以为发了 N 张、实际少了」的错觉。
  */
 private fun shareRandomPickedFiles(
     activity: Activity?,

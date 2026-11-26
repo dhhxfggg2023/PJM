@@ -76,13 +76,28 @@ object XmlText {
         }
     }
 
-    /** 相对路径拼接（OPF 与各章都在同一个包目录下） */
+    /**
+     * 相对路径拼接并归一化 `.` / `..`。
+     *
+     * EPUB 的 OPF 常在子目录（OEBPS/content.opf），manifest href 用 `../Text/ch1.xhtml`，
+     * 简单拼接得到 OEBPS/../Text/ch1.xhtml，与 ZIP 里的 Text/ch1.xhtml 精确匹配必然失败，
+     * 导致章节/封面/nav 全部定位不到。
+     */
     fun join(
         base: String,
         href: String,
     ): String {
-        val clean = href.substringBefore('#')
-        return if (base.isEmpty()) clean else base.trimEnd('/') + "/" + clean
+        val clean = href.substringBefore('#').replace('\\', '/')
+        val full = if (base.isEmpty() || clean.startsWith("/")) clean else base.trimEnd('/') + "/" + clean
+        val parts = ArrayDeque<String>()
+        for (seg in full.split('/')) {
+            when (seg) {
+                "", "." -> Unit
+                ".." -> if (parts.isNotEmpty()) parts.removeLast()
+                else -> parts.addLast(seg)
+            }
+        }
+        return parts.joinToString("/")
     }
 
     fun stripTags(s: String): String = s.replace(TAG, "")
@@ -93,13 +108,15 @@ object XmlText {
      */
     fun toParagraphs(html: String): List<String> {
         var s = html.replace(SCRIPT_STYLE, " ")
-        s = s.replace(BR, "\\n")
-        s = s.replace(BLOCK_CLOSE, "\\n")
+        // 块级标签结束必须替换成真正换行符。之前写的是字面量 "\\n"（反斜杠+n），
+        // 于是每段尾部多出两个可见字符，且 HtmlText.headings 的「纯文本 == 标题」精确匹配恒失败。
+        s = s.replace(BR, "\n")
+        s = s.replace(BLOCK_CLOSE, "\n")
         s = s.replace(LI_OPEN, "· ")
         s = stripTags(s)
         s = unescape(s)
         s = s.replace(WS, " ")
-        s = s.replace(BLANK_LINES, "\\n\\n")
+        s = s.replace(BLANK_LINES, "\n\n")
         return s
             .lineSequence()
             .map { it.trim() }

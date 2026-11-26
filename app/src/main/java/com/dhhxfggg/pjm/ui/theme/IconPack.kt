@@ -5,21 +5,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.composables.icons.lucide.*
 
 /**
- * PJM 图标系统 —— 统一使用 Lucide（ISC 许可）。
+ * 应用图标接口：界面只通过这里取图标，不直接引用具体图标库。
  *
- * ## 为什么是 Lucide
- * 项目自 v1.9.x 起已在 14 个文件中直接使用 `Lucide.*`（约 66 处），
- * 但本文件早期用的是 **Material Symbols Rounded**，于是全应用同时存在两套图标风格：
- * 底部导航 / 主页分类卡 / 文件类型图标是 Material 的粗笔画，而设置页 / 弹窗 / 文件柜
- * 是 Lucide 的细线条 —— 同一张文件卡片上就能同时看到两种笔画。
- *
- * 现在全部收敛到 Lucide，**不再混用 Material Icons**。
- * 好处：零新增依赖（`com.composables:icons-lucide-cmp` 已是项目依赖）、
- * 描边风格统一（24 网格 / 2px / 圆头）、APK 体积不增加。
- *
- * ## 约定
- * 新增图标一律**走本接口**，不要在界面里直接写 `Lucide.XXX` ——
- * 这样将来换图标库只需要改这一个文件。
+ * 统一采用 Lucide（ISC 许可）：描边风格一致（24 网格 / 2px / 圆头），
+ * 与 Material Icons 的粗笔画混用会让同一张卡片上出现两种线条。
+ * 该库已是项目依赖，换库只需要改本文件的一个实现。
  */
 interface IconPack {
     val home: ImageVector
@@ -86,28 +76,10 @@ interface IconPack {
 }
 
 /**
- * Lucide 图标包（唯一视觉标准）。
+ * Lucide 图标包：应用唯一的视觉标准实现。
  *
- * 命名对照（旧 Material → 新 Lucide）：
- * ```
- * Icons.Rounded.Home         → Lucide.House
- * Icons.Rounded.Explore      → Lucide.Compass
- * Icons.Rounded.Settings     → Lucide.Settings
- * Icons.Rounded.Lock         → Lucide.Lock
- * Icons.Rounded.Tv           → Lucide.Tv
- * Icons.Rounded.PhotoLibrary → Lucide.Images
- * Icons.Rounded.PlayCircleFilled → Lucide.Clapperboard
- * Icons.Rounded.LibraryMusic → Lucide.Music
- * Icons.Rounded.Folder       → Lucide.Folder
- * Icons.Rounded.Share        → Lucide.Share2
- * Icons.Rounded.Delete       → Lucide.Trash2
- * Icons.Rounded.Image        → Lucide.Image
- * Icons.Rounded.MusicNote    → Lucide.FileAudio
- * Icons.Rounded.Description  → Lucide.FileText
- * Icons.Rounded.Archive      → Lucide.FileArchive
- * Icons.Rounded.Android      → Lucide.Package
- * Icons.AutoMirrored.Rounded.InsertDriveFile → Lucide.File
- * ```
+ * 同一语义只保留一个图标。分类图标取「语义」而非「容器」：
+ * B站视频用场记板（内容创作），本地视频用胶片，两者一眼可区分。
  */
 object LucideIconPack : IconPack {
     // ---- 主导航 ----
@@ -116,11 +88,8 @@ object LucideIconPack : IconPack {
     override val settings = Lucide.Settings
 
     // ---- 分类 ----
-    // 注：分类图标选择的是「语义」而非「容器」—— B站视频用场记板（内容创作）、
-    // 视频分类用胶片（本地视频），两者视觉上可以区分开。
-    //
-    // 命名注意：本项目所用的 Lucide 快照里 **没有 file-video / file-audio**，
-    // 且 filter 已更名为 funnel。以下用的是该版本真实存在的图标名（已编译验证）。
+    // 命名提示：本项目锁定的 Lucide 快照里没有 file-video / file-audio，
+    // filter 也已更名为 funnel，以下均为该版本真实存在的图标名。
     override val catPjm = Lucide.Lock
     override val catBiliVideos = Lucide.Clapperboard
     override val catImages = Lucide.Images
@@ -180,5 +149,9 @@ object LucideIconPack : IconPack {
     override val stateSparkle = Lucide.Sparkles
 }
 
+/**
+ * 取当前生效的图标包。目前恒为 [LucideIconPack]，保留为 Composable
+ * 是为了将来能按主题或用户偏好切换实现。
+ */
 @Composable
 fun rememberIconPack(): IconPack = LucideIconPack

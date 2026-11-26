@@ -221,9 +221,13 @@
 
     <!-- Messages -->
     <string name="msg_integrity_ok">System OK. All files are intact.</string>
+    <string name="msg_integrity_failed">The integrity check did not finish (another task is running or a read failed). There is no reliable result; please retry.</string>
     <string name="msg_integrity_missing">Missing files: %1$d</string>
     <string name="msg_integrity_corrupted">Corrupted files: %1$d</string>
     <string name="msg_integrity_advice">Try "Sync Database" or re-importing.</string>
+    <string name="msg_integrity_unchecked">%1$d more files have no fingerprint yet and were not checked.</string>
+    <string name="msg_integrity_unchecked_only">%1$d files have no fingerprint yet and were not checked; their integrity is unknown.</string>
+    <string name="msg_integrity_unchecked_advice">This is not corruption: these files simply have no content hash yet. Run "Clear duplicates" once to compute fingerprints, then check again.</string>
     <string name="msg_duplicates_found">Scan complete. Found %1$d redundant copies (incl. original/thumbnail perceptual matching).</string>
     <string name="msg_duplicates_cleanup_info">Compare side-by-side before deleting. Recommended deletions are checked by default; uncheck to keep.</string>
     <string name="label_duplicate_group">Group %1$d · %2$d items</string>
@@ -408,6 +412,10 @@
     <string name="takeover_failure_text">%1$d file(s) are in the vault, but the originals are still in the gallery</string>
     <string name="takeover_query_failed_title">App takeover is paused</string>
     <string name="takeover_query_failed_text">Could not read the gallery index, so takeover is paused (nothing is skipped; it resumes from the last position).</string>
+    <string name="takeover_permission_restricted_title">App takeover is limited</string>
+    <string name="takeover_permission_restricted_text">Missing all-files access, so newly saved files may not be readable</string>
+    <string name="takeover_permission_restricted_bigtext">Takeover is running, but without all-files access and without a privileged service the system refuses to read new files from the gallery. Tap this notification to grant access; files already in the vault are unaffected.</string>
+    <string name="takeover_service_text_restricted">Takeover is limited: %1$d app(s) pending, open PJM to grant all-files access</string>
     <string name="takeover_failure_bigtext">The files are safely stored in PJM. Tap this notification to retry deleting the originals, or delete them from your gallery manually.</string>
     <string name="action_open_with_system">Open with a system app</string>
     <string name="viewer_text_empty">(empty file)</string>
@@ -475,8 +483,7 @@
     <string name="transfer_selected_days">%1$d days selected</string>
     <string name="transfer_refresh_dates">Refresh dates</string>
     <string name="transfer_clear">Clear</string>
-    <string name="transfer_dates_hint">Dates that appear in the vault are listed here; with no records you can only send everything</string>
-    <string name="transfer_last30_hint">Only the last 30 days are listed; pick “all” to include older files</string>
+    <string name="transfer_dates_hint">Only the last 40 days of import dates are listed; choose \"Send all files\" for older ones</string>
     <string name="transfer_month_label">%1$d-%2$02d</string>
     <string name="transfer_month_days">%1$d days</string>
     <string name="transfer_month_select">Select month</string>
@@ -484,6 +491,7 @@
     <string name="transfer_status_active">Transferring</string>
     <string name="transfer_status_last">Last transfer</string>
     <string name="transfer_progress">%1$d/%2$d sent</string>
+    <string name="transfer_avg_speed"> · avg %1$s/s</string>
     <string name="transfer_remaining"> · %1$d left</string>
     <string name="transfer_skipped">skipped %1$d · failed %2$d</string>
     <string name="transfer_failed_list_title">Failed files</string>

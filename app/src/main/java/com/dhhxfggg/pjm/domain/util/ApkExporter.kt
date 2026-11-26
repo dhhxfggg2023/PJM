@@ -14,30 +14,29 @@ import java.io.FileOutputStream
 import kotlin.coroutines.coroutineContext
 
 /**
- * 「备份已安装应用」：把应用的安装包复制进保险库的「其他」分类。
+ * 「备份已安装应用」：把安装包复制进保险库的「其他」分类。
  *
- * 为什么直接复制 sourceDir 而不是用 PackageManager 导包：
- * Android 没有公开 API 能把已安装应用的 APK 交出来，能拿到的只有
- * `ApplicationInfo.sourceDir` 指向的只读文件；直接流式复制既快，
- * 也不依赖 root/Shizuku。代价是应用私有数据不在备份范围内，所以界面文案写的是「安装包」。
+ * 直接流式复制 `ApplicationInfo.sourceDir`：Android 没有公开 API 交出已安装应用的 APK，
+ * 能拿到的只有这个只读文件。该方式快且不依赖 root 或 Shizuku，但备份不含应用私有数据，
+ * 因此界面文案统一写作「安装包」。
  *
- * 单个应用失败（应用刚被卸载、文件路径消失、空间不足）不能中断整批 ——
- * 用户勾了 20 个应用，不该因为第 3 个出问题就全部白做。成功/失败与原因由 [BackupOutcome] 汇总。
+ * 单个应用失败（已卸载、路径消失、空间不足）不得中断整批。
+ * 成功、失败与原因由 [BackupOutcome] 汇总。
  */
 object ApkExporter {
     private const val TAG = "ApkExporter"
 
-    /** 256 KB：一次读写能带走大多数 APK，又不会在低端机上长期占着堆 */
+    /** 256 KB：单次读写即覆盖多数 APK，又不会在低端机上长期占用堆 */
     private const val COPY_BUFFER_SIZE = 256 * 1024
 
-    /** 进度回调节流：每 256KB 都回调的话，进度条一秒钟要重组几十次 */
+    /** 进度回调节流间隔：按块回调会让进度条每秒重组数十次 */
     private const val PROGRESS_MIN_INTERVAL_MS = 120L
 
     /**
      * 单个应用的备份结果。
      *
-     * @property entities 已落库的实体（一个应用一条）
-     * @property failure 失败原因；null 表示该应用的安装包已成功入库
+     * @property entities 已落库的实体，一个应用一条
+     * @property failure 失败原因；null 表示安装包已成功入库
      */
     data class AppBackupResult(
         val packageName: String,
@@ -66,8 +65,8 @@ object ApkExporter {
     /**
      * 逐个提取选中的应用。
      *
-     * @param onProgress (当前是第几个应用, 总数, 应用名, 当前应用已写字节, 当前应用总字节)：
-     *   只报「当前应用」的进度，跨应用的累计由调用方自己累加 —— 这里不去猜总大小。
+     * @param onProgress (第几个应用, 总数, 应用名, 当前应用已写字节, 当前应用总字节)；
+     *   只上报当前应用的进度，跨应用累计由调用方完成，这里不推算总大小
      */
     suspend fun exportApps(
         context: Context,
@@ -103,14 +102,13 @@ object ApkExporter {
         val label =
             runCatching { packageManager.getApplicationLabel(appInfo).toString() }
                 .getOrNull()
-                // 应用名里的换行会原封不动变成文件名的一部分（ApkNaming 只折空白不清它），
-                // 这里先折成空格再交给命名规则。
+                // 应用名中的换行会被命名规则保留，先折成空格再交给 ApkNaming
                 ?.replace(Regex("\\s+"), " ")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
                 ?: packageName
-        // 只备份 base APK：一个应用就一份文件，点开能装、也能直接分享。
-        // （部分商店分发会把应用拆成多个 APK，真机上从没遇到过，不做兼容。）
+        // 只备份 base APK：一个应用对应一份文件，可直接安装与分享。
+        // 商店分发产生的拆分 APK 不做兼容。
         val sourcePath = appInfo.sourceDir?.trim().orEmpty()
         val source = File(sourcePath)
         if (sourcePath.isEmpty() || !source.isFile) {
@@ -124,12 +122,12 @@ object ApkExporter {
         var lastEmit = 0L
 
         val target = VaultManager.getNextVaultPath(context, VaultManager.CAT_OTHERS, fileName, importedAt)
-        // 数据库写入是否已经提交：Room 的挂起写操作可能在提交后才抛出 CancellationException，
-        // 那种情况下文件已经是「库里合法的 APK」，再 shred 就会留下「有行、无文件」的幽灵条目。
+        // 数据库写入是否已提交：Room 的挂起写操作可能在提交之后才抛出 CancellationException，
+        // 此时文件已是合法入库产物，再 shred 会留下「有行、无文件」的幽灵条目
         var committed = false
         try {
-            // 空间不足要在开始写之前发现：写到一半再失败的半截 APK 既不入库、又要回收，
-            // 用户看到的只是一个莫名其妙的失败。
+            // 空间必须在写入前检查：写到一半才失败会留下不进库、还要回收的半截 APK，
+            // 用户只会看到一个没有原因的失败
             VaultManager.ensureDiskSpace(context, totalBytes)
             copyWithProgress(source, target) { delta ->
                 loadedBytes += delta
@@ -145,9 +143,9 @@ object ApkExporter {
             onBytes(label, loadedBytes, totalBytes)
             return AppBackupResult(packageName = packageName, label = label, entities = listOf(entity))
         } catch (cancel: CancellationException) {
-            // 取消（离开页面/进程被回收）：半截文件必须删掉，否则它会以「不在数据库里的
-            // 孤儿文件」形态留在保险库目录中，既占空间又会被下次全量同步当正常文件索引。
-            // 但若 DB 已提交（取消信号在提交之后才到达），文件就是合法入库产物，不能删。
+            // 取消时必须删除半截文件：否则它会以孤儿文件形态留在保险库目录，既占空间，
+            // 又会在下次全量同步时被当成正常文件索引。
+            // 若 DB 已提交（取消信号晚于提交到达），文件是合法产物，不得删除。
             if (decideCancellationCleanup(committed, target.exists()) == BackupCleanupDecision.SHRED_TARGET) {
                 runCatching { VaultManager.shredFile(target) }
             }
@@ -167,11 +165,10 @@ object ApkExporter {
     }
 
     /**
-     * 流式复制 + 进度回调。
+     * 流式复制并回调进度。
      *
-     * 先写 `<目标名>.tmp_<时间戳>` 再 rename：写入中途被杀进程时，保险库目录里留下的是
-     * 带临时标记的文件，会被既有的残留清理/迁移逻辑识别（[VaultManager.isTransientFile]），
-     * 而不是一个「看着完整、实际截断」的 APK —— 后者装不上去，用户也看不出为什么。
+     * 先写 `<目标名>.tmp_<时间戳>` 再 rename：进程在写入中被杀时，目录里留下的是带临时标记的文件，
+     * [VaultManager.isTransientFile] 能识别并清理，而不会留下看似完整、实际截断的 APK。
      */
     private suspend fun copyWithProgress(
         source: File,
@@ -196,7 +193,7 @@ object ApkExporter {
                 }
             }
             if (!tempFile.renameTo(target)) {
-                // 同目录 rename 正常不会失败；失败时退回复制，避免整个分片被丢弃
+                // 同目录 rename 正常不会失败；失败时退化为再复制一次，避免丢弃已写入的数据
                 FileInputStream(tempFile).use { input ->
                     FileOutputStream(target).use { output -> input.copyTo(output, COPY_BUFFER_SIZE) }
                 }
@@ -217,8 +214,8 @@ object ApkExporter {
     ): FileEntity =
         FileEntity(
             relativePath = VaultManager.getRelativePath(context, target),
-            // name 存清洗后的真实文件名：列表/分享/导出显示的都是它。物理名带的 UUID 尾巴
-            // 由 FileUtils.normalizedDisplayName 剥掉，所以这里必须是用户看得懂的那个名字。
+            // name 存清洗后的真实文件名，列表、分享与导出都展示它；
+            // 物理名上的 UUID 尾缀由 FileUtils.normalizedDisplayName 剥除
             name = displayName,
             size = target.length(),
             category = VaultManager.CAT_OTHERS,
@@ -227,5 +224,7 @@ object ApkExporter {
             extension = "apk",
             contentHash = null,
             importedAt = importedAt,
+            // 与入库时间同源，缺失会让导出的 APK 掉进 1970 分组、在热力图里消失
+            importedDay = FileEntity.importedDayOf(importedAt, importedAt),
         )
 }

@@ -9,30 +9,24 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 /**
- * 统一的系统分享出口。
+ * 统一的系统分享出口。三条约束决定接收方能否正确识别与打开内容：
  *
- * 背景（真实缺陷）：批量分享此前把 Intent 的 MIME 硬编码为全通配，
- * 于是接收方只会匹配到它们的「文件」过滤器，
- * 图片多选分享出去就变成了「文件」而不是图片。修复要点有三：
- *
- * 1. **MIME 必须反映真实内容**：全部为图片时声明 `image/&#42;`，视频 `video/&#42;`，
- *    音频 `audio/&#42;`；混合类型才退化为全通配。这是接收方选择「图片处理器」
- *    还是「文件处理器」的唯一依据。
- * 2. **ClipData 必须写入**：`FLAG_GRANT_READ_URI_PERMISSION` 只对
- *    `getData()` / `getClipData()` 中的 URI 生效。仅靠 `EXTRA_STREAM`
- *    在部分 ROM / 部分接收方上会拿不到读权限，表现为接收方打不开或退化成文件。
- * 3. **Chooser 也要带上授权标志**：Android 会把内层 Intent 的授权标志
- *    迁移到 chooser，但显式再补一次可以规避个别 ROM 的迁移遗漏。
+ * 1. MIME 必须反映真实内容：全部为图片时声明 image 大类通配，视频、音频同理，
+ *    混合类型才退化为全通配。接收方据此选择「图片处理器」还是「文件处理器」。
+ * 2. 必须写入 ClipData：`FLAG_GRANT_READ_URI_PERMISSION` 只对 getData() 与 getClipData()
+ *    中的 URI 生效，只给 EXTRA_STREAM 时部分 ROM 与接收方拿不到读权限。
+ * 3. Chooser 也要补授权标志：系统会把内层 Intent 的标志迁移到 chooser，
+ *    显式再补一次以规避个别 ROM 的迁移遗漏。
  */
 object ShareUtils {
     private const val FILE_PROVIDER_SUFFIX = ".fileprovider"
     private const val FALLBACK_MIME = "application/octet-stream"
     private const val ANY_MIME = "*/*"
 
-    /** 媒体大类：这些大类在混合子类型时应使用 `大类/&#42;` 而不是具体 MIME。 */
+    /** 媒体大类：子类型混杂时取该大类的通配类型，而不是具体 MIME */
     private val MEDIA_FAMILIES = setOf("image", "video", "audio")
 
-    /** 构造 FileProvider URI；失败时返回 null（而不是抛异常打断整批分享）。 */
+    /** 构造 FileProvider URI；失败返回 null，不抛异常打断整批分享 */
     fun fileProviderUri(
         context: Context,
         file: File,
@@ -42,9 +36,10 @@ object ShareUtils {
         }.getOrNull()
 
     /**
-     * 解析单个 URI 的真实 MIME：
-     * 先问 ContentResolver（FileProvider 会按扩展名回答），
-     * 拿不到或只拿到 `application/octet-stream` 时再按 URI 末段的扩展名兜底。
+     * 解析单个 URI 的真实 MIME。
+     *
+     * 先问 ContentResolver（FileProvider 会按扩展名回答），拿不到或只拿到
+     * `application/octet-stream` 时，再按 URI 末段扩展名兜底。
      */
     fun resolveMimeType(
         context: Context,
@@ -57,17 +52,17 @@ object ShareUtils {
         if (ext.isNotEmpty()) {
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
         }
-        // 核心修复：fromResolver 可能是空串（个别 ContentProvider 返回 ""），
-        // 原来的 `?: FALLBACK_MIME` 只兜住 null —— 空串会被原样返回，
-        // 接收方拿到 type="" 的 Intent 会当作"无类型"，分享面板可能直接不匹配任何应用。
+        // fromResolver 可能是空串（个别 ContentProvider 返回 ""），只判 null 会把空串原样返回；
+        // 接收方拿到 type="" 的 Intent 会当作无类型，分享面板可能匹配不到任何应用
         return fromResolver?.takeIf { it.isNotBlank() } ?: FALLBACK_MIME
     }
 
     /**
-     * 推导多文件分享的公共 MIME：
-     * - 同属一个媒体大类（image / video / audio）→ 该大类的通配类型（接收方识别图片的关键）；
-     * - 所有 MIME 完全一致 → 该 MIME；
-     * - 其余情况 → 全通配。
+     * 推导多文件分享的公共 MIME。
+     *
+     * - 同属一个媒体大类（image / video / audio）：取该大类的通配类型，接收方据此识别图片
+     * - 所有 MIME 完全一致：取该 MIME
+     * - 其余情况：全通配
      */
     fun resolveCommonMimeType(
         context: Context,
@@ -84,8 +79,9 @@ object ShareUtils {
     }
 
     /**
-     * 由文件列表构造可分享的 URI 列表，跳过无法暴露的文件。
-     * 返回 (成功的 URI, 失败的文件名)，调用方据此提示用户而不是静默少发。
+     * 由文件列表构造可分享的 URI，跳过无法暴露的文件。
+     *
+     * 返回成功的 URI 与失败的文件名，调用方须据此提示用户，不得静默少发。
      */
     fun toShareUris(
         context: Context,
@@ -101,13 +97,11 @@ object ShareUtils {
     }
 
     /**
-     * 构造最终交给 `startActivity` 的 chooser Intent。
-     * URI 为空时返回 null。
+     * 构造交给 `startActivity` 的 chooser Intent；URI 为空时返回 null。
      *
-     * 已知风险（本轮刻意不改，只记录）：批量分享把全部 URI 塞进一个 Intent
-     * （EXTRA_STREAM + ClipData），Binder 事务上限约 1MB；经验上超过约 200 项时
-     * 接收方可能抛 TransactionTooLargeException（由调用方的 runCatching 兜住）。
-     * 这里**不做静默截断** —— 截断会变成"少发文件且无提示"，比如实失败更难排查。
+     * 已知限制：全部 URI 会塞进同一个 Intent（EXTRA_STREAM 与 ClipData），而 Binder 事务上限约 1MB，
+     * 经验上超过约 200 项时接收方可能抛 TransactionTooLargeException（由调用方兜住）。
+     * 这里不做静默截断：少发文件且无提示，比直接失败更难排查。
      */
     fun createShareChooser(
         context: Context,
@@ -115,7 +109,7 @@ object ShareUtils {
         chooserTitle: String,
     ): Intent? {
         if (uris.isEmpty()) return null
-        // 超过经验上限时留一条日志，便于把"分享没反应"定位到事务超限而不是 MIME/URI
+        // 超过经验上限时留日志，便于把「分享无反应」定位到事务超限而非 MIME / URI 问题
         if (uris.size > MAX_SAFE_SHARE_ITEMS) {
             PjmLogger.w(TAG, "批量分享 " + uris.size + " 项，超过约 " + MAX_SAFE_SHARE_ITEMS + " 项时可能触发 TransactionTooLargeException")
         }
@@ -130,7 +124,7 @@ object ShareUtils {
                     putExtra(Intent.EXTRA_STREAM, uris.first())
                 }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                // 关键：让所有 URI 的读权限随 ClipData 一并授予接收方
+                // 所有 URI 的读权限随 ClipData 一并授予接收方
                 clipData = buildClipData(context, uris)
             }
         return Intent.createChooser(target, chooserTitle).apply {
@@ -139,8 +133,7 @@ object ShareUtils {
     }
 
     /**
-     * 单文件分享（已持有 File 时使用）。
-     * [mimeType] 为 null 时按真实文件类型推导。
+     * 单文件分享；[mimeType] 为 null 时按真实文件类型推导。
      */
     fun createShareChooser(
         context: Context,
@@ -175,6 +168,6 @@ object ShareUtils {
 
     private const val TAG = "ShareUtils"
 
-    /** 批量分享的经验安全上限（Binder 事务 1MB；不强制截断，只用于日志提示） */
+    /** 批量分享的经验安全上限（Binder 事务 1MB）；只用于日志提示，不强制截断 */
     private const val MAX_SAFE_SHARE_ITEMS = 200
 }

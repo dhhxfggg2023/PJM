@@ -30,8 +30,10 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 
 /**
- * 完整 Light 配色方案（莫兰迪化海洋蓝 + 青绿 + 琥珀强调）
- * 补齐了所有 Material3 色槽，消除与默认紫色系打架的问题。
+ * 浅色配色方案：晴空蓝主色、青绿次级强调、萌粉三级点缀。
+ *
+ * 所有 Material3 色槽都显式赋值 —— 留空的槽会回落到 Material 自带的
+ * 紫罗兰默认值，与整体色调冲突。具体色值见 Color.kt。
  */
 internal val LightColorScheme =
     lightColorScheme(
@@ -70,7 +72,8 @@ internal val LightColorScheme =
     )
 
 /**
- * 完整 Dark 配色方案
+ * 深色配色方案：深蓝夜空底 + 提亮后的同族主色。
+ * 与浅色方案一致，铺满全部色槽，不依赖 Material 默认值。
  */
 internal val DarkColorScheme =
     darkColorScheme(
@@ -109,7 +112,8 @@ internal val DarkColorScheme =
     )
 
 /**
- * PJM 圆润形状定义
+ * 全局圆角梯度。整体偏圆润：卡片、弹窗、按钮共用同一套梯度，
+ * 不同组件叠加时圆角才保持视觉一致。
  */
 private val PjmShapes =
     Shapes(
@@ -121,7 +125,12 @@ private val PjmShapes =
     )
 
 /**
- * PJM 完整字阶：为常用文字样式提供一致的默认 weight/size/行距。
+ * 按当前文字颜色生成整套字阶。
+ *
+ * 文字颜色必须随配色走：动态取色时背景色由系统决定，若沿用固定的
+ * onSurface 可能出现浅底浅字，所以这里把 [textColor] 注入每一种 [TextStyle]。
+ *
+ * @param textColor 正文颜色，调用方通常传 colorScheme.onBackground
  */
 internal fun pjmTypography(textColor: Color) =
     Typography(
@@ -139,6 +148,14 @@ internal fun pjmTypography(textColor: Color) =
         labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, color = textColor),
     )
 
+/**
+ * 应用主题根节点：解析明暗模式、动态取色、字阶、圆角与全局 UI 缩放。
+ *
+ * 状态栏设为透明并让图标明暗跟随主题，避免深色模式下状态栏图标不可见。
+ *
+ * @param settings 用户设置，决定明暗模式、动态取色与缩放比
+ * @param content 主题作用域内的界面内容
+ */
 @Composable
 fun PJMTheme(
     settings: Settings.AppSettings,
@@ -152,7 +169,7 @@ fun PJMTheme(
         }
 
     val context = LocalContext.current
-    // 动态取色仅当用户开启且系统为 Android 12+ 时使用；否则使用内置海洋蓝莫兰迪配色
+    // 动态取色要求 Android 12+ 且用户显式开启，否则回落到内置配色
     val canUseDynamic = settings.isDynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val colorScheme =
         when {
@@ -190,6 +207,12 @@ fun PJMTheme(
     }
 }
 
+/**
+ * 带自定义背景壁纸的应用主题：在 [PJMTheme] 之上叠一层背景图。
+ *
+ * @param settings 用户设置，除主题外还提供壁纸 Uri 与透明度
+ * @param content 界面内容
+ */
 @Composable
 fun AppTheme(
     settings: Settings.AppSettings,
@@ -207,8 +230,11 @@ fun AppTheme(
 /**
  * 应用背景：底色 + 自定义壁纸 + 透明度遮罩。
  *
- * 抽成独立组件是为了给"铺在整个界面之上的二级页面层"复用 ——
- * 设置页二级页面如果只画一个纯色底，用户自定义的壁纸就被盖成纯白/纯黑。
+ * 独立成组件是为了让铺满全屏的二级页面层也能复用：二级页面若只画纯色底，
+ * 用户自定义的壁纸就会被盖成纯白/纯黑。
+ *
+ * @param settings 用户设置，提供壁纸 Uri、开关与透明度
+ * @param modifier 施加于最外层容器的修饰符
  */
 @Composable
 fun PjmBackgroundBackdrop(
@@ -251,8 +277,8 @@ fun PjmBackgroundBackdrop(
                 },
             )
 
-            // 背景遮罩层：受 backgroundOpacity 控制
-            // opacity 1.0 = 不透明（完全看到原图），opacity 0.0 = 全遮挡（看到 baseColor）
+            // backgroundOpacity 描述的是壁纸可见度：1.0 完全露出原图，
+            // 0.0 全被底色遮住，因此遮罩透明度取其补值。
             val overlayAlpha = (1f - settings.backgroundOpacity.coerceIn(0f, 1f))
             if (overlayAlpha > 0f) {
                 Box(

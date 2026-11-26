@@ -8,7 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,8 +21,17 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 
 /**
- * PJM Aero Glass Dialog Container.
- * Replaces standard AlertDialog to ensure consistent frosted-glass visual style.
+ * PJM 毛玻璃弹窗容器。
+ *
+ * 统一入口，替代直接使用 AlertDialog，保证所有弹窗的圆角、磨砂背景与
+ * 按钮排布一致。
+ *
+ * @param onDismissRequest 点击弹窗外部或返回键时的回调
+ * @param title 标题，null 表示不显示标题区
+ * @param icon 标题上方的图标，null 表示不显示
+ * @param confirmButton 主操作按钮
+ * @param dismissButton 次要操作按钮，null 表示单按钮弹窗
+ * @param content 弹窗正文
  */
 @Composable
 fun PjmAeroDialog(
@@ -37,13 +46,24 @@ fun PjmAeroDialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        // 核心修复：在 Dialog 窗口级别设置磨砂效果，而不是在 Activity 级别
+        // 磨砂设在弹窗自己的 Window 上：作用范围仅随弹窗出现与消失，
+        // 不需要 Activity 级别的开关，也不影响弹窗之外的界面。
+        //
+        // 用 DisposableEffect(window) 而不是 SideEffect：设置窗口属性是一次跨进程的
+        // WindowManager 调用，SideEffect 每次成功重组都会重跑一遍；
+        // 以 window 为 key 后只在窗口实例变化时执行，离开组合时还要把标志清掉，
+        // 否则窗口实例被复用时后续对话框会残留背景模糊。
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            SideEffect {
+            DisposableEffect(window) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                 window.attributes.blurBehindRadius = 80
                 window.setAttributes(window.attributes)
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes.blurBehindRadius = 0
+                    window.setAttributes(window.attributes)
+                }
             }
         }
 
@@ -56,7 +76,7 @@ fun PjmAeroDialog(
                     .wrapContentHeight()
                     .clip(MaterialTheme.shapes.extraLarge),
         ) {
-            // 背景层：保持轻微透明度以配合窗口磨砂
+            // 背景层留出透明度，窗口级磨砂才能透出后面的界面
             Box(
                 modifier =
                     Modifier
@@ -64,11 +84,11 @@ fun PjmAeroDialog(
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)),
             )
 
-            // 内容层：增加滚动支持，防止大字体/大缩放时 UI 溢出
+            // 内容层限高：大字体或大缩放时超出部分改为滚动，不撑破弹窗
             Column(
                 modifier =
                     Modifier
-                        .padding(20.dp) // 略微减少内边距以使布局更紧凑
+                        .padding(20.dp)
                         .fillMaxWidth()
                         .heightIn(max = 620.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -87,7 +107,7 @@ fun PjmAeroDialog(
                     )
                 }
 
-                // 核心修复：添加垂直滚动条支持大缩放
+                // fill = false 让内容少于上限时按内容高度收缩，不占满剩余空间
                 Box(modifier = Modifier.weight(1f, fill = false)) {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth()) {
                         content()
@@ -96,12 +116,11 @@ fun PjmAeroDialog(
 
                 Spacer(Modifier.height(24.dp))
 
-                // 核心修复：MT 风格全宽纵向按钮组，彻底解决 UI 缩放下的文字溢出与错乱
+                // 按钮纵向全宽排列：缩放后横向并排的按钮容易挤压换行，纵向可避免
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 确认按钮 (全宽)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color.Transparent,
@@ -110,7 +129,6 @@ fun PjmAeroDialog(
                     }
 
                     if (dismissButton != null) {
-                        // 取消/次要按钮 (全宽)
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             color = Color.Transparent,

@@ -28,7 +28,7 @@ enum class RandomShareMode {
 }
 
 /**
- * UI State for the Settings Screen.
+ * 设置页的界面状态。
  */
 @Immutable
 data class SettingsUiState(
@@ -44,15 +44,15 @@ data class SettingsUiState(
 )
 
 /**
- * ViewModel for managing application settings and maintenance tasks.
+ * 设置页的 ViewModel：设置项读写与 uiState 组装。
  *
- * 职责边界（这个类曾经 594 行，什么都往里塞）：
+ * 职责边界（各类专项任务已拆出，避免单类无限膨胀）：
  * - Bilibili 缓存扫描 / 合并 / 导入 → [BiliSettingsController]
  * - 查重 / 删除重复 / 重建索引 / 完整性校验 → [VaultMaintenanceController]
  * - 随机抽取图片（打包成 .pjm / 直发源文件） → [RandomPickController]
  *
- * 本类只保留：设置项读写、uiState 组装、以及上面三个控制器的门面转发
- * （转发方法名和参数都保持不变，UI 侧一行都不用改）。
+ * 本类只保留设置项读写、uiState 组装，以及对上述三个控制器的门面转发
+ * （转发的方法名与参数保持不变，UI 侧无需改动）。
  */
 @HiltViewModel
 class SettingsViewModel
@@ -65,7 +65,7 @@ class SettingsViewModel
     ) : AndroidViewModel(app) {
         private val _isInitialized = MutableStateFlow(value = false)
 
-        // 长任务：独占进度条、要在 IO 线程池跑、要处理取消 —— 和设置项读写不是一个关注点
+        // 长任务：独占进度条、跑在 IO 线程池、需要处理取消，与设置项读写不是一个关注点
         private val maintenance: VaultMaintenanceController by lazy {
             VaultMaintenanceController(
                 app = app,
@@ -75,12 +75,12 @@ class SettingsViewModel
             )
         }
 
-        // 随机抽取：只读数据库 + 打包/分享，不碰设置项
+        // 随机抽取：只读数据库并打包或分享，不碰设置项
         private val randomPick: RandomPickController by lazy {
             RandomPickController(app = app, fileDao = fileDao, scope = viewModelScope)
         }
 
-        // Bilibili 职责：委托独立控制器（懒加载：需在 uiState 初始化后提供 settings 读取器）
+        // Bilibili 相关职责委托独立控制器；懒加载是因为它需要 uiState 初始化后才能提供 settings 读取器
         private val biliController: BiliSettingsController by lazy {
             BiliSettingsController(
                 app = app,
@@ -296,7 +296,7 @@ class SettingsViewModel
                         if (value == null || value is String) {
                             settingsManager.updateStringSetting(SettingsManager.KEY_COVER_REFRESH, value as? String)
                         }
-                    // 之前漏了这个分支：开关点下去没有任何写入，表现就是"关闭失败"
+                    // 每个分支都必须真正落库：漏掉一个分支时，开关点下去没有任何写入，表现为「关闭失败」
                     Settings.KEY_PREDICTIVE_BACK ->
                         if (value is Boolean) {
                             settingsManager.updateBooleanSetting(
@@ -313,7 +313,9 @@ class SettingsViewModel
         }
 
         companion object {
-            /** 随机抽取数量上限，定义在 [RandomPickController]（唯一的真相） */
+            /**
+             * 随机抽取数量上限；唯一定义在 [RandomPickController]。
+             */
             const val MAX_RANDOM_PICK = RandomPickController.MAX_RANDOM_PICK
         }
     }

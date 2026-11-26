@@ -33,10 +33,10 @@ import kotlin.math.absoluteValue
 
 /**
  * 设置页各列表末尾的留白：底栏是浮在内容之上的透明胶囊，
- * 内容必须能滚到它下面，最后一项才不会被挡住 —— 首页就是这么做的。
+ * 内容必须能滚到它下面，最后一项才不会被挡住。
  *
- * 之前设置页是把内容区整体裁到胶囊上方，结果底栏那一条永远是空白壁纸，
- * 三个按钮看着像单独坐在一条船上，和下面的内容割裂开。
+ * 若把内容区整体裁到胶囊上方，底栏那一条永远是空白壁纸，
+ * 底栏会和下方内容割裂开。
  */
 @Composable
 internal fun SettingsBottomSpacer() {
@@ -55,15 +55,15 @@ internal fun SettingsCategory(
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         // 与主页统一：同一套 surface @ 0.82，而不是另一套 surfaceVariant @ 0.78。
-        // （原为 alpha 0.5，在浅色花纹壁纸下卡片边界几乎不可见、文字发飘。）
+        // alpha 太低时，浅色花纹壁纸下卡片边界几乎不可见、文字发飘。
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)),
         shape = MaterialTheme.shapes.large,
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Text(
                 text = title,
-                // 与主页统一：分组标题不再用「主色 + Black + titleLarge」那种抢眼样式，
-                // 改成克制的次级标签（小号、中性色、加字距）—— 让内容而不是标题成为视觉重点。
+                // 与主页统一：分组标题用克制的次级标签（小号、中性色、加字距），
+                // 让内容而不是标题成为视觉重点。
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.6.sp,
@@ -79,14 +79,14 @@ internal fun SettingsCategory(
  * 设置项左侧的图标块 —— 与主页分类卡完全一致的视觉语言：
  * 彩色渐变圆角方块 + 白色图标。
  *
- * 这是「设置页和主页不统一」最主要的来源：主页是彩色块，设置页是裸图标。
+ * 主页是彩色块、设置页曾是裸图标，这是「设置页和主页不统一」最主要的来源。
  *
  * ## 颜色怎么来
- * 设置页有二十多个条目，**逐个手写颜色既容易漏、新增条目时又会退回单色**。
- * 所以这里做「从图标名派生」：同一个图标永远得到同一种颜色（稳定），
- * 不同图标大概率得到不同颜色（有变化），新增条目自动获得配色。
+ * 设置页有二十多个条目，逐个手写颜色既容易漏，新增条目时又会退回单色。
+ * 因此颜色从图标名派生：同一个图标永远得到同一种颜色，不同图标大概率不同，
+ * 新增条目自动获得配色。
  *
- * 调用方仍可通过 [accent] 显式指定（顶层四个入口就用了语义色：
+ * 调用方仍可通过 [accent] 显式指定（顶层四个入口用的就是语义色：
  * 外观=紫 / 入库=绿 / B站=粉 / 维护=橙）。
  */
 @Composable
@@ -190,8 +190,8 @@ internal fun SettingsButton(
                     it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    // 不截断：说明文字一行放不下就换行，被省略号吃掉一半等于没写
-                    // （原先 maxLines = 1 + Ellipsis，长一点的说明只看到前半句）
+                    // 不截断：说明文字放不下就换行。用 maxLines + Ellipsis 截断时，
+                    // 长一点的说明只剩前半句，等于没写。
                 )
             }
         }

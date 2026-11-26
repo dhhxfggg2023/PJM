@@ -39,12 +39,12 @@ import kotlinx.coroutines.withContext
 /**
  * PJM 统一删除确认弹窗（归一化 UI）。
  *
- * 核心特性：
+ * 删除前的最后一道确认，要点：
  * 1. 磨砂玻璃风格（复用 [PjmAeroDialog] 容器），与全 App 弹窗统一。
- * 2. 待删除文件列表【可勾选】—— 默认全选，用户可取消勾选以保留某些文件，杜绝误删。
- * 3. 顶部显示"已选 N / 总数 M"，支持一键全选/取消全选。
- * 4. 每个条目展示缩略图 + 文件名 + 大小，便于确认内容。
- * 5. 确认按钮为"删除选中 (N)"，未勾选任何文件时禁用。
+ * 2. 待删除列表可勾选，默认全选；取消勾选即可保留某些文件，杜绝误删。
+ * 3. 顶部显示「已选 N / 总数 M」，支持一键全选/取消全选。
+ * 4. 每个条目展示缩略图、文件名与大小，便于确认内容。
+ * 5. 确认按钮文案为「删除选中 (N)」，未勾选任何文件时禁用。
  *
  * @param title 弹窗标题
  * @param candidates 待删除候选文件（必须非空）
@@ -67,9 +67,8 @@ fun PjmDeleteConfirmDialog(
     // 勾选状态：默认全选
     val selected = remember(candidates) { mutableStateListOf<FileEntity>().apply { addAll(candidates) } }
     val isAllSelected = selected.size == candidates.size && candidates.isNotEmpty()
-    // 核心修复：行内勾选判定原来对 SnapshotStateList 做 O(n) 线性扫描 ——
-    // 「全选」后列表可达上万项，勾一次会让所有可见行各扫一遍。
-    // 用相对路径集合（derivedStateOf 缓存）把判定降为 O(1)。
+    // 勾选判定必须 O(1)：列表可达上万项，若对 SnapshotStateList 线性扫描，
+    // 每次勾选都会让所有可见行各扫一遍。这里用相对路径集合做缓存。
     val selectedPaths by remember { derivedStateOf { selected.mapTo(HashSet()) { it.relativePath } } }
 
     PjmAeroDialog(
@@ -77,9 +76,8 @@ fun PjmDeleteConfirmDialog(
         icon = icon,
         title = title,
         confirmButton = {
-            // 统一按钮体系：危险确认用实心红胶囊（DangerConfirmButton），
-            // 与「删除入口」(DangerActionButton，淡红) 形成明确的强度递进 ——
-            // 「你点了删除」和「你确认真的要删」必须看起来不一样。
+            // 危险确认用实心红胶囊，与删除入口的淡红（DangerActionButton）形成强度递进：
+            // 「点了删除」和「确认真的要删」必须在视觉上区分开。
             DangerConfirmButton(
                 text = confirmText ?: stringResource(R.string.action_delete_selected, selected.size),
                 enabled = selected.isNotEmpty(),
@@ -188,10 +186,9 @@ private fun DeletableFileRow(
     onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
-    // 核心修复：这三项都是磁盘操作 —— `File.exists()` 是 stat、分辨率要读图片头、
-    // 视频缩略图要查缓存目录。原来直接写在组合体里，每一行进入组合就在主线程做一次 IO，
-    // 长列表滚动时（每帧都有新行进入组合）会累积成明显掉帧。
-    // 现在统一在 IO 线程算一次，之后只读结果。
+    // 这三项都是磁盘操作：`File.exists()` 是一次 stat、分辨率要读图片头、
+    // 视频缩略图要查缓存目录。放在组合体里会让每行进入组合时都在主线程做一次 IO，
+    // 长列表滚动时逐行累积成明显掉帧，因此统一在 IO 线程算一次，之后只读结果。
     val rowInfo by produceState(initialValue = DeletableRowInfo(), entity.relativePath) {
         value =
             withContext(Dispatchers.IO) {
@@ -292,7 +289,8 @@ private fun DeletableFileRow(
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            // 文件名统一为规范化显示名（PJM_入库时间.ext），与文件柜/媒体详情一致；pjm 容器显示其规范原名
+            // 文件名统一为规范化显示名（PJM_入库时间.ext），与文件柜、媒体详情保持一致；
+            // pjm 容器显示其规范原名
             Text(
                 FileUtils.normalizedDisplayName(entity),
                 style = MaterialTheme.typography.bodyMedium,

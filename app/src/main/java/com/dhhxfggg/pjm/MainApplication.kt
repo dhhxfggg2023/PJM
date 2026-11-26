@@ -53,7 +53,7 @@ class MainApplication :
         /**
          * 全局 IO 协程作用域。
          *
-         * 核心修复：补上 [CoroutineExceptionHandler]。
+         * 补上 [CoroutineExceptionHandler]。
          * `SupervisorJob` 只保证「一个子任务失败不影响兄弟任务」，**不会**捕获异常 ——
          * 未捕获的异常会沿作用域冒泡到线程的默认处理器，直接让整个应用崩溃。
          * 后台补齐缩略图、命名迁移、后台删除等都在这个作用域里跑，
@@ -121,7 +121,7 @@ class MainApplication :
 
     override fun onCreate() {
         super.onCreate()
-        // 核心修复：显式初始化日志引擎，确保文件物理落盘
+        // 显式初始化日志引擎，确保文件物理落盘
         PjmLogger.init(this)
         // 单元测试（Robolectric）不跑冷启动维护任务：它们会对真实磁盘/偏好文件做读写，
         // 与同一 JVM 里并发的用例互相干扰（例如完整性抽查用真实时间写 last_run_at，
@@ -129,11 +129,11 @@ class MainApplication :
         val isUnitTest = Build.FINGERPRINT.contains("robolectric")
         // 调试版慢帧统计（release 自动禁用），用于定位具体页面的掉帧
         FrameMonitor.start(this)
-        // 核心修复：FrameMonitor 的 Choreographer 回调此前从不 stop —— 进程活着就每帧回调，
+        // FrameMonitor 的 Choreographer 回调此前从不 stop —— 进程活着就每帧回调，
         // 全项目没有一处 stop() 调用。现在由 Activity 生命周期驱动：全部 Activity 都 onStop 时
         // stop()，任一 onStart 时 start()（start 本身幂等，不会重复注册回调）。
         registerActivityLifecycleCallbacks(PjmActivityCallbacks())
-        // 核心修复：发现页 ExoPlayer 池从不响应系统内存压力。onTrimMemory 时回收：
+        // 发现页 ExoPlayer 池从不响应系统内存压力。onTrimMemory 时回收：
         // 空闲实例 release、在用实例只 stop（见 DiscoveryPlayerPool.trimMemory）。
         registerComponentCallbacks(PjmMemoryCallbacks())
 
@@ -143,7 +143,7 @@ class MainApplication :
         // 初始化 Shizuku 桥接（检测服务/授权状态，用于突破 Android/data 访问限制）
         ShizukuBridge.init(this)
 
-        // 核心修复：冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）
+        // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）
         try {
             EntryPointAccessors
                 .fromApplication(this, MainAppEntryPoint::class.java)

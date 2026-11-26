@@ -1,7 +1,9 @@
 package com.dhhxfggg.pjm.data.model
 
 /**
- * 定义应用程序设置的常量键和数据结构。
+ * 应用设置的键名常量与设置快照 [AppSettings]。
+ *
+ * 键名与 SettingsManager 的持久化读写一一对应，改动须同步迁移逻辑。
  */
 object Settings {
     /** 主题设置键 (system, light, dark) */
@@ -58,9 +60,7 @@ object Settings {
     /** 首页库封面刷新节奏（daily = 每日一换，each = 每次一换） */
     const val KEY_COVER_REFRESH = "library_cover_refresh"
 
-    /**
-     * 应用程序设置的数据类。
-     */
+    /** 设置的内存快照；各字段默认值即首次安装时的行为 */
     data class AppSettings(
         val theme: String = "system",
         val isDynamicColorEnabled: Boolean = true,

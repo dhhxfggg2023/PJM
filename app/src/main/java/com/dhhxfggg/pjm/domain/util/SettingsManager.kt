@@ -11,6 +11,12 @@ import javax.inject.Singleton
 
 private val Context.dataStore by preferencesDataStore(name = "app_settings")
 
+/**
+ * 应用设置的唯一持久化入口，基于 DataStore Preferences。
+ *
+ * [settings] 是界面观察的设置流；写入按类型分成若干 updateXxx 方法，
+ * 键定义集中在 companion 中，与 [Settings] 里的键名常量一一对应。
+ */
 @Singleton
 class SettingsManager
     @Inject
@@ -25,11 +31,11 @@ class SettingsManager
             val KEY_BACKGROUND_OPACITY = floatPreferencesKey(Settings.KEY_BACKGROUND_OPACITY)
             val KEY_GLOBAL_UI_SCALE = floatPreferencesKey(Settings.KEY_GLOBAL_UI_SCALE)
 
-            // 性能优化：标记迁移是否完成
+            // 标记一次性数据迁移是否已完成
             val KEY_MIGRATION_DONE = booleanPreferencesKey("migration_done")
 
-            // 加密容器命名规范化迁移 v2（旧版毫秒时间戳 → 可读时间戳，单卷补 .1）：
-            // 独立于 KEY_MIGRATION_DONE，保证即使在旧迁移已置位的情况下本次也会执行一次
+            // 容器命名规范化迁移 v2（毫秒时间戳转可读时间戳，单卷补 .1）：
+            // 独立于 KEY_MIGRATION_DONE，旧迁移已置位时本次仍会执行一次
             val KEY_PJM_NAMING_MIGRATION_V2 = booleanPreferencesKey("pjm_naming_migration_v2_done")
 
             val KEY_FILE_VIEW_MODE = stringPreferencesKey(Settings.KEY_FILE_VIEW_MODE)
@@ -44,6 +50,7 @@ class SettingsManager
             val KEY_COVER_ENABLED = booleanPreferencesKey(Settings.KEY_COVER_ENABLED)
             val KEY_COVER_REFRESH = stringPreferencesKey(Settings.KEY_COVER_REFRESH)
 
+            /** 把 DataStore 里的偏好读成设置快照，未写入的键取默认值 */
             fun getSettingsFlow(context: Context): Flow<Settings.AppSettings> =
                 context.dataStore.data.map { preferences ->
                     Settings.AppSettings(
@@ -71,6 +78,7 @@ class SettingsManager
 
         val settings: Flow<Settings.AppSettings> = getSettingsFlow(context)
 
+        /** 记录一次性数据迁移是否完成 */
         suspend fun updateMigrationDone(done: Boolean) {
             context.dataStore.edit { preferences -> preferences[KEY_MIGRATION_DONE] = done }
         }
@@ -78,6 +86,7 @@ class SettingsManager
         /** 命名规范化迁移 v2 是否已完成（独立标志，见 KEY_PJM_NAMING_MIGRATION_V2） */
         suspend fun isPjmNamingMigrationDone(): Boolean = context.dataStore.data.first()[KEY_PJM_NAMING_MIGRATION_V2] ?: false
 
+        /** 记录命名规范化迁移 v2 是否完成 */
         suspend fun setPjmNamingMigrationDone(done: Boolean) {
             context.dataStore.edit { preferences -> preferences[KEY_PJM_NAMING_MIGRATION_V2] = done }
         }
@@ -117,20 +126,23 @@ class SettingsManager
         }
 
         suspend fun resetAllSettings() {
-            // 核心修复：迁移完成标志不能随「恢复出厂设置」一起被清掉，
-            // 否则下次冷启动会重跑一次性命名迁移（虽有幂等保护，但属非预期行为）。
-            // 先读出这两个标志，清空后再写回。
+            // 两个迁移完成标志不能随「恢复出厂设置」被清掉，否则下次冷启动会重跑一次性迁移。
+            // 先读出，清空后再写回。
             val namingDone = isPjmNamingMigrationDone()
             val migrationDone = context.dataStore.data.first()[KEY_MIGRATION_DONE] ?: false
+            // 第三个一次性迁移标志藏在 pjm_misc_prefs 里（文本分类迁移）。
+            // 只保住 DataStore 的两个、却把这一个随 shared_prefs 一起清空，
+            // 下次冷启动会重跑分类迁移，把用户手动调回「其他」的文件又挪进「文本」。
+            val miscPrefs = context.getSharedPreferences("pjm_misc_prefs", Context.MODE_PRIVATE)
+            val textsMigrated = miscPrefs.getBoolean("texts_category_migrated", false)
             context.dataStore.edit { preferences ->
                 preferences.clear()
                 if (migrationDone) preferences[KEY_MIGRATION_DONE] = true
                 if (namingDone) preferences[KEY_PJM_NAMING_MIGRATION_V2] = true
             }
-            // 核心修复：SharedPreferences 实例在进程内缓存了 mMap，直接删 shared_prefs/*.xml
-            // 并不会让已持有的实例重载 —— 用户「恢复出厂设置」后读到的仍是旧值，
-            // 直到杀进程才生效。改按文件名逐个 edit().clear().commit()：同步清掉内存态
-            // 与磁盘态，且无需硬编码名单，今后新增的 prefs 文件也会一并覆盖。
+            // 其余 SharedPreferences 不能只删 shared_prefs 下的 xml：实例在进程内缓存了内存态，
+            // 删文件不会让已持有的实例重载，用户会一直读到旧值直到进程被杀。
+            // 因此按文件名逐个 edit().clear().commit()，同时清掉内存与磁盘，也无需硬编码名单。
             runCatching {
                 val spDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
                 spDir
@@ -144,6 +156,10 @@ class SettingsManager
                             .clear()
                             .commit()
                     }
+            }
+            // 清完后写回一次性迁移标志：恢复出厂设置不应让历史迁移重跑。
+            if (textsMigrated) {
+                miscPrefs.edit().putBoolean("texts_category_migrated", true).commit()
             }
         }
     }

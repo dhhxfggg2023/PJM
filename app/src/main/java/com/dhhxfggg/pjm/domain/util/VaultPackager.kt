@@ -8,27 +8,26 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * PJM 容器打包 / 分卷导出。
+ * 容器打包与分卷导出。
  *
- * 从 VaultManager 中拆分出的职责块，仅依赖公开路径/命名工具与信号门面。
+ * 依赖 [VaultPaths] 的路径工具与 [VaultManager] 的任务信号，不直接持有磁盘布局知识。
  */
 object VaultPackager {
     private const val TAG = "VaultPackager"
 
     /**
-     * 单卷体积上限（MB）。
+     * 单卷体积上限（MB），固定为 1GB。
      *
-     * 旧版是用户可配置项（设置页「分卷大小」），该入口已下线：分卷行为本身保留
-     * （单个 .pjm 容器过大时仍按文件边界切成多卷），但容量固定为 1GB，不再可配置。
+     * 分卷按文件边界切分，不对单个文件做拆分；容量不再向用户开放配置。
      */
     private const val VOLUME_SIZE_MB = 1024L
 
     /**
-     * 将一组 URI 按分卷体积切分打包并入库（B 站合并产物导出等场景）。
+     * 把一组 URI 按体积切分打包并入库，用于合并产物导出等场景。
      *
-     * @param volumeSizeMb 单卷体积上限（MB），默认即生产固定值 [VOLUME_SIZE_MB]；
-     *        仅为单元测试用小体积触发多卷而保留，UI/设置项不可配置。
-     * @return 分卷数量
+     * @param volumeSizeMb 单卷体积上限（MB），默认取生产值 [VOLUME_SIZE_MB]；
+     *        保留该参数只为单测能用小体积触发多卷，界面不可配置
+     * @return 生成的分卷数量
      */
     suspend fun packUrisWithSplitting(
         context: Context,
@@ -42,12 +41,11 @@ object VaultPackager {
         withContext(VaultManager.PjmDispatchers.IO) {
             runCatching {
                 val volumeSize = volumeSizeMb * 1024 * 1024
-                // 只需要 (uri, size)：显示名由容器内部按 uri 自己解析，这里再查一次纯属多余
-                // （.second 从未被使用，却为每个 uri 多跑一次 DISPLAY_NAME 查询）。
+                // 只取 (uri, size)：显示名由容器内部按 uri 解析，此处再查会为每个 uri 多跑一次 DISPLAY_NAME
                 val infos = uris.map { it to FileUtils.getFileSize(context, it) }
                 val totalSize = infos.sumOf { it.second }.coerceAtLeast(1L)
 
-                // 贪心分组：按文件边界累加，尽量接近分卷大小但不超；单文件超限则单独一卷
+                // 贪心分组：按文件边界累加，尽量接近上限但不超出；单文件超限时独占一卷
                 val groups = mutableListOf<MutableList<Pair<Uri, Long>>>()
                 var current = mutableListOf<Pair<Uri, Long>>()
                 var currentSize = 0L
@@ -63,21 +61,20 @@ object VaultPackager {
                 if (current.isNotEmpty()) groups.add(current)
 
                 var processed = 0L
-                // 已建（可能已入库）的分卷：中途失败必须回滚，不能留下「前几卷看着完整、
-                // 实际缺内容」的半套加密包 —— 那比彻底失败更危险。
+                // 已创建（且可能已入库）的分卷必须在失败时回滚：
+                // 缺卷的半套加密包比彻底失败更危险
                 val created = mutableListOf<Pair<File, String>>()
                 try {
                     groups.forEachIndexed { idx, group ->
-                        // 每个分卷 = 独立完整的 PJM 容器（magic + 完整 ZIP，XOR 从 0 开始），可单独解密，互不依赖
+                        // 每个分卷都是独立完整的容器（magic + 完整 ZIP，XOR 从 0 开始），可单独解密
                         val volumeFile = File(VaultPaths.getCategoryDir(context, category), "$baseName.pjm.${idx + 1}")
                         val relativePath = VaultPaths.getRelativePath(context, volumeFile)
-                        // 先登记再写：写入中途异常时也能把这个半截文件删掉
+                        // 先登记再写入：中途异常时也能把这个半截文件删掉
                         created.add(volumeFile to relativePath)
                         val groupSize = group.sumOf { it.second }.coerceAtLeast(1L)
-                        // 核心修复：encryptUris 把 IO/空间不足/重名条目都收成 Result.failure 返回，
-                        // 旧实现丢弃返回值继续入库 —— 加密失败时容器根本没生成，却插入一条 size=0
-                        // 的索引行，外层 catch 也永远不会触发回滚，界面还显示「已生成 N 卷」。
-                        // 这里必须 getOrThrow，让下面的 catch 真正回滚并把失败抛给调用方。
+                        // encryptUris 把 IO 失败、空间不足与重名条目都收敛为 Result.failure 返回，
+                        // 必须 getOrThrow：丢弃返回值会在容器未生成时插入 size=0 的索引行，
+                        // 外层回滚也不再触发，界面仍显示已生成 N 卷。
                         CryptoUtils
                             .encryptUris(
                                 context = context,
@@ -87,21 +84,26 @@ object VaultPackager {
                             ) { p ->
                                 onProgress(((processed + p * groupSize) / totalSize).coerceIn(0f, 1f))
                             }.getOrThrow()
-                        // 再兜一层：容器必须真的存在且非空，否则同样按失败回滚
+                        // 二次校验：容器必须存在且非空，否则同样按失败回滚
                         if (!volumeFile.isFile || volumeFile.length() <= 0L) {
                             throw java.io.IOException("容器未生成或为空: " + volumeFile.name)
                         }
-                        // 立即入库，确保加密包在文件柜立即可见、可分享
+                        // 立即入库，保证加密包在文件柜中即可见、可分享
+                        // 三个时间字段共用一次取值：分多次调用 currentTimeMillis 时若跨过午夜，
+                        // importedAt 与 importedDay 会被算到不同日期
+                        val now = System.currentTimeMillis()
                         fileDao.upsertLocked(
                             FileEntity(
                                 relativePath = relativePath,
                                 name = volumeFile.name,
                                 size = volumeFile.length(),
                                 category = category,
-                                lastModified = System.currentTimeMillis(),
+                                lastModified = now,
                                 isImage = false,
                                 extension = "pjm",
                                 contentHash = null,
+                                importedAt = now,
+                                importedDay = FileEntity.importedDayOf(now, now),
                             ),
                         )
                         processed += groupSize
@@ -122,8 +124,10 @@ object VaultPackager {
         }
 
     /**
-     * 将一组 URI 打包成【单个】PJM 容器（不分卷），存入指定分类并入库。
-     * 命名统一为 `X.pjm.1`（编号从 1 开始），与分卷导出保持一致。
+     * 把一组 URI 打包成单个容器（不分卷），存入指定分类并入库。
+     *
+     * 命名统一为 `X.pjm.1`，与分卷导出保持一致。
+     *
      * @return 生成的容器文件
      */
     suspend fun packUrisSingle(
@@ -138,7 +142,7 @@ object VaultPackager {
             runCatching {
                 if (uris.isEmpty()) throw Exception("Empty input")
                 val volumeFile = File(VaultPaths.getCategoryDir(context, category), "$baseName.pjm.1")
-                // 同 packUrisWithSplitting：失败必须上抛，否则会在没有容器的情况下入库一条幽灵记录
+                // 同 packUrisWithSplitting：失败必须上抛，否则会在容器不存在时留下幽灵索引
                 CryptoUtils
                     .encryptUris(
                         context = context,
@@ -149,17 +153,22 @@ object VaultPackager {
                 if (!volumeFile.isFile || volumeFile.length() <= 0L) {
                     throw java.io.IOException("容器未生成或为空: " + volumeFile.name)
                 }
-                // 立即入库，文件柜立即可见、可分享
+                // 立即入库，保证文件柜中即可见、可分享
+                // 三个时间字段共用一次取值：分多次调用 currentTimeMillis 时若跨过午夜，
+                // importedAt 与 importedDay 会被算到不同日期
+                val now = System.currentTimeMillis()
                 fileDao.upsertLocked(
                     FileEntity(
                         relativePath = VaultPaths.getRelativePath(context, volumeFile),
                         name = volumeFile.name,
                         size = volumeFile.length(),
                         category = category,
-                        lastModified = System.currentTimeMillis(),
+                        lastModified = now,
                         isImage = false,
                         extension = "pjm",
                         contentHash = null,
+                        importedAt = now,
+                        importedDay = FileEntity.importedDayOf(now, now),
                     ),
                 )
                 VaultManager.triggerRefresh()

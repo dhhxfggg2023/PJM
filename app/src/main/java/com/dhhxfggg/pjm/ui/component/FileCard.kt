@@ -12,7 +12,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -27,30 +26,14 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.fileIconForExtension
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**
- * Returns an appropriate icon vector based on the file extension.
- */
-private fun getIconForExtension(
-    extension: String,
-    iconPack: com.dhhxfggg.pjm.ui.theme.IconPack,
-): ImageVector =
-    when (extension.lowercase()) {
-        "jpg", "jpeg", "png", "gif", "webp" -> iconPack.fileImage
-        "mp4", "avi", "mov", "mkv", "wmv", "flv", "webm" -> iconPack.fileVideo
-        "mp3", "wav", "flac", "aac", "m4a" -> iconPack.fileAudio
-        "pdf", "doc", "docx", "txt" -> iconPack.fileDoc
-        "zip", "rar", "7z", "pjm" -> iconPack.fileArchive
-        "apk" -> iconPack.fileApk
-        else -> iconPack.fileGeneric
-    }
-
-/**
- * A card component representing a file in the vault.
+ * 保险库中的单个文件卡片。
  *
- * 相册网格（imageOnly）刻意不再套 [Card]/[Surface]：Material 卡片每一格都要额外画一层
- * 阴影 + 圆角裁剪，快速滑动时一屏十几格同时绘制，是掉帧的主要来源。网格里只保留
+ * 相册网格（imageOnly）不套 [Card]/[Surface]：Material 卡片每一格都要额外画一层阴影
+ * 与圆角裁剪，快速滑动时一屏十几格同时绘制会明显掉帧。网格里只保留
  * 「一层圆角底色 + 缩略图」，列表模式才用完整卡片。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -64,14 +47,14 @@ fun FileCard(
     showThumbnail: Boolean = true,
     imageOnly: Boolean = false,
     gridSpanCount: Int = 2,
-    /** 右上角常驻菜单（分享/重命名/删除）；三个都为空时不显示 */
+    /** 右上角常驻菜单的动作（分享、重命名、删除）；三个都为空时不显示 */
     onShare: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
     val iconPack = rememberIconPack()
 
-    val icon = remember(fileEntity.extension, iconPack) { getIconForExtension(fileEntity.extension, iconPack) }
+    val icon = remember(fileEntity.extension, iconPack) { fileIconForExtension(fileEntity.extension, iconPack) }
 
     if (imageOnly) {
         // 格子越小圆角越小：6 列时一格才 50dp 上下，用 12dp 圆角看着就是个圆
@@ -94,13 +77,13 @@ fun FileCard(
                 modifier
                     .fillMaxWidth()
                     .clip(shape)
-                    // 网格统一用主题实色底：能拿到封面就铺满，拿不到就露出下面同色底的图标，
-                    // 不再让壁纸透上来把音频/文本格冲得半透明。
+                    // 网格统一用主题实色底：有封面就铺满，没有就露出下面同色底的图标，
+                    // 避免壁纸透上来把音频、文本格冲成半透明。
                     .background(MaterialTheme.colorScheme.secondaryContainer)
                     .then(selectionBorder)
                     .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                    // 缩略图/图标都把 contentDescription 设成 null，读屏逐格只会念「按钮」。
-                    // 给根 Box 一个可理解的名字，选中态交给 selected 表达，不再靠勾选图标的语义。
+                    // 缩略图与图标的 contentDescription 都置空，避免逐格重复播报；
+                    // 由根 Box 提供完整描述，选中态交给 selected 语义表达。
                     .semantics {
                         contentDescription = FileUtils.normalizedDisplayName(fileEntity)
                         role = Role.Button
@@ -161,7 +144,7 @@ fun FileCard(
                     onLongClick = onLongClick,
                 ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (gridSpanCount >= 6) 0.dp else 1.dp),
-        // 选中态只用「一圈描边」，不再叠加浅色底块 —— 之前是外层灰卡 + 内层浅色块两层视觉。
+        // 选中态只用一圈描边，不叠加浅色底块，避免外层卡片与内层色块两层视觉打架。
         border =
             if (isSelected) {
                 androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
@@ -252,8 +235,7 @@ fun FileCard(
 /**
  * 卡片右上角的「⋮」常驻菜单。
  *
- * 分享/删除原来挂在长按上，跟"长按加速"打架；重命名也没有入口。
- * 现在统一收到这个菜单里，长按专心留给加速。
+ * 分享、重命名、删除统一收在这个菜单里，长按手势留给播放加速。
  */
 @Composable
 private fun CardMoreMenu(

@@ -83,16 +83,15 @@ fun computeWindow(
 }
 
 /**
- * ViewModel for the Discovery Screen, handling random file exploration.
+ * 发现页的 ViewModel：按全量打乱队列推送随机条目。
  *
- * 核心：全量打乱队列（Shuffled Round-Robin）——
- * · **一轮内绝不重复**：送出的路径立刻记入 `view_history`，因此不会再次入选；
- * · 一轮 = 分类内每条都看过一遍；全部看过才清空历史、重新洗牌 —— “看完自动重来”；
- * · **进度跨启动延续**：判定只看 `view_history` 有没有记录，
- *   所以库大、分多次看也能接着上次继续，不会每次启动都从头重排。
+ * 队列语义（详见 [DiscoveryQueue]）：
+ * · 一轮内绝不重复：送出的路径会记入浏览历史，不会再次入选；
+ * · 一轮 = 分类内每条都看过一遍；全部看过才清空历史并重新洗牌，即「看完自动重来」；
+ * · 进度跨启动延续：判定只看浏览历史里有没有记录，库再大也能分多次接着看。
  *
- * 这里刻意**不保存任何进程内的轮次状态**：发现页的 ViewModel 随导航条目销毁重建，
- * 内存状态会丢，而"看过没有"必须持久 —— 只留一个来源就不会出现两者不一致。
+ * 这里刻意不保存任何进程内的轮次状态：ViewModel 随导航条目销毁重建，内存状态会丢，
+ * 而「看过没有」必须持久，只留一个来源才不会出现两者不一致。
  */
 @HiltViewModel
 class DiscoveryViewModel
@@ -110,7 +109,7 @@ class DiscoveryViewModel
         private val _audioCover = MutableStateFlow<String?>(null)
 
         /**
-         * Combined UI state for the discovery feature.
+         * 发现页合并后的界面状态。
          */
         val uiState: StateFlow<DiscoveryUiState> =
             combine(
@@ -129,7 +128,7 @@ class DiscoveryViewModel
         /**
          * 浏览队列窗口（全局页起点 + 裁剪后的条目）。
          *
-         * Screen 的页数、取页内容、标记浏览都只读这一份：起点与列表来自同一次发射，
+         * 界面的页数、取页内容与标记浏览都只读这一份：起点与列表来自同一次发射，
          * 不会出现「新列表配老起点」的错位一帧。
          */
         val window: StateFlow<DiscoveryWindow> = _window.asStateFlow()
@@ -141,7 +140,7 @@ class DiscoveryViewModel
                 unviewedPaths = { category -> viewHistoryDao.getUnviewedPathsByCategory(category) },
                 // 只要判断「分类是不是空的」：用 COUNT 聚合，不要把整分类的路径全读进内存
                 hasAnyPaths = { category -> fileDao.getCountByCategory(category) > 0 },
-                // 整轮看完 → 清掉本分类的浏览记录，下一轮就又是"全新一遍"
+                // 整轮看完后清掉本分类的浏览记录，下一轮又是全新一遍
                 onRoundRestart = { category -> viewHistoryDao.clearByCategory(category) },
             )
 
@@ -163,17 +162,16 @@ class DiscoveryViewModel
                         .toDiscoveryMode()
                 if (defaultMode != _discoveryMode.value) _discoveryMode.value = defaultMode
 
-                // 播种"本次会话交出过什么"：重建（离开该页再回来）后，
-                // 已经看过的不该再被推一遍。
+                // 播种「本次会话交出过什么」：离开该页再回来重建后，已看过的不该再被推一遍。
                 runCatching { viewHistoryDao.getViewedPathsByCategory(_discoveryMode.value.value) }
                     .onSuccess { queue.seedServed(it) }
                     .onFailure { PjmLogger.e("DiscoveryViewModel", "恢复浏览记录失败", it) }
                 loadMoreItems()
 
-                // 底部 Tab 用 saveState/restoreState 导航，发现页的 ViewModel 不会被重建，
-                // 只在这里读一次设置根本不够：用户在设置里改了默认分类，这个实例还在，
-                // 页面永远停在老分类上。所以持续监听「默认分类」这一个字段，变了就切过去。
-                // drop(1) 丢掉上面已经用过的当前值，其它设置的变化不会打断正在看的内容。
+                // 底部 Tab 用 saveState/restoreState 导航，发现页的 ViewModel 不会重建，
+                // 只读一次设置不够：用户改了默认分类，这个实例仍在，页面会永远停在老分类上。
+                // 因此持续监听「默认分类」这一个字段，变了就切过去；drop(1) 丢掉已经用过的当前值，
+                // 其它设置的变化不会打断正在看的内容。
                 settingsManager.settings
                     .map { it.discoveryDefaultMode }
                     .drop(1)
@@ -186,10 +184,10 @@ class DiscoveryViewModel
         }
 
         /**
-         * 每次进入发现页都把"默认分类"重新应用一次。
+         * 每次进入发现页都重新应用一次「默认分类」。
          *
-         * 之前的做法是只在 VM 初始化时读一次，用户手动切到别的分类、离开再回来，
-         * 页面还是停在手动切过去的那个分类上 —— 看起来就是"默认分类只生效一次"。
+         * 若只在初始化时读一次，用户手动切到别的分类、离开再回来，页面会停在手动切过去的
+         * 那个分类上，看起来就是「默认分类只生效一次」。
          */
         fun applyDefaultMode() {
             viewModelScope.launch {
@@ -210,11 +208,10 @@ class DiscoveryViewModel
             }
 
         /**
-         * 记录"这一张真的被看了"。
+         * 记录「这一张真的被看了」。
          *
-         * **必须逐张调用**，且只在条目真正上屏（分页器停稳）时调用：
-         * 早期实现是"取批即写入浏览历史"，用户翻到第 1 张就退出时，
-         * 一批 10 张全被记为看过，剩下 9 张再也不会出现 —— 白白少看 9 张。
+         * 必须逐张调用，且只在条目真正上屏（分页器停稳）时调用：若改成「取批即写入浏览历史」，
+         * 用户翻到第 1 张就退出时，一批 10 张都会被记为看过，剩下 9 张再也不出现。
          *
          * @param relativePath 真正展示过的条目路径
          */
@@ -260,9 +257,9 @@ class DiscoveryViewModel
         }
 
         /**
-         * Switches the discovery mode (e.g., from Images to Videos).
+         * 切换发现模式（例如从图片切到视频）。
          *
-         * @param mode The new discovery mode to set.
+         * @param mode 新的发现模式
          */
         fun setMode(mode: DiscoveryMode) {
             if (_discoveryMode.value == mode) return
@@ -270,7 +267,7 @@ class DiscoveryViewModel
             // 换分类 = 换一份列表：窗口起点必须一起归零，否则页号会指到不存在的条目
             _window.value = DiscoveryWindow()
             viewModelScope.launch {
-                // 只丢弃"已排队"的部分；浏览历史与分类无关，故意保留，
+                // 只丢弃已排队的部分；浏览历史与分类无关，故意保留，
                 // 免得切回来时把刚看过的内容重播一遍。
                 queue.dropPending()
                 // 作废在途批次：否则旧分类的结果会在切换后追加进新列表
@@ -283,8 +280,8 @@ class DiscoveryViewModel
         /**
          * 取下一批条目。
          *
-         * 队列只产出"还没看过"的路径；取不到内容且本轮确实走完时，才清空本分类历史
-         * 重开一轮（"看完自动重来"）—— 重开必须在拿到空批次之后显式做，
+         * 队列只产出「还没看过」的路径；取不到内容且本轮确实走完时，才清空本分类历史
+         * 重开一轮（看完自动重来）。重开必须在拿到空批次之后显式做，
          * 否则同一批会跨越轮次边界，轮次就无法归属。
          */
         private suspend fun takeBatch(
@@ -294,8 +291,7 @@ class DiscoveryViewModel
             var paths = queue.nextBatch(limit, category)
             if (paths.isEmpty()) {
                 // 先判本轮是否真的走完（只有走完了才允许清历史重开）。
-                // 旧写法在这里会把「全量未浏览路径」查两遍（判定 + 补队），空批次最坏连查 4 遍；
-                // 现在一个空批次最多两条查询。
+                // 判定与补队复用同一份结果：否则一个空批次最多要查四次全量未浏览路径。
                 if (queue.isRoundComplete(category)) {
                     if (queue.restartNextRound(category)) {
                         paths = queue.nextBatch(limit, category)
@@ -311,8 +307,7 @@ class DiscoveryViewModel
         }
 
         /**
-         * Loads a new batch of random items from the vault.
-         * 从打乱队列顺序取 limit 个（保证一轮内不重复、全部会轮到）。
+         * 从打乱队列里顺序取 limit 个条目，保证一轮内不重复、且全部会轮到。
          */
         fun loadMoreItems() {
             if (_isLoading.value) return
@@ -381,13 +376,13 @@ class DiscoveryViewModel
         }
 
         /**
-         * Deletes a file from the vault and removes it from the discovery list.
+         * 删除文件，并从发现列表里移除。
          *
-         * @param entity The entity of the file to delete.
+         * @param entity 待删除的文件实体
          */
         fun deleteFile(entity: FileEntity) {
             viewModelScope.launch(Dispatchers.IO) {
-                // 核心修复：多任务并发 —— 同任务（删除）防连点；查重/扫描等可并行
+                // 同一任务（删除）防连点；查重、扫描等可并行
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(application, application.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
@@ -403,7 +398,7 @@ class DiscoveryViewModel
                         // 删空了就回到初始窗口，别让 baseIndex 停在一个空列表上
                         if (remaining.isEmpty()) DiscoveryWindow() else current.copy(items = remaining)
                     }
-                    // 历史记录随之清理，避免"已看过"里残留已删除的路径。
+                    // 历史记录随之清理，避免「已看过」里残留已删除的路径。
                     // purgeOrphans 是两表全扫：连续删多个文件时合并成一次延时清理（见 schedulePurgeOrphans）
                     schedulePurgeOrphans()
                     VaultManager.updateProgress(1f, application.getString(R.string.status_delete_done), taskId = VaultManager.TASK_DELETE)
@@ -422,10 +417,10 @@ class DiscoveryViewModel
         /**
          * 合并「删除后清理浏览历史孤儿行」。
          *
-         * purgeOrphans 要扫 files + view_history 两张全表，连续删 10 个文件就被放大成 10 次全扫。
-         * 这里合并成一次：删除动作停止 5 秒后才清理（期间继续删就顺延）。
-         * 孤儿行本身不影响正确性 —— 未看过判定只认 files 表里仍存在的路径 —— 只影响表体积，
-         * 所以延时期间 VM 被销毁、清理没跑，也不会让功能出错。
+         * purgeOrphans 要扫 files 与 view_history 两张全表，连续删 10 个文件就会被放大成 10 次全扫。
+         * 这里合并成一次：删除动作停止 5 秒后才清理，期间继续删就顺延。
+         * 孤儿行不影响正确性（未看过判定只认 files 表里仍存在的路径），只影响表体积，
+         * 因此延时期间 ViewModel 被销毁、清理没跑也不会让功能出错。
          */
         private fun schedulePurgeOrphans() {
             purgeJob?.cancel()

@@ -20,10 +20,17 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
+/**
+ * 入库引擎：把分享或接管的 URI 内容写入保险库并建立索引。
+ *
+ * 容器、压缩包与普通文件统一走 [processRecursiveStream] 递归识别；
+ * 每个 URI 的产物先进独占列表，确认落盘成功后才并入批次，避免删除没有副本的源文件。
+ */
 object IngestionEngine {
     /**
-     * PJM 容器的文件名形态：`X.pjm` 或分卷 `X.pjm.N`（N 为数字）。
-     * 刻意收窄——只在「.pjm.」后面跟数字时才认，避免误伤 a.pjm.zip 这类普通文件。
+     * 容器文件名形态：`X.pjm` 或分卷 `X.pjm.N`（N 为数字）。
+     *
+     * 匹配范围刻意收窄：只认 `.pjm` 结尾或 `.pjm.` 后接数字，避免把 a.pjm.zip 这类普通文件误判为容器。
      */
     private val PJM_NAME_PATTERN = Regex(""".*\.pjm(\.\d+)?$""", RegexOption.IGNORE_CASE)
 
@@ -34,8 +41,8 @@ object IngestionEngine {
     private val IO_BUFFER_SIZE = VaultManager.ADAPTIVE_BUFFER_SIZE
 
     /**
-     * 标记载入上限：`openPjmContent` 最多预读 5 字节（magic + 版本字节），
-     * 这里留出充裕余量以便失败时 `reset()` 回到流起点。
+     * mark 上限。`openPjmContent` 最多预读 5 字节（magic 与版本字节），
+     * 这里留出余量，使失败时仍能 `reset()` 回到流起点。
      */
     private const val MARK_LIMIT = 2048
 
@@ -51,7 +58,7 @@ object IngestionEngine {
         onStatus: (String) -> Unit = {},
         onProgress: (Float) -> Unit = {},
         onUnsupported: (Uri, String) -> Unit = { _, _ -> },
-        /** 分享入库时传入，与接管服务共用去重账本；接管路径自己已登记，不传 */
+        /** 分享入库时传入，与接管服务共用去重账本；接管路径已自行登记，此处不传 */
         takeoverJobDao: TakeoverJobDao? = null,
     ): IngestionSummary =
         withContext(VaultManager.PjmDispatchers.IO) {
@@ -83,20 +90,29 @@ object IngestionEngine {
             }
 
             val collectedEntities = java.util.Collections.synchronizedList(mutableListOf<FileEntity>())
-            // 只记录“以普通文件入库成功”的源 uri（pjm 容器解密入库不记录，避免其进入“删除原件”询问）
+            // 只记录以普通文件入库成功的源 uri；容器解密入库的不记录，避免进入「删除原件」询问
             val deletableOriginals = Collections.synchronizedList(mutableListOf<Uri>())
             val passwordChars = password?.toCharArray()
 
             // 真正写入数据库的条数（与 collectedEntities.size 可能不同：取消/失败时不会被写入）
             var importedCount = 0
             var cancelled = false
+            // 本批次是否已真正提交进数据库。为 true 时文件已是库内正式资产，
+            // 取消与异常路径必须先判断它再决定回滚：否则「已提交 + 随后被取消」会留下库中行、
+            // 删掉磁盘副本，变成用户点不开的幽灵记录。
+            var committed = false
+
+            // 本批次已占位、需等 upsertAll 成功后才置 IMPORTED 的账本键。
+            // 不能在单个 URI 落盘成功时就置 IMPORTED：批量写入在批次末尾才执行，
+            // 末尾抛异常（空间不足、DB 忙、被取消）时副本会被回滚，账本却仍是 IMPORTED，
+            // 接管服务此后见到该键就跳过，这个文件再也导不进来。因此先收集，成功后统一置位。
+            val importedJobKeys = Collections.synchronizedSet(mutableSetOf<String>())
 
             try {
                 coroutineScope {
-                    // 核心修复：用并发 Set 的 add() 返回值做原子占位。
-                    // 原来是「先 contains 判断、结尾再 add」的先查后加 —— 输入列表里若有
-                    // 重复 URI（分享器重复投递、多选去重失效），两个协程会同时通过检查，
-                    // 同一个文件被导入两次（UUID 文件名不同，两份副本都留在库里）。
+                    // 用并发 Set 的 add() 返回值做原子占位。
+                    // 先 contains 判断、末尾再 add 时，输入列表中的重复 URI（分享器重复投递、
+                    // 多选去重失效）会让两个协程同时通过检查，同一文件被导入两次，两份副本都留在库里。
                     val processedUris = ConcurrentHashMap.newKeySet<Uri>()
 
                     uris.forEach { uri ->
@@ -106,8 +122,8 @@ object IngestionEngine {
                                     throw CancellationException("入库已取消")
                                 }
                                 if (!processedUris.add(uri)) return@withPermit
-                                // 与接管服务共用去重账本：同一文件若已被接管路径入库，
-                                // 这里直接跳过（不算失败），避免「源文件已被删→导入失败」的误报。
+                                // 与接管服务共用去重账本：同一文件已由接管路径入库时直接跳过，不计失败，
+                                // 避免「源文件已被删、导入失败」的误报
                                 val dao = takeoverJobDao
                                 val jobKey = dao?.let { FileUtils.takeoverKey(context, uri) }
                                 if (dao != null && jobKey != null) {
@@ -116,31 +132,28 @@ object IngestionEngine {
                                         PjmLogger.i(TAG, "已由接管服务处理，分享导入跳过: $uri")
                                         return@withPermit // 不增加 failedCount，也不登记为可删
                                     }
-                                    // 占位：接管服务随后看到 PENDING 会跳过，避免它重复处理
+                                    // 占位：接管服务见到 PENDING 会跳过，避免重复处理
                                     dao.upsert(TakeoverJobEntity(uri = jobKey, status = TakeoverStatus.PENDING))
                                 }
                                 val name = FileUtils.getFileName(context, uri)
-                                // 只认「.pjm 结尾」或「.pjm.<数字>」分卷：旧写法 name.contains(".pjm.")
-                                // 会把 a.pjm.zip / x.pjm.mp4 这类普通文件也当成容器，走 strict 分支后
-                                // 解包失败直接抛错 —— 既没解密也没当普通文件入库，用户只看到「处理失败」。
+                                // 只认「.pjm 结尾」与「.pjm.<数字>」分卷：用 contains(".pjm.") 判断会把
+                                // a.pjm.zip、x.pjm.mp4 当成容器，走 strict 分支后解包失败直接抛错，
+                                // 既未解密也未被当作普通文件入库
                                 val nameIsPjm = PJM_NAME_PATTERN.matches(name)
-                                // 核心修复：分享器（微信/QQ 等）可能改名/丢失后缀，仅靠文件名判断会漏判，
-                                // 导致加密容器被当成普通文件入库（无扩展名 → 存进 other/others 分类）。
-                                // 对名字不像 pjm 的 URI 再做内容级魔数检测兜底，命中即按 pjm 解密。
+                                // 分享器可能改名或丢失后缀，仅靠文件名会漏判，使容器被当成普通文件
+                                // 存入 others 分类。名字不像 pjm 时再做内容级魔数检测，命中即按容器解密。
                                 val isPjm = nameIsPjm || CryptoUtils.isPjmUri(context, uri)
-                                // 需求变更：导入时【不再自动过滤】库中已存在的重复文件，
-                                // 所有文件一律正常入库（UUID 文件名，互不冲突）。
-                                // 去重仅由用户点击"清除重复内容"按钮时手动触发。
-                                // 核心修复：每个 URI 的产物先收进【本 URI 独占】的局部列表。
-                                // 只有确认至少成功落盘一个实体，才并入全局 collectedEntities，并允许删除源文件。
-                                // 旧实现无条件 add(uri)：流打不开 / 写盘失败时源文件被删而库里没有副本 —— 数据永久丢失。
+                                // 导入时不过滤库中已存在的重复文件：文件按 UUID 命名，互不冲突，
+                                // 去重只在用户手动执行「清除重复内容」时进行。
+                                // 每个 URI 的产物先收进独占的局部列表，只有确认至少落盘一个实体，
+                                // 才并入全局列表并允许删除源文件；否则会删掉没有副本的原件，数据永久丢失。
                                 val uriEntities = mutableListOf<FileEntity>()
                                 try {
                                     if (isPjm) {
-                                        // 新版格式：每个 .pjm.N 分卷都是独立完整的 PJM 容器（magic + 完整 ZIP，XOR 从 0 开始），
-                                        // 单独解密入库即可，无需拼接；丢失其他分卷不影响本卷解密。
-                                        // 核心修复：strictPjm=true —— 魔数命中但解压失败时直接报错，
-                                        // 不再降级把加密原始数据当普通文件入库（否则会污染 other/others 分类）。
+                                        // 每个 .pjm.N 分卷都是独立完整的容器（magic + 完整 ZIP，XOR 从 0 开始），
+                                        // 单独解密入库即可，无需拼接，丢失其它分卷不影响本卷。
+                                        // strictPjm=true：魔数命中但解压失败时直接报错，
+                                        // 不把加密原始数据当普通文件入库而污染 others 分类。
                                         onStatus(context.getString(R.string.status_decrypting, name))
                                         context.contentResolver.openInputStream(uri)?.use { input ->
                                             val progressInput = ProgressInputStream(input) { reportProgress(it) }
@@ -160,8 +173,8 @@ object IngestionEngine {
                                         onStatus(context.getString(R.string.status_ingesting_file, name))
                                         var handled = false
                                         if (FileUtils.isArchiveFile(name) && isAutoExtractEnabled) {
-                                            // 解出的条目只写进 uriEntities，整体成功才在末尾统一并入全局列表。
-                                            // 解压中途失败时半成品会被下面的 shredEntities 回滚，不会污染数据库。
+                                            // 解出的条目只写进 uriEntities，整体成功后才在末尾并入全局列表；
+                                            // 中途失败由 shredEntities 回滚，不污染数据库
                                             try {
                                                 val outcome =
                                                     SevenZipUtils.extractArchive(
@@ -187,13 +200,13 @@ object IngestionEngine {
                                                         handled = true
                                                     }
                                                     SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE -> {
-                                                        // 名字像压缩包但内容不是：丢弃局部产物，按普通文件入库
+                                                        // 名字像压缩包但内容不是：丢弃局部产物，改为按普通文件入库
                                                         shredEntities(context, uriEntities)
                                                         uriEntities.clear()
                                                     }
                                                     SevenZipUtils.ExtractOutcome.FAILED -> {
-                                                        // 解压真失败：回滚半成品，把原始压缩包作为普通文件保住，
-                                                        // 并计入失败数 —— 用户必须知道它没有被展开。
+                                                        // 解压真失败：回滚半成品，原压缩包按普通文件保住，并计入失败数，
+                                                        // 用户必须知道它没有被展开
                                                         shredEntities(context, uriEntities)
                                                         uriEntities.clear()
                                                         PjmLogger.e(TAG, "压缩包解压失败，已按原文件入库: $name")
@@ -231,13 +244,12 @@ object IngestionEngine {
                                     if (uriEntities.isNotEmpty()) {
                                         collectedEntities.addAll(uriEntities)
                                         if (!isPjm) deletableOriginals.add(uri)
-                                        // 账本收尾：已入库（源文件删除由调用方按 autoDeleteOriginal 处理）
-                                        if (dao != null && jobKey != null) {
-                                            dao.updateStatus(jobKey, TakeoverStatus.IMPORTED)
-                                        }
+                                        // 账本收尾推迟到 upsertAllLocked 成功之后（见 importedJobKeys）：
+                                        // 此刻只是落盘成功，尚未入库
+                                        if (dao != null && jobKey != null) importedJobKeys.add(jobKey)
                                     } else {
                                         failedCount.incrementAndGet()
-                                        // 入库未产出实体：撤销账本占位，让接管服务仍有机会处理
+                                        // 未产出实体：撤销账本占位，使接管服务仍有机会处理该文件
                                         if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
                                         PjmLogger.w(TAG, "未产出任何实体，源 URI 不列入可删除: $name")
                                     }
@@ -255,31 +267,45 @@ object IngestionEngine {
                 if (collectedEntities.isNotEmpty()) {
                     onStatus(context.getString(R.string.status_updating_index))
                     fileDao.upsertAllLocked(collectedEntities)
-                    // 只有 upsertAll 真正成功，才把这些文件算作「已入库」
+                    // 只有批量写入真正成功，这些文件才算已入库
+                    committed = true
                     importedCount = collectedEntities.size
-                    // 默认把图片感知指纹算好存下（只计算、不比对，不触发任何查重）
+                    // 行已入库后才把账本标记为 IMPORTED，使账本与磁盘一致。
+                    // 放在批量写入之后、指纹预热之前：预热是异步尽力而为的，失败不影响「已入库」这一事实。
+                    markJobKeysImported(takeoverJobDao, importedJobKeys)
+                    importedJobKeys.clear()
+                    // 预先算好图片感知指纹：只计算、不比对，不触发查重
                     FingerprintWarmer.warm(context, collectedEntities)
                 }
             } catch (e: CancellationException) {
-                // 核心修复：取消必须向上传播，并把「已落盘但未入库」的文件清理掉。
-                // 旧实现把 CancellationException 当普通异常吞掉（既不清理也不 rethrow），
-                // finally 仍上报「全部完成」+ 100%，返回的 imported 却是【根本没入库】的数量 ——
-                // 结果是磁盘上留下用户看不见、也删不掉的孤儿明文文件，界面却显示成功。
+                // 取消必须向上传播，并清理「已落盘但未入库」的文件。
+                // 把 CancellationException 当普通异常吞掉时，finally 仍上报全部完成与 100%，
+                // 而 imported 是根本没入库的数量：磁盘上留下用户看不见也删不掉的孤儿明文，界面却显示成功。
                 cancelled = true
-                shredEntities(context, collectedEntities)
-                // 库内副本会被物理删除，原件绝不能再交给调用方去删
+                // 已提交的批次不能回滚：行已在库里，再删磁盘副本就成了幽灵记录
+                if (!committed) {
+                    shredEntities(context, collectedEntities)
+                    // 副本已删除，账本占位必须一并撤销：残留的 PENDING 会让接管服务把它当作
+                    // 「正在导入」跳过，需等超时才自愈；删除记录后该文件在下一轮或换入口都能重新入库。
+                    rollbackJobKeys(takeoverJobDao, importedJobKeys)
+                }
+                // 库内副本已被物理删除，原件不能交给调用方删除
                 deletableOriginals.clear()
                 throw e
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "Storage fail, cleaning up...", e)
-                // 顶层失败必须回填失败计数：旧实现只打日志，finally 仍上报「全部完成」+
-                // 100%，界面显示成功而实际一个都没入库。被回滚的实体也算失败，
-                // 一路都没产出实体时至少记 1 次。成功路径不受影响。
-                failedCount.addAndGet(collectedEntities.size.coerceAtLeast(1))
-                shredEntities(context, collectedEntities)
-                // 核心修复：上面已经把「已落盘」的副本全部 shred 掉了，但 deletableOriginals
-                // 是在每个 URI 成功落盘时就登记的。若这里不清空，调用方会把返回的 deletableUris
-                // 当成「库里有副本、原件可删」，于是删掉原件 —— 库内副本也已不存在，数据彻底丢失。
+                // 顶层失败必须回填失败计数：只打日志时 finally 仍上报全部完成与 100%，
+                // 界面显示成功，实际一个都没入库。被回滚的实体计入失败，全无产出时至少记 1 次。
+                // 已提交的批次不回滚也不计失败：库中行与磁盘文件一致。
+                if (!committed) {
+                    failedCount.addAndGet(collectedEntities.size.coerceAtLeast(1))
+                    shredEntities(context, collectedEntities)
+                    // 同取消路径：副本已回滚，账本占位必须一并撤销，否则该文件会被永久跳过
+                    rollbackJobKeys(takeoverJobDao, importedJobKeys)
+                }
+                // 必须清空 deletableOriginals：上面的回滚已删掉全部已落盘副本，
+                // 但该列表在单个 URI 落盘时就已登记。不清空时调用方会据 deletableUris
+                // 认为库内有副本而删掉原件，最终两边都不存在。
                 deletableOriginals.clear()
             } finally {
                 passwordChars?.let { java.util.Arrays.fill(it, '0') }
@@ -300,9 +326,52 @@ object IngestionEngine {
         }
 
     /**
-     * 回滚一批「已写盘但尚未入库」的实体：物理删除其文件。
+     * 批次入库成功后，把本批次占位的账本键统一置为 IMPORTED。
      *
-     * 用于压缩包解压失败 / 不是有效压缩包时清理半成品，避免残缺内容进入保险库。
+     * 逐条失败只记日志：账本的作用是避免重复处理同一文件，个别行更新失败最多让对应源文件
+     * 在下一轮被重新检查一次（幂等，文件按 UUID 命名，不会重复入库），
+     * 不能因这个收尾动作把已入库的整批结果回报成失败。
+     */
+    private suspend fun markJobKeysImported(
+        dao: TakeoverJobDao?,
+        keys: Collection<String>,
+    ) {
+        if (dao == null || keys.isEmpty()) return
+        // 必须用 NonCancellable：这是在为已入库结果补记账，调用方此刻取消协程不能中断它，
+        // 否则会重新出现「库中有行、账本仍是占位」的状态
+        withContext(NonCancellable) {
+            keys.forEach { key ->
+                runCatching { dao.updateStatus(key, TakeoverStatus.IMPORTED) }
+                    .onFailure { PjmLogger.w(TAG, "账本标记 IMPORTED 失败（不影响已入库结果）: $key", it) }
+            }
+        }
+    }
+
+    /**
+     * 回滚本批次占位的账本键，在批次级取消或失败时调用。
+     *
+     * 此时磁盘副本已被 [shredEntities] 删除，库中无对应行；账本若停在占位状态，
+     * 接管服务会把它当成已处理而永久跳过。删除记录即可让下一次扫描重新走完整流程。
+     */
+    private suspend fun rollbackJobKeys(
+        dao: TakeoverJobDao?,
+        keys: Collection<String>,
+    ) {
+        if (dao == null || keys.isEmpty()) return
+        // 必须用 NonCancellable：本段从取消路径调用，协程已是取消状态，
+        // 直接访问数据库会立刻抛 CancellationException，回滚等于没有执行
+        withContext(NonCancellable) {
+            keys.forEach { key ->
+                runCatching { dao.deleteByUri(key) }
+                    .onFailure { PjmLogger.w(TAG, "账本占位回滚失败（该文件可能被跳过一轮）: $key", it) }
+            }
+        }
+    }
+
+    /**
+     * 回滚一批已写盘但尚未入库的实体：物理删除对应文件。
+     *
+     * 用于压缩包解压失败或不是有效压缩包时清理半成品，避免残缺内容留在保险库。
      */
     private fun shredEntities(
         context: Context,
@@ -325,8 +394,8 @@ object IngestionEngine {
         strictPjm: Boolean = false,
     ) {
         if (depth > MAX_RECURSION_DEPTH) {
-            // 旧实现静默 return：嵌套过深的条目凭空消失，界面却仍显示「任务全部完成」。
-            // 这里计一次失败并给出可见状态；父容器其余条目继续处理（不整包中止）。
+            // 计一次失败并给出可见状态，不能静默返回：否则嵌套过深的条目凭空消失，
+            // 界面仍显示全部完成。父容器其余条目继续处理，不整包中止。
             failedCount.incrementAndGet()
             PjmLogger.w(TAG, "递归深度超过上限（$MAX_RECURSION_DEPTH），跳过条目: $name")
             onStatus(context.getString(R.string.error_processing_failed, name))
@@ -344,9 +413,9 @@ object IngestionEngine {
         var handled = false
         if (bis.markSupported()) {
             bis.mark(MARK_LIMIT)
-            // 核心修复：容器头解析（魔数 + 版本字节对齐）统一交给 CryptoUtils.openPjmContent。
-            // 原来这里手写「读 4 字节 XOR 后比对魔数，然后从位置 4 建流」——
-            // 一旦容器格式加入版本字节，这里就会静默错位（把版本字节当成 ZIP 首字节）。
+            // 容器头解析统一交给 CryptoUtils.openPjmContent：
+            // 手写「读 4 字节 XOR 后比魔数、再从位置 4 建流」会在容器加入版本字节后静默错位，
+            // 把版本字节当成 ZIP 首字节
             val pjmStream =
                 try {
                     CryptoUtils.openPjmContent(bis)
@@ -361,9 +430,9 @@ object IngestionEngine {
                     handled = true
                 } catch (e: Exception) {
                     if (strictPjm) throw IOException("PJM container corrupted: $name", e)
-                    // 核心修复：mark 只有 MARK_LIMIT 有效，而容器解包会读穿它 —— reset 必然抛异常。
-                    // 旧实现把异常吞掉后继续 digestFileToEntity，等于从流中段开始写成「完整文件」，
-                    // 产出的是能打开但内容损坏的垃圾。无法回退就按失败处理，绝不入库。
+                    // mark 只保证 MARK_LIMIT 内的回退，而容器解包会读穿它，reset 必然抛异常。
+                    // 吞掉异常继续写库等于从流中段开始拼出一个「完整文件」，内容已损坏。
+                    // 无法回退就按失败处理，绝不入库。
                     resetOk = runCatching { bis.reset() }.isSuccess
                     if (!resetOk) PjmLogger.w("IngestionEngine", "PJM 解包失败且无法回退流位置: $name", e)
                 }
@@ -395,8 +464,8 @@ object IngestionEngine {
             while (ze != null) {
                 coroutineContext.ensureActive()
                 if (!ze.isDirectory) {
-                    // 容器条目声明了大小就按它检查空间：恶意/异常容器不会写出比声明更大的数据，
-                    // 提前拒绝比写到一半 ENOSPC 更安全（损坏的半成品会被回滚，但磁盘可能已被占满）。
+                    // 条目声明了大小时先按它检查空间：写出量不会超过声明值，
+                    // 提前拒绝比写到一半 ENOSPC 更安全，后者可能已把磁盘占满
                     if (ze.size > 0) VaultManager.ensureDiskSpace(context, ze.size)
                     val wrapper =
                         object : FilterInputStream(zais) {

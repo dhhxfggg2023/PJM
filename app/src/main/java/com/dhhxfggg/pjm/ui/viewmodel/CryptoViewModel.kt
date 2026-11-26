@@ -15,7 +15,9 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * UI state for cryptographic operations.
+ * 加解密相关操作的界面状态。
+ *
+ * @param isProcessing 是否有操作正在进行，用于禁用重复触发
  */
 @Immutable
 data class CryptoUiState(
@@ -23,7 +25,9 @@ data class CryptoUiState(
 )
 
 /**
- * ViewModel for handling cryptographic operations like encryption, storage, and password requests.
+ * 加解密入口：分发入库、打包加密等操作，并把结果转成事件或提示。
+ *
+ * 真正的执行在 [VaultService]，这里只订阅 [VaultManager.operationResults] 做反馈。
  */
 @HiltViewModel
 class CryptoViewModel
@@ -31,39 +35,42 @@ class CryptoViewModel
     constructor(
         private val app: Application,
     ) : AndroidViewModel(app) {
-        // 一次性消费的事件通道（不再用 replay=1 的 SharedFlow）：
-        // · 未被消费的事件留在通道缓冲区里 —— 冷启动 handleIntent 早于 setContent 建立订阅也不会丢；
-        // · 事件一旦被消费就出队 —— Activity 重建不会重放上一条删除/密码请求
-        //   （replay=1 的旧实现在重建时会把上一条再弹一次）。
+        // 一次性消费的事件通道，而非 replay=1 的 SharedFlow：
+        // · 未被消费的事件留在通道缓冲区里 —— 冷启动时 handleIntent 早于 setContent 建立订阅也不会丢；
+        // · 事件消费即出队 —— Activity 重建不会重放上一条删除或密码请求（replay=1 会重放）。
         private val _events = Channel<CryptoEvent>(capacity = Channel.UNLIMITED)
 
         /**
-         * Flow of cryptographic events that require UI interaction（每个事件只会被消费一次）。
+         * 需要界面介入的事件流；每个事件只会被消费一次。
          */
         val events: Flow<CryptoEvent> = _events.receiveAsFlow()
 
         private val _uiState = MutableStateFlow(CryptoUiState())
 
         /**
-         * UI state for cryptographic status.
+         * 加解密操作的界面状态。
          */
         val uiState = _uiState.asStateFlow()
 
         private var pendingUris: List<Uri>? = null
 
         /**
-         * Events that can occur during cryptographic processes.
+         * 加解密过程中需要界面响应的事件。
          */
         sealed class CryptoEvent {
             /**
-             * Request the user to provide a password.
+             * 请求用户输入密码。
+             *
+             * @param fileName 触发本次请求的文件名，用于文案提示
              */
             data class RequestPassword(
                 val fileName: String,
             ) : CryptoEvent()
 
             /**
-             * Request permission from the user to delete original files.
+             * 询问是否删除已成功入库的原文件。
+             *
+             * @param uris 已成功入库的文件 Uri
              */
             data class RequestDeletePermission(
                 val uris: List<Uri>,
@@ -81,7 +88,7 @@ class CryptoViewModel
                         is OperationResult.Success -> {
                             when (result.action) {
                                 VaultService.ACTION_STORE -> {
-                                    // 操作结果汇总反馈
+                                    // 入库结果的汇总提示：失败数非零时用长提示并列出跳过与失败
                                     if (result.failed > 0) {
                                         android.widget.Toast
                                             .makeText(
@@ -102,7 +109,7 @@ class CryptoViewModel
                                                 android.widget.Toast.LENGTH_SHORT,
                                             ).show()
                                     }
-                                    // 只有真的入库成功才询问「是否删除原件」，两道护栏见 VaultService 与 IngestionEngine
+                                    // 只有确实入库成功才询问「是否删除原件」，护栏还另有两道（VaultService 与 IngestionEngine）
                                     if (result.imported > 0 && result.uris.isNotEmpty()) {
                                         _events.send(CryptoEvent.RequestDeletePermission(result.uris))
                                     }
@@ -132,10 +139,10 @@ class CryptoViewModel
         }
 
         /**
-         * Initiates the storage (encryption and movement) of files into the vault.
+         * 把文件加密并移入保险库。
          *
-         * @param uris The URIs of the files to store.
-         * @param password Optional password for encryption.
+         * @param uris 待入库的文件 Uri
+         * @param password 加密密码；为 null 表示等待服务端索要密码
          */
         fun handleStore(
             uris: List<Uri>,
@@ -146,18 +153,19 @@ class CryptoViewModel
         }
 
         /**
-         * Retries a pending storage operation with the provided password.
+         * 用用户补上的密码重试上一次入库。
+         * 没有待处理的操作时什么也不做。
          *
-         * @param password The password to use for encryption.
+         * @param password 加密密码
          */
         fun retryWithPassword(password: String) {
             pendingUris?.let { handleStore(it, password) }
         }
 
         /**
-         * Initiates the packing and encryption of multiple files into a single PJM archive.
+         * 把多个文件打包并加密成单个 .pjm 容器。
          *
-         * @param uris The URIs of the files to pack and encrypt.
+         * @param uris 待打包的文件 Uri
          */
         fun handlePackAndEncrypt(uris: List<Uri>) {
             VaultService.startEncrypt(app, uris)

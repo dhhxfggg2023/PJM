@@ -3,8 +3,10 @@ package com.dhhxfggg.pjm.domain.shizuku
 import android.content.Context
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 内置特权服务客户端（文件队列模式）。
@@ -32,7 +34,39 @@ object EmbeddedPrivilegedIo {
     private const val RESPONSE_TIMEOUT = 15000L
     private const val DELETE_RESPONSE_TIMEOUT = 180000L
     private const val COPY_RESPONSE_TIMEOUT = 180000L
+
+    /**
+     * 探测专用短超时：ping 只判断「通道此刻能否响应」，不需要等普通命令的 15s。
+     * B 站扫描一次会询问多次可用性，长超时会让服务已死时每次都卡满 15 秒。
+     */
+    private const val PING_TIMEOUT = 1500L
     private const val POLL_INTERVAL = 100L
+
+    /**
+     * 可用性缓存的有效期。成功只信任 30s，失败只信任 60s：
+     * 服务刚启动时失败可能是竞态，太久才重试会拖慢整个导入；
+     * 成功后长时间复用又会在服务崩溃后继续发注定超时的请求。
+     */
+    private const val AVAILABLE_TTL_MS = 30_000L
+    private const val UNAVAILABLE_TTL_MS = 60_000L
+
+    @Volatile
+    private var cachedAvailable: Boolean? = null
+
+    @Volatile
+    private var cachedAtMs = 0L
+
+    // 并发请求若只用毫秒 + 随机数生成 seq，同毫秒会碰撞并让服务端按重复请求丢弃。
+    private val seqCounter = AtomicLong(0)
+
+    /**
+     * 供主线程/同步路径读取的最近一次探测结果。
+     *
+     * 受限通知的判定不能发起 IPC（会在扫描每轮开头调用），但文件操作实际优先走
+     * 本通道，若只看 Shizuku 授权态会误报「受限」。缓存 TTL 内的值足够近似：
+     * 服务刚起/刚死时的短暂误差，由下一轮异步 isAvailable() 修正。
+     */
+    fun cachedAvailable(): Boolean = cachedAvailable == true && System.currentTimeMillis() - cachedAtMs < AVAILABLE_TTL_MS
 
     /** 简易文件信息 */
     data class FileInfo(
@@ -65,7 +99,7 @@ object EmbeddedPrivilegedIo {
     ): String? =
         withContext(Dispatchers.IO) {
             val dir = ioDir(context)
-            val seq = "${System.currentTimeMillis()}_${(Math.random() * 100000).toInt()}"
+            val seq = "${System.currentTimeMillis()}_${seqCounter.incrementAndGet()}"
             val reqFile = File(dir, "${REQ_PREFIX}$seq.txt")
             val respFile = File(dir, "${RESP_PREFIX}$seq.txt")
 
@@ -77,9 +111,8 @@ object EmbeddedPrivilegedIo {
                 val tmpReq = File(dir, "$TMP_PREFIX$seq")
                 val body = AUTH_TOKEN + "\n" + args.joinToString("\t") + "\n"
                 tmpReq.writeText(body)
-                // 核心修复：rename 失败时不再退回"直接写 reqFile" —— 直写期间服务端随时可能
-                // 读到半截请求（最坏情况是按残缺参数删/拷文件）。改为重写 tmp 再 rename，
-                // 仍失败就放弃本次请求。
+                // 服务端按 req_*.txt 认领请求，直写目标文件会让它读到半截参数；
+                // 只能用原子 rename 发布。连续失败就放弃，避免半成品操作。
                 if (!publishRequest(tmpReq, reqFile, body)) {
                     PjmLogger.w(TAG, "请求文件发布失败，放弃: " + args.firstOrNull())
                     return@withContext null
@@ -93,11 +126,10 @@ object EmbeddedPrivilegedIo {
                         respFile.delete()
                         return@withContext resp
                     }
-                    Thread.sleep(POLL_INTERVAL)
+                    delay(POLL_INTERVAL)
                 }
-                // 核心修复：超时也必须有清理。旧实现只在异常分支删请求文件，
-                // 超时后残留的 req_* 仍会被服务端处理（响应无人读取），
-                // 既白占 IO 队列，也让目录里的请求文件越积越多。
+                // 超时后请求可能仍被服务端拾取，必须清掉请求与响应文件；
+                // 否则队列里堆积无人读取的响应，后续请求也会被拖慢。
                 deleteQuietly(reqFile)
                 deleteQuietly(respFile)
                 PjmLogger.w(TAG, "请求超时（" + timeoutMs + "ms），已清理请求文件: " + args.firstOrNull())
@@ -137,14 +169,38 @@ object EmbeddedPrivilegedIo {
     }
 
     /**
-     * 检测内置特权服务是否在线。
+     * 检测内置特权服务是否在线，结果按 TTL 缓存。
+     *
+     * ping 本身也是一次跨进程文件队列往返，B 站目录遍历原来对同一服务反复探测，
+     * 每次都要创建请求文件并等待轮询；缓存后只在 TTL 到期时付这笔开销。
      */
-    suspend fun isAvailable(context: Context): Boolean = exec(context, "ping") == "OK\tpong"
+    suspend fun isAvailable(context: Context): Boolean {
+        val cached = cachedAvailable
+        if (cached != null && System.currentTimeMillis() - cachedAtMs < if (cached) AVAILABLE_TTL_MS else UNAVAILABLE_TTL_MS) {
+            return cached
+        }
+        val available = exec(context, "ping", timeoutMs = PING_TIMEOUT) == "OK\tpong"
+        cachedAvailable = available
+        cachedAtMs = System.currentTimeMillis()
+        return available
+    }
 
+    /**
+     * 供单测与进程内状态重置：服务重启或脚本重新安装后必须让旧缓存立即失效。
+     */
+    internal fun resetAvailabilityForTest() {
+        cachedAvailable = null
+        cachedAtMs = 0L
+    }
+
+    /**
+     * 列目录也先过可用性判断：服务不可用时立即返回 null，避免白白等满普通命令的 15s 超时。
+     */
     suspend fun listFiles(
         context: Context,
         path: String,
     ): List<FileInfo>? {
+        if (!isAvailable(context)) return null
         val resp = exec(context, "list", path) ?: return null
         if (!resp.startsWith("OK\t")) return null
         val data = resp.removePrefix("OK\t")
@@ -180,8 +236,9 @@ object EmbeddedPrivilegedIo {
         srcPath: String,
         destPath: String,
     ): Long {
-        // 核心修复：大视频 m4s 复制可能超过 15s，用长超时避免超时返回 -1，
-        // 否则上层 copyToCache 返回 null → merge 回退 file:// → Android 15 EACCES。
+        if (!isAvailable(context)) return -1
+        // 大视频 m4s 复制耗时可超过普通超时；按长任务等待，避免上层误判失败后
+        // 回退到 Android 15 上会被拒绝的 file:// 路径。
         val resp = exec(context, "copy", srcPath, destPath, timeoutMs = COPY_RESPONSE_TIMEOUT) ?: return -1
         return if (resp.startsWith("OK\t")) resp.removePrefix("OK\t").toLongOrNull() ?: -1 else -1
     }
@@ -190,7 +247,8 @@ object EmbeddedPrivilegedIo {
         context: Context,
         path: String,
     ): Boolean {
-        // 核心修复：删除可能是大目录（10G+），用长超时避免 15s 超时静默失败
+        if (!isAvailable(context)) return false
+        // 递归删除大目录可能远超普通超时，按长任务等待才能区分真失败与耗时。
         val resp = exec(context, "delete", path, timeoutMs = DELETE_RESPONSE_TIMEOUT) ?: return false
         return resp == "OK\ttrue"
     }
@@ -199,6 +257,7 @@ object EmbeddedPrivilegedIo {
         context: Context,
         path: String,
     ): Boolean {
+        if (!isAvailable(context)) return false
         val resp = exec(context, "exists", path) ?: return false
         return resp == "OK\ttrue"
     }
@@ -207,6 +266,7 @@ object EmbeddedPrivilegedIo {
         context: Context,
         path: String,
     ): String? {
+        if (!isAvailable(context)) return null
         val resp = exec(context, "read", path) ?: return null
         return if (resp.startsWith("OK\t")) resp.removePrefix("OK\t") else null
     }
@@ -215,9 +275,8 @@ object EmbeddedPrivilegedIo {
      * 递归收集目录下所有文件，返回 **路径 → 字节数**。
      *
      * ## 为什么返回 size（重要）
-     * 旧实现返回 `List<String>`，把已经从服务端拿到的 size **丢掉了**。
-     * 调用方（BiliBridge 要按体积挑出最大的视频/音频 m4s）只能**逐个文件**
-     * 再调一次 `listFiles` 去查体积 —— 那是一次完整的 IPC，而每次 IPC 的下限是
+     * 服务端一次遍历已经带回 size，若只返回路径，调用方就只能逐个文件重新查询体积。
+     * BiliBridge 要按体积挑出最大的视频/音频 m4s，每次额外查询都是一轮完整 IPC，下限是
      * [POLL_INTERVAL]（100ms）。大批量目录因此会多出成倍的往返次数。
      *
      * 手里已有的信息就不要再跨进程问第二遍。

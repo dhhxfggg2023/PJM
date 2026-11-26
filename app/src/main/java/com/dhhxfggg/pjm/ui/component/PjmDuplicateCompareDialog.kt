@@ -32,9 +32,9 @@ import kotlinx.coroutines.withContext
 /**
  * PJM 重复内容对比确认弹窗（归一化 UI）。
  *
- * 核心特性：
- * 1. 每个重复组【并排展示组内图片】（每行最多两张，左右对比），
- *    让用户亲眼确认两张图是否真的相同/相似，再决定删除 —— 杜绝误删。
+ * 查重结果的最后一道确认，要点：
+ * 1. 每个重复组并排展示组内图片（每行最多两张，左右对比），
+ *    让用户亲眼确认两张图是否真的相同或相似，再决定删除。
  * 2. 组内多张（≥3）时依次两两成行展示（第 1、2 张一行，第 3、4 张一行…），
  *    一行超过两张会看不清，故每行固定两张。
  * 3. 每张图独立 Checkbox：勾选 = 删除；默认勾选 [DuplicateGroup.recommendedDelete]
@@ -65,8 +65,7 @@ fun PjmDuplicateCompareDialog(
         }
     val allMembers = remember(groups) { groups.flatMap { it.members } }
     val isAllSelected = selected.size == allMembers.size && allMembers.isNotEmpty()
-    // 核心修复：行内勾选判定原来是 O(n) 线性扫描（全选后可达上万项），
-    // 改成相对路径集合后判定降为 O(1)；切换只对当前项做一次查找。
+    // 勾选判定用相对路径集合做到 O(1)：全选后列表可达上万项，线性扫描会拖垮滚动。
     val selectedPaths by remember { derivedStateOf { selected.mapTo(HashSet()) { it.relativePath } } }
 
     PjmAeroDialog(
@@ -215,7 +214,7 @@ private data class CompareCardInfo(
 
 /**
  * 单张对比卡片：大缩略图 + 文件名 + 分辨率/大小 + 勾选框。
- * 点击卡片任意处切换勾选。被推荐保留的原图显示"推荐保留"角标。
+ * 点击卡片任意处切换勾选。被推荐保留的原图带「推荐保留」角标。
  */
 
 @Composable
@@ -227,8 +226,8 @@ private fun CompareImageCard(
 ) {
     val context = LocalContext.current
     val file = remember(entity.relativePath) { VaultManager.getFileFromEntity(context, entity) }
-    // 核心修复：`file.exists()`（stat）与读图片头都是磁盘操作，原来写在组合体里 ——
-    // 每张对比卡片进入组合就在主线程做一次 IO。改为在 IO 线程算一次后回填。
+    // `file.exists()`（stat）与读图片头都是磁盘操作，写在组合体里会让每张卡片
+    // 进入组合时都在主线程做一次 IO，因此改为在 IO 线程算一次后回填。
     val cardInfo by produceState(initialValue = CompareCardInfo(), entity.relativePath) {
         value =
             withContext(Dispatchers.IO) {

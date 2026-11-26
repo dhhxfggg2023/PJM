@@ -2,43 +2,47 @@ package com.dhhxfggg.pjm.data.db
 
 import androidx.room.*
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.flow.Flow
 
+/** 本文件日志标签（DAO 是接口，不便于加伴生常量，用文件级私有常量即可） */
+private const val FILE_DAO_TAG = "FileDao"
+
 /**
- * Data Access Object for PJM Vault files.
- * Provides modern Room integration with support for large-scale operations
- * and real-time data flow using Coroutines and Flow.
+ * files 表的读写入口，是库内文件索引的唯一数据来源。
  *
- * @author PJM Industrial Standards 2026
+ * 列表查询返回 [Flow]，数据变更时由 Room 的 InvalidationTracker 自动重发；
+ * 迁移、批处理等一次性场景使用对应的 *Once / suspend 版本。
  */
 @Dao
 interface FileDao {
     /**
-     * 按天聚合入库数量，给首页的热力图用。
+     * 按入库日聚合数量，给首页热力图用（importedDay 为本地时区自 1970-01-01 起的天数）。
      *
-     * importedAt 为 0 的老记录退回 lastModified；按本地时区取日期。
+     * 只按 importedDay 分组：此前是对每行现算
+     * `date(COALESCE(NULLIF(importedAt,0), lastModified)/1000, 'unixepoch', 'localtime')`，
+     * 表达式上没有任何索引可用，四万行必须全表扫再建临时表分组。改列后直接沿
+     * index_files_importedDay 有序扫描，边扫边累加，临时 B-tree 不再出现。
+     *
+     * importedAt 为 0 的老行由迁移按同一规则（退回 lastModified）回填，因此这里不再写
+     * COALESCE 兜底 —— 保留表达式会让索引重新失效，等于白改。
      */
     @Query(
-        "SELECT date(COALESCE(NULLIF(importedAt, 0), lastModified) / 1000, 'unixepoch', 'localtime') AS day, " +
-            "COUNT(*) AS count FROM files GROUP BY day ORDER BY day",
+        "SELECT importedDay AS epochDay, COUNT(*) AS count FROM files " +
+            "GROUP BY importedDay ORDER BY importedDay",
     )
     suspend fun getImportCountsByDay(): List<ImportDayCount>
 
     /**
      * 库里出现过的「入库日期」（本地时区，yyyy-MM-dd），新的在前。
      * 「发到电脑」按日期挑选时用它列出可选日期，而不是固定给「今天/近 7 天」。
+     * 走 importedDay 索引：DISTINCT + ORDER BY DESC 可直接沿索引反向扫描，
+     * 取满 limit 条即停，不必先给全表算一遍日期再排序。
      */
-    @Query(
-        "SELECT DISTINCT date(COALESCE(NULLIF(importedAt, 0), lastModified) / 1000, 'unixepoch', 'localtime') AS day " +
-            "FROM files ORDER BY day DESC LIMIT :limit",
-    )
-    suspend fun getRecentDates(limit: Int): List<String>
+    @Query("SELECT DISTINCT importedDay AS epochDay FROM files ORDER BY importedDay DESC LIMIT :limit")
+    suspend fun getRecentImportDays(limit: Int): List<Int>
 
-    /**
-     * Retrieves all files within a specific category, ordered by modification date descending.
-     * @param category The folder/category name to filter by.
-     * @return A [Flow] emitting the list of files whenever the database changes.
-     */
+    /** 分类内全部文件，按最近修改倒序；id 作为次序的第二排序键保证稳定 */
     @Query("SELECT * FROM files WHERE category = :category ORDER BY lastModified DESC, id DESC")
     fun getFilesByCategory(category: String): Flow<List<FileEntity>>
 
@@ -47,17 +51,16 @@ interface FileDao {
     suspend fun getFilesByCategoryOnce(category: String): List<FileEntity>
 
     /**
-     * 分类 + 单个文件大小区间（左闭右开）的列表流，供热力图「大小分布」点某一档后查看。
+     * 分类 + 文件大小区间（左闭右开）的列表流，供热力图的「大小分布」按档查看。
      *
      * 排序与 [getFilesByCategory] 严格一致：列表页按 lastModified 分日期表头，
-     * 任何排序差异都会让筛选后的列表看起来「顺序乱了」。
+     * 排序一旦不同，筛选后的列表会看起来顺序错乱。
      *
-     * 上界用 [Long.MAX_VALUE] 表示「无上限」（最后一档 X 以上）：Room 的 Long 形参不接受 null，
-     * 用哨兵值比再拆一个「只有下界」的重载更省，而且 size < MAX_VALUE 恒真，语义不变。
+     * 上界用 [Long.MAX_VALUE] 表示无上限（最后一档「X 以上」）：Room 的 Long 形参不接受 null，
+     * 哨兵值省去「只有下界」的重载，且 size < MAX_VALUE 恒真，语义不变。
      *
-     * size 上没有索引（不新增索引；已有 index_files_category_id 先把范围收敛到单个分类），
-     * 分类内的行数在万级以下，走 WHERE 过滤完全够用 —— 因此这里不退回内存过滤，
-     * 免得把整分类实体读进内存再筛。
+     * size 上不建索引：index_files_category_id 已把范围收敛到单个分类，分类内行数在万级以下，
+     * WHERE 过滤足够；不在内存中二次筛选，避免把整个分类的实体读进内存。
      */
     @Query("SELECT * FROM files WHERE category = :category AND size >= :minSize AND size < :maxSize ORDER BY lastModified DESC, id DESC")
     fun getFilesByCategoryAndSizeRange(
@@ -80,48 +83,30 @@ interface FileDao {
         category: String,
     )
 
-    /**
-     * Retrieves every file stored in the vault database.
-     * @return A [Flow] of all [FileEntity] objects.
-     */
+    /** 全库文件，按最近修改倒序 */
     @Query("SELECT * FROM files ORDER BY lastModified DESC, id DESC")
     fun getAllFiles(): Flow<List<FileEntity>>
 
-    /**
-     * Inserts or updates multiple files in a single transaction.
-     * Uses [Upsert] introduced in Room 2.5 for efficient conflict resolution.
-     */
+    /** 批量写入：以 relativePath 唯一索引为冲突键插入或覆盖，单事务完成 */
     @Upsert
     suspend fun upsertAll(files: List<FileEntity>)
 
-    /**
-     * Inserts or updates a single file.
-     */
+    /** 单条写入，语义同 [upsertAll] */
     @Upsert
     suspend fun upsert(file: FileEntity)
 
-    /**
-     * Finds a file by its unique relative path.
-     * @param relativePath The path relative to the vault root.
-     * @return The [FileEntity] if found, null otherwise.
-     */
+    /** 按唯一相对路径查一条，未命中返回 null */
     @Query("SELECT * FROM files WHERE relativePath = :relativePath LIMIT 1")
     suspend fun findByRelativePath(relativePath: String): FileEntity?
 
-    /**
-     * Checks if a file with the same name and size already exists.
-     * Used for smart duplicate detection.
-     */
+    /** 是否存在同名同大小的记录（去重预判） */
     @Query("SELECT EXISTS(SELECT 1 FROM files WHERE name = :name AND size = :size)")
     suspend fun isDuplicate(
         name: String,
         size: Long,
     ): Boolean
 
-    /**
-     * Finds an existing file with the same name and size (candidate for content comparison).
-     * Used to verify real duplicates via content hash before skipping ingestion.
-     */
+    /** 取一条同名同大小的记录作为候选，供入库前按内容哈希确认为真重复 */
     @Query("SELECT * FROM files WHERE name = :name AND size = :size LIMIT 1")
     suspend fun findDuplicateCandidate(
         name: String,
@@ -131,19 +116,16 @@ interface FileDao {
     /**
      * 某个分类下全部文件的 (名字, 大小)。
      *
-     * 「从电脑取回」用它**一次性**建去重集合，而不是每个文件查一次库：
-     * 图片分类有 4 万条，逐条按 (分类, 名字, 大小) 查没有对应复合索引，
-     * 每条都要在该分类的索引里走一遍 —— 4 万个文件就是 O(n²)，取回会卡到没法用。
+     * 「从电脑取回」用它一次性建去重集合，不要逐个文件查库：分类可达数万条，
+     * 逐条按 (分类, 名字, 大小) 查询没有对应复合索引，整体退化为 O(n²)。
      *
-     * 判断依据选数据库而不是旁路账本，是因为数据库行跟着文件一起删：
-     * 用户在手机上删掉某个文件后，下次取回能重新下载；只增不减的旁路账本做不到。
+     * 判定依据取数据库而非旁路账本：数据库行随文件一起删除，手机上删掉的文件
+     * 下次取回能重新下载；只增不减的账本做不到。
      */
     @Query("SELECT name, size FROM files WHERE category = :category")
     suspend fun getNameSizesByCategory(category: String): List<NameSize>
 
-    /**
-     * Deletes a specific file record by its path.
-     */
+    /** 按相对路径删除单条记录 */
     @Query("DELETE FROM files WHERE relativePath = :relativePath")
     suspend fun deleteByRelativePath(relativePath: String)
 
@@ -158,29 +140,53 @@ interface FileDao {
     ): Int
 
     /**
-     * 单事务重命名：把一条记录的 relativePath/name 迁移到新值（其余字段保持不变）。
+     * 单事务改名：把一条记录的 relativePath / name 迁移到新值，其余字段保持不变。
      *
-     * 核心修复：命名迁移原来用 `deleteByRelativePath(old)` + `upsert(new)` 两条独立语句，
-     * 中间进程被杀就会变成「磁盘文件已改名，数据库却一行都没有」—— UI 里完全看不到，
-     * 必须手动触发全量同步才能找回。
+     * 必须在同一事务内完成：拆成「删旧行 + 插新行」两条语句时，进程在中间被杀会留下
+     * 「磁盘文件已改名、数据库没有对应行」的状态，UI 完全看不到，只能手动全量同步找回。
      *
-     * 目标路径若已存在陈旧记录，先移除再更新，避免 `relativePath` 的唯一索引冲突
-     * （旧实现用 `@Upsert` 的 REPLACE 语义，同样会覆盖，这里保持一致但保证原子）。
+     * 目标路径若残留**陈旧**记录，先删除再更新，避免 relativePath 唯一索引冲突。
+     * 但「陈旧」必须由调用方用磁盘事实确认（见 [targetFileExistedBeforeRename]）。
      *
-     * @return 实际被更新的行数（0 表示原本就没有该路径的记录，不算失败）
+     * @param targetFileExistedBeforeRename 本次改名之前，目标路径在磁盘上是否已经存在真实文件。
+     *   DAO 看不到磁盘，只能由调用方告知：为 true 时目标行索引的是一个真文件，
+     *   绝不能当成陈旧记录删掉。
+     * @return 实际更新的行数；0 表示本次没有写入任何行（父行不存在 / 目标行受保护而放弃），
+     *   调用方必须据此回滚磁盘改名，否则磁盘与索引会长期不一致
      */
     @Transaction
     suspend fun renameRelativePath(
         oldPath: String,
         newPath: String,
         newName: String,
+        targetFileExistedBeforeRename: Boolean = false,
     ): Int {
-        _internalDeleteByRelativePaths(listOf(newPath))
+        if (oldPath == newPath) return _internalUpdateRelativePath(oldPath, newPath, newName)
+        // 先确认父行存在，再决定是否处理目标行：无条件先删目标行时，父行若不存在
+        // （索引已与磁盘脱节，或刚被别处同步删掉），DELETE 照常执行而 UPDATE 影响 0 行，
+        // 目标路径上那条记录已被删除，文件随即成为幽灵条目，只能再跑一次全量同步找回。
+        if (findByRelativePath(oldPath) == null) return 0
+        // 目标行的去留取决于磁盘事实：目标文件在本次改名之前就存在时，该行索引的是真实文件，
+        // 直接 DELETE 会让它在列表里消失而磁盘仍在。此时记警告并放弃本次改名，
+        // 由调用方回滚磁盘改名，保持两边一致。
+        if (findByRelativePath(newPath) != null) {
+            if (targetFileExistedBeforeRename) {
+                PjmLogger.w(
+                    FILE_DAO_TAG,
+                    "改名放弃：目标路径已有真实文件，不覆盖其索引记录 $newPath（来自 $oldPath）",
+                )
+                return 0
+            }
+            // 目标行确属陈旧（对应文件此前并不存在），删除以避免唯一索引冲突
+            _internalDeleteByRelativePaths(listOf(newPath))
+        }
         return _internalUpdateRelativePath(oldPath, newPath, newName)
     }
 
     /**
-     * Batch deletion of files with SQLite variable limit handling (chunking).
+     * 批量删除。
+     *
+     * 按 900 分块：SQLite 单条语句的绑定变量数有上限，整表一次 IN (...) 会超限。
      */
     @Transaction
     suspend fun deleteByRelativePaths(paths: List<String>) {
@@ -189,15 +195,11 @@ interface FileDao {
         }
     }
 
-    /**
-     * Wipes the entire database.
-     */
+    /** 清空 files 表（只在整库替换的 [replaceAll] 内使用） */
     @Query("DELETE FROM files")
     suspend fun clearAll()
 
-    /**
-     * Provides a map of categories to their respective file counts.
-     */
+    /** 分类到文件数的映射流 */
     @Query("SELECT category, COUNT(*) as count FROM files GROUP BY category")
     fun getCategoryCountsFlow(): Flow<
         Map<
@@ -208,9 +210,7 @@ interface FileDao {
         >,
     >
 
-    /**
-     * Provides a map of categories to their total storage size in bytes.
-     */
+    /** 分类到累计字节数的映射流 */
     @Query("SELECT category, SUM(size) as totalSize FROM files GROUP BY category")
     fun getCategorySizesFlow(): Flow<
         Map<
@@ -221,12 +221,11 @@ interface FileDao {
         >,
     >
 
-    /**
-     * Synchronous count for a specific category.
-     */
+    /** 分类内每个文件的字节数；热力图按大小分档统计时一次性取回 */
     @Query("SELECT size FROM files WHERE category = :category")
     suspend fun getSizesByCategory(category: String): List<Long>
 
+    /** 分类内文件数，随机抽取按它计算 offset 上界与均匀分布 */
     @Query("SELECT COUNT(*) FROM files WHERE category = :category")
     suspend fun getCountByCategory(category: String): Int
 
@@ -234,19 +233,15 @@ interface FileDao {
     @Query("SELECT COUNT(*) FROM files")
     suspend fun getTotalFileCount(): Long
 
-    /**
-     * Real-time aggregate of total vault size.
-     */
+    /** 全库总字节数的实时聚合；空表时为 null，由调用方换成 0 */
     @Query("SELECT SUM(size) FROM files")
     fun getTotalSizeFlow(): Flow<Long?>
 
     /**
-     * 按分类内第 N 条（id 升序）取一批：由调用方生成「随机 offset 集合」后逐个取。
+     * 按分类内第 N 条（id 升序）取一条：调用方先用 [getCountByCategory] 生成随机 offset，再逐个取。
      *
-     * 旧实现 `ORDER BY RANDOM()` 会对整个分类全表排序 + 建临时表，
-     * 4 万行时每次「随机图片」都卡数秒；且索引完全用不上。
-     * 现在复用 [getCountByCategory] + [getFileByOffset] 的 O(log n) 路径，
-     * 由调用方负责去重与不足量回退。
+     * 不走 `ORDER BY RANDOM()`：它要对该分类全表排序并建临时表，大分类下每次抽取都卡顿，
+     * 索引也完全用不上。随机性的均匀与去重由调用方负责。
      */
     @Query("SELECT * FROM files WHERE category = :category ORDER BY id LIMIT 1 OFFSET :offset")
     suspend fun getFileByOffset(
@@ -257,9 +252,8 @@ interface FileDao {
     /**
      * 随机抽取用的键集游标：取分类内 id >= [startId] 的第一条。
      *
-     * 大库优化：没有 `(category, id)` 复合索引时，`ORDER BY id LIMIT 1 OFFSET n`
-     * 要沿分类索引逐条跳过 n 条（一次抽 50 张 = 50 次分类扫描）；
-     * 改成 `id >= :startId` 后可以从 (category, id) 位置直接 seek，O(log n)。
+     * `ORDER BY id LIMIT 1 OFFSET n` 要逐条跳过 n 行，抽取批量大时退化成反复扫描；
+     * `id >= :startId` 借助 (category, id) 复合索引直接 seek，复杂度为 O(log n)。
      */
     @Query("SELECT * FROM files WHERE category = :category AND id >= :startId ORDER BY id LIMIT 1")
     suspend fun getFirstFileAtOrAfterId(
@@ -275,11 +269,7 @@ interface FileDao {
     @Query("SELECT MAX(id) FROM files WHERE category = :category")
     suspend fun getMaxIdByCategory(category: String): Long?
 
-    /**
-     * 大库优化：基于主键游标的分页查询（按 id 顺序取页），
-     * 避免 ORDER BY RANDOM() 在全表排序（大库时极慢）。
-     * 用于发现页"已看完全部后"的翻页浏览。
-     */
+    /** 主键键集分页：按 id 顺序取一页，发现页看完全部后翻页浏览使用 */
     @Query("SELECT * FROM files WHERE category = :category AND id > :afterId ORDER BY id LIMIT :limit")
     suspend fun getFilesByCategoryPage(
         category: String,
@@ -287,28 +277,26 @@ interface FileDao {
         limit: Int,
     ): List<FileEntity>
 
-    /**
-     * 大库优化：取分类内最近导入的一个文件作为封面（走 lastModified 索引，O(log n)），
-     * 替代 ORDER BY RANDOM()（全表排序，万级记录时卡顿）。
-     */
+    /** 取分类内 id 最大的文件，作为「最新」封面候选；走主键，O(log n) */
     @Query("SELECT * FROM files WHERE category = :category ORDER BY id DESC LIMIT 1")
     suspend fun getLatestFileByCategory(category: String): FileEntity?
 
-    /**
-     * Retrieves all relative paths for a category.
-     */
+    /** 分类内全部相对路径（只取一列，供目录比对与批量删除） */
     @Query("SELECT relativePath FROM files WHERE category = :category")
     suspend fun getAllPathsByCategory(category: String): List<String>
 
     /**
-     * Retrieves file entities for a given list of relative paths.
+     * 按相对路径集合批量取实体。
+     *
+     * 按 900 分块：与 [deleteByRelativePaths] 同理，单条 IN (...) 的绑定变量数不能超 SQLite 上限。
      */
-    @Query("SELECT * FROM files WHERE relativePath IN (:paths)")
-    suspend fun getFilesByPaths(paths: List<String>): List<FileEntity>
+    @Transaction
+    suspend fun getFilesByPaths(paths: List<String>): List<FileEntity> = paths.chunked(900).flatMap { _internalGetFilesByPaths(it) }
 
-    /**
-     * Replaces all database content with a new set of entities in a single atomic transaction.
-     */
+    @Query("SELECT * FROM files WHERE relativePath IN (:paths)")
+    suspend fun _internalGetFilesByPaths(paths: List<String>): List<FileEntity>
+
+    /** 整库替换：清空后写入新集合，单事务原子完成 */
     @Transaction
     suspend fun replaceAll(entities: List<FileEntity>) {
         clearAll()
@@ -316,11 +304,10 @@ interface FileDao {
     }
 
     /**
-     * 按分类整体替换：只删该分类的旧行，再插入新行（单事务）。
+     * 按分类整体替换：删除该分类旧行后插入新行，单事务原子完成。
      *
-     * 全量同步旧实现用 [replaceAll]（clearAll + 插入全库）——一次「修复/找回文件」要重写
-     * 4 万行，且任何分类读取失败都会连带清掉其它分类。改成按分类替换后，每个分类各自原子，
-     * 未参与本次同步的分类一行都不动。
+     * 全量同步按分类替换而不走 [replaceAll]：整库重写要处理数万行，且任何一个分类读取失败
+     * 都会连带清掉其它分类。按分类替换后，每个分类各自原子，未参与本次同步的分类不受影响。
      */
     @Transaction
     suspend fun replaceCategory(
@@ -329,6 +316,25 @@ interface FileDao {
     ) {
         _internalDeleteByCategory(category)
         upsertAll(entities)
+    }
+
+    /**
+     * 多个分类一起、在【同一个事务】里整体替换（全量同步专用）。
+     *
+     * 必须收在单个事务内，不能按分类各开一个事务（即逐次调用 [replaceCategory]）：
+     * 重建过程中进程被杀、OOM 或被强停时，只有前几个分类是新行、其余仍是旧行，
+     * 索引会停在「一半新一半旧」的状态且界面没有任何提示。单事务下要么全部生效、
+     * 要么全部回滚，被杀时数据库仍是同步前那份完整索引。
+     *
+     * 空分类也必须出现在 map 里（value 为空列表 = 清空该分类），否则磁盘上已不存在的残留行
+     * 永远清不掉；遍历顺序沿用 map 的迭代顺序，与逐分类调用时的写入顺序一致。
+     */
+    @Transaction
+    suspend fun replaceCategories(entitiesByCategory: Map<String, List<FileEntity>>) {
+        entitiesByCategory.forEach { (category, entities) ->
+            _internalDeleteByCategory(category)
+            upsertAll(entities)
+        }
     }
 
     @Query("DELETE FROM files WHERE category = :category")

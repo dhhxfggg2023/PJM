@@ -10,64 +10,65 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 
-/**
- * 图片感知指纹缓存（半永久）。
- *
- * 用途：找出【内容相同但分辨率不同】的图片（原图 vs 聊天软件缩略图等）。
- * 原理：同一张图缩到小尺寸后 dHash（感知哈希）一致 —— 缩放/重压缩不影响
- *       相邻像素的相对亮度，因此不同分辨率的同图指纹相同。
- *
- * 存储：filesDir/image_fingerprints/<relativePath 哈希>.txt
- * 内容：dHash 二进制串 | 原始宽度 | 原始高度
- *
- * 特性：
- * 1. 半永久 —— 与缩略图一样，只在对应源文件删除时清理（delete），
- *    不随"清除缓存"消失，实现【增量检测】（只算新入库图片）。
- * 2. 完全独立于数据库 —— 不动 Room schema（避免迁移清库风险），
- *    也不占用 FileEntity.contentHash（那是 MD5，完整性校验要用）。
- */
+/** 单张图片的感知指纹 */
 data class ImageFingerprint(
     val dHash: String, // 64 位二进制串（'0'/'1'）
-    val width: Int, // 原始宽度（用于"保留分辨率最高"）
+    val width: Int, // 原始宽度，用于「保留分辨率最高」
     val height: Int, // 原始高度
 )
 
+/**
+ * 图片感知指纹的半永久缓存，用于找出内容相同但分辨率不同的图片（原图与缩略图）。
+ *
+ * 原理：同一张图缩到小尺寸后 dHash 一致 —— 缩放与重压缩不改变相邻像素的相对亮度，
+ * 因此不同分辨率的同图指纹相同。
+ *
+ * 目录布局为 filesDir/image_fingerprints/ 下的三类文件，键由 [CacheKeys] 生成：
+ * - `.txt`：dHash 二进制串、原始宽度、原始高度
+ * - `.g32`：32×32 灰度，用于候选预筛
+ * - `.g64`：64 宽灰度签名，用于像素级确认
+ *
+ * 两条性质：
+ * 1. 半永久：只在源文件删除时清理，不随「清除缓存」消失，从而实现增量检测（只算新图片）
+ * 2. 独立于数据库：不改动 Room schema，也不占用 FileEntity.contentHash（该列是 MD5，完整性校验要用）
+ */
 object ImageFingerprintCache {
     private const val DIR_NAME = "image_fingerprints"
 
-    /** 指纹解码目标宽度（足够小，解码快；dHash64 内部还会缩到 9x8） */
+    /** 指纹解码的目标宽度；dHash64 内部还会再缩到 9x8 */
     private const val FP_WIDTH = 64
 
-    /** 像素验证解码宽度（64px 足够区分内容，比 128px 快 4 倍 —— 修复海量候选对时验证阶段卡 80%） */
+    /** 像素验证的解码宽度：64px 足以区分内容，比 128px 快约 4 倍 */
     private const val VERIFY_WIDTH = 64
 
-    /** 像素验证阈值：平均亮度差 ≤ 12（0-255），同图不同分辨率通常 < 6 */
+    /** 像素验证阈值：平均亮度差不超过 12（量程 0-255），同图不同分辨率通常小于 6 */
     private const val PIXEL_THRESHOLD = 12f
 
     /**
-     * 像素验证签名（`.g64`）的灰度宽度。
+     * 像素验证签名的灰度宽度。
      *
-     * 它与 [VERIFY_WIDTH] 必须保持一致 —— 签名就是「把图缩到 64 宽再转灰度」的结果，
-     * 因此 [verifySameContent] 可以完全用缓存做判定，不必再解码原图。
-     * 每张约 4KB（64×48 典型值），大库总量仍远小于重新解码原图的时间成本。
+     * 必须与 [VERIFY_WIDTH] 一致：签名就是「缩到 64 宽再转灰度」的结果，
+     * 因此 [verifySameContent] 可完全依据缓存判定，不再解码原图。
+     * 每张约 4KB，大库总量仍远小于重新解码原图的时间成本。
      */
     private const val VERIFY_SIG_WIDTH = 64
 
-    /** 验证签名文件头长度：[width:2][height:2] 大端 */
+    /** 验证签名文件头长度，内容为大端的 2 字节宽与 2 字节高 */
     private const val VERIFY_SIG_HEADER = 4
 
-    /** 宽高比容差：比例差异 ≤ 3% 视为一致（排除 4:3 vs 16:9） */
+    /** 宽高比容差：差异不超过 3% 视为一致，可排除 4:3 与 16:9 这类组合 */
     private const val RATIO_TOLERANCE = 0.03f
 
-    /** 32×32 灰度预筛阈值：平均亮度差 ≤ 15 才可能内容一致（同图<6，不同图>20） */
+    /** 32×32 灰度预筛阈值：平均亮度差不超过 15 才可能内容一致（同图小于 6，不同图大于 20） */
     private const val GRAY32_PRESCREEN_THRESHOLD = 15f
 
     /** 指纹目录（公开给后台同步管理器做孤儿清理） */
     fun fingerprintDir(context: Context): File = fpDir(context)
 
     /**
-     * 某个实体对应的指纹文件名（含扩展名）。
-     * 公开给后台同步管理器构建「有效文件名集合」，用于清理改名/删除后残留的孤儿指纹。
+     * 某个实体对应的全部缓存文件名（含扩展名）。
+     *
+     * 供后台同步管理器构建有效文件名集合，清理改名或删除后残留的孤儿缓存。
      */
     fun fingerprintFileNames(entity: FileEntity): List<String> {
         val key = CacheKeys.of(entity)
@@ -81,13 +82,13 @@ object ImageFingerprintCache {
         entity: FileEntity,
     ): File = File(fpDir(context), "${CacheKeys.of(entity)}.txt")
 
-    /** 32×32 灰度缓存文件名（基于同一键，扩展名 .g32 区分） */
+    /** 32×32 灰度缓存文件，键与指纹相同，扩展名 `.g32` 区分 */
     private fun gray32File(
         context: Context,
         entity: FileEntity,
     ): File = File(fpDir(context), "${CacheKeys.of(entity)}.g32")
 
-    /** 像素验证签名缓存文件名（64 宽灰度，扩展名 .g64 区分） */
+    /** 像素验证签名缓存文件，键与指纹相同，扩展名 `.g64` 区分 */
     private fun verifySigFile(
         context: Context,
         entity: FileEntity,
@@ -129,10 +130,9 @@ object ImageFingerprintCache {
     // ==================== 一次解码产出全部感知数据 ====================
 
     /**
-     * 一次解码的全部产物。
+     * 一次解码得到的全部产物。
      *
-     * 存在意义：历史上 dHash 指纹与 32×32 灰度是**两次独立解码**（两次都解到 64 宽），
-     * 否则等于把全库白白解码一遍。这里合并为一次解码产出三样东西，首次查重耗时直接减半。
+     * 指纹、32×32 灰度与 64 宽签名必须来自同一次解码：分别解码等于把全库多解一遍。
      */
     class PerceptualData(
         val fingerprint: ImageFingerprint,
@@ -141,8 +141,9 @@ object ImageFingerprintCache {
     )
 
     /**
-     * 一次解码，产出 dHash 指纹 + 32×32 灰度 + 64 宽验证签名。
-     * 失败（非图片/损坏/无法解码）返回 null。
+     * 一次解码产出 dHash 指纹、32×32 灰度与 64 宽验证签名。
+     *
+     * 非图片、文件损坏或无法解码时返回 null。
      */
     fun computeBundle(
         context: Context,
@@ -169,12 +170,12 @@ object ImageFingerprintCache {
                 }
             }
         } catch (_: Throwable) {
-            // 捕获 Throwable（含 OutOfMemoryError）—— 单张图失败跳过，绝不崩溃闪退
+            // 捕获 Throwable 而非 Exception：含 OutOfMemoryError，单张图失败只跳过
             null
         }
     }
 
-    /** 落盘全部感知数据（三个缓存文件，各自独立失败互不影响） */
+    /** 落盘全部感知数据；三个缓存文件各自独立写入，单个失败不影响其余 */
     fun saveBundle(
         context: Context,
         entity: FileEntity,
@@ -188,8 +189,9 @@ object ImageFingerprintCache {
     }
 
     /**
-     * 读取验证签名（64 宽灰度 + 4 字节头 [w:2][h:2]）。
-     * @return 含头的完整字节数组；未缓存/损坏/尺寸不符返回 null
+     * 读取验证签名（64 宽灰度，带 4 字节宽高头）。
+     *
+     * @return 含文件头的完整字节数组；未缓存、损坏或长度不符时返回 null
      */
     fun getVerifySignature(
         context: Context,
@@ -206,7 +208,7 @@ object ImageFingerprintCache {
         }
     }
 
-    /** 32×32 灰度是否已落盘且大小正确（只做 stat，不读内容）。 */
+    /** 32×32 灰度是否已落盘且大小正确；只做 stat，不读内容 */
     fun hasGray32(
         context: Context,
         entity: FileEntity,
@@ -215,7 +217,7 @@ object ImageFingerprintCache {
         return f.exists() && f.length() == 1024L
     }
 
-    /** 验证签名是否已落盘（只做 stat + 长度判断，不读取内容）。 */
+    /** 验证签名是否已落盘；只判断存在与长度，不读内容 */
     fun hasVerifySignature(
         context: Context,
         entity: FileEntity,
@@ -233,8 +235,9 @@ object ImageFingerprintCache {
     }
 
     /**
-     * 把 Bitmap 压成 [size]×[size] 的**正方形**灰度（会拉伸，忽略宽高比）。
-     * 这是 32×32 预筛用的形态 —— 宽高比已经由粗筛的比例检查负责，这里只需要亮度分布。
+     * 把 Bitmap 压成 `size × size` 的正方形灰度，允许拉伸、忽略宽高比。
+     *
+     * 32×32 预筛只需要亮度分布，宽高比由粗筛阶段的比例检查负责。
      */
     private fun buildSquareGray(
         bitmap: Bitmap,
@@ -252,8 +255,9 @@ object ImageFingerprintCache {
         }
 
     /**
-     * 把 Bitmap 等比缩到 [width] 宽，转灰度，并在前面加 4 字节 [w:2][h:2] 头。
-     * 这是像素验证签名 —— 与 [verifySameContent] 历史实现的「各自缩到 64 宽后比公共区域」完全等价。
+     * 把 Bitmap 等比缩到 [width] 宽并转灰度，前面加 4 字节宽高头，构成像素验证签名。
+     *
+     * 与 [verifyByDecoding] 中「各自缩到同一宽度后比较公共区域」的判定等价。
      */
     private fun buildWidthGray(
         bitmap: Bitmap,
@@ -266,7 +270,7 @@ object ImageFingerprintCache {
             try {
                 val gray = grayOf(scaled) ?: return null
                 ByteArray(VERIFY_SIG_HEADER + gray.size).also { out ->
-                    // 头部记录的是【签名自身】的宽高（width × h），不是原图尺寸 —— 原图尺寸在 .txt 指纹里
+                    // 头部记录签名自身的宽高，不是原图尺寸；原图尺寸存在 .txt 指纹里
                     out[0] = ((width shr 8) and 0xFF).toByte()
                     out[1] = (width and 0xFF).toByte()
                     out[2] = ((h shr 8) and 0xFF).toByte()
@@ -281,11 +285,10 @@ object ImageFingerprintCache {
         }
 
     /**
-     * Bitmap → 灰度数组（亮度 = 0.299R + 0.587G + 0.114B）。
+     * Bitmap 转灰度数组，亮度按 0.299R + 0.587G + 0.114B 计算。
      *
-     * 核心优化：用 getPixels() 一次性取出整块像素，而不是逐像素 getPixel()。
-     * getPixel 是每次一个虚函数调用 + 一次 JNI 跨界；getPixels 只跨界一次。
-     * 历史实现（32×32 灰度、验证循环）都是逐像素调用，性能会差一到两个数量级。
+     * 必须用 getPixels() 一次取出整块像素：getPixel() 每像素一次虚调用加一次 JNI 跨界，
+     * 逐像素实现会慢一到两个数量级。
      */
     private fun grayOf(bmp: Bitmap): ByteArray? {
         val w = bmp.width
@@ -302,7 +305,7 @@ object ImageFingerprintCache {
         return gray
     }
 
-    /** 删除某实体的指纹 + 灰度 + 验证签名缓存（源文件删除时调用） */
+    /** 删除某个实体的指纹、灰度与验证签名缓存；源文件删除时调用 */
     fun delete(
         context: Context,
         entity: FileEntity,
@@ -330,11 +333,10 @@ object ImageFingerprintCache {
     }
 
     /**
-     * 计算图片感知指纹：采样解码 + dHash + 原始分辨率。
-     * 失败（非图片/损坏/无法解码）返回 null。
+     * 计算图片感知指纹：采样解码得到 dHash 与原始分辨率。
      *
-     * 性能优化：一次读取图片头（bounds）即用于采样计算 + 返回原始分辨率，
-     * 避免旧实现中 readBounds + decodeSampled 各读一次文件头的重复 I/O。
+     * 非图片、损坏或无法解码时返回 null。一次读取图片头同时用于采样计算与原始分辨率，
+     * 避免重复读取文件头。
      */
     fun computeFingerprint(
         context: Context,
@@ -348,30 +350,27 @@ object ImageFingerprintCache {
                 val dHash = VaultManager.dHash64(decoded.first)
                 ImageFingerprint(dHash, decoded.second.first, decoded.second.second)
             } finally {
-                // 显式回收解码后的 Bitmap，降低大批量图片时的 GC 压力（防 OOM）
+                // 显式回收解码后的 Bitmap，降低批量处理时的 GC 压力
                 try {
                     decoded.first.recycle()
                 } catch (_: Exception) {
                 }
             }
         } catch (_: Throwable) {
-            // 核心修复：捕获 Throwable（含 OutOfMemoryError）—— 单张图失败跳过，绝不崩溃闪退
+            // 捕获 Throwable 而非 Exception：含 OutOfMemoryError，单张图失败只跳过
             null
         }
     }
 
     /**
-     * 内容验证（组内精确确认，排除误报）：
-     * 1. 宽高比差异 ≤ 3%（4:3 vs 16:9 直接排除）。
-     * 2. 各自等比缩到 ~64 宽，比较公共区域的平均亮度差 ≤ [PIXEL_THRESHOLD]。
-     * 只有"比例一致 + 内容一致"才算同图不同分辨率。
+     * 组内精确确认，排除误报：
+     * 1. 宽高比差异不超过 3%，直接排除 4:3 与 16:9 之类的组合
+     * 2. 各自等比缩到同一宽度，公共区域的平均亮度差不超过 [PIXEL_THRESHOLD]
      *
-     * **快路径**：指纹与 `.g64` 验证签名都在缓存里时，本函数是**纯内存比较** ——
-     * 不解码、不读原图。历史上每个候选对都要把两张原图各解码一次，海量候选对时
-     * 验证阶段要跑几十分钟到几小时；铺上签名缓存后同样的候选对只需秒级。
+     * 只有比例一致且内容一致才算同图不同分辨率。
      *
-     * **慢路径**：任一缓存缺失（例如刚升级、签名还没生成）时退回读原图，
-     * 行为与历史实现完全一致 —— 只是慢，不会漏判。
+     * 快路径：指纹与 `.g64` 签名都在缓存中时是纯内存比较，不解码也不读原图；
+     * 慢路径：任一缓存缺失（例如刚升级）时退回读原图，结果一致，只是更慢。
      */
     fun verifySameContent(
         context: Context,
@@ -389,13 +388,14 @@ object ImageFingerprintCache {
                 verifyByDecoding(context, e1, e2)
             }
         } catch (_: Throwable) {
-            // 核心修复：捕获 Throwable（含 OOM）—— 单对验证失败跳过，绝不崩溃
+            // 捕获 Throwable 而非 Exception：含 OOM，单对验证失败只跳过
             false
         }
 
     /**
-     * 纯内存验证：比例取自指纹（原图宽高），像素取自 64 宽灰度签名。
-     * 数学上与 [verifyByDecoding] 等价 —— 后者也是各缩到 64 宽后逐像素比亮度。
+     * 纯内存验证：比例取自指纹中的原图宽高，像素取自 64 宽灰度签名。
+     *
+     * 与 [verifyByDecoding] 等价：后者同样缩到 64 宽后逐像素比较亮度。
      */
     internal fun verifyBySignature(
         fp1: ImageFingerprint,
@@ -432,9 +432,9 @@ object ImageFingerprintCache {
     }
 
     /**
-     * 慢路径（历史实现）：读原图解码后比对。
-     * 已顺带把逐像素 `getPixel()` 换成一次 `getPixels()` —— 后者只跨界一次 JNI，
-     * 前者每像素一次虚调用，性能相差一到两个数量级。
+     * 慢路径：读取并解码原图后比对。
+     *
+     * 像素读取用 getPixels() 一次取出，逐像素 getPixel() 会慢一到两个数量级。
      */
     private fun verifyByDecoding(
         context: Context,
@@ -456,7 +456,7 @@ object ImageFingerprintCache {
         var s1s: Bitmap? = null
         var s2s: Bitmap? = null
         try {
-            // 等比缩到同一宽度（比例一致时高度也应一致，仅取整误差 1px）
+            // 等比缩到同一宽度；比例已确认一致，高度最多相差 1px 的取整误差
             s1s =
                 Bitmap.createScaledBitmap(
                     s1,
@@ -492,7 +492,7 @@ object ImageFingerprintCache {
             if (total == 0L) return false
             return totalDiff.toFloat() / total <= PIXEL_THRESHOLD
         } finally {
-            // 核心修复：回收中间 Bitmap，降低 GC 压力（防 OOM）
+            // 回收中间 Bitmap，降低 GC 压力
             try {
                 s1s?.takeIf { it != s1 }?.recycle()
             } catch (_: Exception) {
@@ -513,8 +513,9 @@ object ImageFingerprintCache {
     }
 
     /**
-     * 读取已落盘的 32×32 灰度（半永久缓存）。
-     * @return 1024 字节灰度数组；未缓存/损坏返回 null
+     * 读取已落盘的 32×32 灰度。
+     *
+     * @return 1024 字节灰度数组；未缓存或损坏时返回 null
      */
     fun getGray32(
         context: Context,
@@ -529,7 +530,7 @@ object ImageFingerprintCache {
         }
     }
 
-    /** 将 32×32 灰度落盘（半永久，下次直接复用） */
+    /** 把 32×32 灰度落盘，供后续直接复用 */
     fun saveGray32(
         context: Context,
         entity: FileEntity,
@@ -542,15 +543,13 @@ object ImageFingerprintCache {
     }
 
     /**
-     * 原子写一个缓存文件。
+     * 原子写缓存文件：先写同目录临时文件，再 rename 到目标名。
      *
-     * 旧实现 `try { writeText/writeBytes } catch(_) {}` 把写失败完全吞掉：
-     * 一旦写盘半途失败（空间不足 / 权限 / 进程被杀），会留下 0 字节或不完整文件，
-     * 而 `hasGray32` / `hasVerifySignature` 只做 stat + 长度判断，于是「缓存不完整」
-     * 被当成命中 —— 40k 图片下「半永久缓存」退化成每轮全量重解码，且没有任何日志。
+     * 直接写目标文件时，写盘中途失败（空间不足、权限、进程被杀）会留下 0 字节或不完整文件，
+     * 而 [hasGray32] 与 [hasVerifySignature] 只做存在与长度判断，会把不完整缓存当成命中，
+     * 使半永久缓存退化为每轮全量重解码。
      *
-     * 现在先写同目录临时文件再 rename 到目标名；失败重试一次，仍失败则
-     * 记录告警并删除残留文件，让 stat 探测明确判定为未缓存，由调用方重新解码补齐。
+     * 失败重试一次，仍失败则记录告警并清理临时文件，让后续探测判定为未缓存并重新解码。
      *
      * [write] 接收临时文件，由调用方写入内容。
      */
@@ -560,15 +559,15 @@ object ImageFingerprintCache {
         label: String,
         write: (File) -> Unit,
     ) {
-        // 临时名必须唯一：同一实体的指纹/灰度/签名会被前台查重与后台预热并发写，
-        // 固定 .tmp 会让两个写入者互相删掉对方正在写的临时文件。
+        // 临时名必须唯一：同一实体的缓存会被前台查重与后台预热并发写入，
+        // 固定 .tmp 会让两个写入者互相删掉对方正在写的文件
         val tmp = File(target.parentFile, target.name + "." + UUID.randomUUID() + ".tmp")
         repeat(2) { attempt ->
             try {
                 if (tmp.exists()) tmp.delete()
                 write(tmp)
-                // 同目录 rename 在 POSIX 上原子覆盖目标。不再「先删目标再改名」——
-                // 那条回退一旦在删除后改名失败，会把原本有效的旧缓存也一起弄丢。
+                // 同目录 rename 原子覆盖目标；不能改成「先删目标再改名」，
+                // 删除后改名失败会把原本有效的旧缓存一起丢掉
                 if (tmp.renameTo(target)) return
             } catch (e: Throwable) {
                 if (attempt == 1) {
@@ -580,20 +579,19 @@ object ImageFingerprintCache {
                 }
             }
         }
-        // 两次都失败：只清理本次的临时文件。绝不动 target —— 写失败时磁盘上原有的
-        // 缓存可能仍然有效（只是这次没更新），删掉它纯属自损。
+        // 两次都失败时只清理本次临时文件，不动 target：磁盘上原有缓存可能仍然有效，
+        // 删除它只会造成损失
         runCatching { tmp.delete() }
         PjmLogger.w("ImageFingerprintCache", "缓存写入放弃 $label: ${entity.relativePath}")
     }
 
     /**
-     * 获取 32×32 灰度缩略图（读缓存优先；未缓存则计算并落盘）。
+     * 取 32×32 灰度：优先读缓存，未缓存则计算并落盘。
      *
-     * 灰度图落盘后，首次查重时计算一次，
-     * 之后的查重全部走缓存 —— 秒级跳过灰度阶段，不再重复解码大图。
-     * 删除源文件时 delete() 会同步清理 .g32，保证无孤儿残留。
+     * 首次查重时计算一次，之后全部走缓存，不再重复解码大图；
+     * 源文件删除时 [delete] 会同步清理 `.g32`，不留孤儿文件。
      *
-     * @return 32×32=1024 字节灰度数组（0-255），失败返回 null
+     * @return 1024 字节灰度数组（0-255）；失败返回 null
      */
     fun getOrComputeGray32(
         context: Context,
@@ -605,10 +603,10 @@ object ImageFingerprintCache {
         return try {
             val decoded = decodeSampledWithBounds(file, 64)?.first ?: return null
             try {
-                // 核心优化：改用 buildSquareGray（内部走 getPixels 一次取像素），
-                // 替换原先 32×32=1024 次 getPixel() 的逐像素调用。
+                // 用 buildSquareGray 内部一次 getPixels 取像素，
+                // 取代 1024 次 getPixel() 的逐像素调用
                 val gray = buildSquareGray(decoded, 32) ?: return null
-                // 落盘半永久缓存
+                // 写入半永久缓存
                 saveGray32(context, entity, gray)
                 gray
             } finally {

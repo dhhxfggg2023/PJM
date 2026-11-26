@@ -6,11 +6,11 @@ import android.media.audiofx.Equalizer
 /**
  * 全局音频设置：5 段均衡器 + 应用内音量。
  *
- * 为什么存在 SharedPreferences 而不是 DataStore：播放发生在 [AudioPlaybackService] 与
- * 各个 ExoPlayer 里，有些调用点不是协程上下文，同步读取更省事；这里只有几个数字。
+ * 存储用 SharedPreferences 而非 DataStore：读取点分散在播放组件里，部分不在协程上下文，
+ * 同步读取更直接，且这里只有几个数值。
  *
- * 均衡器挂在「全局输出」（audio session 0）：它作用于整个媒体输出，和 ExoPlayer 的
- * audio session 解耦，后台助眠、视频、发现页都吃同一份设置。
+ * 均衡器挂在全局输出（audio session 0），作用于整个媒体输出、与 ExoPlayer 的 session 解耦，
+ * 因此后台播放、视频与发现页共用同一份设置。
  */
 object AudioSettings {
     private const val TAG = "AudioSettings"
@@ -19,7 +19,7 @@ object AudioSettings {
     private const val KEY_VOLUME = "app_volume"
     private const val BAND_COUNT = 5
 
-    /** UI 上展示的 5 个频段中心频率（Hz），实际应用时映射到设备最近的分带 */
+    /** 界面展示的 5 个频段中心频率（Hz）；应用时映射到设备上最近的分带 */
     val BAND_FREQS = intArrayOf(60, 230, 910, 3600, 14000)
     val BAND_LABELS = arrayOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
 
@@ -27,8 +27,10 @@ object AudioSettings {
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    /** 均衡器是否启用 */
     fun isEqualizerEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, false)
 
+    /** 开关均衡器，并立即把设置应用到系统效果 */
     fun setEqualizerEnabled(
         context: Context,
         enabled: Boolean,
@@ -37,9 +39,10 @@ object AudioSettings {
         applyEqualizer(context)
     }
 
-    /** 应用内音量 0..1，不修改系统音量 */
+    /** 应用内音量，取值 0..1，不改动系统音量 */
     fun appVolume(context: Context): Float = prefs(context).getFloat(KEY_VOLUME, 1f).coerceIn(0f, 1f)
 
+    /** 设置应用内音量，越界值会被夹到 0..1 */
     fun setAppVolume(
         context: Context,
         volume: Float,
@@ -47,12 +50,13 @@ object AudioSettings {
         prefs(context).edit().putFloat(KEY_VOLUME, volume.coerceIn(0f, 1f)).apply()
     }
 
-    /** 每段增益，单位 dB（-12..12） */
+    /** 单个频段的增益，单位 dB，取值 -12..12 */
     fun bandGainDb(
         context: Context,
         index: Int,
     ): Float = prefs(context).getFloat("band_" + index, 0f).coerceIn(-12f, 12f)
 
+    /** 设置单个频段增益，并立即重新应用均衡器 */
     fun setBandGainDb(
         context: Context,
         index: Int,
@@ -63,7 +67,10 @@ object AudioSettings {
     }
 
     /**
-     * 把设置应用到系统均衡器。失败（设备不支持/被占用）只记日志，不影响播放。
+     * 把设置应用到系统均衡器。
+     *
+     * 设备不支持或效果被占用时只记日志，不得中断播放。
+     * 同步方法：全局只有一个 Equalizer 实例，并发调用必须串行。
      */
     @Synchronized
     fun applyEqualizer(context: Context) {

@@ -22,11 +22,10 @@ import javax.inject.Inject
 /**
  * 可备份的已安装应用（列表用）。
  *
- * 刻意不持有图标：一百多个应用的 Icon 一次性加载会白占几十 MB 堆，
+ * 刻意不持有图标：一百多个应用的 Icon 一次性加载会白占几十 MB 堆内存，
  * 由列表行按可见性懒加载（见 AppBackupScreen 的 AppIconBox）。
  *
- * @property apkBytes 主 APK + 全部分片的体积之和，用于「大概要占多少空间」的提示
- * （只备份单个 APK，没有分片概念）
+ * @property apkBytes 主 APK 与全部分片的体积之和，用于提示「大概要占多少空间」
  */
 data class BackupAppInfo(
     val packageName: String,
@@ -36,20 +35,24 @@ data class BackupAppInfo(
     val apkBytes: Long,
     val isSystem: Boolean,
 ) {
-    /** 小写化的搜索键：按应用名或包名都能过滤 */
+    /**
+     * 小写化的搜索键：应用名与包名都能命中。
+     */
     val searchKey: String = (label + " " + packageName).lowercase()
 }
 
 /**
- * 备份应用筛选规则（纯函数，方便单测钉死）：只保留用户安装的应用。
- * 更新过的系统应用仍然带 [ApplicationInfo.FLAG_SYSTEM]，同样排除。
+ * 备份应用的筛选规则，纯函数以便单测钉住：只保留用户安装的应用。
+ * 被商店更新过的系统应用仍带 [ApplicationInfo.FLAG_SYSTEM]，同样排除。
  */
 internal fun isBackupableApp(
     info: ApplicationInfo,
     selfPackage: String,
 ): Boolean = info.packageName != selfPackage && (info.flags and ApplicationInfo.FLAG_SYSTEM) == 0
 
-/** 备份过程中的进度：字节级细读由 [ApkExporter] 提供，这里只保留界面要显示的数字。 */
+/**
+ * 备份进度：字节级细节由 [ApkExporter] 提供，这里只保留界面需要的数字。
+ */
 data class AppBackupProgress(
     val currentIndex: Int,
     val totalApps: Int,
@@ -61,7 +64,7 @@ data class AppBackupProgress(
 /**
  * 「备份已安装应用」页面的状态与动作。
  *
- * 单独一个 ViewModel 而不塞进 SettingsViewModel：设置页那个 StateFlow 已经用 combine
+ * 单独一个 ViewModel 而不塞进 SettingsViewModel：后者那个 StateFlow 已经用 combine
  * 拼了太多东西，再加一份应用列表会让每次勾选都重算整张设置状态。
  */
 @HiltViewModel
@@ -77,7 +80,9 @@ class AppBackupViewModel
         private val _isLoading = MutableStateFlow(true)
         val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-        /** 搜索关键词（已做 300ms 防抖，见 [onQueryChange]） */
+        /**
+         * 搜索关键词，已做 300ms 防抖（见 [onQueryChange]）。
+         */
         private val _query = MutableStateFlow("")
         val query: StateFlow<String> = _query.asStateFlow()
 
@@ -97,7 +102,7 @@ class AppBackupViewModel
         }
 
         /**
-         * 搜索防抖 300ms：输入框每敲一个字都过滤一次，一百多个应用的列表会抖得看不清结果，
+         * 搜索防抖 300ms：每敲一个字都过滤一次时，一百多个应用的列表会抖得看不清结果，
          * 也会让每帧都重排列表。
          */
         fun onQueryChange(raw: String) {
@@ -128,9 +133,9 @@ class AppBackupViewModel
         /**
          * 读取已安装应用。
          *
-         * 过滤规则：去掉本应用自身和全部系统应用。
-         * [ApplicationInfo.FLAG_SYSTEM] 标记预装系统应用；[ApplicationInfo.FLAG_UPDATED_SYSTEM_APP]
-         * 标记被商店更新过的系统应用 —— 它仍是系统应用，只是版本号更新，同样不备份。
+         * 过滤规则：去掉本应用自身与全部系统应用。
+         * [ApplicationInfo.FLAG_SYSTEM] 标记预装应用；[ApplicationInfo.FLAG_UPDATED_SYSTEM_APP]
+         * 标记被商店更新过但仍持系统签名的应用，同样不备份。
          * 只保留用户自己安装的应用。
          */
         private fun loadApps() {
@@ -193,10 +198,14 @@ class AppBackupViewModel
                 packageInfo.versionCode.toLong()
             }
 
-        /** 正在备份：防止连点导致同一批应用被提取两次（会得到两份重复的 APK） */
+        /**
+         * 是否正在备份。用于防止连点：同一批应用被提取两次会得到两份重复的 APK。
+         */
         private var running = false
 
-        /** 开始备份当前选中的应用；重复点击会被 [running] 挡住。 */
+        /**
+         * 开始备份当前选中的应用；重复点击会被 [running] 挡住。
+         */
         fun startBackup() {
             val targets = _selected.value.toList()
             if (targets.isEmpty() || running) return
@@ -209,8 +218,8 @@ class AppBackupViewModel
                     val totalBytes = sizes.sum().coerceAtLeast(1L)
                     val result =
                         ApkExporter.exportApps(context, targets, fileDao) { index, total, label, loaded, appTotal ->
-                            // 导出器只报「当前应用」的字节数：前面已完成的应用体积要在这里补上，
-                            // 否则进度条每换一个应用就归零重来，用户会以为备份卡住/重头开始。
+                            // 导出器只报当前应用的字节数，已完成应用的体积要在这里补上：
+                            // 否则进度条每换一个应用就归零重来，用户会以为备份卡住或重头开始。
                             val completedBytes = sizes.take((index - 1).coerceIn(0, sizes.size)).sum()
                             _progress.value =
                                 AppBackupProgress(
@@ -228,8 +237,8 @@ class AppBackupViewModel
                     _progress.value = null
                     throw cancel
                 } catch (e: Throwable) {
-                    // 提取 APK 要读 sourceDir、写库目录：空间不足/权限异常都可能发生。
-                    // viewModelScope 没有全局 CoroutineExceptionHandler，漏掉这个 catch 就是闪退。
+                    // 提取 APK 要读 sourceDir 并写库目录，空间不足或权限异常都可能发生。
+                    // viewModelScope 没有全局 CoroutineExceptionHandler，漏掉这层 catch 就会闪退。
                     _progress.value = null
                     PjmLogger.e(TAG, "备份应用失败: ${e.javaClass.simpleName}", e as? Exception)
                     _outcome.value = ApkExporter.BackupOutcome(emptyList())

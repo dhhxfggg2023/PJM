@@ -15,9 +15,10 @@ interface IFileBridgeService {
      * 复制文件到目标路径。
      * @param srcPath 源文件绝对路径
      * @param destPath 目标文件绝对路径
+     * @param allowedRoot 允许的落点根目录（应用自身 external-files，由调用方用真实 Context 取得）
      * @return 成功复制的字节数；失败返回 -1
      */
-    long copyFile(String srcPath, String destPath);
+    long copyFile(String srcPath, String destPath, String allowedRoot);
 
     /**
      * 删除文件或目录（目录递归删除）。

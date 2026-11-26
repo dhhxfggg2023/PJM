@@ -30,16 +30,15 @@ interface TakeoverJobDao {
     @Query("SELECT * FROM takeover_jobs WHERE uri IN (:keys) LIMIT 1")
     suspend fun findByAnyUri(keys: List<String>): TakeoverJobEntity?
 
-    /** 崩溃残留的 PENDING 记录：删掉后重新走完整入库流程 */
+    /** 删除单条记录：清掉进程被杀后残留的 PENDING 行，使其重新走完整入库流程 */
     @Query("DELETE FROM takeover_jobs WHERE uri = :uri")
     suspend fun deleteByUri(uri: String)
 
     /**
      * 只改状态，保留 createdAt。
      *
-     * 旧实现每条状态变更都用 [upsert] 重建整行 —— createdAt 被覆盖成「当前时间」，
-     * 失败记录的 7 天清理与展示排序都会因此漂移。行必然已由 PENDING 插入过，
-     * 否则影响 0 行（不报错）。
+     * createdAt 是失败记录的展示排序与 7 天清理的依据，用 [upsert] 重建整行会把它刷成当前时间。
+     * 行必然已由 PENDING 插入过；未命中时影响 0 行且不报错。
      */
     @Query("UPDATE takeover_jobs SET status = :status WHERE uri = :uri")
     suspend fun updateStatus(
@@ -47,14 +46,14 @@ interface TakeoverJobDao {
         status: String,
     )
 
+    /** 按状态统计的行数流（设置页的失败提示行） */
     @Query("SELECT COUNT(*) FROM takeover_jobs WHERE status = :status")
     fun observeCountByStatus(status: String): Flow<Int>
 
     /**
-     * 清掉早已收尾的记录，避免表随着时间无限增长。
+     * 清掉已收尾的记录，避免表随时间无限增长。
      *
-     * 失败态（IMPORT_FAILED / DELETE_FAILED）也只在 7 天内保留给用户看/重试，
-     * 超过后同样清掉 —— 旧实现只清 IMPORTED，失败记录会永久占表。
+     * 失败态（IMPORT_FAILED / DELETE_FAILED）同样只在 7 天内保留给用户查看与重试，超期一并清理。
      */
     @Query("DELETE FROM takeover_jobs WHERE status IN (:finishedStatuses) AND createdAt < :cutoff")
     suspend fun pruneFinished(

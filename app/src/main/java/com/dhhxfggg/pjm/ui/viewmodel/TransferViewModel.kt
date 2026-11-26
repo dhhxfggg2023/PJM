@@ -10,6 +10,7 @@ import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.transfer.PcLinkClient
 import com.dhhxfggg.pjm.domain.transfer.PcTask
 import com.dhhxfggg.pjm.domain.transfer.VaultTransferServer
+import com.dhhxfggg.pjm.domain.util.CryptoUtils
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.VaultManager
@@ -33,8 +34,8 @@ import javax.inject.Inject
 /**
  * 本批推送失败的单个文件。
  *
- * 带 [entity] 是为了在「失败文件」弹窗里给图片/视频显示缩略图 —— 只给文件名，
- * 用户没法判断失败的是哪一张。文本等出不了缩略图的类型只显示文件名与原因。
+ * 带 [entity] 是为了在「失败文件」弹窗里给图片和视频显示缩略图 —— 只给文件名，
+ * 用户无法判断失败的是哪一张；文本等出不了缩略图的类型只显示文件名与原因。
  */
 data class TransferFailedItem(
     val name: String,
@@ -80,9 +81,9 @@ data class TransferUiState(
 )
 
 /**
- * 「传到电脑」页：手机起服务（只绑回环），PC 工具经 adb 隧道连接。
- * 两个方向都由手机发起：发到电脑 = 手机逐个文件推给电脑（进度在本地算）；
- * 取回手机 = 手机直接拉电脑的文件夹。
+ * 「传到电脑」页：手机起服务（只绑回环地址），PC 工具经 adb 隧道连接。
+ * 两个方向都由手机发起：发到电脑是手机逐个文件推给电脑（进度本地计算）；
+ * 取回手机是手机直接拉取电脑上的文件夹。
  */
 @HiltViewModel
 class TransferViewModel
@@ -97,14 +98,13 @@ class TransferViewModel
         private val client = PcLinkClient()
         private var pollJob: Job? = null
 
-        // 短时间连点只留最后一条提示：Toast 排队会连弹好几次
+        // 短时间连点只保留最后一条提示，否则 Toast 会排队连弹好几次
         private var lastToast: android.widget.Toast? = null
         // 「这个文件电脑上有没有」只由电脑端判断：它先查自己的账本 .pjm-push.tsv，
-        // 再 stat 磁盘确认文件真的在，两样都对才回 skipped:true。
-        // 手机端曾经在发送前用本地 pushed 集合先筛一遍 —— 那是错的：
-        // 换接收目录 / 换电脑 / 重装工具后这个集合全部失效，文件被手机静默跳过，
-        // 新目录里就永远收不齐，而界面还显示「全部传完」。
-        // 现在每个文件都发出去，由接收方裁决；换目录最多重传一遍请求。
+        // 再 stat 磁盘确认文件确实在，两者都对才回 skipped:true。
+        // 手机端不能先用本地 pushed 集合预筛：换接收目录、换电脑或重装工具后该集合会全部失效，
+        // 文件被静默跳过，新目录里永远收不齐，界面却显示「全部传完」。
+        // 因此每个文件都发出去，由接收方裁决。
 
         @Volatile
         private var pushCancel = false
@@ -131,10 +131,9 @@ class TransferViewModel
 
         fun toggleServer() {
             if (_state.value.serverRunning) {
-                // 正在推送/取回时不能关：关掉会把 importing / importDone / importTotal 一起清零，
-                // 进度条与「停止」按钮随之消失，但协程仍在 viewModelScope 上跑、
-                // 已打开的下载流也会把当前文件传完 —— 用户看不到进度、也点不到停止。
-                // 先让用户用「停止」结束这一批，再关服务。
+                // 正在推送或取回时不能关服务：关掉会把 importing、importDone、importTotal 一起清零，
+                // 进度条与「停止」按钮随之消失，但协程仍在 viewModelScope 上运行、已打开的下载流
+                // 也会把当前文件传完 —— 用户既看不到进度也点不到停止。应先「停止」结束本批再关服务。
                 if (_state.value.push?.active == true || _state.value.importing) {
                     toast(context.getString(R.string.transfer_stop_before_close))
                     return
@@ -174,10 +173,10 @@ class TransferViewModel
             pollJob =
                 viewModelScope.launch {
                     while (isActive) {
-                        // 电脑端 PJM-Link 是单线程：手机正在推文件时，state() 请求在对端排队，
-                        // 超过 8s 读超时 → state() 返回 null → 被误判「电脑端离线」。
-                        // 推送期间进度完全由手机本地算（不等电脑端回报），所以这几轮直接跳过，
-                        // 推完（push.active 变 false）立刻恢复轮询。
+                        // 电脑端 PJM-Link 是单线程：手机正在推文件时，state() 请求会在对端排队，
+                        // 超过 8s 读超时后返回 null，被误判成「电脑端离线」。
+                        // 推送期间进度完全由手机本地计算，无需电脑端回报，因此这几轮直接跳过，
+                        // 推完（push.active 变为 false）立刻恢复轮询。
                         if (_state.value.push?.active == true) {
                             delay(1200)
                             continue
@@ -234,15 +233,23 @@ class TransferViewModel
         /** 重新读一遍可选日期（入库后日期会变多，回页面时刷新） */
         fun refreshDates() {
             viewModelScope.launch {
-                // 核心修复：原来只刷新日期不刷新文件清单，服务开启后新建的文件 PC 端永远看不到
+                // 日期与文件清单必须一起刷新，只刷日期会让服务开启后新建的文件在 PC 端永远看不到
                 files = withContext(Dispatchers.IO) { loadAllFiles() }
                 val groups = withContext(Dispatchers.IO) { runCatching { fileDao.getImportCountsByDay() }.getOrDefault(emptyList()) }
-                val recent = groups.takeLast(40).reversed()
-                val list = recent.map { it.day }
+                // 日期列表走 importedDay 索引的 DISTINCT + DESC + LIMIT，不必为列名把全表分组结果排序；
+                // 数量仍取自 groups（没有按日期求数量的 DAO 方法能替掉这次聚合）。
+                // 聚合结果给的是整数入库日；电脑端目录名要 yyyy-MM-dd，在这里统一转换，
+                // 免得 SQL 为了拼字符串再对每行求一次 date(...)，把索引让给热力图用
+                val recentDays =
+                    withContext(Dispatchers.IO) {
+                        // 限制 40 天：跨年库全量去重会让按月分组的日期网格膨胀、刷新变慢。
+                        runCatching { fileDao.getRecentImportDays(40) }.getOrDefault(emptyList())
+                    }
+                val list = recentDays.map { formatEpochDay(it.toLong()) }
                 _state.value =
                     _state.value.copy(
                         dates = list,
-                        dateCounts = recent.associate { it.day to it.count },
+                        dateCounts = groups.associate { formatEpochDay(it.epochDay.toLong()) to it.count },
                         selectedDates = _state.value.selectedDates.intersect(list.toSet()),
                         message = if (list.isEmpty()) context.getString(R.string.transfer_dates_all) else context.getString(R.string.transfer_dates_refreshed, list.size),
                     )
@@ -250,7 +257,9 @@ class TransferViewModel
             }
         }
 
-        /** 立即弹一条提示：按钮点下去必须有反应，不能只更新一个页面底部的状态文本 */
+        /**
+         * 立即弹一条提示：按钮点下去必须有即时反馈，不能只更新页面底部的状态文本。
+         */
         private fun toast(text: String) {
             if (text.isBlank()) return
             viewModelScope.launch {
@@ -265,8 +274,9 @@ class TransferViewModel
 
         /** 手动测试与电脑端的连通性（「测试连接」按钮） */
         fun probe() {
-            // 连点时只认第一次，避免重复发起探测
+            // 先同步置门禁再 launch，避免连点时在协程置位前重复发起探测。
             if (_state.value.checking) return
+            _state.value = _state.value.copy(checking = true, message = context.getString(R.string.transfer_checking_connection))
             viewModelScope.launch {
                 _state.value = _state.value.copy(checking = true, message = context.getString(R.string.transfer_checking_connection))
                 val snapshot = withContext(Dispatchers.IO) { client.state() }
@@ -321,12 +331,15 @@ class TransferViewModel
         /**
          * 发到电脑：手机自己把文件推过去。
          *
-         * 进度、速度、剩余全部在手机本地算——传多快取决于手机读盘和 USB 隧道，
-         * 不该等电脑端回报一个任务状态才知道走到哪一步。
+         * 进度、速度与剩余数量全部在手机本地计算：传输速度取决于手机读盘与 USB 隧道，
+         * 不应等电脑端回报任务状态才知道走到哪一步。
          */
         fun startPush(dates: List<String>) {
             val snapshot = _state.value
             if (snapshot.checking || snapshot.push?.active == true) return
+            // 先同步置门禁再 launch：否则慢网连点时两次调用都在协程里才置 checking，
+            // 窗口期内会启动两个推送协程，同一批文件被上传两遍。
+            _state.value = snapshot.copy(checking = true, message = context.getString(R.string.transfer_checking_pc))
             viewModelScope.launch {
                 _state.value = _state.value.copy(checking = true, message = context.getString(R.string.transfer_checking_pc))
                 val probe = withContext(Dispatchers.IO) { client.state() }
@@ -347,7 +360,7 @@ class TransferViewModel
                             runCatching { fileDao.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
                         }
                     }
-                // 核心修复：4 万条实体逐条日期格式化原本跑在主线程（明显掉帧/ANR 风险），移到 IO
+                // 数万条实体逐条格式化日期必须放在 IO：留在主线程会明显掉帧甚至 ANR
                 val chosen =
                     withContext(Dispatchers.IO) {
                         all.filter { entity ->
@@ -355,7 +368,7 @@ class TransferViewModel
                             dates.isEmpty() || dates.contains(fmt.format(java.util.Date(stamp)))
                         }
                     }
-                // 存在性/大小校验依赖磁盘 stat，同样在主线程执行过一次；这里一次性在 IO 里算好
+                // 存在性与大小校验依赖磁盘 stat，同样在 IO 里一次性算好
                 val existsOnDisk =
                     withContext(Dispatchers.IO) {
                         chosen.associateWith { entity ->
@@ -375,7 +388,7 @@ class TransferViewModel
                 var bytes = 0L
                 val failedItems = mutableListOf<TransferFailedItem>()
                 var lastUiAt = 0L
-                // 速率改为 1 秒时间窗平均值：150ms 瞬时差值跳得太快，肉眼读不出来
+                // 速率用 1 秒时间窗的平均值：150ms 的瞬时差值跳得太快，肉眼读不出来
                 var speedWindowAt = System.currentTimeMillis()
                 var speedWindowBytes = 0L
                 var shownSpeed = 0L
@@ -539,13 +552,12 @@ class TransferViewModel
                     if (list.isEmpty()) continue
                     totalFiles = totalFiles.coerceAtLeast(done + list.size)
                     // 判断「这个文件已经在库里」以数据库为准：同一分类 + 同名 + 同大小。
-                    // 旧实现用一份只增不减的 SharedPreferences 账本（key 还带了电脑端的
-                    // 日期目录），既不会在删除文件时清理，也认不出「同一天里换了个目录」。
-                    // 结果是从电脑取回 → 手机上删掉 → 想再取回来时被静默跳过。
-                    // 数据库行跟着文件一起删，天然不会有这个毛病。
+                    // 用一份只增不减的 SharedPreferences 账本（且 key 里带电脑端日期目录）时，
+                    // 删除文件不会清理、也认不出同一天换过的目录，从电脑取回、手机上删掉后再取回
+                    // 就会被静默跳过；数据库行跟着文件一起删，天然没有这个问题。
                     //
-                    // 每个分类只查一次库、建成本地集合：图片分类有 4 万条，若每个文件都
-                    // 单独查一次「库里有没有」，整体是 O(文件数 × 库内条数)，取回会卡死。
+                    // 每个分类只查一次库并建成本地集合：图片分类有数万条，若每个文件都单独查一次
+                    // 「库里有没有」，整体是 O(文件数 × 库内条数)，取回会卡死。
                     // 集合在导入过程中同步 add，同一次取回里重复出现的文件也不会下两次。
                     val knownInVault =
                         withContext(Dispatchers.IO) {
@@ -564,14 +576,17 @@ class TransferViewModel
                         }
                         try {
                             withContext(Dispatchers.IO) {
-                                saveOne(folder.category, folder.date, item.name, { read -> bytes += read }, { importCancel })
+                                // saveOne 的 onBytes 回传的是【本文件累计读取字节】（见 PcLinkClient.download），
+                                // 不能直接 += 到全局 bytes，否则一个 N 块文件会被记成 1+2+...+N 块。
+                                // 与上传路径一致：先记 base，再用 base + 当前文件进度覆盖。
+                                val base = bytes
+                                saveOne(folder.category, folder.date, item.name, { read -> bytes = base + read }, { importCancel })
                             }
                             done++
                         } catch (e: Exception) {
                             done++
-                            // 下载失败：把刚占位的键撤回来。
-                            // 否则同一次导入里后续出现的同名同大小文件会被误判成「已在库」而跳过，
-                            // 而这批文件其实一个都没落盘。
+                            // 下载失败要把刚占位的键撤回来：否则同一次导入里后续出现的同名同大小文件
+                            // 会被误判成「已在库」而跳过，而这批文件其实一个都没落盘。
                             knownInVault.remove(item.name to item.size)
                             // 用户主动停止不算失败：不弹红字，只在结尾给一句「已停止」
                             if (!importCancel) {
@@ -600,8 +615,8 @@ class TransferViewModel
                     _state.value.copy(
                         importing = false,
                         importCancelled = cancelled,
-                        // 保留真实分母：旧实现把它改成 done，于是进度条恒为 100%、
-                        // 文案变成「已导入 535/535」—— 用户看不出这一批本来该有多少个。
+                        // 保留真实分母：把它改成 done 会让进度条恒为 100%，
+                        // 文案变成「已导入 535/535」，用户就看不出这一批本来该有多少个。
                         importError = if (failed > 0) context.getString(R.string.transfer_import_failed, failed) else null,
                         message =
                             if (cancelled) {
@@ -616,7 +631,7 @@ class TransferViewModel
         /**
          * 把电脑端的 yyyy-MM-dd 目录名解析成本地时区的入库时刻（当天 00:00）。
          *
-         * 用 SimpleDateFormat 而不是 java.time：minSdk 24，java.time 在 API 26 以下没有脱糖支持会崩。
+         * 用 SimpleDateFormat 而非 java.time：minSdk 是 24，java.time 在 API 26 以下没有脱糖支持，会崩。
          * 解析失败（目录名异常）时返回 null，调用方退回「当前时间」。
          */
         private fun folderDateMillis(date: String): Long? =
@@ -645,12 +660,24 @@ class TransferViewModel
             val dir = File(root, category).apply { mkdirs() }
             val ext = FileUtils.getFileExtension(name)
             val uuid = UUID.randomUUID().toString()
-            val part = File(dir, uuid + ".part")
+            // 临时名必须带 CryptoUtils.TEMP_FILE_MARKER：下载中途被杀时残留的文件会留在分类目录里，
+            // 而全量同步/命名迁移只靠 VaultManager.isTransientFile（判本标记）过滤，
+            // 用 ".part" 这种自定义后缀等于把半截文件直接暴露成正式资产。
+            val part = File(dir, uuid + CryptoUtils.TEMP_FILE_MARKER + System.currentTimeMillis())
             val final = File(dir, if (ext.isEmpty()) uuid else uuid + "." + ext)
             try {
                 client.download(category, date, name, part, onBytes, isCancelled)
             } catch (e: Exception) {
-                // 核心修复：下载失败/被取消时 .part 残留会一直堆在分类目录里（既不进库也不清理）
+                // 下载失败或被取消时要清理临时文件：否则残留会一直堆在分类目录里，既不进库也不清理
+                part.delete()
+                throw e
+            }
+            // 先刷盘再改名：只写进页缓存就 rename，进程/设备在回写前掉电，目录里会出现一个
+            // 名字正确、内容残缺（甚至 0 字节）的文件 —— 它长度非 0 检查能过，入库后就是坏档。
+            // 必须 fsync 到存储介质后，rename 才真正表示「这份内容已经是完整的」。
+            try {
+                java.io.FileOutputStream(part, true).use { it.fd.sync() }
+            } catch (e: Exception) {
                 part.delete()
                 throw e
             }
@@ -658,9 +685,9 @@ class TransferViewModel
                 part.delete()
                 error(context.getString(R.string.transfer_write_vault_failed))
             }
-            // 取回的文件沿用电脑上那个日期目录的日期，不记成「今天入库」。
-            // 否则从电脑搬回 80 GB 老文件，热力图会在同一天堆出一个假峰值，
-            // 历史分布全被压平 —— 那些文件本来就是那天进来的。
+            // 取回的文件沿用电脑上日期目录的日期，不记成「今天入库」：
+            // 否则从电脑搬回几十 GB 老文件，热力图会在同一天堆出假峰值，历史分布被压平 ——
+            // 那些文件本来就是那天入库的。
             val stamp = folderDateMillis(date) ?: System.currentTimeMillis()
             fileDao.upsertLocked(
                 FileEntity(
@@ -673,6 +700,8 @@ class TransferViewModel
                     extension = ext,
                     contentHash = null,
                     importedAt = stamp,
+                    // 取回的文件按电脑上的日期目录回填入库日，热力图才不会把老文件堆到今天
+                    importedDay = FileEntity.importedDayOf(stamp, stamp),
                 ),
             )
         }
@@ -680,5 +709,8 @@ class TransferViewModel
         override fun onCleared() {
             pollJob?.cancel()
             server.stop()
+            // 进程被杀不会走这里，但正常的 ViewModel 销毁要删掉令牌，
+            // 避免外部私有目录长期残留可访问本服务的凭据。
+            deleteTransferToken()
         }
     }
