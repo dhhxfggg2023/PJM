@@ -36,26 +36,33 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * PJM 工业级文件浏览器 - 极致精简版
+ * 目录选择弹窗，用于为入库任务挑选来源目录。
+ *
+ * 三条读取路径并存，按可用性依次优先：特权枚举（shell 身份）、SAF 授权、File API。
+ * Android 11 起 File API 读不到 Android/data 下的内容，只有前两条能穿透。
+ *
+ * @param onDismiss 关闭弹窗
+ * @param onFolderSelected 选定目录后回传其 Uri
+ * @param onRequestSafAuth 需要用户授权时回调；参数为要精确定位的包名，null 表示请求通用授权
+ * @param extraTreeUri 刚拿到、尚未持久化的树 URI，仅在本次会话内可用
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PjmFolderPickerDialog(
     onDismiss: () -> Unit,
     onFolderSelected: (Uri) -> Unit,
-    onRequestSafAuth: (String?) -> Unit, // 核心修复：重新引入授权请求回调
-    extraTreeUri: Uri? = null, // 核心修复：刚授权（可能未持久化）的树 URI，会话内穿透用
+    onRequestSafAuth: (String?) -> Unit,
+    extraTreeUri: Uri? = null,
 ) {
     val context = LocalContext.current
     var currentRawDir by remember { mutableStateOf(Environment.getExternalStorageDirectory()) }
     var currentDocDir by remember { mutableStateOf<DocumentFile?>(null) }
-    // 核心修复：SAF 穿透进入应用目录时记录真正授权的 tree URI，
-    // 枚举子目录（download 等）的 manual query 必须用 tree URI，
+    // 当前所在目录对应的授权树 URI。枚举子目录时的 manual query 必须用 tree URI，
     // 传 document URI 会被 ExternalStorageProvider 拒绝。
     var currentTreeUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    // 核心优化：搜索延迟过滤 —— 输入框保持即时响应，列表只在停止输入 300ms 后重建一次，
-    // 避免每敲一个字符就重新过滤/排序整个目录。
+    // 搜索做延迟过滤：输入框保持即时响应，列表只在停止输入 300ms 后重建一次，
+    // 避免每敲一个字符就重新过滤、排序整个目录。
     var debouncedQuery by remember { mutableStateOf("") }
     LaunchedEffect(searchQuery) {
         if (searchQuery.isBlank()) {
@@ -67,25 +74,25 @@ fun PjmFolderPickerDialog(
     }
 
     val persistedPermissions = remember { context.contentResolver.persistedUriPermissions }
-    // 核心修复：授权目标改为整个内部存储根 (primary:)，Android 13+ 无法直接授权 Android/data。
-    // 同时兼容历史版本中已授权的 Android/data 树。
-    // 刚授权（可能未持久化）的树 URI 也纳入判断 —— 解决"授权后打不开应用内部文件夹"。
+    // 是否已拿到存储根（primary:）的授权。Android 13+ 无法单独授权 Android/data，
+    // 因此以存储根为准，同时兼容历史版本遗留的 Android/data 授权。
+    // 刚拿到、尚未持久化的树 URI 也计入，否则授权返回后会打不开应用内部文件夹。
     val hasRootAuth =
         persistedPermissions.any {
             val u = it.uri.toString().lowercase()
             u.contains("tree/primary%3a") || u.endsWith("/tree/primary") || u.contains("primary%3aandroid%2fdata")
         } ||
             extraTreeUri?.toString()?.lowercase()?.contains("tree/") == true
-    // 核心修复：特权模式（内置服务/Shizuku，shell 身份）可用时，无需 SAF 授权即可访问 Android/data。
-    // 日志证实模拟器上特权服务已生效且扫描成功，UI 不应再反复提示授权。
-    // isAvailable 是 suspend（需 ping 特权进程），用 produceState 在后台协程检测，不阻塞 UI。
+    // 特权模式（内置服务或 Shizuku，以 shell 身份运行）可用时无需 SAF 授权即可读 Android/data，
+    // 此时不应再向用户索要授权。isAvailable 是 suspend（要 ping 特权进程），
+    // 放在后台协程检测，不阻塞界面。
     val privilegedAvailable by produceState(initialValue = false) {
         value = EmbeddedPrivilegedIo.isAvailable(context)
     }
-    // MT 管理器同款：所有文件访问权限（MANAGE_EXTERNAL_STORAGE）可浏览公共目录全部文件。
-    // 核心修复：以「App 回到前台」作为刷新时机 —— 用户去系统设置授权后返回时重读一次即可。
-    // 原来每次重组都直接调 Environment.isExternalStorageManager()（跨进程 IPC），
-    // 而搜索框每敲一个字符都会触发重组 → 每敲一下就是一次 binder 调用。
+    // 所有文件访问权限（MANAGE_EXTERNAL_STORAGE）可浏览公共目录的全部文件。
+    // 检测以「App 回到前台」为刷新时机：用户去系统设置授权后返回即可重读一次。
+    // Environment.isExternalStorageManager() 是跨进程 IPC，不能每次重组都调 ——
+    // 否则搜索框每敲一个字符都会触发一次 binder 调用。
     val isAppVisible = rememberIsAppVisible()
     val hasAllFilesAccess =
         remember(isAppVisible) {
@@ -93,9 +100,9 @@ fun PjmFolderPickerDialog(
                 Environment.isExternalStorageManager()
         }
 
-    // 核心修复：特权模式下 Android/data 下任意目录（含应用内部 download 等）必须用特权 IO 枚举，
-    // File API 在 Android 14 读 Android/data/<pkg> 返回空 → 之前看不到 download 的根因。
-    // 值为 null 表示未枚举/不可用（此时回退 File API）。
+    // 特权模式下用 shell 身份枚举目录：File API 读 Android/data/<pkg> 返回空，
+    // 看不到应用内部的 download 等子目录。
+    // 值为 null 表示未枚举或不可用，此时回退 File API。
     var privilegedEntries by remember { mutableStateOf<List<Pair<File, Boolean>>?>(null) }
     LaunchedEffect(currentRawDir, currentDocDir, privilegedAvailable) {
         if (privilegedAvailable && currentDocDir == null && !currentRawDir.absolutePath.endsWith("Android/data")) {
@@ -108,26 +115,25 @@ fun PjmFolderPickerDialog(
         }
     }
 
-    // 核心修复：只显示用户安装的应用（过滤全部系统应用，含更新过的系统应用）。
-    // FLAG_SYSTEM 标记预装系统应用，FLAG_UPDATED_SYSTEM_APP 标记被 Play/商店更新过的
-    // 系统应用（仍有系统签名），两者都应过滤。仅保留 B站/PJM 重要包例外。
+    // 进入 Android/data 时列出已安装应用作为可进入的目录。
+    // 列表在 IO 线程加载（见 loadInstalledApps 的线程约束）。
     var installedApps by remember { mutableStateOf<List<Triple<String, String, ApplicationInfo?>>>(emptyList()) }
     LaunchedEffect(currentRawDir, currentDocDir) {
         installedApps =
             if (currentRawDir.absolutePath.endsWith("Android/data") && currentDocDir == null) {
-                // 核心修复：getInstalledPackages 是 PackageManager 的跨进程调用，设备应用多时数百毫秒。
-                // LaunchedEffect 默认跑在 Main，之前这里会直接卡住 UI；现在下移到 IO。
+                // getInstalledPackages 是 PackageManager 的跨进程调用，应用多时要数百毫秒，
+                // LaunchedEffect 默认跑在 Main，必须显式下移到 IO。
                 withContext(Dispatchers.IO) { loadInstalledApps(context) }
             } else {
                 emptyList()
             }
     }
 
-    // 核心修复：目录内容加载与搜索关键词解耦。
-    // 原实现把 searchQuery 作为 remember 的 key，导致搜索框【每敲一个字符】就在主线程
-    // 重新执行 listFiles() / SAF 跨进程 query / DocumentFile 包装。现在：
+    // 目录内容加载与搜索关键词解耦：
     //   1) 目录内容只在目录变化时于 IO 线程加载一次；
     //   2) 搜索只在已加载的结果上做内存过滤。
+    // 若把 searchQuery 当作 remember 的 key，每敲一个字符都会重新执行
+    // listFiles()、SAF 跨进程 query 与 DocumentFile 包装。
     val dirEntries by produceState(
         initialValue = emptyList<DirEntry>(),
         currentRawDir,
@@ -152,7 +158,7 @@ fun PjmFolderPickerDialog(
             }
     }
 
-    // 核心优化：只对已加载好的字段做内存过滤，不触碰任何 DocumentFile / 跨进程 query。
+    // 只对已加载好的字段做内存过滤，不触碰 DocumentFile 或任何跨进程 query。
     val nodes =
         remember(dirEntries, debouncedQuery) {
             dirEntries
@@ -188,8 +194,8 @@ fun PjmFolderPickerDialog(
                     .fillMaxHeight(0.95f)
                     .clip(MaterialTheme.shapes.extraLarge),
         ) {
-            // 核心优化：去掉常驻的 blur(20.dp) 离屏模糊（整块背景每帧都要离屏渲染），
-            // 改为静态半透明渐变 —— 观感接近，开销几乎为零。
+            // 用静态半透明渐变而不是 blur(20.dp)：常驻离屏模糊要让整块背景每帧离屏渲染，
+            // 观感差别很小，开销却差一个量级。
             Box(
                 modifier =
                     Modifier
@@ -264,7 +270,7 @@ fun PjmFolderPickerDialog(
 
                 Box(modifier = Modifier.weight(1f)) {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        // 核心修复：工业级一键穿透入口
+                        // Android/data 尚未就绪时，在列表顶部给出授权入口
                         if (currentRawDir.absolutePath.endsWith("Android/data") && currentDocDir == null) {
                             // 特权模式可用 → 已就绪；否则提示授权（SAF 单目录 或 所有文件访问）
                             val dataAccessReady = privilegedAvailable || hasRootAuth
@@ -330,7 +336,7 @@ fun PjmFolderPickerDialog(
                         // node 是 Any（本地 File 与 SAF DocumentFile 两种），没有统一的 uri 可取；
                         // 同一目录内 name 唯一，拼上当前目录做 key，刷新时才不会整列表重绘。
                         items(nodes, key = { (currentDocDir?.uri?.toString() ?: currentRawDir.absolutePath) + "/" + it.name }) { entry ->
-                            // 核心修复：isDirectory / length() 已在 loadDirEntries 的 IO 阶段算好 ——
+                            // isDirectory 与 length() 已在 loadDirEntries 的 IO 阶段算好：
                             // DocumentFile 的这两个属性是跨进程 query，绝不能在组合期调用。
                             val name = entry.name
                             val node = entry.node
@@ -349,10 +355,10 @@ fun PjmFolderPickerDialog(
                                     val parentPath = currentRawDir.absolutePath
                                     if (parentPath.endsWith("Android/data") && node.name != null) {
                                         val relPath = "primary:Android/data/${node.name}"
-                                        // 核心修复：真机 Android 14 无 root —— File API 读 Android/data/<pkg> 被系统限制
-                                        // （即使有 MANAGE_EXTERNAL_STORAGE，listFiles 也返回空，看不到 download 等子目录）。
-                                        // 必须优先用 SAF 根授权(tree/primary:) 穿透构造 DocumentFile —— MT 管理器同款方案。
-                                        // 候选树 = 已持久化权限 + 刚授权（会话内有效，可能未持久化）的 extraTreeUri。
+                                        // 无 root 的真机上，File API 读 Android/data/<pkg> 被系统限制：
+                                        // 即使持有 MANAGE_EXTERNAL_STORAGE，listFiles 也返回空，看不到 download 等子目录。
+                                        // 因此优先用存储根授权（tree/primary:）构造 DocumentFile 来穿透。
+                                        // 候选树 = 已持久化权限 + 仅会话内有效的 extraTreeUri。
                                         val candidateTrees =
                                             buildList {
                                                 addAll(persistedPermissions.map { it.uri })
@@ -383,10 +389,9 @@ fun PjmFolderPickerDialog(
                                             } catch (_: Exception) {
                                             }
                                         }
-                                        // 无根授权：仅特权模式可用时 File 模式（有 shell 枚举可读）。
-                                        // 核心修复：真机有全盘访问但无特权时，File API 依然读不了 Android/data/<pkg>
-                                        // （Android 14 限制），进 File 模式只会看到空目录 → 选到 file:// 路径 → 扫描失败。
-                                        // 必须触发 SAF 授权（授权即扫描），而非进空目录。
+                                        // 没有根授权时：只有特权模式可用才进 File 模式（shell 枚举可读）。
+                                        // 有全盘访问但无特权时 File API 依旧读不了 Android/data/<pkg>，
+                                        // 进去只会看到空目录、选中后扫描失败，所以这里改为触发 SAF 授权（授权即扫描）。
                                         if (privilegedAvailable) {
                                             currentRawDir = node
                                             return@FolderItem
@@ -413,9 +418,8 @@ fun PjmFolderPickerDialog(
                                     when {
                                         docDir != null -> docDir.uri
                                         rawUri.path?.contains("Android/data") == true -> {
-                                            // 核心修复：有全盘访问/特权时直接返回当前精确目录的 file URI，
-                                            // 扫描器经 File API 只读该应用目录（不再有其它应用干扰）。
-                                            // 无全盘访问时退回 SAF 树 URI（若已授权根/Android/data）。
+                                            // 有全盘访问或特权时直接返回当前目录的 file URI，扫描器经 File API
+                                            // 只读该应用目录；否则退回已授权的存储根树 URI。
                                             if (hasAllFilesAccess || privilegedAvailable) {
                                                 rawUri
                                             } else {
@@ -498,13 +502,14 @@ private fun FolderItem(
 }
 
 /**
- * 读取「只显示用户安装的应用」列表。
+ * 读取用户安装的应用列表，供 Android/data 下按应用选择目录。
  *
- * 只显示用户安装的应用（过滤全部系统应用，含被商店更新过的系统应用）：
- * `FLAG_SYSTEM` 标记预装系统应用，`FLAG_UPDATED_SYSTEM_APP` 标记被 Play/商店更新过的
- * 系统应用（仍有系统签名），两者都应过滤。仅保留 B站/PJM 重要包例外。
+ * 系统应用全部过滤：`FLAG_SYSTEM` 标记预装应用，`FLAG_UPDATED_SYSTEM_APP` 标记被商店
+ * 更新过但仍持系统签名的应用；只有 B站与 PJM 自身例外。
  *
  * **必须在 IO 线程调用**：`getInstalledPackages` 是 PackageManager 跨进程调用。
+ *
+ * @return 显示名、包名、ApplicationInfo 三元组，按显示名排序
  */
 private fun loadInstalledApps(context: android.content.Context): List<Triple<String, String, ApplicationInfo?>> {
     val pm = context.packageManager
@@ -591,8 +596,8 @@ private fun loadDirEntries(
             } catch (_: Exception) {
             }
         }
-        // 核心修复：目录选择器同时展示文件与目录（文件带图标不可选，仅供确认目录内容）
-        // SAF 下 isDirectory / length() 都是跨进程 query —— 在这里（IO 线程）各查一次。
+        // 同时展示文件与目录：文件带图标、不可选中，仅供确认目录内容。
+        // SAF 下 isDirectory 与 length() 都是跨进程 query，在这里（IO 线程）各查一次。
         return filesList.map { doc ->
             val isDir = doc.isDirectory
             DirEntry(doc.name ?: "Unknown", doc, null, isDir, if (isDir) null else doc.length())
@@ -607,18 +612,17 @@ private fun loadDirEntries(
         }
     }
 
-    // 核心修复：隐藏目录过滤不可靠（.data 会被误显示成 data）——
-    // 用 isHidden + “以 . 开头”双重判断，彻底过滤 .xxx 隐藏目录。
-    // 目录和文件都展示，文件仅供浏览确认，不可选择。
-    // 特权模式可用时优先用 shell 身份枚举（Android 14 的 File API 读 Android/data 返回空）；
-    // 特权不可用才用 File API。
+    // 隐藏目录只用 isHidden 判断并不可靠（.data 会被显示成 data），
+    // 因此叠加「以 . 开头」再做一次过滤。
+    // 目录与文件都展示，文件仅供浏览确认、不可选择。
+    // 特权可用时优先用 shell 身份枚举，否则退回 File API。
     val fileNodes: List<DirEntry> =
         if (privilegedEntries != null) {
             privilegedEntries
                 .filter { !it.first.name.startsWith(".") }
                 .map { (file, isDir) ->
-                    // 特权模式下必须用 shell 枚举的目录标志：Android 14 的 File.isDirectory
-                    // 对 Android/data 下受保护目录恒为 false（会把 download 误判成文件）。
+                    // 目录标志必须取 shell 枚举的结果：File.isDirectory 对受保护目录恒为 false，
+                    // 会把 download 之类的目录误判成文件。
                     DirEntry(file.name, file, null, isDir, if (isDir) null else file.length().takeIf { it > 0 })
                 }
         } else {
@@ -631,8 +635,8 @@ private fun loadDirEntries(
                 } ?: emptyList()
         }
 
-    // 核心修复：浏览 Android 目录时，File API 在 Android 14+ 看不到受保护的 data 目录（只剩 .data）。
-    // 若已有根授权（SAF），用 SAF 构建 data 入口，让用户能进入 Android/data。
+    // File API 看不到受保护的 data 目录（只剩下 .data），
+    // 因此已有存储根授权时用 SAF 构造一个 data 入口，让用户能进入 Android/data。
     if (currentRawDir.absolutePath.endsWith("Android") && hasRootAuth) {
         val rootTree =
             persistedTreeUris.firstOrNull { tree ->

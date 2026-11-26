@@ -56,7 +56,7 @@ object BiliMediaMuxer {
                             null
                         }
 
-                    // 核心修复：有特权路径但复制失败时，不要回退到 file:// 打开 ——
+                    // 有特权路径但复制失败时，不要回退到 file:// 打开 ——
                     // Android 15 对 file:// 访问 Android/data 必然 EACCES，回退会误报"权限拒绝"。
                     if (item.shizukuVideoPath != null && vLocal == null) {
                         throw IOException("复制视频流失败（特权服务未就绪或超时）: ${item.shizukuVideoPath}")
@@ -87,11 +87,11 @@ object BiliMediaMuxer {
                 } finally {
                     vTmp.delete()
                     aTmp.delete()
-                    // 核心修复：sniffAndStrip 抛异常时 vLocal/aLocal 会留在外部临时目录，
+                    // sniffAndStrip 抛异常时 vLocal/aLocal 会留在外部临时目录，
                     // 旧实现只在正常路径删，失败路径要等下一次合并的 10 分钟清理。
                     vLocal?.delete()
                     aLocal?.delete()
-                    // 核心修复：只清理超过 10 分钟的老残留（copyToShared 产物），绝不误删并发任务的活跃文件
+                    // 只清理超过 10 分钟的老残留（copyToShared 产物），绝不误删并发任务的活跃文件
                     try {
                         context.getExternalFilesDir(null)?.let { ext ->
                             // 只清 10 分钟前的老残留：避免并发合并时删掉别的任务还在读的活跃临时文件
@@ -124,7 +124,7 @@ object BiliMediaMuxer {
                     val firstRead = inputStream.read(buffer)
                     if (firstRead <= 0) return
 
-                    // --- 核心修复：精准 MP4 Box 头部定位 (关键：保留 Size 4字节) ---
+                    // --- 精准 MP4 Box 头部定位 (关键：保留 Size 4字节) ---
                     val boxTypes = listOf("ftyp", "moov", "mdat", "free", "skip", "styp", "sidx")
                     var boxIndex = -1
                     for (i in 0 until (firstRead - 4)) {
@@ -170,7 +170,7 @@ object BiliMediaMuxer {
             val aTrack = findTrack(audioExtractor, "audio/")
             if (vTrack < 0 || aTrack < 0) throw IOException("找不到音视频轨道 (V:$vTrack, A:$aTrack)")
             val vFormat = videoExtractor.getTrackFormat(vTrack)
-            // 核心修复：MediaMuxer 不会从 track format 继承旋转，竖屏拍摄的视频合并后会躺倒
+            // MediaMuxer 不会从 track format 继承旋转，竖屏拍摄的视频合并后会躺倒
             runCatching { muxer.setOrientationHint(vFormat.getInteger(MediaFormat.KEY_ROTATION)) }
             val vIdx = muxer.addTrack(vFormat)
             val aIdx = muxer.addTrack(audioExtractor.getTrackFormat(aTrack))
@@ -185,7 +185,7 @@ object BiliMediaMuxer {
         } finally {
             videoExtractor.release()
             audioExtractor.release()
-            // 核心修复：stop() 抛异常后再 release() 可能再抛 IllegalStateException，
+            // stop() 抛异常后再 release() 可能再抛 IllegalStateException，
             // 会覆盖真正的 IOException。release 失败不应改变主异常。
             runCatching { muxer?.release() }
         }
@@ -203,7 +203,7 @@ object BiliMediaMuxer {
         while (true) {
             info.offset = 0
             var size = ex.readSampleData(buf, 0)
-            // 核心修复：样本大于缓冲区时 readSampleData 返回 -1，旧实现直接 break 当作 EOS ——
+            // 样本大于缓冲区时 readSampleData 返回 -1，旧实现直接 break 当作 EOS ——
             // 4K/高码率视频因此"合并成功但后半段/大样本丢失"。按需扩容后重试（EOS 时 sampleTime=-1）。
             while (size < 0 && ex.sampleTime >= 0 && buf.capacity() < MAX_SAMPLE_BYTES) {
                 buf = ByteBuffer.allocateDirect(minOf(buf.capacity() * 2, MAX_SAMPLE_BYTES))

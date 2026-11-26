@@ -14,7 +14,12 @@ import java.util.Calendar
 import java.util.Locale
 import javax.inject.Inject
 
-/** 入库热力图：单日入库数量 */
+/**
+ * 热力图的一格：某一天及其入库数量。
+ *
+ * @param epochDay 自 1970-01-01 起的天数
+ * @param count 当天入库的文件数
+ */
 data class HeatmapDay(
     val epochDay: Long,
     val count: Int,
@@ -22,7 +27,9 @@ data class HeatmapDay(
 
 data class HeatmapUiState(
     val counts: Map<Long, Int> = emptyMap(),
-    /** 最近 53 周网格的第一天（周一） */
+    /**
+     * 最近 53 周网格的第一天（周一），作为整张网格的起点。
+     */
     val startDay: Long = 0L,
     val today: Long = 0L,
     val total: Long = 0L,
@@ -32,8 +39,8 @@ data class HeatmapUiState(
     /**
      * 各分类的「单个文件大小分布」直方图（热力图下方用）。
      *
-     * 只保留统计结果（total + 每档 count），不再持有原始 List<Long>：
-     * 4 万条 size 随每次重组挂在 State 上会白白占内存，而界面只需要形状和真实总数。
+     * 只保留统计结果（total 与每档 count），不持有原始 size 列表：
+     * 四万条 size 挂在 State 上会白白占内存，而界面只需要形状与真实总数。
      */
     val sizeHistograms: Map<String, SizeHistogram> = emptyMap(),
     val isLoading: Boolean = true,
@@ -42,8 +49,8 @@ data class HeatmapUiState(
 /**
  * 首页「保险库占用」长按进入的入库热力图。
  *
- * 数据来自 files.importedAt（v13 起有，老数据为 0 时退回 lastModified），
- * 按天聚合一次即可，4 万多行是几十毫秒级，不落任何中间表。
+ * 数据来自 files.importedDay（写入时预计算的本地时区入库日），
+ * 聚合与最近日期查询都能沿索引完成，不再对每行求日期表达式。
  */
 @HiltViewModel
 class VaultHeatmapViewModel
@@ -55,9 +62,9 @@ class VaultHeatmapViewModel
         val state: StateFlow<HeatmapUiState> = _state.asStateFlow()
 
         /**
-         * 大小分布里选中的「分类 + 档位」。存在 ViewModel 而不是 Composable 的 remember 里：
-         * 点某一档会导航到文件库，热力页的 Composable 会被销毁；返回时仍是同一个返回栈条目，
-         * ViewModel 还在，所以选中的分类和档位能保留下来。
+         * 大小分布里选中的「分类 + 档位」。放在 ViewModel 而不是 Composable 的 remember 里：
+         * 点某一档会导航到文件库，热力页的 Composable 随之销毁；返回时返回栈条目未变、ViewModel 仍在，
+         * 选中的分类与档位因此得以保留。
          */
         private val _sizeSelection = MutableStateFlow<Pair<String, Int>?>(null)
         val sizeSelection: StateFlow<Pair<String, Int>?> = _sizeSelection.asStateFlow()
@@ -75,26 +82,19 @@ class VaultHeatmapViewModel
                 val rows = runCatching { fileDao.getImportCountsByDay() }.getOrDefault(emptyList())
                 val counts = HashMap<Long, Int>(rows.size * 2)
                 var total = 0L
+                // SQL 已按「入库日」分组并给出 epochDay，这里只做搬运；日期换算只在一处完成。
                 rows.forEach { row ->
-                    val parts = row.day.split('-')
-                    if (parts.size == 3) {
-                        val epochDay =
-                            epochDayOf(
-                                parts[0].toIntOrNull() ?: 0,
-                                parts[1].toIntOrNull() ?: 0,
-                                parts[2].toIntOrNull() ?: 0,
-                            )
-                        counts[epochDay] = (counts[epochDay] ?: 0) + row.count
-                        total += row.count
-                    }
+                    val epochDay = row.epochDay.toLong()
+                    counts[epochDay] = (counts[epochDay] ?: 0) + row.count
+                    total += row.count
                 }
                 val today = todayEpochDay()
                 val todayWeekday = weekdayOf(today)
-                // 53 列，最后一列是本周；列首均为周一
+                // 53 列，最后一列是本周；每列的首行都是周一
                 val startDay = today - todayWeekday - 52L * 7L
                 val last30 = (today - 29L..today).sumOf { counts[it] ?: 0 }
-                // 热力图下方的「单个文件大小分布」：按分类取全部 size，在 IO 线程算完直方图即丢，
-                // 不抽样 —— 抽样会让界面上的「共 N 个文件」和各档计数全是样本数，不是真实数据。
+                // 热力图下方的「单个文件大小分布」：按分类取全部 size，在 IO 线程算完直方图即丢弃。
+                // 不抽样 —— 抽样会让「共 N 个文件」与各档计数都变成样本数，不再反映真实数据。
                 val sizeCategories =
                     listOf(
                         VaultManager.CAT_IMAGES,
@@ -107,8 +107,8 @@ class VaultHeatmapViewModel
                     )
                 val sizeHistograms =
                     sizeCategories.associateWith { category ->
-                        // getSizesByCategory 会把该分类的 size 全读出来（4 万行都可能）。这里逐个分类
-                        // 顺序处理，算完直方图后列表即可被回收，峰值内存只有单个分类的全量列表。
+                        // getSizesByCategory 会把该分类的 size 全部读出来（可能上万行）。逐个分类顺序处理，
+                        // 算完直方图后列表即可回收，峰值内存只有单个分类的全量列表。
                         buildSizeHistogram(runCatching { fileDao.getSizesByCategory(category) }.getOrDefault(emptyList()))
                     }
                 var current = 0
@@ -141,7 +141,9 @@ class VaultHeatmapViewModel
         }
     }
 
-/** 公历日期 → 自 1970-01-01 起的天数（Howard Hinnant 的 days_from_civil） */
+/**
+ * 公历日期换算成自 1970-01-01 起的天数（Howard Hinnant 的 days_from_civil 算法）。
+ */
 internal fun epochDayOf(
     year: Int,
     month: Int,
@@ -160,7 +162,9 @@ internal fun epochDayOf(
     return (era * 146097 + doe - 719468).toLong()
 }
 
-/** 周一 = 0 … 周日 = 6 */
+/**
+ * 星期几，周一为 0、周日为 6。
+ */
 internal fun weekdayOf(epochDay: Long): Int = ((((epochDay + 3) % 7) + 7) % 7).toInt()
 
 internal fun todayEpochDay(): Long {
@@ -168,7 +172,9 @@ internal fun todayEpochDay(): Long {
     return epochDayOf(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
 }
 
-/** 供界面把 epochDay 还原成 "yyyy-MM-dd" */
+/**
+ * 把 epochDay 还原成 `yyyy-MM-dd`，供界面显示日期。
+ */
 internal fun formatEpochDay(epochDay: Long): String {
     // 反解：先粗算年，再逐月推进（范围只有几百年，循环最多 12 次）
     var y = (epochDay / 366.0).toInt() + 1970

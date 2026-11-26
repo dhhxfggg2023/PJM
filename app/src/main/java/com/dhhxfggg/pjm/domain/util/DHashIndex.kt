@@ -4,17 +4,18 @@ package com.dhhxfggg.pjm.domain.util
  * 64 位感知哈希的候选对倒排索引（替代 O(n²) 全量两两比较）。
  *
  * ## 为什么需要它
- * 38,000 张图片两两比较是 7.2 亿次；即使每次只做一次汉明距离，也要数十秒到数分钟，
- * 而原实现还要把候选对物化进 LongArray、并对每一对读 4 个缓存文件 —— 内存与 I/O 同时爆。
+ * 数万张图片两两比较是数亿次运算，即使只算汉明距离也要数十秒以上；
+ * 若再把候选对物化进数组并逐对读取缓存文件，内存与 I/O 会同时耗尽。
  *
  * ## 做法
- * 把 64 位 dHash 切成 [CHUNK_COUNT] 个 [CHUNK_BITS] 位块，对每个块建立
- * 「块值 → 图片下标」倒排表（CSR，紧凑 int 数组，大库约 1.6MB）。
- * 查询时枚举与当前块值汉明距离 ≤ [RADIUS] 的所有键（预生成的 697 个掩码）。
+ * 把 64 位 dHash 切成 [CHUNK_COUNT] 个 [CHUNK_BITS] 位块，为每个块建立
+ * 「块值 → 图片下标」的倒排表（CSR，紧凑 int 数组，大库约 1.6MB）。
+ * 查询时枚举与当前块值汉明距离 ≤ [RADIUS] 的全部键（预生成 697 个掩码）。
  *
- * **召回保证**：若一对图片的总汉明距离 ≤ [MAX_DISTANCE]，则 4 个块中必有一块
- * 差异 ≤ [RADIUS]（否则总差至少 4×(RADIUS+1) = 16），该块一定被枚举到。
- * 索引只负责"不漏"，不负责"不多"—— 距离超标、宽高比/面积不符的对由调用方过滤。
+ * ## 召回保证
+ * 若一对图片的总汉明距离 ≤ [MAX_DISTANCE]，4 个块中必有一块的差异 ≤ [RADIUS]
+ * （否则总差至少 4×(RADIUS+1) = 16），该块一定被枚举到。
+ * 索引只保证不漏，不保证不多：距离超标、宽高比或面积不符的对由调用方过滤。
  *
  * ## 复杂度
  * 建表 O(CHUNK_COUNT × n)；查询 O(n × CHUNK_COUNT × |PROBE_MASKS|)，大库
@@ -46,10 +47,10 @@ internal class DHashIndex(
     }
 
     /**
-     * 遍历所有"至少共享一个 16 位块（容差 [RADIUS] 位）"的无序下标对。
+     * 遍历所有至少共享一个 16 位块（每块容差 [RADIUS] 位）的无序下标对。
      *
-     * @param onImage 每开始处理一张图时回调（用于进度显示与取消检查），参数为图片下标
-     * @param action 收到候选对 (i, j)，保证 i < j、同一对只回调一次
+     * @param onImage 开始处理某张图时回调，参数为图片下标，用于进度与取消检查
+     * @param action 收到候选对 (i, j)，保证 i < j 且同一对只回调一次
      */
     fun forEachCandidatePair(
         onImage: (Int) -> Unit = {},
@@ -87,7 +88,7 @@ internal class DHashIndex(
             }
         }
 
-        // 同一对可能被多个块命中：用「本次查询的图片下标」做标记去重，避免额外哈希集合
+        // 同一对可能被多个块命中：用当前图片下标作标记去重，省掉额外的哈希集合
         val seen = IntArray(n) { -1 }
         val masks = PROBE_MASKS
         for (i in 0 until n) {
@@ -112,13 +113,13 @@ internal class DHashIndex(
     }
 }
 
-/** dHash 位串与 Long 的互转（无符号位模式语义）。 */
+/** dHash 位串与 Long 的互转，按无符号位模式语义处理。 */
 internal object PerceptualHash {
     /**
-     * 把 64 位二进制串（'0'/'1'）按**位模式**解析为 Long。
+     * 把 64 位二进制串（'0'/'1'）按位模式解析为 Long。
      *
      * 不能用 `String.toLongOrNull(2)`：它按有符号数解析，首位为 '1' 时溢出返回 null，
-     * 调用方若回退成 0L，约一半图片的哈希就全塌缩成同一个值（原实现的实际 bug）。
+     * 调用方一旦回退成 0L，约一半图片的哈希会塌缩成同一个值。
      */
     fun parseBits(bits: String): Long {
         var value = 0L
@@ -129,7 +130,7 @@ internal object PerceptualHash {
             value = (value shl 1) or (if (ch == '1') 1L else 0L)
             count++
         }
-        // 不足 64 位时左对齐补零，与 dHash 的 64 位语义一致
+        // 不足 64 位时低位补零，与 dHash 的 64 位语义对齐
         while (count < 64) {
             value = value shl 1
             count++

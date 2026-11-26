@@ -76,23 +76,22 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Screen for viewing and managing files within a specific vault category.
- * Supports batch operations, different view modes, and shared element transitions.
+ * 单个分类下的文件库页面：浏览、多选批处理与视图切换。
  *
- * 注：本页**没有搜索功能**（原注释有误）。保险库内文件统一以 UUID 命名，
- * 按文件名搜索没有意义；需要按名字查找请使用 `PjmFileBrowser`（浏览外部目录时文件名才可读）。
+ * 本页没有搜索功能：保险库内文件统一以 UUID 命名，按文件名搜索没有意义；
+ * 需要按名字查找请使用 `PjmFileBrowser`（浏览外部目录时文件名才可读）。
  *
- * @param category The category key (e.g., "images", "videos").
- * @param sizeMin 大小筛选的下界（含），null = 不按大小过滤（普通文件库）。
- *                从热力图「单个文件大小分布」点某一档进来时才有值。
- * @param sizeMax 大小筛选的上界（不含），null 或 [Long.MAX_VALUE] = 无上限（最后一档「X 以上」）。
- * @param onClearSizeFilter 标题栏「清除筛选」的回调；为 null 时不显示该按钮。
- * @param bottomPadding Padding to be applied at the bottom of the screen.
- * @param settingsViewModel ViewModel for UI settings.
- * @param fileViewModel ViewModel for file operations.
- * @param cryptoViewModel ViewModel for cryptographic operations.
- * @param onNavigateToMediaDetail Callback to navigate to the media detail screen.
- * @param onBack Callback to navigate back.
+ * @param category 分类键（如 images、videos）
+ * @param sizeMin 下界（含）。null 表示不按大小过滤，即普通文件库；
+ *                从热力图「单个文件大小分布」点某一档进来时才有值
+ * @param sizeMax 上界（不含）。null 或 [Long.MAX_VALUE] 表示无上限，即最后一档「X 以上」
+ * @param onClearSizeFilter 标题栏「清除筛选」的回调；为 null 时不显示该按钮
+ * @param bottomPadding 页面底部的内边距，用于避开浮动底栏
+ * @param settingsViewModel 界面设置
+ * @param fileViewModel 文件操作
+ * @param cryptoViewModel 加解密操作
+ * @param onNavigateToMediaDetail 跳转到媒体详情页
+ * @param onBack 返回上一页
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -113,7 +112,7 @@ fun FileViewerScreen(
 
     val exportSuccessMsg = stringResource(R.string.status_export_success)
     // Compose lint 禁止在组合作用域用 LocalContext.current 取资源（LocalContextGetResourceValueCall），
-    // 这里提前取好文案/模板：模板不带参数取回的是原始 "%1$d/%2$d" 字符串，运行时再格式化。
+    // 因此提前取好文案与模板；模板不带参数时取回的是原始 "%1$d/%2$d"，运行时再格式化。
     val exportFailedMsg = stringResource(R.string.error_export_failed_simple)
     val exportPartialTemplate = stringResource(R.string.status_export_partial)
     val shareFilesMsg = stringResource(R.string.chooser_title_share_files)
@@ -142,7 +141,7 @@ fun FileViewerScreen(
         fileViewModel.syncIfEmpty(category)
     }
 
-    // 选区只存路径集合：拖选时一次赋值（原来每帧先 clear 再 addAll，还要重建一整份 HashSet）
+    // 选区只存路径集合：拖选时整份替换一次，避免每帧 clear 再 addAll
     val selectionSaver =
         remember {
             listSaver<Set<String>, String>(
@@ -168,7 +167,7 @@ fun FileViewerScreen(
     // 相册式「长按后滑动连续多选」：用最新列表做命中测试（列表变化时不重启手势）
     val itemsState = rememberUpdatedState(flattenedItems)
     // 选区 = 「起点行 → 当前触点的整段」（含中间每一行、跳过日期表头），
-    // 而不是「手指碰巧路过的那些」：快速滑动时指针事件会跳行，逐项 add 必漏。
+    // 而不是手指路过的那些：快速滑动时指针事件会跳行，逐项添加必然漏选。
     val applySelectionRange =
         remember(itemsState) {
             { anchor: Int, current: Int, base: Set<String> ->
@@ -178,8 +177,8 @@ fun FileViewerScreen(
                     val items = itemsState.value
                     val lo = minOf(anchor, current).coerceAtLeast(0)
                     val hi = maxOf(anchor, current).coerceAtMost(items.lastIndex)
-                    // 拖拽前已勾选的保持勾选；区间内的补进来；区间外的旧勾选不动。
-                    // 组装好新集合后一次赋值（拖选每帧都会走到这里）
+                    // 拖拽前已勾选的保持勾选，区间内的补进来，区间外的旧勾选不动；
+                    // 组装好新集合后一次赋值（拖选每帧都会走到这里）。
                     val next = HashSet<String>(hi - lo + 1 + base.size)
                     next.addAll(base)
                     for (i in lo..hi) {
@@ -190,7 +189,7 @@ fun FileViewerScreen(
             }
         }
 
-    // 长按松手补发的那次点击：记录"这一项在这个时间点之前不要反选"
+    // 长按松手时 combinedClickable 还会补发一次点击：记录「这一项在此时间点之前不要反选」
     var suppressLongPressClick by remember { mutableStateOf<Pair<String, Long>?>(null) }
 
     val toggleSelection =
@@ -224,8 +223,8 @@ fun FileViewerScreen(
             else -> stringResource(R.string.cat_others_display)
         }
 
-    // 大小区间的人类可读文案（"1.2 MB – 3.4 MB" / "3.4 MB 以上"）；无筛选时为 null，
-    // 标题、清除按钮都由它决定，普通文件库的外观与行为一行都不变。
+    // 大小区间的可读文案（"1.2 MB – 3.4 MB"、"3.4 MB 以上"）；无筛选时为 null，
+    // 标题与清除按钮都由它决定，普通文件库的外观与行为不受影响。
     val sizeRangeLabel: String? =
         sizeMin?.let { min ->
             val head = FileUtils.formatFileSize(min)
@@ -301,10 +300,10 @@ fun FileViewerScreen(
                         )
                         Spacer(Modifier.width(6.dp))
 
-                        // 重命名只对「单选 + 非图片」出现：图片显示名固定是入库时间，改了也没意义
-                        // selected 会随 rememberSaveable 跨进程重建，而 flattenedItems 在数据库
-                        // 重新发流时会短暂为空。旧写法 selected.size==1 仍成立就取 selectedFiles[0]，
-                        // 列表还没回来时直接 IndexOutOfBounds 崩溃。改用 singleOrNull 兜住。
+                        // 重命名只对「单选 + 非图片」出现：图片显示名固定是入库时间，改了也没意义。
+                        // selected 会随 rememberSaveable 跨进程重建，而 flattenedItems 在数据库重新发流时
+                        // 会短暂为空；只判断 selected.size == 1 就取首个元素，会在列表还没回来时越界崩溃，
+                        // 因此用 singleOrNull 兜住。
                         val singleSelected = selectedFiles.singleOrNull()
                         if (singleSelected != null && !singleSelected.isImage) {
                             PjmIconButton(
@@ -355,7 +354,7 @@ fun FileViewerScreen(
                                             }
                                         }
                                         withContext(Dispatchers.Main) {
-                                            // 核心修复：旧实现统计了成功数却从未使用 —— 全部失败也提示"成功导出"。
+                                            // 必须区分全部失败与部分成功：统计了成功数却不使用，会连全部失败都提示「成功导出」。
                                             val message =
                                                 when {
                                                     count == 0 -> exportFailedMsg
@@ -404,7 +403,7 @@ fun FileViewerScreen(
                                 ),
                             onClick = { settingsViewModel.toggleViewMode() },
                         )
-                        // 多选统一由「长按」进入；这里不再放一个重复的按钮。
+                        // 多选统一由长按进入，不再额外放一个重复的按钮
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -425,8 +424,7 @@ fun FileViewerScreen(
                         )
                     }
                 } else {
-                    // 空分类只留背景：不再显示图标与「暂无加密资源 / 把文件分享到 PJM」这类文字，
-                    // 页面上没有内容时就是干净的背景，不要任何提示块。
+                    // 空分类只留干净背景，不显示图标与「暂无加密资源」之类的提示块
                     Box(modifier = Modifier.fillMaxSize())
                 }
             } else if (settings.fileViewMode == "grid") {
@@ -513,7 +511,7 @@ fun FileViewerScreen(
                                             },
                                             isSelected = false,
                                             modifier = Modifier.aspectRatio(1f),
-                                            // 长按 = 选中（进入多选），不再是直接弹重命名；重命名改成多选工具条上的按钮
+                                            // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
                                             onLongClick = {
                                                 if (!uiState.isBatchMode) {
                                                     fileViewModel.setBatchMode(true)
@@ -533,8 +531,8 @@ fun FileViewerScreen(
                         totalItems = flattenedItems.size,
                         scrollActive = gridState.isScrollInProgress,
                         scrollFraction = {
-                            // 旧算法用「首个可见项 / 最后一项」：滑到底时首个可见项还差一屏，
-                            // 进度条永远到不了底。改成按实际可滚动距离算，到底就是 1f。
+                            // 按实际可滚动距离计算进度：用「首个可见项 / 最后一项」估算时，
+                            // 滑到底时首个可见项还差一屏，进度条永远到不了底。
                             val visible =
                                 gridState.layoutInfo.visibleItemsInfo.size
                                     .coerceAtLeast(1)
@@ -609,7 +607,7 @@ fun FileViewerScreen(
                                     FileCard(
                                         fileEntity = item.entity,
                                         isSelected = isSelected,
-                                        // 长按 = 选中（进入多选），不再是直接弹重命名；重命名改成多选工具条上的按钮
+                                        // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
                                         onLongClick = {
                                             if (!uiState.isBatchMode) {
                                                 fileViewModel.setBatchMode(true)
@@ -664,7 +662,7 @@ fun FileViewerScreen(
     }
 
     fileForDetails?.let { entity ->
-        // 归一化：全 App 只有这里曾用系统 AlertDialog，磨砂风格与其它弹窗不一致
+        // 统一改用毛玻璃弹窗容器，避免这一处的系统 AlertDialog 与全 App 风格不一致
         PjmAeroDialog(
             onDismissRequest = { fileForDetails = null },
             title = stringResource(R.string.dialog_title_details),
@@ -712,7 +710,7 @@ fun FileViewerScreen(
 
     renameTarget?.let { entity ->
         PjmRenameDialog(
-            // 预填界面上看到的显示名（图片是入库时间），而不是数据库里可能是 UUID 的 name
+            // 预填界面上看到的显示名（图片为入库时间），而不是数据库里可能仍是 UUID 的 name
             initialName = FileUtils.normalizedDisplayName(entity),
             onDismiss = { renameTarget = null },
             onConfirm = { newName ->
@@ -746,7 +744,7 @@ fun FileViewerScreen(
 
     if (showBatchDeleteConfirmDialog) {
         val candidates = selectedFiles.toList()
-        // 核心修复：归一化批量删除确认弹窗 —— 可勾选要删除的文件，杜绝误删
+        // 统一使用可勾选的批量删除确认弹窗，避免误删
         PjmDeleteConfirmDialog(
             title = stringResource(R.string.dialog_title_shred_confirm),
             candidates = candidates,
@@ -789,7 +787,9 @@ private fun isViewerSupported(entity: FileEntity): Boolean =
         FileUtils.isTextFile(entity.name)
 
 /**
- * Displays a header for a group of files associated with a specific date.
+ * 按日期分组的表头。
+ *
+ * @param date 已格式化的日期文本
  */
 @Composable
 fun DateHeader(date: String) {
@@ -912,14 +912,14 @@ private fun BoxScope.QuickScrollScrubber(
                         Modifier
                             .align(Alignment.TopEnd)
                             .offset(
-                                // 气泡贴到滑条左边一点（原来 -128dp 离得太远），字号也放大到 14sp
+                                // 气泡贴近滑条左侧，字号 14sp，保证单行可读
                                 x = (-40).dp,
                                 y =
                                     ((maxHeight - thumbHeight) * fraction)
                                         .coerceIn(0.dp, (maxHeight - 40.dp).coerceAtLeast(0.dp)),
                             )
-                            // requiredWidthIn：气泡挂在 26dp 宽的滑条里，普通 widthIn 会被父约束压成
-                            // 几十 dp，只剩一个字（之前一直显示"2"就是这个原因）
+                            // 必须用 requiredWidthIn：气泡挂在 26dp 宽的滑条里，普通 widthIn 会被父约束
+                            // 压到只剩几十 dp，只够显示一个字
                             .requiredWidthIn(max = 160.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
@@ -938,25 +938,29 @@ private fun BoxScope.QuickScrollScrubber(
 }
 
 /**
- * Opens a file using a system-provided viewer app.
- * 先用规范化显示名生成可分享文件（硬链接零拷贝/小文件复制），外部 App 看到规范名，磁盘原件不动。
+ * 用系统应用打开文件。
+ *
+ * 先用规范化显示名生成可分享文件（硬链接零拷贝，小文件走复制），
+ * 外部应用看到的是规范名，磁盘原件不动。
  */
 private suspend fun openFile(
     context: Context,
     fileEntity: FileEntity,
 ) {
-    // 核心修复：obtainNamedShareFile 内含遍历 cacheDir + 最多 256MB 的复制兜底，
-    // 旧实现在 Compose onClick（主线程）直接调用，大文件会 ANR。
+    // obtainNamedShareFile 会遍历 cacheDir 并有最多 256MB 的复制兜底，
+    // 在 onClick（主线程）直接调用时大文件会 ANR，因此放到 IO 线程。
     val file =
         withContext(Dispatchers.IO) { FileUtils.obtainNamedShareFile(context, fileEntity) }
     withContext(Dispatchers.Main) { FileUtils.openFileWithSystemApp(context, file) }
 }
 
 /**
- * Shares files (already resolved to named share files) using the system share sheet.
+ * 通过系统分享面板分享已解析成命名文件的条目。
  *
- * MIME 由 [ShareUtils] 依据真实文件类型推导（图片 → `image/&#42;`）。
- * 此前这里硬编码全通配类型，导致 QQ / 微信把多选图片当作「文件」而不是图片发送。
+ * MIME 由 [ShareUtils] 依据真实文件类型推导（图片走图片大类通配，而非全通配）。
+ * 用全通配类型会让 QQ、微信把多选图片当成「文件」而不是图片发送。
+ *
+ * @param shareFiles 已生成的可分享文件
  */
 private fun shareFiles(
     context: Context,

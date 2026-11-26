@@ -69,9 +69,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
-// 小说 / 电子书阅读器。
+// 小说与电子书阅读器。
 //
-// 与旧实现（塞在 MediaDetailScreen 里、只认 txt 和 epub）相比，这一版的关键变化：
+// 几个关键设计：
 // 1. 格式：TXT / EPUB / FB2 / HTML / Markdown 统一走 BookLoader，
 //    解析结果都是「段落 + 章节」，排版与交互只有一份实现。
 // 2. 编码：BOM + UTF-16 字节规律 + 多候选编码打分，中文 GBK 书不再整本乱码。
@@ -126,14 +126,12 @@ fun ReaderScreen(
     val density = LocalDensity.current
     val prefs = remember { context.getSharedPreferences("pjm_reader", android.content.Context.MODE_PRIVATE) }
     // 键必须用稳定摘要而不是 `String.hashCode()`：后者只有 32 位，万级文件下按生日问题
-    // 已有约 2% 的碰撞概率（CacheKeys 就是因此从 hashCode 迁到 SHA-256 的）。
-    // 一旦两本书的路径哈希相撞，它们会共用同一份阅读进度与同一组书签 ——
-    // 打开 A 书跳到 B 书的位置、书签互相串台。
+    // 已有约 2% 的碰撞概率。两本书的路径哈希相撞时会共用同一份阅读进度与同一组书签，
+    // 表现为打开 A 书跳到 B 书的位置、书签互相串台。
     val fileKey = remember(file.absolutePath) { readerFileKey(file.absolutePath) }
     val positionKey = remember(fileKey) { "page_" + fileKey }
-    // 书签的键带版本号：老版本存的是「页码」，现在存的是「段落下标」，语义完全不同。
-    // 如果继续用同一个键，老库里第 50 页的书签会被当成第 50 段读出来，直接跳到书开头。
-    // 换键等于让旧书签自然失效（用户重新加一次即可），比跳到错位置好。
+    // 书签键带版本号：「页码」与「段落下标」语义完全不同，沿用同一个键会把旧库里第 50 页的
+    // 书签当成第 50 段读出来，直接跳到书开头。换键让旧书签自然失效，比跳到错位置好。
     val bookmarkKey = remember(fileKey) { "bm2_" + fileKey }
 
     var book by remember(file.absolutePath) { mutableStateOf<BookDocument?>(null) }
@@ -181,7 +179,7 @@ fun ReaderScreen(
     val pagerState = rememberPagerState(0) { (pages?.size ?: 1).coerceAtLeast(1) }
     val theme = READER_THEMES[themeIndex.coerceIn(0, READER_THEMES.size - 1)]
     val topInsetDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // 当前页起始段落：章节判定、书签定位都以段落为准（页码会随字号变，段落不会）
+    // 当前页起始段落：章节判定与书签定位都以段落为准，页码会随字号变化而段落不会
     val currentParagraph by remember(pageStarts, pagerState) {
         derivedStateOf { pageStarts.getOrNull(pagerState.currentPage) ?: 0 }
     }
@@ -282,9 +280,9 @@ fun ReaderScreen(
             return@LaunchedEffect
         }
 
-        // 量高：改用轻量行数估算（等宽 CJK 只做一次 ceil，混合文本走 breakText，
-        // 只有标点落在断行边界时才精确构建 StaticLayout）。整本行数按字号+页宽缓存，
-        // 行距变化直接复用，不必从头排版。
+        // 量高走轻量行数估算（等宽 CJK 只做一次 ceil，混合文本走 breakText，
+        // 只有标点落在断行边界时才精确构建 StaticLayout）。整本行数按字号与页宽缓存，
+        // 行距变化可直接复用，不必从头排版。
         val textSizePx = with(density) { fontSize.sp.toPx() }
         // 缓存 key 只含影响断行的因素：字号与页宽。行距/边距/主题变化都不需要重算行数。
         val measureCacheKey = "s" + textSizePx.toInt() + "w" + measureWidth
@@ -358,7 +356,7 @@ fun ReaderScreen(
         pages = computed
         layoutDone = true
 
-        // 恢复阅读位置：优先按整本百分比（换字号后页数会变，百分比才不会跳错地方）
+        // 恢复阅读位置优先按整本百分比：换字号后页数会变，只有百分比不会跳错地方
         run {
             val savedRatio = prefs.getFloat(positionKey + "_ratio", -1f)
             val savedPage = prefs.getInt(positionKey, 0)
@@ -387,7 +385,7 @@ fun ReaderScreen(
             }
         }
     }
-    // 防抖期间退出会丢掉最后一次翻页：离开前补写一次
+    // 防抖窗口内退出会丢掉最后一次翻页，因此离开前补写一次
     DisposableEffect(pagerState) {
         onDispose {
             val total = pages?.size ?: 0
@@ -407,7 +405,22 @@ fun ReaderScreen(
             showChrome = false
         }
     }
-    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    // 音量键翻页全靠焦点：只有 HorizontalPager 拿到焦点，onPreviewKeyEvent 才收得到按键。
+    // 因此请求焦点的时机必须跟着「内容就绪」走：书加载完、分页出结果、以及从目录或设置面板
+    // 返回时都重新夺回焦点。若在首帧就请求，那时 pager 还没进入组合，requestFocus 抛出的异常
+    // 又会被 runCatching 吞掉，整个阅读过程无人持有焦点，音量键就全被系统音量条吃掉
+    // （ModalBottomSheet 关闭后焦点也不一定回得到 pager，同样会让音量键失效）。
+    LaunchedEffect(currentBook, pages, showToc, showSettings, bookmarks) {
+        if (currentBook == null || pages == null || showToc || showSettings) return@LaunchedEffect
+        // pager 往往在同一帧才进入组合：先让出一帧，等它真正挂到节点树上再抢焦点
+        withFrameNanos { }
+        try {
+            focusRequester.requestFocus()
+        } catch (e: IllegalStateException) {
+            // 极少见：焦点节点还没挂上（布局未完成）。记一条日志，下次 key 变化会再试一次。
+            PjmLogger.w(TAG_READER, "阅读器请求焦点失败，本轮音量键翻页不可用", e)
+        }
+    }
 
     Box(
         modifier =
@@ -487,7 +500,7 @@ fun ReaderScreen(
                             },
                 ) { index ->
                     val page = pageList.getOrNull(index).orEmpty()
-                    // 包一层 SelectionContainer：长按可以选中文字复制
+                    // 包一层 SelectionContainer，长按即可选中文字复制
                     SelectionContainer {
                         Column(
                             modifier =
@@ -969,7 +982,9 @@ private fun StepperRow(
 
 // ---------------- 分页缓存 ----------------
 
-/** 段落起始下标 → 每页段落切片 */
+/**
+ * 分页结果：段落起始下标 → 每页的段落切片。
+ */
 private fun buildPagesFromStarts(
     paragraphs: List<String>,
     starts: List<Int>,
@@ -986,7 +1001,9 @@ private fun buildPagesFromStarts(
     return result
 }
 
-/** 段落下标 → 页下标（章节跳转用）：直接二分页起始点，O(log n) */
+/**
+ * 段落下标 → 页下标，用于章节跳转。对页起始点做二分，复杂度 O(log n)。
+ */
 private fun paragraphToPage(
     starts: List<Int>,
     paragraphIndex: Int,
@@ -1010,7 +1027,7 @@ private fun uniqueKeys(bases: List<String>): List<String> {
  * 书籍的稳定键：路径 → SHA-256 前 8 字节十六进制。
  *
  * 不用 `String.hashCode()`：它只有 32 位，库到万级时按生日问题碰撞概率已约 2%，
- * 两本书撞键就会共用阅读进度与书签集合（打开 A 书跳到 B 书的位置）。
+ * 两本书撞键就会共用阅读进度与书签集合，表现为打开 A 书跳到 B 书的位置。
  */
 private fun readerFileKey(path: String): String {
     val digest =
@@ -1033,17 +1050,41 @@ private fun readerCacheKey(
     marginDp: Int,
     widthDp: Int,
     heightDp: Int,
-): String = listOf("v7", file.length(), file.lastModified(), fontSize, lineSpacing, marginDp, widthDp, heightDp).joinToString("-")
+): String =
+    listOf(
+        "v7",
+        readerFileKey(file.absolutePath),
+        file.length(),
+        file.lastModified(),
+        fontSize,
+        lineSpacing,
+        marginDp,
+        widthDp,
+        heightDp,
+    ).joinToString("-")
 
 private fun readerCacheFile(
     context: android.content.Context,
     key: String,
 ): File {
     val dir = File(context.cacheDir, "reader_pages").apply { mkdirs() }
-    return File(dir, "v7-" + key.hashCode().toString() + ".pag")
+    // file.length()/lastModified() 已能区分绝大多数书，但 hashCode 只有 32 位，
+    // 两本书参数撞 hash 且段落数相同会读错页边界。这里复用 readerFileKey 的 SHA-256：
+    // 文件名仍是定长十六进制，缓存读取只校验段落数，不会把错误边界当成有效缓存。
+    val digest =
+        java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(key.toByteArray(Charsets.UTF_8))
+    val sb = StringBuilder(16)
+    for (i in 0 until 8) {
+        val v = digest[i].toInt() and 0xFF
+        sb.append("0123456789abcdef"[v ushr 4])
+        sb.append("0123456789abcdef"[v and 0x0F])
+    }
+    return File(dir, "v7-" + sb.toString() + ".pag")
 }
 
-/** 排版算法升级后，旧版本的 .pag 直接删掉：留着只占空间，也不会再被读到 */
+/** 只保留当前排版版本的 .pag 缓存，其余版本的文件不会被读取，启动时清掉以免占空间。 */
 private fun cleanStalePageCaches(context: android.content.Context) {
     val dir = File(context.cacheDir, "reader_pages")
     if (!dir.isDirectory) return
@@ -1073,7 +1114,7 @@ private fun writePageCache(
 ) {
     runCatching {
         val dir = file.parentFile ?: return@runCatching
-        // 只留最近 40 本，避免缓存无限增长
+        // 只保留最近 40 本，避免缓存无限增长
         dir.listFiles()?.let { files ->
             if (files.size > 40) files.sortedBy { it.lastModified() }.take(files.size - 40).forEach { it.delete() }
         }

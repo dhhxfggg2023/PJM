@@ -28,8 +28,8 @@ import androidx.compose.ui.unit.dp
 /**
  * 统一的空状态组件。
  *
- * 一个界面「什么都没有」时，纯文字提示会让人以为页面坏了。这里给三样东西：
- * **一个视觉锚点（渐变圆环 + 图标）+ 一句说明「为什么空」+ 一个可执行的出口动作**。
+ * 只有文字的空页面容易被当成界面坏了。这里固定给三样东西：
+ * **视觉锚点（渐变圆环 + 图标）+ 一句说明「为什么空」+ 一个可执行的出口动作**。
  *
  * 三种语义（图标从 [com.dhhxfggg.pjm.ui.theme.IconPack] 取，保持风格统一）：
  *  - 完全没内容 → `stateEmpty`（inbox）
@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
  * 会糊掉（浅色花纹壁纸下几乎读不出来）。空状态区域没有其它内容帮用户定位
  * 视线，所以这里必须比普通卡片更实。
  *
- * @param actionLabel 与 [onAction] 同时提供时才显示按钮；没有可执行动作时留空即可。
+ * @param actionLabel 出口按钮文案，与 [onAction] 同时提供时才显示；没有可执行动作时留空。
  */
 @Composable
 fun PjmEmptyState(

@@ -27,7 +27,7 @@ import javax.inject.Inject
 /**
  * 可被接管的应用（只用于选择列表，不落库）。
  *
- * 图标不放在这里 —— 一百多个应用的图标一次性全解码会白占几十 MB 内存，
+ * 图标不放在这里：一百多个应用的图标一次性全解码会白占几十 MB 内存，
  * 由 UI 按行懒加载（见 TakeoverSettings 的 AppIcon）。
  */
 data class InstalledApp(
@@ -38,8 +38,8 @@ data class InstalledApp(
 /**
  * 「应用接管」页面的状态与动作。
  *
- * 与 [SettingsViewModel] 分开：接管有自己的一张表、一个常驻服务、两种失败计数，
- * 塞进设置页的大 StateFlow 里只会让 combine 越堆越长。
+ * 与 [SettingsViewModel] 分开：接管有自己的一张表、一个常驻服务与两种失败计数，
+ * 塞进设置页的大 StateFlow 只会让 combine 越堆越长。
  */
 @HiltViewModel
 class TakeoverViewModel
@@ -53,7 +53,9 @@ class TakeoverViewModel
         private val _enabled = MutableStateFlow(TakeoverPrefs.isEnabled(app))
         val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-        /** 已接管的应用（有列表 ≠ 正在接管，还要总开关打开） */
+        /**
+         * 已接管的应用。列表非空不等于正在接管，还需要总开关打开。
+         */
         val managedApps: StateFlow<List<ManagedAppEntity>> =
             managedAppDao
                 .observeAll()
@@ -74,8 +76,8 @@ class TakeoverViewModel
         /**
          * 读出可添加的应用：桌面能启动、非系统应用（系统应用被更新后也算）。
          *
-         * 放在 suspend 里由 UI 用 produceState/LaunchedEffect 触发 ——
-         * 组合期直接查 PackageManager 会在进入页面时卡住一帧，应用多了更明显。
+         * 定义为 suspend，由 UI 用 produceState 或 LaunchedEffect 触发：
+         * 组合期直接查 PackageManager 会在进入页面时卡住一帧，应用越多越明显。
          */
         suspend fun loadInstalledUserApps(): List<InstalledApp> =
             withContext(Dispatchers.IO) {
@@ -127,9 +129,9 @@ class TakeoverViewModel
             viewModelScope.launch {
                 managedAppDao.upsert(ManagedAppEntity(packageName = packageName, displayName = displayName))
                 val count = managedAppDao.count()
-                // 第一个应用加入时把观察者服务拉起来（已在跑则 start 是幂等的）
+                // 第一个应用加入时启动观察者服务（已在跑时 start 是幂等的）
                 TakeoverStarter.start(app, count)
-                // 用户刚点完「添加」，正是能弹系统框的时机：接管一旦启用默认就要「后台运行」白名单
+                // 用户刚点完「添加」是弹系统框的最佳时机：接管启用后就需要「后台运行」白名单
                 if (count == 1 && _enabled.value) TakeoverBackgroundPermission.request(app, force = true)
                 PjmLogger.i("TakeoverViewModel", "开始接管: $packageName")
             }
@@ -141,14 +143,16 @@ class TakeoverViewModel
                 val remaining = managedAppDao.count()
                 TakeoverPrefs.setManagedCount(app, remaining)
                 if (remaining == 0) {
-                    // 列表空了就没有观察的意义 —— 常驻通知也随之消失
+                    // 列表为空就没有观察的意义，常驻通知也随之消失
                     TakeoverStarter.stop(app)
                 }
                 PjmLogger.i("TakeoverViewModel", "取消接管: $packageName")
             }
         }
 
-        /** 后台状态快照：让界面能显示「到底有没有在跑」，而不是让用户猜开关有没有生效 */
+        /**
+         * 后台状态快照：界面据此显示运行状态，用户不必猜开关有没有生效。
+         */
         data class BackgroundStatus(
             val lastScanAt: Long,
             val gapCount: Int,

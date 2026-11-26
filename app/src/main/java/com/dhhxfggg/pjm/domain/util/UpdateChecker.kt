@@ -18,18 +18,16 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * GitHub Release 检查更新器 + 应用内下载安装。
+ * 通过 GitHub Release 检查更新，并在应用内下载安装。
  *
- * 通过 GitHub API 查询 PJM 仓库的最新 Release，与本地安装版本比较。
- * 仓库已公开，匿名 API 即可访问（无需 token）。
+ * 匿名访问公开仓库的 API，与本地安装版本比较。
  *
- * 安全约束（本文件是「应用内安装」这条供应链通道的唯一入口）：
- * 1. **下载地址白名单**：只接受 https + GitHub 自家域名。Release JSON 是网络数据，
- *    不能当作可信输入 —— 否则任何能改写响应的一方（企业/私人 CA、恶意代理、仓库被接管）
- *    都能把 URL 指向任意主机。
- * 2. **安装包签名比对**：下载完成后解析 APK 的签名证书，必须与当前已安装包的证书一致，
- *    否则直接丢弃。没有这一步，上面的白名单只能防「换主机」，防不住「在 GitHub 上换包」。
- * 3. **体积上限**：防止恶意/异常响应把缓存目录写满。
+ * 本文件是「应用内安装」这条供应链通道的唯一入口，三条约束缺一不可：
+ * 1. 下载地址白名单：只接受 https 与 GitHub 自家域名。Release JSON 是不可信网络数据，
+ *    任何能改写响应的一方（企业或私人 CA、恶意代理、仓库被接管）都可能把 URL 指向任意主机。
+ * 2. 安装包签名比对：下载完成后解析 APK 签名证书，必须与已安装包的证书一致，否则丢弃。
+ *    白名单只能防换主机，防不住在 GitHub 上换包。
+ * 3. 体积上限：防止恶意或异常响应写满缓存目录。
  */
 object UpdateChecker {
     private const val TAG = "UpdateChecker"
@@ -37,10 +35,10 @@ object UpdateChecker {
     private const val RELEASE_PAGE = "https://github.com/dhhxfggg2023/PJM/releases/latest"
     private const val TIMEOUT_MS = 15000
 
-    /** 下载目录（app cache 下，安装后自动清理） */
+    /** 下载目录，位于 cache 下 */
     private const val DOWNLOAD_DIR = "pjm_updates"
 
-    /** 允许下载 APK 的域名（GitHub Release 会 302 到 objects.githubusercontent.com） */
+    /** 允许下载 APK 的域名；GitHub Release 会重定向到 objects.githubusercontent.com */
     private val ALLOWED_DOWNLOAD_HOSTS =
         setOf(
             "github.com",
@@ -51,7 +49,7 @@ object UpdateChecker {
             "release-assets.githubusercontent.com",
         )
 
-    /** 安装包体积上限（防止恶意响应写满缓存） */
+    /** 安装包体积上限，防止恶意响应写满缓存 */
     private const val MAX_APK_BYTES = 300L * 1024 * 1024
 
     /** 检查结果 */
@@ -62,7 +60,7 @@ object UpdateChecker {
             val currentVersion: String, // 本地版本，如 1.8.7
             val releaseNotes: String, // 发布说明
             val releaseUrl: String, // 发布页
-            val apkUrl: String, // APK 下载直链（Release asset）
+            val apkUrl: String, // APK 直链，来自 Release asset
         ) : CheckResult()
 
         /** 已是最新 */
@@ -87,9 +85,7 @@ object UpdateChecker {
         ) : DownloadResult()
     }
 
-    /**
-     * 获取本地安装版本名（如 1.8.7）。
-     */
+    /** 本地安装的版本名；读取失败时返回「未知」 */
     fun getLocalVersionName(context: Context): String =
         try {
             val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -98,9 +94,7 @@ object UpdateChecker {
             "未知"
         }
 
-    /**
-     * 检查是否有新版本（网络操作，需在 IO 线程调用）。
-     */
+    /** 检查是否有新版本；内部切换到 IO 调度器执行网络请求 */
     suspend fun checkForUpdate(context: Context): CheckResult =
         withContext(Dispatchers.IO) {
             val current = getLocalVersionName(context)
@@ -118,7 +112,7 @@ object UpdateChecker {
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val json = JSONObject(body)
-                    // 版本前缀同时接受小写 v 与大写 V（GitHub tag 由人写，历史上出现过 V1.8.8）
+                    // 版本前缀同时接受小写 v 与大写 V：tag 由人工填写，两种写法都出现过
                     val latestTag = json.optString("tag_name", "").removePrefix("v").removePrefix("V")
                     val releaseNotes = json.optString("body", "").take(500)
                     val htmlUrl = json.optString("html_url", RELEASE_PAGE)
@@ -126,16 +120,16 @@ object UpdateChecker {
                     if (latestTag.isEmpty()) {
                         return@withContext CheckResult.Failed("远程版本信息为空")
                     }
-                    // 核心修复：版本号解析失败必须报失败态。旧实现把不可解析的版本按 0 处理，
-                    // 于是「本地版本号解析不出来」（如 versionName 为 null → "未知"）时
-                    // 远程永远被判定为更新 —— 界面永远显示有更新。这里前置校验两侧都能解析。
+                    // 版本号解析失败必须报失败态：把不可解析的版本按 0 处理时，
+                    // 本地版本无法解析（如 versionName 为空）会让远程永远被判定为更新，界面持续提示有更新。
+                    // 因此先校验两侧都能解析。
                     if (parseVersion(latestTag) == null) {
                         return@withContext CheckResult.Failed("远程版本号格式无法解析: $latestTag")
                     }
                     if (parseVersion(current) == null) {
                         return@withContext CheckResult.Failed("无法解析本地版本号: $current")
                     }
-                    // 版本比较：逐段数字比较（支持 1.8.7 / 1.10.0）
+                    // 版本比较按段进行数字比较，支持 1.8.7 与 1.10.0 这类形式
                     return@withContext if (isNewer(latestTag, current)) {
                         // 从 assets 中找第一个 .apk 下载直链
                         val apkUrl = findApkUrl(json)
@@ -163,8 +157,8 @@ object UpdateChecker {
         }
 
     /**
-     * 从 Release JSON 的 assets 数组中解析 APK 的 browser_download_url。
-     * 只接受通过 [isTrustedDownloadUrl] 校验的地址。
+     * 从 Release JSON 的 assets 中取 APK 的 browser_download_url，只接受通过
+     * [isTrustedDownloadUrl] 校验的地址。
      */
     private fun findApkUrl(json: JSONObject): String? {
         return try {
@@ -176,7 +170,7 @@ object UpdateChecker {
                     val url = asset.optString("browser_download_url", "")
                     if (url.isEmpty()) continue
                     if (!isTrustedDownloadUrl(url)) {
-                        // 明确记录并拒绝，而不是「跳过继续找下一个」—— 出现不可信地址本身就是异常信号
+                        // 直接拒绝并记录，不跳过继续找下一个：出现不可信地址本身即异常信号
                         PjmLogger.e(TAG, "拒绝不可信的 APK 下载地址: $url")
                         return null
                     }
@@ -191,8 +185,9 @@ object UpdateChecker {
     }
 
     /**
-     * 下载地址白名单校验：必须 https，且 host 在 [ALLOWED_DOWNLOAD_HOSTS] 内。
-     * internal：供单元测试直接验证。
+     * 下载地址白名单校验：协议必须是 https，且 host 在 [ALLOWED_DOWNLOAD_HOSTS] 内。
+     *
+     * 声明为 internal 供单元测试直接验证。
      */
     internal fun isTrustedDownloadUrl(raw: String): Boolean =
         try {
@@ -204,10 +199,10 @@ object UpdateChecker {
         }
 
     /**
-     * 校验下载到的 APK 与当前已安装包同源（包名一致 + 签名证书一致）。
+     * 校验下载到的 APK 与已安装包同源：包名一致且签名证书一致。
      *
-     * 采用「归档包的签名证书必须包含在已安装包的已知证书集合内」的判定，
-     * 已安装侧同时取 signingCertificateHistory，以兼容密钥轮换。
+     * 判定为「归档包的证书集合被已安装包的证书集合包含」；已安装侧取
+     * signingCertificateHistory，以兼容密钥轮换。
      */
     private fun isSameSignerAsInstalled(
         context: Context,
@@ -271,8 +266,9 @@ object UpdateChecker {
     }
 
     /**
-     * 在应用内下载 APK（流式写入 cache 目录，支持进度回调）。
-     * @param onProgress 0f..1f
+     * 在应用内下载 APK：流式写入 cache 目录并回调进度。
+     *
+     * @param onProgress 取值 0f 到 1f
      */
     suspend fun downloadApk(
         context: Context,
@@ -280,7 +276,7 @@ object UpdateChecker {
         onProgress: (Float) -> Unit = {},
     ): DownloadResult =
         withContext(Dispatchers.IO) {
-            // 纵深防御：即使调用方绕过了 checkForUpdate，这里也再校验一次地址
+            // 再次校验地址：即使调用方绕过 checkForUpdate，也不能跳过白名单
             if (!isTrustedDownloadUrl(url)) {
                 PjmLogger.e(TAG, "下载地址不在白名单内: $url")
                 return@withContext DownloadResult.Error("下载地址不可信，已阻止")
@@ -294,10 +290,8 @@ object UpdateChecker {
 
             var conn: HttpURLConnection? = null
             try {
-                // 核心修复：关闭自动重定向，手工逐跳校验 Location。
-                // 旧实现 instanceFollowRedirects=true，且在 responseCode 之前读 conn.url ——
-                // 此时请求尚未发出，拿到的恒为初始 URL，注释宣称的「302 后再校验」完全不存在，
-                // GitHub 的 Location 指向任意主机都会被自动跟随下载。
+                // 关闭自动重定向，手工逐跳校验 Location。
+                // 开启自动重定向时，跳转目标不会被校验：Location 指向任意主机都会被直接跟随下载。
                 var currentUrl = url
                 var finalConn: HttpURLConnection? = null
                 for (hop in 0 until 5) {
@@ -318,7 +312,7 @@ object UpdateChecker {
                         if (location.isNullOrBlank()) {
                             return@withContext DownloadResult.Error("重定向缺少 Location")
                         }
-                        // 相对 Location 按当前 URL 解析，再走下一跳的白名单校验
+                        // 相对 Location 按当前 URL 解析，下一跳仍需通过白名单校验
                         currentUrl = runCatching { URL(URL(currentUrl), location).toString() }.getOrDefault(location)
                         c.disconnect()
                         conn = null
@@ -348,7 +342,7 @@ object UpdateChecker {
                             val read = input.read(buffer)
                             if (read <= 0) break
                             downloaded += read
-                            // 服务器可能不返回 Content-Length，因此边下边卡上限
+                            // 服务器可能不返回 Content-Length，需边下边校验上限
                             if (downloaded > MAX_APK_BYTES) {
                                 apkFile.delete()
                                 return@withContext DownloadResult.Error("安装包体积异常，已阻止")
@@ -363,14 +357,13 @@ object UpdateChecker {
                 if (apkFile.length() <= 0) {
                     return@withContext DownloadResult.Error("下载内容为空")
                 }
-                // 核心修复：有 Content-Length 时必须校验实际收到的字节数。
-                // 旧实现直接进入签名校验，截断的包会让 getPackageArchiveInfo 解析失败，
-                // 于是用户看到的是「安装包签名校验未通过」（误导），而不是「下载不完整」。
+                // 有 Content-Length 时必须校验实际收到的字节数：截断的包会让
+                // getPackageArchiveInfo 解析失败，用户看到的是「签名校验未通过」而非「下载不完整」。
                 if (total > 0 && downloaded != total) {
                     apkFile.delete()
                     return@withContext DownloadResult.Error("下载不完整（$downloaded/$total 字节），请重试")
                 }
-                // 关键：签名不一致的包直接丢弃，绝不交给系统安装器
+                // 签名不一致的包直接丢弃，不得交给系统安装器
                 if (!isSameSignerAsInstalled(context, apkFile)) {
                     apkFile.delete()
                     return@withContext DownloadResult.Error("安装包签名校验未通过，已丢弃")
@@ -389,13 +382,13 @@ object UpdateChecker {
         }
 
     /**
-     * 通过 FileProvider + 系统安装器拉起 APK 安装。
+     * 通过 FileProvider 拉起系统安装器。
      *
-     * Android 8.0+ 必须先获得「安装未知应用」授权，否则系统安装器会被直接拒绝拉起
-     * （用户只看到"无法安装"却不知道去哪开）。这里先引导到系统授权页并返回 false，
-     * 由调用方用 `R.string.msg_update_install_fallback` 提示"允许后重试"。
+     * Android 8.0 起必须先获得「安装未知应用」授权，否则安装器会被拒绝拉起，
+     * 用户只看到无法安装却不知道去哪里开启。未授权时先引导到系统授权页并返回 false，
+     * 由调用方用 `R.string.msg_update_install_fallback` 提示允许后重试。
      *
-     * @return true 表示已成功拉起安装界面（未授权时返回 false）
+     * @return true 表示已拉起安装界面；未授权时为 false
      */
     fun installApk(
         context: Context,
@@ -409,7 +402,7 @@ object UpdateChecker {
         return launchInstaller(context, apkFile)
     }
 
-    /** 打开本应用的「安装未知应用」授权页（失败只记日志，不影响调用方拿到 false） */
+    /** 打开本应用的「安装未知应用」授权页；失败只记日志，调用方仍拿到 false */
     private fun openUnknownSourcesSettings(context: Context) {
         try {
             val intent =
@@ -447,9 +440,7 @@ object UpdateChecker {
             false
         }
 
-    /**
-     * 打开系统浏览器跳转到 Release 下载页（浏览器兜底）。
-     */
+    /** 用系统浏览器打开 Release 页面，作为应用内安装的兜底 */
     fun openReleasePage(context: Context) {
         try {
             val intent =
@@ -463,10 +454,10 @@ object UpdateChecker {
     }
 
     /**
-     * 解析版本号的数字段；一个数字段都没有时返回 null（表示"不可比较"）。
+     * 解析版本号的数字段；一个数字段都没有时返回 null，表示不可比较。
      *
-     * 与 [isNewer] 互补：[isNewer] 只做宽松比较，本函数用于「两侧到底能不能比」的前置校验，
-     * 避免把一个解析不出来的版本号当成 0 去比，从而永远判定"有新版本"。
+     * 与 [isNewer] 互补：[isNewer] 只做宽松比较，本函数用于前置校验两侧能否比较，
+     * 避免把解析不出的版本号当成 0 去比而永远判定有新版本。
      */
     internal fun parseVersion(raw: String): List<Int>? =
         raw
@@ -477,9 +468,9 @@ object UpdateChecker {
             .takeIf { it.isNotEmpty() }
 
     /**
-     * 逐段数字比较版本号 a 是否比 b 新。
-     * 非数字段会被忽略（如 "1.8.7-beta" 按 1.8.7 处理）。
-     * internal：供 UpdateCheckerTest 做纯 JVM 单元测试。
+     * 逐段比较版本号，判断 [a] 是否比 [b] 新；非数字段被忽略（`1.8.7-beta` 按 1.8.7 处理）。
+     *
+     * 声明为 internal 供纯 JVM 单元测试直接调用。
      */
     internal fun isNewer(
         a: String,

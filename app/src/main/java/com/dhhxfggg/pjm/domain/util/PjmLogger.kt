@@ -12,20 +12,23 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * PJM High-Fidelity Diagnostic Logger.
- * Features:
- * 1. Synchronous hard-sync to disk for CRITICAL logs.
- * 2. Automatic system context capture (Memory, Storage, Threading).
- * 3. Separate error log file for persistent issue tracking.
- * 4. Trace ID support for end-to-end task debugging.
+ * 诊断日志：同时输出到 logcat 与 filesDir/logs 下的两个文件。
+ *
+ * - W/E 立即落盘并 fsync；I/T 进队列由后台线程批量写；D 只进 logcat
+ * - T 用于每 5 秒一条的慢帧统计：和 I 一样批量落盘，但不触发同步 fsync 阻塞渲染线程
+ * - E 额外写一份到 error 日志，附内存等上下文快照，便于从用户处取回一线堆栈
+ * - 支持 Trace ID，用于串联同一次任务的日志
  */
 object PjmLogger {
     private const val LOG_TAG = "PjmLogger"
     private var businessLogFile: File? = null
     private var errorLogFile: File? = null
 
-    // 日志异步落盘：I 级进队列由单独线程批量写，W/E 仍然同步 hard-sync（崩溃也要留下）。
-    // 之前每条日志都 open/write/close 一次文件，扫描/导入期间会把 IO 和主线程都拖慢。
+    // W/E 同步写与 pjm-log-writer 异步写会操作同一文件，滚动和追加必须共用一把锁。
+    private val diskLock = Any()
+
+    // 异步落盘队列：I 级日志由单独线程批量写入，W/E 仍同步 fsync，保证崩溃前留下记录。
+    // 每条日志都 open/write/close 一次文件，会在扫描与导入期间拖慢 IO 与主线程。
     private val pendingLines = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
     @Volatile
@@ -36,9 +39,7 @@ object PjmLogger {
             override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
         }
 
-    /**
-     * Initializes the diagnostic engine.
-     */
+    /** 初始化日志目录与后台写线程；应用启动时调用一次 */
     fun init(context: Context) {
         val logDir = File(context.filesDir, "logs").apply { if (!exists()) mkdirs() }
         businessLogFile = File(logDir, "pjm_business.log")
@@ -49,9 +50,7 @@ object PjmLogger {
         i(LOG_TAG, "Model: ${android.os.Build.MODEL}, OS: ${android.os.Build.VERSION.RELEASE}, API: ${android.os.Build.VERSION.SDK_INT}")
     }
 
-    /**
-     * Generates a new Trace ID for a specific task workflow.
-     */
+    /** 生成 8 位 Trace ID，用于串联一次任务流程的日志 */
     fun generateTraceId(): String =
         UUID
             .randomUUID()
@@ -69,35 +68,35 @@ object PjmLogger {
     ) {
         val timestamp = logDateFormatter.get()?.format(Date()) ?: "UNKNOWN"
         val threadName = Thread.currentThread().name
-        // 核心修复：日志注入防护。
-        // tag / 消息体里可能包含攻击者可控的文件名（分享进来的 DISPLAY_NAME、共享目录里的
-        // 文件名），其中的换行会把一条日志伪装成多条、伪造出虚假记录。落盘/输出前统一折叠换行。
+        // 防日志注入：tag 与消息体可能含外部可控的文件名，其中的换行会把一条日志拆成多条、
+        // 伪造出并不存在的记录。输出与落盘前统一折叠换行。
         val safeTag = tag.replace('\n', ' ').replace('\r', ' ')
         val tId = if (traceId != null) " [${traceId.replace('\n', ' ').replace('\r', ' ')}]" else ""
 
         val fullMsg = if (tr != null) "${sanitize(msg)}\n${getStackTrace(tr)}" else sanitize(msg)
         val logLine = "[$timestamp] [$level] [$threadName]$tId $safeTag: $fullMsg\n"
 
-        // 1. Android Logcat (for development)
-        // 本地 JVM 单测里 android.util.Log 是没有实现的桩，直接调用会抛
-        // “not mocked”；日志失败不能反过来让调用方（如 BookLoader 的损坏文件分支）崩掉。
+        // 1. logcat
+        // 本地 JVM 单测中 android.util.Log 是未实现的桩，直接调用会抛 not mocked；
+        // 日志失败不得反过来让调用方崩溃。
         runCatching {
             when (level) {
                 "D" -> Log.d(safeTag, fullMsg)
-                "I" -> Log.i(safeTag, fullMsg)
+                "I", "T" -> Log.i(safeTag, fullMsg)
                 "W" -> Log.w(safeTag, fullMsg)
                 "E" -> Log.e(safeTag, fullMsg)
             }
         }
 
-        // 2. 持久化：W/E 立即 hard-sync；I 交给后台线程批量写；D 只进 logcat（扫描心跳这类高频日志不落盘）
+        // 2. 持久化：只有 W/E 值得为可靠性阻塞调用线程（fsync）；
+        // I/T 交给后台线程批量落盘，慢帧统计在 Choreographer 回调里也绝不卡帧。
         when (level) {
             "W", "E" -> writeToDisk(businessLogFile, logLine, isCritical = true)
-            "I" -> pendingLines.add(logLine)
+            "I", "T" -> pendingLines.add(logLine)
             else -> Unit
         }
 
-        // 3. Persist to Error Log with System Context if it's an error
+        // 3. E 级另写一份到 error 日志，附带上下文快照
         if (level == "E") {
             val contextInfo = captureSystemContext()
             val errorPayload = "--- ERROR CONTEXT SNAPSHOT ---\n$contextInfo\n$logLine\n"
@@ -107,8 +106,9 @@ object PjmLogger {
 
     /**
      * 安装全局未捕获异常处理器。
-     * 崩溃时把完整堆栈写入 error 日志（落盘 hard-sync），再交回系统默认处理（不影响崩溃报告/重启）。
-     * 配合“导出诊断日志”功能，可以在崩溃后从用户处拿到一线堆栈。
+     *
+     * 崩溃时先把完整堆栈 fsync 进 error 日志，再交回原有处理器，保留系统默认的崩溃报告与重启行为；
+     * 配合「导出诊断日志」，可在崩溃后从用户处取回一线堆栈。
      */
     fun installCrashHandler() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -120,16 +120,17 @@ object PjmLogger {
                     throwable,
                 )
             } catch (_: Throwable) {
-                // 记录失败绝不能影响后续系统处理
+                // 记录失败不得影响后续系统处理
             }
-            // 交回原有处理器（保留系统默认崩溃行为）
+            // 交回原有处理器，保留系统默认崩溃行为
             previous?.uncaughtException(thread, throwable)
         }
     }
 
     /**
-     * 折叠消息体中的换行/回车，防止攻击者可控的文件名伪造日志行（log injection）。
-     * 堆栈由 [getStackTrace] 单独生成，已经过多行格式化，因此只清洗调用方传入的 msg。
+     * 折叠消息体中的换行与回车，防止外部可控的文件名伪造日志行。
+     *
+     * 堆栈由 [getStackTrace] 单独生成且本就是多行，因此只清洗调用方传入的 msg。
      */
     private fun sanitize(message: String): String = message.replace('\n', ' ').replace('\r', ' ')
 
@@ -139,22 +140,31 @@ object PjmLogger {
         isCritical: Boolean,
     ) {
         val target = file ?: return
-        try {
-            // Rotation: Move to .old if too large (10MB limit for business, 20MB for error)
-            val limit = if (target.name.contains("error")) 20 * 1024 * 1024L else 10 * 1024 * 1024L
-            if (target.exists() && target.length() > limit) {
-                target.renameTo(File(target.parent, "${target.name}.old"))
-            }
-
-            FileOutputStream(target, true).use { fos ->
-                fos.write(content.toByteArray(Charsets.UTF_8))
-                if (isCritical) {
-                    fos.flush()
-                    fos.fd.sync() // Hard-sync to disk
+        synchronized(diskLock) {
+            try {
+                // 滚动：renameTo 在目标 .old 已存在时会失败，旧实现继续追加会让日志无限增长。
+                // 这里删掉旧备份并重建，确保任何情况下都能把当前日志压回大小上限内。
+                val limit = if (target.name.contains("error")) 20 * 1024 * 1024L else 10 * 1024 * 1024L
+                if (target.exists() && target.length() > limit) {
+                    val backup = File(target.parent, "${target.name}.old")
+                    // 先删过期的 .old 再重试：renameTo 在目标已存在时会失败。
+                    // 仍失败时保留当前日志（只让它继续增长），绝不静默删掉历史诊断内容。
+                    if (!target.renameTo(backup)) {
+                        backup.delete()
+                        target.renameTo(backup)
+                    }
                 }
+
+                FileOutputStream(target, true).use { fos ->
+                    fos.write(content.toByteArray(Charsets.UTF_8))
+                    if (isCritical) {
+                        fos.flush()
+                        fos.fd.sync() // 关键日志立即 fsync，进程被杀也能保留
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "Failed to write log to disk: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.e(LOG_TAG, "Failed to write log to disk: ${e.message}")
         }
     }
 
@@ -165,23 +175,27 @@ object PjmLogger {
             {
                 while (true) {
                     try {
-                        val first = pendingLines.poll()
-                        if (first == null) {
+                        if (pendingLines.isEmpty()) {
                             Thread.sleep(80)
                             continue
                         }
-                        val batch = StringBuilder(first)
-                        var budget = 64 * 1024
-                        while (budget > 0) {
-                            val next = pendingLines.poll() ?: break
-                            batch.append(next)
-                            budget -= next.length
+                        // 取批次与落盘必须在 diskLock 内：clear() 也持同一把锁删文件，
+                        // 否则 clear 清完队列后 writer 再用已 poll 出的旧批次重建日志文件。
+                        synchronized(diskLock) {
+                            val first = pendingLines.poll() ?: return@synchronized
+                            val batch = StringBuilder(first)
+                            var budget = 64 * 1024
+                            while (budget > 0) {
+                                val next = pendingLines.poll() ?: break
+                                batch.append(next)
+                                budget -= next.length
+                            }
+                            writeToDisk(businessLogFile, batch.toString(), isCritical = false)
                         }
-                        writeToDisk(businessLogFile, batch.toString(), isCritical = false)
                     } catch (_: InterruptedException) {
                         return@Thread
                     } catch (_: Throwable) {
-                        // 写日志失败不能影响主流程
+                        // 写日志失败不得影响主流程
                     }
                 }
             },
@@ -211,6 +225,16 @@ object PjmLogger {
         traceId: String? = null,
     ) = log("I", tag, msg, traceId = traceId)
 
+    /**
+     * 信息型统计日志：落盘但走异步队列，不触发 fsync。
+     * 慢帧统计等高频诊断必须走这里，否则每五秒都会卡住 Choreographer 回调。
+     */
+    fun infoType(
+        tag: String,
+        msg: String,
+        traceId: String? = null,
+    ) = log("T", tag, msg, traceId = traceId)
+
     fun w(
         tag: String,
         msg: String,
@@ -225,9 +249,7 @@ object PjmLogger {
         traceId: String? = null,
     ) = log("E", tag, msg, tr, traceId)
 
-    /**
-     * Enhanced Error Logger with code support.
-     */
+    /** 带错误码的 E 级日志，错误码会写进消息前缀 */
     fun e(
         tag: String,
         code: Int,
@@ -243,14 +265,19 @@ object PjmLogger {
         return sw.toString()
     }
 
+    /** 业务日志文件（导出诊断日志用） */
     fun getLogFile(): File? = businessLogFile
 
+    /** 错误日志文件（导出诊断日志用） */
     fun getErrorLogFile(): File? = errorLogFile
 
+    /** 清空待写队列并删除日志文件与滚动备份 */
     fun clear() {
         pendingLines.clear()
-        businessLogFile?.delete()
-        errorLogFile?.delete()
-        businessLogFile?.parentFile?.listFiles()?.forEach { if (it.name.endsWith(".old")) it.delete() }
+        synchronized(diskLock) {
+            businessLogFile?.delete()
+            errorLogFile?.delete()
+            businessLogFile?.parentFile?.listFiles()?.forEach { if (it.name.endsWith(".old")) it.delete() }
+        }
     }
 }

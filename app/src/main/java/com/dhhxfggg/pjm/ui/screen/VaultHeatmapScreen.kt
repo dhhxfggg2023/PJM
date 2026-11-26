@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
@@ -68,8 +70,8 @@ import com.dhhxfggg.pjm.ui.viewmodel.formatEpochDay
  * 入库热力图（按天网格着色）+ 各分类的单个文件大小分布。
  *
  * 入口：首页「保险库占用」卡片长按；单击仍是刷新封面的小彩蛋。
- * 整块格子用一张 Canvas 画完 —— 53×7=371 个格子如果各建一个 Composable，
- * 进页面那一下就会掉帧。
+ * 整块格子用一张 Canvas 画完 —— 53×7=371 个格子若各建一个 Composable，
+ * 进页面那一刻就会掉帧。
  */
 @Composable
 fun VaultHeatmapScreen(
@@ -89,8 +91,8 @@ fun VaultHeatmapScreen(
     var selectedDay by remember { mutableStateOf<Long?>(null) }
     // 大小档的「分类 + 档位」存在 ViewModel 里（绑定返回栈条目），点进文件库再返回仍保留。
     val savedSizeSelection by viewModel.sizeSelection.collectAsStateWithLifecycle()
-    // 每次回到本页都重算一次：ViewModel 只在 init 里 load 过，做完一次 APK 备份或删掉
-    // 几百个文件再回来，热力图和大小分布还停在旧数字上。
+    // 每次回到本页都重算一次：ViewModel 只在 init 里 load，做完一次 APK 备份或删掉
+    // 几百个文件再回来，热力图与大小分布会停在旧数字上。
     androidx.lifecycle.compose.LifecycleResumeEffect(viewModel) {
         viewModel.load()
         onPauseOrDispose { }
@@ -100,8 +102,8 @@ fun VaultHeatmapScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                // 顶部必须让开状态栏：本页没有 TopAppBar，之前直接从 y=0 开始画，
-                // 标题和统计数字被状态栏挖走一块
+                // 顶部必须让开状态栏：本页没有 TopAppBar，从 y=0 开始画会让标题和统计数字
+                // 被状态栏压住一块
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = bottomPadding + 16.dp),
@@ -110,7 +112,13 @@ fun VaultHeatmapScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
-            IconButton(onClick = onBack) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+            // 用图标而不是「‹」字形：字形在不同字体下基线与大小不一，读屏也拿不到可读名
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Lucide.ArrowLeft,
+                    contentDescription = stringResource(R.string.action_back),
+                )
+            }
             Text(stringResource(R.string.heatmap_title), style = MaterialTheme.typography.titleLarge)
         }
 
@@ -173,10 +181,9 @@ private fun StatBlock(
 /**
  * 五档颜色（淡 → 浓）。
  *
- * 原来五档全是「同一个主色改透明度」，浅档在白底上几乎看不出差别，
- * 眼睛看到的就是一整片同色块 —— 和页面背景也分不开。
- * 现在浅档用更低的透明度但换成带色相的低饱和底，深档直接到满饱和主色，
- * 档与档之间亮度差更大，扫一眼就能看出深浅。
+ * 五档若只是同一个主色改透明度，浅档在白底上几乎看不出差别，整体像一整片同色块，
+ * 与页面背景也分不开。浅档改用带色相的低饱和底（透明度更低），深档直接到满饱和主色，
+ * 档与档之间亮度差更大，扫一眼就能分辨深浅。
  */
 private fun cellColors(primary: Color): List<Color> =
     listOf(
@@ -196,7 +203,7 @@ private fun HeatmapGrid(
 ) {
     val measurer = rememberTextMeasurer()
     val scroll = rememberScrollState()
-    // 格子放大到 18dp：原来 12dp 太碎，一屏看下来像一排小点
+    // 格子 18dp：再小就太碎，一屏看下来像一排小点
     val cell = 18.dp
     val gap = 4.dp
     val step = cell + gap
@@ -218,13 +225,36 @@ private fun HeatmapGrid(
     val onSurface = MaterialTheme.colorScheme.onSurfaceVariant
     val colors = cellColors(baseColor)
 
-    // 分档基准用「排名」而不是最大值：某天一次性导入特别多时，
-    // 按最大值等比会被那一天压扁，其余全都接近最浅色。
+    // 分档基准用排名而不是最大值：某天一次性导入特别多时，
+    // 按最大值等比会被那一天压扁，其余各天全都挤在最浅色。
     val cuts = remember(counts) { quantileCuts(counts.values.filter { it > 0 }.sorted()) }
 
-    // 默认停在「最近」这一端：网格是按周从左到右排的，最左边是 53 周前，
-    // 进页面先盯着一堆一年前的空格子毫无意义。只在第一次量到宽度时滚一次，
-    // 之后用户自己拖到哪就停在哪（旋转/分屏重排才会再对齐一次）。
+    // 月份标签与星期标签的排版结果在这里算好，DrawScope 里只 drawText。
+    // 文本测量要分配 TextLayoutResult，放进 draw 块等于每帧重新排版一次（滚动、选中都会触发重绘），
+    // 而标签只随数据窗口（counts / startDay）与配色变化，用 remember 缓存即可。
+    val dowTexts =
+        remember(dowLabels, onSurface) {
+            dowLabels.map { (row, text) ->
+                row to measurer.measure(text, TextStyle(fontSize = 10.sp, color = onSurface))
+            }
+        }
+    val monthTexts =
+        remember(counts, startDay, monthLabels, onSurface) {
+            val style = TextStyle(fontSize = 11.sp, color = onSurface)
+            val result = mutableListOf<Pair<Int, TextLayoutResult>>()
+            var lastMonth = -1
+            for (col in 0 until cols) {
+                val month = formatEpochDay(startDay + col * 7L).substring(5, 7).toInt()
+                if (month != lastMonth) {
+                    lastMonth = month
+                    result += col to measurer.measure(monthLabels[month - 1], style)
+                }
+            }
+            result
+        }
+
+    // 默认停在「最近」这一端：网格按周从左到右排列，最左边是 53 周前。
+    // 只在第一次量到宽度时滚一次，之后用户拖到哪就停在哪（旋转或分屏重排才会再对齐）。
     var pinnedToLatest by remember { mutableStateOf(false) }
     LaunchedEffect(scroll.maxValue) {
         if (!pinnedToLatest && scroll.maxValue > 0) {
@@ -239,17 +269,16 @@ private fun HeatmapGrid(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .clip(RoundedCornerShape(16.dp))
-                // 只把格子这一块垫一层不透明底：色块是主色透明度叠出来的，铺在壁纸上会混色。
-                // 关键是不能写死白色 —— 深色主题下白底配浅色月份/星期文字，字直接看不见。
-                // 用主题的 surface（不透明）保证明暗两套主题都有对比。
+                // 格子这一块垫一层不透明底：色块由主色透明度叠出，直接铺在壁纸上会混色。
+                // 不能写死白色 —— 深色主题下白底配浅色文字会看不清，用不透明的主题 surface 才能
+                // 在明暗两套主题下都保持对比。
                 .background(MaterialTheme.colorScheme.surface)
                 .padding(vertical = 12.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Box(modifier = Modifier.width(26.dp).height(gridHeight)) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    dowLabels.forEach { (row, text) ->
-                        val layout = measurer.measure(text, TextStyle(fontSize = 10.sp, color = onSurface))
+                    dowTexts.forEach { (row, layout) ->
                         drawText(
                             layout,
                             topLeft =
@@ -281,15 +310,11 @@ private fun HeatmapGrid(
                 ) {
                     val cellPx = cell.toPx()
                     val stepPx = step.toPx()
-                    var lastMonth = -1
+                    monthTexts.forEach { (col, layout) ->
+                        drawText(layout, topLeft = Offset(col * stepPx, 0f))
+                    }
                     for (col in 0 until cols) {
                         val weekStart = startDay + col * 7L
-                        val month = formatEpochDay(weekStart).substring(5, 7).toInt()
-                        if (month != lastMonth) {
-                            lastMonth = month
-                            val layout = measurer.measure(monthLabels[month - 1], TextStyle(fontSize = 11.sp, color = onSurface))
-                            drawText(layout, topLeft = Offset(col * stepPx, 0f))
-                        }
                         for (row in 0 until rows) {
                             val day = weekStart + row
                             val count = counts[day] ?: 0
@@ -322,7 +347,9 @@ private fun HeatmapGrid(
     }
 }
 
-/** 色阶图例：少 → 多 */
+/**
+ * 色阶图例：从少到多。
+ */
 @Composable
 private fun HeatmapLegend() {
     val colors = cellColors(MaterialTheme.colorScheme.primary)
@@ -352,8 +379,8 @@ private fun HeatmapLegend() {
 }
 
 /**
- * 分成五档的四个分界值：把非零数量从小到大排好，按排名在 20% / 40% / 60% / 80%
- * 处取线性插值，等价于「拟合成一条直线、等间距切四刀」。
+ * 五档的四个分界值：把非零数量从小到大排好，按排名在 20%、40%、60%、80% 处
+ * 取线性插值，等价于拟合成一条直线后等间距切四刀。
  */
 private fun quantileCuts(sorted: List<Int>): FloatArray {
     if (sorted.isEmpty()) return floatArrayOf(1f, 2f, 3f, 4f)
@@ -390,7 +417,10 @@ private val SIZE_CATEGORIES =
         VaultManager.CAT_PJM to R.string.cat_short_pjm,
     )
 
-/** 档位文案：`1.2 MB – 3.4 MB` / 最后一档 `3.4 MB 以上`（模板走资源，英文界面不会冒出中文） */
+/**
+ * 档位文案：`1.2 MB – 3.4 MB`，最后一档为 `3.4 MB 以上`。
+ * 模板走资源，英文界面不会冒出中文。
+ */
 @Composable
 private fun SizeBucket.label(): String {
     val head = FileUtils.formatFileSize(start)
@@ -401,13 +431,12 @@ private fun SizeBucket.label(): String {
 /**
  * 各分类里单个文件的大小直方图：看「图片大多落在多大之间」这类问题。
  *
- * 直方图由 ViewModel 用**全量** size 算好后传入（见 buildSizeHistogram），
- * 这里只负责渲染：界面上「共 N 个文件」取 [SizeHistogram.total]（真实文件数），
- * 各档数字也来自全量统计，不再受任何抽样影响。
+ * 直方图由 ViewModel 用全量 size 算好后传入（见 buildSizeHistogram），这里只负责渲染：
+ * 「共 N 个文件」取 [SizeHistogram.total]（真实文件数），各档数字同样来自全量统计，
+ * 不受任何抽样影响。
  *
- * 分类以前是一排横向滚动的 FilterChip：6 个分类要横向滚才看得全，下面还压着一行
- * 「共 N 个文件」。现在收进一个下拉框（只显示「分类名 · 文件数」），
- * 把「共 N 个文件」挪到下拉框右边同一行 —— 高度少一行，分类再多也放得下。
+ * 分类收在一个下拉框里（只显示「分类名 · 文件数」），「共 N 个文件」放在下拉框右侧同一行：
+ * 相比一排横向滚动的 FilterChip，省下一行高度，分类再多也放得下。
  */
 @Composable
 private fun SizeDistribution(
@@ -449,8 +478,8 @@ private fun SizeDistribution(
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 用 OutlinedButton + DropdownMenu 而不是 ExposedDropdownMenuBox：
-            // 后者是实验 API，且 menuAnchor 的签名在 Material3 各版本间反复变，
-            // 这里只需要「按钮弹一个列表」，稳定 API 就够。
+            // 后者是实验 API，menuAnchor 的签名在 Material3 各版本间反复变动，
+            // 而这里只需要「按钮弹出一个列表」，稳定 API 足够。
             Box {
                 OutlinedButton(
                     onClick = { menuExpanded = true },
@@ -468,7 +497,7 @@ private fun SizeDistribution(
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         Lucide.ChevronDown,
-                        // 按钮上的分类名已经念出来了，这里补的是「点它会干什么」
+                        // 分类名已由按钮文本念出，这里补的是「点它会做什么」
                         contentDescription = stringResource(R.string.heatmap_size_category_cd),
                         modifier = Modifier.size(16.dp),
                     )
@@ -508,7 +537,7 @@ private fun SizeDistribution(
                 label = bucket.label(),
                 count = bucket.count,
                 maxCount = maxCount,
-                // 最后一档没有上界：抓不到长整数的上界就传 MAX_VALUE，调用方据此走「X 以上」
+                // 最后一档没有上界，传 Long.MAX_VALUE，调用方据此显示「X 以上」
                 onClick = {
                     bucketIndex = index
                     onOpenSizeFilter(selected, bucket.start, if (bucket.isLast) Long.MAX_VALUE else bucket.end)
@@ -521,8 +550,8 @@ private fun SizeDistribution(
 /**
  * 一行大小档：文案 + 占比条 + 计数 + 右侧 chevron。
  *
- * 整行可点（带 ripple）：点了就是「看这一档到底有哪些文件」，
- * 所以右边给一个 chevron —— 否则一行柱状图看起来只是统计图示，没人会想到能点。
+ * 整行可点（带 ripple）：点击即「查看这一档有哪些文件」，因此右侧给一个 chevron ——
+ * 否则一行柱状图看起来只是统计图示，不会有人想到能点。
  */
 @Composable
 private fun SizeBucketRow(
@@ -538,9 +567,9 @@ private fun SizeBucketRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                // 点过的档位垫一层主题实色，返回后能看出刚才看的是哪一档。
+                // 点过的档位垫一层主题实色，返回后仍能看出刚才看的是哪一档
                 .background(rowColor, RoundedCornerShape(8.dp))
-                // 先 clip 再 clickable：否则 ripple 会溢出圆角，画到相邻两行上
+                // 先 clip 再 clickable：否则 ripple 会溢出圆角、画到相邻两行上
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onClick)
                 .padding(vertical = 3.dp, horizontal = 2.dp),
@@ -582,7 +611,9 @@ private fun SizeBucketRow(
     }
 }
 
-/** 近 6 个月的入库量：把网格下方的空位用上，顺便给个趋势 */
+/**
+ * 近 6 个月的入库量：填上网格下方的空位，同时给出趋势。
+ */
 @Composable
 private fun MonthlyStats(
     counts: Map<Long, Int>,

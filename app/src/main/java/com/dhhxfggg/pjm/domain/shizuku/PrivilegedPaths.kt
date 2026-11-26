@@ -66,8 +66,29 @@ object PrivilegedPaths {
     fun isAllowedCopyDestination(path: String): Boolean = isInside(path, File(APP_EXTERNAL_ROOT))
 
     /**
+     * 调用方传入的 external-files 根是否形如本应用在所有用户下的根目录。
+     *
+     * 不写死 emulated/0：work profile / 多用户下是 emulated/10 等。只校验根的形状，
+     * 防止 shell 进程被诱导把文件写到任意目录（如别的 App 的 Android/data）。
+     */
+    private val APP_EXTERNAL_ROOT_PATTERN =
+        Regex("^/storage/emulated/\\d+/Android/data/com\\.dhhxfggg\\.pjm/files$")
+
+    fun isAllowedCopyRoot(root: String): Boolean {
+        val canonical = normalize(root) ?: return false
+        return APP_EXTERNAL_ROOT_PATTERN.matches(canonical)
+    }
+
+    /** 调用方持有真实 Context 时用实际 external-files 根校验，避免多用户/双开下硬编码路径失效。 */
+    fun isAllowedCopyDestination(
+        path: String,
+        externalFilesRoot: File,
+    ): Boolean = isInside(path, externalFilesRoot)
+
+    /**
      * 删除是否安全：必须在共享存储内，且不能是根或根的一级子目录。
-     * 旧 AIDL 实现只要求「绝对路径 + 至少两级 + 无 ..」，/storage/emulated/0/DCIM 直接满足。
+     * 这只挡住明显的根/一级目录；B 站下载根之外的「整目录删除」含义更窄，
+     * 必须由调用方（如 BiliSettingsController）结合业务路径守卫，本函数不越权判断。
      */
     fun isSafeDeleteTarget(path: String): Boolean {
         val canonical = normalize(path) ?: return false

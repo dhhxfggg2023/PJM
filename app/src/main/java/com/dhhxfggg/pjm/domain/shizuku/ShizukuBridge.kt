@@ -204,7 +204,7 @@ object ShizukuBridge {
         var service = boundService
         if (service == null) {
             bindService()
-            // 核心修复：原写法 `repeat(20) { if (boundService != null) return@repeat; delay(100) }`
+            // 原写法 `repeat(20) { if (boundService != null) return@repeat; delay(100) }`
             // 中的 `return@repeat` 只结束【本次迭代】，并不能跳出循环 —— 服务在 100ms 内
             // 绑定成功时仍会空转满 2 秒，每次冷启动的文件操作都要白等。
             var waited = 0
@@ -242,9 +242,10 @@ object ShizukuBridge {
         path: String,
     ): List<FileInfo>? =
         withContext(Dispatchers.IO) {
-            // 内置模式优先
+            // 内置模式先过可用性缓存；不可用时直接回退，避免目录列表请求白等普通命令超时
             val ctx = appContext ?: context
-            val embeddedResult = EmbeddedPrivilegedIo.listFiles(ctx, path)
+            val embeddedResult =
+                if (EmbeddedPrivilegedIo.isAvailable(ctx)) EmbeddedPrivilegedIo.listFiles(ctx, path) else null
             if (embeddedResult != null) return@withContext embeddedResult
             // Shizuku 回退
             withService { svc ->
@@ -334,7 +335,10 @@ object ShizukuBridge {
             if (EmbeddedPrivilegedIo.isAvailable(ctx)) {
                 return@withContext EmbeddedPrivilegedIo.copyFile(ctx, srcPath, destPath)
             }
-            withService { it.copyFile(srcPath, destPath) } ?: -1
+            // 主进程用真实 Context 取 external-files 根，传给 shell 进程做落点校验：
+            // 多用户/work profile/双开下路径不再是硬编码的 /storage/emulated/0/...。
+            val allowedRoot = ctx.getExternalFilesDir(null)?.absolutePath.orEmpty()
+            withService { it.copyFile(srcPath, destPath, allowedRoot) } ?: -1
         }
 
     /**
@@ -417,8 +421,13 @@ object ShizukuBridge {
      * 判断当前是否处于可用状态（内置特权服务 或 Shizuku 任一可用）。
      */
     fun isAvailable(): Boolean {
-        // 内置服务可用性（不阻塞，快速探测）
-        return _authState.value == AuthState.Ready || _authState.value == AuthState.Root
+        // 实际文件操作优先走内置特权服务，受限判定必须把它算进来；
+        // 这里只读 TTL 缓存，不发 IPC，可在通知构建和每轮扫描开头安全调用。
+        if (EmbeddedPrivilegedIo.cachedAvailable()) return true
+        // Shizuku 必须「已授权且 UserService 真的绑上了」才算可用：
+        // authState=Ready 但 bindService 失败时 boundService 为空，文件照样读不到。
+        val shizukuReady = _authState.value == AuthState.Ready || _authState.value == AuthState.Root
+        return shizukuReady && _serviceReady.value
     }
 
     /**

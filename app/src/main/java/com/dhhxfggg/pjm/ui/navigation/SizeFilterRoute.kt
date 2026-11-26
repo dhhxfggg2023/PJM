@@ -1,11 +1,11 @@
 package com.dhhxfggg.pjm.ui.navigation
 
 /**
- * 热力图点某一档进入文件库时的大小筛选路由（纯字符串拼装/解析，无 Android 依赖）。
+ * 热力图某档进入文件库时用的大小筛选路由。纯字符串拼装与解析，不依赖 Android。
  *
- * 为什么抽出来：末档没有上限，必须省略 sizeMax 参数；解析侧还得能把空串/非法数字
- * 归一成 null（「清除筛选」按钮是否出现就靠它）。这几条规则在 Compose 路由表里
- * 没法单测，提到纯函数后可以直接断言。
+ * 独立成纯函数的原因：末档没有上限，必须省略 sizeMax 参数；解析侧还要把空串、
+ * 非法数字统一归成 null（「清除筛选」按钮是否出现取决于此）。这些规则写在
+ * Compose 路由表里无法单测，提出来就能直接断言。
  */
 object SizeFilterRoute {
     const val PREFIX = "file_viewer/"

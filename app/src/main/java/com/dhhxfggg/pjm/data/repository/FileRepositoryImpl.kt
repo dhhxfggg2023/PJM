@@ -24,18 +24,13 @@ import javax.inject.Singleton
 import kotlin.random.Random
 
 /**
- * Implementation of the [FileRepository] providing a bridge between the Vault data sources
- * and the domain layer.
+ * [FileRepository] 的实现：在 Room 索引与保险库磁盘文件之间做协调。
  *
- * ### Data Synchronization Flow:
- * 1. **Initialization:** On app startup, [initialize] triggers a full file system scan via [VaultManager].
- * 2. **File Ingestion:** When files are added ([storeFiles] or [packAndEncrypt]), the [IngestionEngine]
- *    handles the physical file movement and encryption, then updates the [FileDao].
- * 3. **Reactive Updates:** All UI components observe data through [Flow] streams (e.g., [allFiles]).
- *    The database acts as the single source of truth (SSOT).
- * 4. **Buffering:** Flows are buffered to handle rapid database changes during large batch operations.
- *
- * @author PJM Industrial Standards 2026
+ * ### 数据流
+ * 1. 初始化：[initialize] 启动时经 [VaultManager] 做一次全盘扫描，对齐磁盘与数据库。
+ * 2. 入库：[storeFiles] 与 [packAndEncrypt] 交给 [IngestionEngine] 完成搬运与加密，再写入 [FileDao]。
+ * 3. 响应式更新：界面一律经 [Flow]（如 [allFiles]）读取，数据库是唯一数据来源。
+ * 4. 背压：批量操作会连续触发多次失效通知，列表流按用途分别用 conflate 或 buffer 收敛。
  */
 @Singleton
 class FileRepositoryImpl
@@ -46,12 +41,11 @@ class FileRepositoryImpl
         private val settingsManager: SettingsManager,
         private val takeoverJobDao: TakeoverJobDao,
     ) : FileRepository {
-        // 上次随机选中的每个分类文件 id（用于封面刷新时避免连续两次相同）
+        // 各分类上次随机选中的文件 id：封面刷新时避免连续两次取到同一张
         private val lastRandomFileId = ConcurrentHashMap<String, Long>()
 
-        // 列表流用 conflate 而不是 buffer：一次批量删除会触发 N 次 InvalidationTracker 通知，
-        // 每份通知都要完整物化一遍列表。buffer 只是移除背压，中间态一个都不会丢（最多积压
-        // N 份全量列表）；conflate 只保留最新一份，UI 少走 N-1 次 diff/重组。
+        // 列表流用 conflate 而非 buffer：一次批量删除会触发 N 次 InvalidationTracker 通知，
+        // 每份都要完整物化一遍列表；buffer 只移除背压、中间态一份不少，conflate 只保留最新一份。
         override val allFiles: Flow<List<FileEntity>> =
             fileDao
                 .getAllFiles()
@@ -75,7 +69,7 @@ class FileRepositoryImpl
                 .map { it ?: 0L }
                 .buffer(8)
 
-        // 同上：分类列表是最大的那种快照，批量变更时只保留最新一份
+        // 分类列表是体积最大的快照，批量变更时同样只保留最新一份
         override fun getFilesByCategory(category: String): Flow<List<FileEntity>> = fileDao.getFilesByCategory(category).conflate().distinctUntilChanged()
 
         override fun getFilesByCategoryAndSizeRange(
@@ -112,13 +106,12 @@ class FileRepositoryImpl
         }
 
         override suspend fun getRandomFileByCategory(category: String): FileEntity? {
-            // 核心修复（所有分类封面都要能随机变）：
-            // 旧实现“随机 id 下界 + id>= 定位”在 id 存在大空洞的分类（如视频库经大量删除/穿插）
-            // 会频繁落空回退到首条 → 封面看起来不变；现按【记录数】均匀随机取 offset。
+            // 随机性按记录数计算，不按 id 区间：id 存在大空洞的分类（大量删除后）
+            // 会让「随机 id 下界 + id>= 定位」频繁落空并回退到首条，封面看起来始终不变。
             //
-            // 大库性能补齐：offset 版是 O(n) 扫描。id 区间没有被删出大空洞时（span <= count*4，
-            // 平均空洞 <= 4），改用键集游标随机起点，O(log n) 且分布仍然均匀；
-            // 空洞过大时保留原 offset 方案，保证封面随机性不退化。
+            // 性能：offset 版是 O(n) 扫描，因此当 id 区间未被删出大空洞（span <= count*4，
+            // 平均空洞 <= 4）时改用键集游标随机起点，O(log n) 且分布仍均匀；
+            // 空洞过大时退回 offset 方案，保证随机性不退化。
             val count = fileDao.getCountByCategory(category)
             if (count <= 0) return null
             val minId = fileDao.getMinIdByCategory(category)
@@ -143,8 +136,9 @@ class FileRepositoryImpl
         }
 
         /**
-         * 键集游标抽一张：分类内随机主键 → 取 id >= 起点 的第一条；
-         * 正好是上次那条时从它的下一条再取（到尾部就绕回分类最小 id）。
+         * 键集游标抽一张：在分类的 id 区间内随机取起点，返回 id >= 起点的第一条。
+         *
+         * 命中的若正好是上次那条，则取其下一条；已到尾部时绕回分类最小 id。
          */
         private suspend fun pickByCursor(
             category: String,
@@ -165,16 +159,16 @@ class FileRepositoryImpl
         }
 
         /**
-         * 音频库内改名：把「显示名 = 磁盘 UUID」的条目换成标签标题。
-         * 磁盘上的文件从不重命名，只改数据库里的显示名。
+         * 音频库改名：把显示名仍是磁盘 UUID 的条目换成标签标题。
+         *
+         * 磁盘文件从不重命名，只改数据库里的显示名。
          */
         override suspend fun backfillAudioNames() {
             val audios = runCatching { fileDao.getFilesByCategoryOnce(VaultManager.CAT_AUDIOS) }.getOrDefault(emptyList())
             if (audios.isEmpty()) return
             var changed = 0
             audios.forEach { entity ->
-                // 已经有可读名（这次或以前改过）就跳过；
-                // 哈希/UUID/纯数字这类机器名一律当「没名字」处理
+                // 已有可读名就跳过；哈希/UUID/纯数字这类机器名一律按「没有名字」处理
                 if (!FileUtils.isMachineName(entity)) return@forEach
                 val file = runCatching { VaultManager.getFileFromEntity(context, entity) }.getOrNull() ?: return@forEach
                 if (!file.exists() || file.length() <= 0L) return@forEach
@@ -206,10 +200,10 @@ class FileRepositoryImpl
             if (daySeed == null) return getRandomFileByCategory(category)
             val count = fileDao.getCountByCategory(category)
             if (count <= 0) return null
-            // 日期种子 + 分类名 → 稳定 offset：同一天永远同一张，跨天自动换
+            // 日期种子与分类名共同决定 offset：同一天稳定同一张，跨天自动更换
             val offset = Math.floorMod(daySeed * 31 + category.hashCode(), count)
-            // 大库优化：把 offset 按 id 区间比例换算成键集起点，避免 OFFSET 逐行扫描；
-            // 同一天仍稳定映射到同一条；id 空洞过大时回退原方案。
+            // 把 offset 按 id 区间比例换算成键集起点，避免 OFFSET 逐行扫描；
+            // 同一天仍稳定映射到同一条，id 空洞过大时退回 offset 方案。
             val minId = fileDao.getMinIdByCategory(category)
             val maxId = fileDao.getMaxIdByCategory(category)
             if (minId != null && maxId != null && maxId > minId && maxId - minId <= count * 8L) {
@@ -245,7 +239,7 @@ class FileRepositoryImpl
             uris: List<Uri>,
             onProgress: (Float) -> Unit,
         ): Result<Int> {
-            // 毫秒精度：同一秒内两次打包不会算出同名容器互相覆盖
+            // 时间戳精确到毫秒：同一秒内两次打包不会生成同名容器而互相覆盖
             val baseName = "Pack_" + VaultNaming.readableTimestamp()
             return VaultManager.packUrisWithSplitting(
                 context = context,

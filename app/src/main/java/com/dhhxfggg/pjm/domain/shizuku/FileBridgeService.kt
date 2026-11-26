@@ -35,7 +35,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
                 ?.mapNotNull { f ->
                     try {
                         val type = if (f.isDirectory) "D" else "F"
-                        // 核心修复：字段分隔符从 `|` 改为 NUL。`|` 是合法文件名字符，
+                        // 字段分隔符从 `|` 改为 NUL。`|` 是合法文件名字符，
                         // 名字里带 `|` 时客户端按 `|` split 会静默切错（路径截断 + 大小变 0）。
                         // 客户端见 ShizukuBridge.listFiles 的同名解析。
                         "$type\u0000${f.name}\u0000${f.length()}"
@@ -52,9 +52,23 @@ class FileBridgeService : IFileBridgeService.Stub() {
     override fun copyFile(
         srcPath: String,
         destPath: String,
+        allowedRoot: String,
     ): Long {
-        if (!PrivilegedPaths.isSharedStorage(srcPath) || !PrivilegedPaths.isAllowedCopyDestination(destPath)) {
-            Log.e(TAG, "copyFile 拒绝非法路径: $srcPath -> $destPath")
+        // 本类运行在 shell 进程、不是 Context，拿不到调用方的 external-files；
+        // 由主进程传入真实根目录（多用户/双开下会变），再校验落点，避免硬编码路径失效。
+        if (
+            !PrivilegedPaths.isAllowedCopyRoot(allowedRoot) ||
+            !PrivilegedPaths.isSharedStorage(srcPath) ||
+            !PrivilegedPaths.isAllowedCopyDestination(destPath, File(allowedRoot))
+        ) {
+            Log.e(TAG, "copyFile 拒绝非法根/路径: $allowedRoot / $srcPath -> $destPath")
+            return -1
+        }
+        // 字符串白名单挡不住 symlink；服务端以 shell 身份打开前再用 canonicalPath 校验一次。
+        val rootCanonical = runCatching { File(allowedRoot).canonicalPath }.getOrNull() ?: return -1
+        val destCanonical = runCatching { File(destPath).canonicalPath }.getOrNull() ?: return -1
+        if (!destCanonical.startsWith(rootCanonical + File.separator)) {
+            Log.e(TAG, "copyFile 拒绝越界落点: $destPath")
             return -1
         }
         var copied = 0L
@@ -86,7 +100,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
     }
 
     override fun deletePath(path: String): Boolean {
-        // 核心修复：拒绝共享存储根与其一级子目录（DCIM / Download / Pictures ...），
+        // 拒绝共享存储根与其一级子目录（DCIM / Download / Pictures ...），
         // 旧实现仅凭「两级路径」判断，/storage/emulated/0/DCIM 会被整体 deleteRecursively()。
         if (!PrivilegedPaths.isSafeDeleteTarget(path)) {
             Log.e(TAG, "deletePath 拒绝可疑路径: $path")

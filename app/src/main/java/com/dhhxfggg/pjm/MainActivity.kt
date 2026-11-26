@@ -16,7 +16,6 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -92,7 +91,7 @@ class MainActivity : ComponentActivity() {
     // 权限门：Android 11+ 的「所有文件访问」允许用户跳过（保险库本身不需要它）
     private var permissionBypassed by mutableStateOf(false)
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
-    private var deleteCandidateUris: List<Uri>? = null // 核心修复：增加候选池，防止系统/自定义弹窗冲突
+    private var deleteCandidateUris: List<Uri>? = null // 增加候选池，防止系统/自定义弹窗冲突
     private lateinit var deleteResultLauncher: ActivityResultLauncher<IntentSenderRequest>
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,7 +112,7 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this, getString(R.string.toast_original_files_deleted), Toast.LENGTH_SHORT).show()
                 } else {
                     PjmLogger.w("MainActivity", "System delete rejected: ${res.resultCode}")
-                    // 核心修复：如果系统弹窗被拦截（Code 0），则从候选池激活 PJM 自定义确认框
+                    // 如果系统弹窗被拦截（Code 0），则从候选池激活 PJM 自定义确认框
                     if (res.resultCode == 0 && deleteCandidateUris != null) {
                         PjmLogger.i("MainActivity", "System rejection detected, falling back to PJM dialog.")
                         deletePendingUris = deleteCandidateUris
@@ -135,7 +134,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
             val settings = uiState.settings
-            // 核心修复：多任务进度模型 —— 并行的后台任务各自独立进度条
+            // 多任务进度模型 —— 并行的后台任务各自独立进度条
             val activeTasks by VaultManager.activeTasks.collectAsStateWithLifecycle()
             // 同一时间只显示一条进度：多个任务叠三根进度条既挤又互相遮挡
             val activeList = activeTasks.filter { it.isActive }
@@ -146,17 +145,19 @@ class MainActivity : ComponentActivity() {
             // 实时同步全局焦点
             val isShieldVisible = isShieldActive
 
-            // 核心修复：后台/隐私模式物理级高强度磨砂 (解决白屏/实色问题)
-            val contentBlur by animateDpAsState(targetValue = if (isShieldVisible) 80.dp else 0.dp, label = "ShieldBlur")
+            // 后台/隐私盾开启时对内容层做高强度磨砂。
+            // 不做 0→80dp 的过渡动画：blur 的半径每帧变化都要重绘整棵内容树，
+            // 而这个遮罩只需要「盖住或撤掉」两种状态，直接切换既省帧也不会闪。
+            val contentBlur = if (isShieldVisible) 80.dp else 0.dp
 
             LaunchedEffect(Unit) {
-                // 核心修复：collectLatest 会在后一事件到来时取消前一事件的处理块，
+                // collectLatest 会在后一事件到来时取消前一事件的处理块，
                 // 而该块内含 IO 计算删除候选，连续两次结果会丢前一次。改用 collect 保证逐个处理完。
                 cryptoViewModel.events.collect { event ->
                     when (event) {
                         is CryptoViewModel.CryptoEvent.RequestPassword -> passwordRequestInfo = event.fileName
                         is CryptoViewModel.CryptoEvent.RequestDeletePermission -> {
-                            // 核心修复：直接从 ViewModel 获取最新设置，不再信任闭包捕获的 stale 值
+                            // 直接从 ViewModel 获取最新设置，不再信任闭包捕获的 stale 值
                             val currentSettings = settingsViewModel.uiState.value.settings
                             PjmLogger.i(
                                 "MainActivity",
@@ -235,7 +236,7 @@ class MainActivity : ComponentActivity() {
                             // 网关与对话框组件 (UI 分离)
                             GatewaysOverlay()
 
-                            // 核心修复：自定义删除原件确认弹窗 (当系统弹窗无法弹出时)
+                            // 自定义删除原件确认弹窗 (当系统弹窗无法弹出时)
                             deletePendingUris?.let { uris ->
                                 PjmAeroDialog(
                                     onDismissRequest = { deletePendingUris = null },
@@ -256,7 +257,7 @@ class MainActivity : ComponentActivity() {
                                         ) { Text(stringResource(R.string.action_keep_original)) }
                                     },
                                 ) {
-                                    // 核心修复：与"清理重复文件"对话框一致 —— 展示可滚动的文件列表（缩略图+文件名+大小），
+                                    // 与"清理重复文件"对话框一致 —— 展示可滚动的文件列表（缩略图+文件名+大小），
                                     // 数量多时可上下滚动查看全部，不会因为数量多而看不到要删除哪些。
                                     val context = LocalContext.current
                                     Column(Modifier.fillMaxWidth()) {
@@ -344,7 +345,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        // 核心修复：防止 Recents 界面焦点反复震荡导致标志位被清除
+        // 防止 Recents 界面焦点反复震荡导致标志位被清除
         // 只有在 Activity 处于 Resumed 状态且获得焦点时，才允许清除安全标志
         if (hasFocus && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
             isShieldActive = false
@@ -365,7 +366,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun triggerSystemDelete(uris: List<Uri>) {
-        // 核心修复：过滤掉 PJM 自身的日志文件，防止误删调试信息
+        // 过滤掉 PJM 自身的日志文件，防止误删调试信息
         val logAuthority = "$packageName.fileprovider"
         val filteredUris = uris.filter { it.authority != logAuthority }
 
@@ -411,7 +412,7 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this@MainActivity, getString(R.string.toast_cleaned_originals, deletedCount), Toast.LENGTH_SHORT).show()
                 }
             } else {
-                // 核心修复：普通 content:// 既不是 document 也不是 file 时，旧实现什么都不做、
+                // 普通 content:// 既不是 document 也不是 file 时，旧实现什么都不做、
                 // 连提示都没有，用户以为已删除。现在明确告知需要手动删除。
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@MainActivity, getString(R.string.toast_delete_original_manual), Toast.LENGTH_LONG).show()
@@ -457,7 +458,7 @@ class MainActivity : ComponentActivity() {
     ) {
         val animatedProgress by animateFloatAsState(targetValue = progress, label = "SmoothProg")
         Card(
-            // 核心修复：卡片紧凑化 —— 上下仅 2dp 外边距，多个进度条堆叠时不产生大间距/错位
+            // 卡片紧凑化 —— 上下仅 2dp 外边距，多个进度条堆叠时不产生大间距/错位
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).statusBarsPadding(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f)),
             elevation = CardDefaults.cardElevation(8.dp),
@@ -667,13 +668,13 @@ class MainActivity : ComponentActivity() {
         // 利用 MANAGE_EXTERNAL_STORAGE 触发批量导入/填满存储（confused deputy）。
         val safeUris = uris.take(200).filter { it.scheme == "content" || it.scheme == "file" }
         if (safeUris.isEmpty()) return
-        // 核心修复：拿持久化读权限最多是 200 次跨进程调用，原先在主线程同步跑（分享大量文件时
+        // 拿持久化读权限最多是 200 次跨进程调用，原先在主线程同步跑（分享大量文件时
         // 首帧明显卡顿）。现在放到下面协程的 IO 段里、且排在判定与入库之前，保证时序不变。
         // 拆分 PJM 与其他文件：
         // - PJM 加密包（含 .pjm.N 分卷）→ 自动解密并导入，无需确认
         // - 其他文件 → 弹出选择（合并入库 / 打包加密）
         //
-        // 核心修复：所有判定合并到【一次】handleStore 调用。
+        // 所有判定合并到【一次】handleStore 调用。
         // 原实现先按文件名送走一批 pjm，再异步按魔数送走第二批 —— 同一次分享可能触发
         // 两次 VaultService.startStore，而第二个会被同 taskId 的防连点直接忽略：
         // 第二批文件静默不入库，用户毫无感知。
@@ -745,7 +746,7 @@ private fun DeleteCandidateRow(
     context: android.content.Context,
     uri: Uri,
 ) {
-    // 核心修复：getFileName / getFileSize 都是 ContentResolver query（跨进程调用），
+    // getFileName / getFileSize 都是 ContentResolver query（跨进程调用），
     // 原先在组合期同步跑 —— 一次弹 200 行的删除确认会把首帧卡住。
     // 改为 remember(uri) + IO 异步补齐：先用 uri 末段兜底，拿到真实名字/大小再刷新。
     var fileName by remember(uri) { mutableStateOf(uri.lastPathSegment?.substringAfterLast('/').orEmpty()) }

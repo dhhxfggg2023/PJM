@@ -133,7 +133,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
             }
         }
 
-        // 结果就地显示在对应按钮下面（原来只有一个页面最底部的小字，点了按钮看不到任何反馈）
+        // 结果就地显示在对应按钮下方：只在页面底部给一行小字，点了按钮会看不到任何反馈
         state.message?.let {
             Text(
                 it,
@@ -213,7 +213,7 @@ private fun ExportSection(
     onStart: (List<String>) -> Unit,
     viewModel: TransferViewModel,
 ) {
-    // 优先显示手机自己推送的进度；电脑端主动拉取时才回落到它回报的任务状态
+    // 优先显示手机自己推送的进度；只有电脑端主动拉取时才回落到它回报的任务状态
     val task = state.push ?: state.task
     var showFailedDialog by remember { mutableStateOf(false) }
     SettingsCategory(title = stringResource(R.string.transfer_dir_push)) {
@@ -240,7 +240,7 @@ private fun ExportSection(
             Hint(stringResource(R.string.transfer_dates_hint))
         } else {
             // 按月分组：一次只显示一个月的日期，用左右按钮翻月。
-            // 旧实现把最近 30 天平铺出来（每行 3 个），日期一多就把整页撑得很长。
+            // 把最近 30 天平铺出来（每行 3 个）时，日期一多整页就会被撑得很长。
             val months =
                 remember(state.dates) {
                     state.dates
@@ -328,7 +328,7 @@ private fun ExportSection(
             }
         }
 
-        // 传输状态：手机上也能看到进度、速度、已传量和剩余数量
+        // 传输状态：手机上也能看到进度、速度、已传量与剩余数量
         task?.let { t ->
             val percent = if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f
             val remaining = (t.total - t.done).coerceAtLeast(0)
@@ -357,7 +357,7 @@ private fun ExportSection(
                         stringResource(R.string.transfer_progress, t.done, t.total) +
                             " · " + FileUtils.formatFileSize(t.bytes) +
                             " · " + FileUtils.formatFileSize(t.speed) + "/s" +
-                            (if (t.avgSpeed > 0) " · 平均 " + FileUtils.formatFileSize(t.avgSpeed) + "/s" else "") +
+                            (if (t.avgSpeed > 0) stringResource(R.string.transfer_avg_speed, FileUtils.formatFileSize(t.avgSpeed)) else "") +
                             (if (t.active) stringResource(R.string.transfer_remaining, remaining) else ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -393,9 +393,9 @@ private fun ExportSection(
         }
     }
 
-    // 失败文件列表弹窗：像删除确认那样列出本批所有失败文件及其原因（只读，不提供操作）。
-    // 图片/视频带缩略图 —— 只给文件名用户没法判断失败的是哪一张；文本类出不了缩略图，
-    // 保留文件名 + 失败原因。
+    // 失败文件列表弹窗：列出本批所有失败文件及其原因，只读、不提供操作。
+    // 图片与视频带缩略图 —— 只给文件名无法判断失败的是哪一张；文本类出不了缩略图，
+    // 保留文件名与失败原因。
     if (showFailedDialog) {
         PjmAeroDialog(
             onDismissRequest = { showFailedDialog = false },
@@ -624,7 +624,7 @@ private fun ImportSection(
                 stringResource(R.string.transfer_import_progress, state.importDone, state.importTotal) +
                     " · " + FileUtils.formatFileSize(state.importBytes) +
                     " · " + FileUtils.formatFileSize(state.importSpeed) + "/s" +
-                    (if (state.importAvgSpeed > 0) " · 平均 " + FileUtils.formatFileSize(state.importAvgSpeed) + "/s" else "") +
+                    (if (state.importAvgSpeed > 0) stringResource(R.string.transfer_avg_speed, FileUtils.formatFileSize(state.importAvgSpeed)) else "") +
                     (state.importError?.let { " · " + it } ?: ""),
             )
         }

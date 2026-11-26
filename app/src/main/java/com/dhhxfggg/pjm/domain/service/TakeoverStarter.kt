@@ -47,21 +47,57 @@ object TakeoverStarter {
     fun start(
         context: Context,
         knownCount: Int = -1,
-    ) {
+    ): Boolean {
         if (knownCount >= 0) TakeoverPrefs.setManagedCount(context, knownCount)
         if (!TakeoverPrefs.isEnabled(context)) {
             PjmLogger.i(TAG, "接管总开关已关闭，不启动服务")
-            return
+            return false
         }
-        try {
+        // 兜底 Job 必须独立于前台服务启动：ROM 拒绝后台 FGS 时若把登记放在同一个
+        // try 里，唯一的 15 分钟兜底也会一并丢失，接管再也不会自愈。
+        scheduleBackgroundJob(context)
+        return try {
             ContextCompat.startForegroundService(context, Intent(context, TakeoverService::class.java))
             PjmLogger.i(TAG, "请求启动接管服务（应用数=" + TakeoverPrefs.managedCount(context) + "）")
-            // 同时挂一个 15 分钟的 JobScheduler 兜底：国产 ROM 会冻结后台进程，
-            // 只靠前台服务的话「切后台就不再移动文件」—— 定时任务会带临时白名单唤醒进程。
-            scheduleBackgroundJob(context)
+            true
         } catch (t: Throwable) {
-            // Android 12+ 后台限制不允许启动前台服务时会抛这个 —— 不崩溃，等用户下次打开 App 再拉起
-            PjmLogger.w(TAG, "接管服务启动失败: ${t.javaClass.simpleName}: ${t.message}")
+            // Android 12+ 后台限制不允许启动前台服务时会抛这个 —— 不崩溃，等用户下次打开 App 再拉起。
+            // 返回值让调用方（尤其是开机广播）能把这个失败**记下来**，而不是只留一行日志。
+            PjmLogger.w(TAG, "接管服务启动失败: " + t.javaClass.simpleName + ": " + t.message)
+            false
+        }
+    }
+
+    /**
+     * 开机广播专用入口：在 onReceive 的同步路径上完成「决定 + 启动」。
+     *
+     * 触发路径：[TakeoverBootReceiver] → 这里 → [start]。
+     * 为什么不复用 [startIfEnabled]：那个函数把 DB 查询和启动一起丢进后台协程，
+     * 广播返回后进程随时可能被降权回收，startForegroundService 就会在错误的时机被调用
+     * （Android 12+ 直接抛 ForegroundServiceStartNotAllowedException），而失败被静默吞掉。
+     *
+     * 这里刻意**不**查 Room（onReceive 里做主线程 DB 查询会卡住甚至抛异常），
+     * 只用 [TakeoverPrefs] 里缓存的开关与数量快速判定：列表是否为空由「上次缓存的数量 > 0」代表，
+     * 真正的权威列表由服务启动后再核对（服务发现为空会自己停掉）。
+     */
+    fun startOnBoot(context: Context) {
+        val appContext = context.applicationContext
+        if (!TakeoverPrefs.isEnabled(appContext)) {
+            PjmLogger.i(TAG, "开机：接管总开关已关闭，不启动服务")
+            return
+        }
+        val count = TakeoverPrefs.managedCount(appContext)
+        if (count <= 0) {
+            PjmLogger.i(TAG, "开机：缓存里没有被接管的应用，跳过启动（用户打开 App 后由 Application 兜底）")
+            return
+        }
+        if (start(appContext, count)) {
+            TakeoverPrefs.clearBootFailure(appContext)
+        } else {
+            // 记账而不是静默：设置页据此显示「重启后接管没能自己起来」。
+            TakeoverPrefs.recordBootFailure(appContext, "startForegroundService 被系统拒绝（后台启动限制）")
+            TakeoverPrefs.setRestricted(appContext, TakeoverNotifications.isRestricted(appContext))
+            PjmLogger.w(TAG, "开机：前台服务启动被拒绝，已记录一次开机自启失败")
         }
     }
 

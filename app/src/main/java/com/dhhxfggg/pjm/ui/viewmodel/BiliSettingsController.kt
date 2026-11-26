@@ -26,10 +26,10 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * Bilibili 缓存收割的控制器（扫描 / 合并 / 导入 / 源文件清理）。
  *
- * 从 SettingsViewModel 中拆出，负责全部 Bili 相关状态与操作。
+ * 从 SettingsViewModel 中拆出，负责全部 Bili 相关状态与操作；
  * ViewModel 持有本控制器并做门面转发，UI 调用契约不变。
  *
- * @param app Application（用于 getString / contentResolver）
+ * @param app Application（用于 getString 与 contentResolver）
  * @param fileDao 数据库访问
  * @param scope 协程作用域（通常传 viewModelScope）
  * @param settingsProvider 读取当前设置的 lambda（规避控制器对 uiState 的循环依赖）
@@ -54,7 +54,7 @@ class BiliSettingsController(
 
     fun scanBiliCache(rootUri: Uri) {
         scope.launch {
-            // 核心修复：防重复触发 —— 同任务防连点；不同任务可并行
+            // 同一任务防连点，不同任务可并行
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_SCAN)) {
                 Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
                 return@launch
@@ -62,7 +62,7 @@ class BiliSettingsController(
             try {
                 _isScanningBili.value = true
                 val statusSearching = app.getString(R.string.status_searching_bili_cache)
-                // 核心修复：扫描遍历是【不确定时长】操作，用无限循环进度条（isIndeterminate），
+                // 扫描遍历时长不确定，用无限循环进度条（isIndeterminate），
                 VaultManager.updateProgress(0f, statusSearching, taskId = VaultManager.TASK_BILI_SCAN, isActive = true, isIndeterminate = true)
 
                 val items =
@@ -97,13 +97,13 @@ class BiliSettingsController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                // 扫描 B 站目录要遍历 Android/data（Shizuku/特权 IPC），失败很常见；
-                // 没有这个 catch 会直接闪退，而不是「提示没找到缓存」。
+                // 扫描 B站目录要遍历 Android/data（Shizuku 或特权 IPC），失败很常见，
+                // 没有这层 catch 就会直接闪退，而不是提示「没找到缓存」。
                 PjmLogger.e("BiliController", "扫描缓存失败: ${e.javaClass.simpleName}", e as? Exception)
             } finally {
-                // 核心修复：协程取消/异常时也必须释放占位，否则 TASK_BILI_SCAN 永久卡死
-                // 扫描标志同样在 finally 复位：旧实现只在成功路径置 false，
-                // BiliBridge.scan 抛异常时 "正在扫描" 会一直显示，按钮再也点不动。
+                // 协程取消或异常时也必须释放占位，否则 TASK_BILI_SCAN 会永久卡死；
+                // 扫描标志同样在 finally 复位：只在成功路径复位时，BiliBridge.scan 抛异常会让
+                // 「正在扫描」一直显示，按钮再也点不动。
                 _isScanningBili.value = false
                 VaultManager.clearProgress(VaultManager.TASK_BILI_SCAN)
                 VaultManager.endOperation(VaultManager.TASK_BILI_SCAN)
@@ -146,8 +146,8 @@ class BiliSettingsController(
                 _biliMergedVideos.value = if (items.isNotEmpty()) items else null
                 _isScanningBiliMerged.value = false
             } finally {
-                // 缺口修复：原 finally 只 endOperation，取消/异常时进度条目未清；两处都补齐。
-                // 扫描标志同 TASK_BILI_SCAN：只在成功路径复位的话，异常后按钮会永久禁用。
+                // finally 里同时清进度条目与扫描标志：只 endOperation 时，取消或异常会留下
+                // 残余进度条目；扫描标志若只在成功路径复位，异常后按钮会永久禁用。
                 _isScanningBiliMerged.value = false
                 VaultManager.clearProgress(VaultManager.TASK_BILI_SCAN_MERGED)
                 VaultManager.endOperation(VaultManager.TASK_BILI_SCAN_MERGED)
@@ -172,7 +172,7 @@ class BiliSettingsController(
                     val total = items.size
                     val mergedAutoDelete = settingsProvider().biliMergedAutoDelete
 
-                    // 核心修复：按父文件夹分组
+                    // 按父文件夹分组，便于整目录合并与清理
                     val folderKey: (BiliBridge.MergedVideoItem) -> String = { item ->
                         item.shizukuPath?.substringBeforeLast('/')
                             ?: item.parentFolder?.let { if (it.scheme == "file") it.path ?: "" else it.toString() }
@@ -214,16 +214,16 @@ class BiliSettingsController(
                     if (mergedAutoDelete) {
                         itemsByFolder.forEach { (key, folderItems) ->
                             if (key.isNotEmpty() && folderItems.all { it in importedOk }) {
-                                deleteMergedSourceFolder(app, folderItems.first())
+                                deleteMergedSourceFolder(app, folderItems.first(), folderItems, importedOk)
                             } else {
                                 folderItems.filter { it in importedOk }.forEach { deleteMergedSourceFile(app, it) }
                             }
                         }
                     }
                 }
-                // 核心修复：cleanupEmptyBiliDirs 是 suspend 但内部【没有】切线程，
-                // 它会做 Shizuku IPC + 递归遍历 Android/data/<pkg>/download。
-                // 原来这一行写在 withContext(IO) 块之外 → 直接跑在主线程，批量导入完成后卡 UI 甚至 ANR。
+                // cleanupEmptyBiliDirs 虽是 suspend，内部并没有切线程：它会做 Shizuku IPC 并递归
+                // 遍历 Android/data/<pkg>/download。写在 withContext(IO) 之外就会跑在主线程，
+                // 批量导入完成后卡 UI 甚至 ANR。
                 withContext(VaultManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
                 VaultManager.updateProgress(
                     1f,
@@ -244,14 +244,23 @@ class BiliSettingsController(
     }
 
     /**
-     * 核心修复：删除已合并视频所在的整个 B站 源文件夹，并清理空的父目录。
-     * 优先特权模式（shell 身份递归删除），其次 file:// 路径，最后 SAF 删除父目录文档。
+     * 删除已合并视频所在的整个 B站源文件夹，并向上清理空的父目录。
+     * 依次尝试特权模式（shell 身份递归删除）、file:// 路径，最后用 SAF 删除父目录文档。
+     *
+     * 整目录删除只在「确实位于 B 站下载目录内」时允许；目录里混入其它文件时退化为
+     * 只删已导入的单个视频，避免误删用户放在相邻目录里的资料。
      */
     private suspend fun deleteMergedSourceFolder(
         context: Context,
         item: BiliBridge.MergedVideoItem,
+        folderItems: List<BiliBridge.MergedVideoItem> = listOf(item),
+        importedOk: Set<BiliBridge.MergedVideoItem> = emptySet(),
     ) {
         try {
+            if (!BiliBridge.canDeleteMergedFolder(context, folderItems)) {
+                folderItems.filter { it in importedOk }.forEach { deleteMergedSourceFile(context, it) }
+                return
+            }
             if (item.shizukuPath != null) {
                 val folder = item.shizukuPath.substringBeforeLast('/')
                 var deleted = ShizukuBridge.deletePath(context, folder)
@@ -293,11 +302,14 @@ class BiliSettingsController(
             deleteMergedSourceFile(context, item)
         } catch (e: Exception) {
             PjmLogger.e("BiliController", "Failed to clean merged source folder", e)
-            deleteMergedSourceFile(context, item)
+            folderItems.filter { it in importedOk }.forEach { deleteMergedSourceFile(context, it) }
         }
     }
 
-    /** 仅删除单个已合并视频文件（不删除文件夹，用于部分导入成功的保守回退） */
+    /**
+     * 只删除单个已合并视频文件、不删文件夹。
+     * 用于部分导入成功时的保守回退。
+     */
     private suspend fun deleteMergedSourceFile(
         context: Context,
         item: BiliBridge.MergedVideoItem,
@@ -370,9 +382,9 @@ class BiliSettingsController(
 
                                             if (biliAutoDelete) {
                                                 try {
-                                                    // 核心修复（数据安全）：只删除本条目对应的两个 m4s 源文件，
-                                                    // 绝不递归删除父目录 —— 缓存目录里可能还放着用户没勾选的其他条目。
-                                                    // 真正的目录清理由 cleanupEmptyBiliDirs 负责（只删整棵树无音视频的目录）。
+                                                    // 只删除本条目对应的两个 m4s 源文件，绝不递归删除父目录 ——
+                                                    // 缓存目录里可能还放着用户没勾选的其他条目。
+                                                    // 目录清理交给 cleanupEmptyBiliDirs（只删整棵树已无音视频的目录）。
                                                     val shizukuSources = listOfNotNull(item.shizukuVideoPath, item.shizukuAudioPath)
                                                     if (shizukuSources.isNotEmpty()) {
                                                         shizukuSources.forEach { p ->
@@ -410,7 +422,7 @@ class BiliSettingsController(
                             }
                     }
                 }
-                // 核心修复：同 TASK_BILI_IMPORT_MERGED —— 这行原本跑在主线程（Shizuku IPC + 递归遍历）。
+                // 同 TASK_BILI_IMPORT_MERGED：这行会做 Shizuku IPC 与递归遍历，必须放在 IO 上。
                 withContext(VaultManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
                 VaultManager.updateProgress(1f, app.getString(R.string.status_all_tasks_complete), taskId = VaultManager.TASK_BILI_IMPORT)
                 delay(1000.milliseconds)
@@ -427,8 +439,8 @@ class BiliSettingsController(
     }
 
     /**
-     * 删除 B站 视频文件夹后，向上清理空的父目录（download），最多上溯到 Android/data/<pkg> 为止。
-     * 只走内置特权服务或 File API；一切异常捕获，列表失败视为"非空"（安全优先）。
+     * 删除 B站视频文件夹后，向上清理空的父目录（download），最多上溯到 Android/data/<pkg>。
+     * 只走内置特权服务或 File API；所有异常都被捕获，读取失败一律当作「非空」（安全优先）。
      */
     private suspend fun cleanupEmptyBiliParents(
         context: Context,

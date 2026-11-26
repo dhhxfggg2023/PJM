@@ -43,8 +43,8 @@ internal fun thumbnailSizeFor(gridSpanCount: Int): Int =
  *  3. 视频原文件 → VideoFrameDecoder 抽帧（diskCacheKey = 指纹，仅首次慢，之后落盘持久缩略图）。
  *
  * 非图片/视频（文档、压缩包、apk 等）不绘制缩略图层，由外层图标兜底。
- * 内存管理：不再传入已解码的 Bitmap，统一由 Coil 的三级缓存（内存 → 磁盘）按需加载，
- * 避免 ViewModel 强引用 Bitmap 导致 OOM。
+ * 内存管理：不接受已解码的 Bitmap，统一由 Coil 的缓存按需加载，
+ * 避免上层强引用 Bitmap 导致 OOM。
  */
 @Composable
 internal fun FileThumbnail(
@@ -61,9 +61,9 @@ internal fun FileThumbnail(
         remember(fileEntity.relativePath) {
             VaultManager.getFileFromEntity(context, fileEntity)
         }
-    // 不再在组合期 stat 文件：保险库目录里几万个文件，FUSE 上一次 stat 可能要几毫秒，
-    // 滚动时每个新项都做一次会直接把主线程拖慢。
-    // 文件缺失时 Coil 自己会走 error 分支，露出的就是卡片底色，和原来一致。
+    // 不在组合期 stat 文件：保险库目录里几万个文件，FUSE 上一次 stat 可能要几毫秒，
+    // 滚动时每个新项都做一次会拖慢主线程。文件缺失时 Coil 走 error 分支，
+    // 露出卡片底色即可。
 
     // 视频优先加载半持久化缩略图 jpg（首次由 ViewModel 异步生成）。
     // 解析缩略图路径要 stat 两次，不能在组合期做成同步 IO —— 挪到 IO 线程异步取。
@@ -88,13 +88,13 @@ internal fun FileThumbnail(
             ImageRequest
                 .Builder(context)
                 .size(size)
-                // 内存缓存键必须带尺寸：Coil 默认键本来就含 size，这里显式覆盖后如果不带，
-                // 160px 解码结果会被 512px 的请求命中，网格从 6 列切回 2 列时整片发虚。
+                // 自建内存缓存键时必须带上尺寸：默认键本就含 size，覆盖后若丢掉，
+                // 160px 的解码结果会被 512px 的请求命中，网格从 6 列切回 2 列时整片发虚。
                 .memoryCacheKey(cacheKey + "@" + size)
                 .crossfade(crossfade)
-                // 保险库里的文件本来就在本地，Coil 再把它整份复制进磁盘缓存是纯双倍 IO：
-                // 滚动时每个新缩略图都要"读整个 JPEG + 写整个 JPEG"，缓存还会不停淘汰重写。
-                // 直接解码源文件，内存缓存负责同会话的复用。
+                // 文件本来就在本地，再整份复制进 Coil 磁盘缓存等于双倍 IO：
+                // 每张新缩略图都要「读整个 JPEG + 写整个 JPEG」，缓存还会不停淘汰重写。
+                // 直接解码源文件，同会话复用交给内存缓存。
                 .diskCachePolicy(CachePolicy.DISABLED)
                 .apply {
                     if (thumbPath != null) {

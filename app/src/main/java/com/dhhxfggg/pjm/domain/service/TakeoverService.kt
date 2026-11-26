@@ -33,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -68,8 +69,19 @@ class TakeoverService : Service() {
     @Volatile
     private var lastStartId = 0
 
-    /** ContentObserver 会为一件事回调很多次（连拍/多选/相册刷新），用 CONFLATED 合并成一次扫描 */
+    /**
+     * 相册变化信号：只触发媒体库通道的轻扫描，用 CONFLATED 合并连拍/多选的多次回调。
+     */
     private val scanSignal = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * 预算用尽后的目录深扫续跑请求。
+     *
+     * 不能塞进 [scanSignal]：那是 CONFLATED 通道，紧接着到来的相册回调（false）会
+     * 覆盖掉续跑请求（true），深扫没做完就被推到下次心跳。独立的原子标志不会被覆盖，
+     * 且天然合并多次续跑请求，读一次即清空。
+     */
+    private val sweepFollowup = AtomicBoolean(false)
 
     private val scanMutex = Mutex()
     private var lastNotifiedAppCount: Int = -1
@@ -121,6 +133,9 @@ class TakeoverService : Service() {
     private fun startForegroundWithNotification() {
         // 通知文案用上次扫描缓存的数量：onStartCommand 在主线程，不能查 Room。
         // 缓存为 0 才说明列表真的空，已接管时绝不能显示「等待选择应用」。
+        // 通知在主线程构建，isRestricted 只读内存态（权限开关 + 特权服务 StateFlow），不阻塞主线程；
+        // 权限受限时文案改为「接管受限」，让用户看得出后台读不到文件。
+        TakeoverPrefs.setRestricted(this, TakeoverNotifications.isRestricted(this))
         val cachedCount = TakeoverPrefs.managedCount(this)
         lastNotifiedAppCount = cachedCount
         val notification = buildServiceNotification(appCount = cachedCount)
@@ -145,6 +160,7 @@ class TakeoverService : Service() {
             }
         val watcher =
             object : ContentObserver(Handler(Looper.getMainLooper())) {
+                // 相册变化只走媒体库通道（频繁，不能深扫目录），所以这里固定 false
                 override fun onChange(selfChange: Boolean) {
                     scanSignal.trySend(Unit)
                 }
@@ -169,9 +185,14 @@ class TakeoverService : Service() {
                 }
                 // 2) 媒体库变化信号：只跑媒体库通道（频繁，不能深扫目录）
                 launch {
-                    for (signal in scanSignal) {
+                    while (true) {
+                        // 服务销毁会 close 通道；receiveCatching 不会抛 ClosedReceiveChannelException，
+                        // 关闭后直接退出循环，避免在取消竞态里把异常冒泡到默认处理器。
+                        if (scanSignal.receiveCatching().isClosed) break
                         delay(DEBOUNCE_MS.milliseconds)
-                        scanMutex.withLock { runScan(doSweep = false) }
+                        // 续跑标志与相册信号分开存，取值后清空，避免被后续回调覆盖。
+                        val doSweep = sweepFollowup.getAndSet(false)
+                        scanMutex.withLock { runScan(doSweep = doSweep) }
                     }
                 }
                 // 3) 定时兜底：目录扫描 + 媒体库补扫。
@@ -250,7 +271,17 @@ class TakeoverService : Service() {
                 return 0
             }
             updateServiceNotification(managed.size)
-            return TakeoverScanEngine.scanOnce(this, managedAppDao, takeoverJobDao, fileDao, doSweep)
+            val outcome = TakeoverScanEngine.scanOnce(this, managedAppDao, takeoverJobDao, fileDao, doSweep)
+            if (outcome.budgetExhausted) {
+                // 本轮用完了 SCAN_LIMIT 预算：立刻续跑一轮，而不是等下一次心跳（空闲时已拉长到 15 分钟）。
+                // 触发路径：相册一次涌入上百行、或某个应用目录里堆了几千个新文件 ——
+                // 及时续跑避免剩余文件等到下一次心跳（空闲时已拉长到 15 分钟）。
+                // 只要有一轮用尽预算（含目录深扫）就置位，续跑时一定带上 doSweep=true。
+                if (doSweep) sweepFollowup.set(true)
+                scanSignal.trySend(Unit)
+                PjmLogger.i(TAG, "本轮用尽处理预算（已处理 " + outcome.handled + " 个），已排队续跑一轮")
+            }
+            return outcome.handled
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             PjmLogger.e(TAG, "接管扫描失败: " + e.javaClass.simpleName + ": " + e.message, e as? Exception)
@@ -261,9 +292,8 @@ class TakeoverService : Service() {
     /**
      * 从后台协程里停服：投递到主线程并带上 startId。
      *
-     * 旧实现在 IO 协程里直接 `stopSelf()`：若此刻主线程正在执行新的 onStartCommand
-     * （`startForeground` 还没跑完），服务会被提前停掉 —— 通知消失、观察者注销，
-     * 而新的一次启动请求排队后已无人处理。`stopSelf(startId)` 只在没有更新的启动请求时才生效。
+     * IO 协程里直接 `stopSelf()` 会与主线程尚未完成的 onStartCommand/startForeground 竞争：
+     * 服务被提前停掉后，新排队的启动请求无人处理。`stopSelf(startId)` 只在没有更新请求时才生效。
      */
     private fun stopSelfFromWorker() {
         val startId = lastStartId
@@ -283,11 +313,12 @@ class TakeoverService : Service() {
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+        // 三种文案：列表为空 / 正常接管 / 接管受限（见 startForegroundWithNotification 的说明）
         val text =
-            if (appCount > 0) {
-                getString(R.string.takeover_service_text, appCount)
-            } else {
-                getString(R.string.takeover_service_text_idle)
+            when {
+                appCount <= 0 -> getString(R.string.takeover_service_text_idle)
+                TakeoverPrefs.isRestricted(this) -> getString(R.string.takeover_service_text_restricted, appCount)
+                else -> getString(R.string.takeover_service_text, appCount)
             }
         return NotificationCompat
             .Builder(this, TakeoverNotifications.CHANNEL_SERVICE)
@@ -304,8 +335,11 @@ class TakeoverService : Service() {
     }
 
     private fun updateServiceNotification(appCount: Int) {
-        if (appCount == lastNotifiedAppCount) return
+        // 受限状态翻转时也必须刷新文案：用户中途授予「所有文件访问」后不该再显示「接管受限」。
+        val restricted = TakeoverNotifications.isRestricted(this)
+        if (appCount == lastNotifiedAppCount && TakeoverPrefs.isRestricted(this) == restricted) return
         lastNotifiedAppCount = appCount
+        TakeoverPrefs.setRestricted(this, restricted)
         val manager = getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.notify(TakeoverNotifications.NOTIFICATION_ID_SERVICE, buildServiceNotification(appCount)) }
     }
@@ -321,8 +355,9 @@ class TakeoverService : Service() {
     override fun onDestroy() {
         observer?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
         observer = null
-        scanSignal.close()
+        // 先取消协程再关通道：否则 receive() 会被 close 唤醒并抛 ClosedReceiveChannelException。
         scanJob?.cancel()
+        scanSignal.close()
         scope.cancel()
         super.onDestroy()
     }

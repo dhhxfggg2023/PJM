@@ -15,6 +15,7 @@ import java.io.*
 import java.util.*
 import java.util.concurrent.Executors
 
+/** 一次操作的结果回执，由界面层消费后做提示 */
 sealed class OperationResult {
     data class Success(
         val action: String,
@@ -36,35 +37,36 @@ sealed class OperationResult {
     ) : OperationResult()
 }
 
-/**
- * 导入操作的统计结果（用于操作完成后的汇总反馈）。
- */
+/** 导入操作的统计结果，用于完成后的汇总反馈 */
 data class IngestionSummary(
     val imported: Int = 0,
     val skipped: Int = 0,
     val failed: Int = 0,
-    /** 真正以普通文件入库、可询问“是否删除原件”的源 uri。
-     *  pjm 加密容器只解密不落库，永远不进入该列表（不参与删除询问）。 */
+    /** 真正以普通文件入库、可询问是否删除原件的源 uri。
+     *  pjm 加密容器只解密不落库，不进入该列表，也不参与删除询问。 */
     val deletableUris: List<Uri> = emptyList(),
 )
 
 /**
- * PJM Industrial Asset Manager.
- * 门面：对外保留统一入口；纯逻辑已下沉至 VaultPaths / VaultNaming 等对象。
+ * 保险库门面：对外保留统一入口，纯逻辑下沉到 [VaultPaths]、[VaultNaming]、[VaultTasks] 等对象。
+ *
+ * 磁盘搬运与索引写入集中在这里，调用方只依赖本对象的公开方法。
  */
 
 object VaultManager {
     private const val TAG = "VaultManager"
     private const val VAULT_ROOT = VaultPaths.VAULT_ROOT
 
-    /** 临时文件清理时间窗：只清理 1 小时前的残留（避免误删正在写入的容器） */
+    /** 临时文件清理时间窗：只清理 1 小时前的残留，避免误删正在写入的容器 */
     private const val STALE_TEMP_MIN_AGE_MS = 60L * 60 * 1000
     private val mutex = Mutex()
 
     /**
-     * 数据库写入互斥（核心修复）：全量同步按分类整体替换（只删当前分类再插入），
-     * 与导入/打包的 upsert 并发时，「删分类 → 插入」的窗口会把刚入库的行删掉
-     * （文件仍在磁盘，但界面上暂时看不见）。所有写入串行化，代价可以忽略。
+     * 数据库写入互斥。
+     *
+     * 全量同步按分类整体替换（先删该分类再插入），与导入、打包的 upsert 并发时，
+     * 「删除到插入」之间的窗口会把刚入库的行删掉：文件仍在磁盘，界面上却暂时看不到。
+     * 因此所有写入串行执行，代价可忽略。
      */
     internal val dbWriteMutex = Mutex()
 
@@ -73,7 +75,7 @@ object VaultManager {
     object PjmDispatchers {
         val IO = Executors.newFixedThreadPool(8).asCoroutineDispatcher()
 
-        // 核心优化：Crypto 线程池设上限（避免 i9 32 线程全开，控制功耗与竞争）
+        // 加密线程池设上限：避免核数很多时线程全开，控制功耗与锁竞争
         val Crypto =
             Executors
                 .newFixedThreadPool(
@@ -82,12 +84,11 @@ object VaultManager {
         val Database = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
         /**
-         * 图片/媒体解码专用调度器：只 3 路并发。
+         * 图片与媒体解码专用调度器，固定 3 路并发。
          *
-         * 解码是 CPU + 内存双重密集（一张大图解码后就是几十 MB 堆），和哈希/复制这类
-         * 普通 IO 混在同一个 8 线程池里，会同时把 CPU 与堆打满（OOM 点），还会挤占
-         * 删除/导入等用户可感知的操作。这里固定 3 路，语义等同原 VaultScanner 里
-         * 手写的 Semaphore(3)，但不再占用 IO 池线程。
+         * 解码同时吃 CPU 与内存（一张大图解码后即数十 MB 堆），与哈希、复制这类普通 IO
+         * 混在同一个线程池会同时打满 CPU 与堆（OOM 的来源），并挤占删除、导入等用户可感知的操作。
+         * 固定 3 路即可，且不占用 IO 池线程。
          */
         @OptIn(ExperimentalCoroutinesApi::class)
         val Decode = Dispatchers.Default.limitedParallelism(3)
@@ -106,9 +107,8 @@ object VaultManager {
     /**
      * 归还 1MB 缓冲。
      *
-     * 旧实现每次归还都整块清零：digest / copy / hash 这些高频路径上，
-     * 每块 1MB 的 Arrays.fill 是纯浪费（GB 级复制等于多写几 GB 内存带宽）。
-     * 只有容器/密码相关的缓冲才需要擦除，调用方按需传 [secure] = true。
+     * 默认不清零：digest、copy、hash 都是高频路径，每块 1MB 的 Arrays.fill 会白费大量内存带宽。
+     * 只有容器与密码相关的缓冲需要擦除，由调用方传 [secure] = true。
      */
     fun releaseBuffer(
         buffer: ByteArray,
@@ -118,7 +118,7 @@ object VaultManager {
         synchronized(byteArrayPool) { if (byteArrayPool.size < 16) byteArrayPool.add(buffer) }
     }
 
-    // 资产分类常量：委托 VaultCategories（保持门面兼容，值统一在 VaultCategories 维护）
+    // 分类常量转发到 VaultCategories：门面签名不变，取值统一在那里维护
     const val CAT_PJM = VaultCategories.CAT_PJM
     const val CAT_BILI_VIDEOS = VaultCategories.CAT_BILI_VIDEOS
     const val CAT_IMAGES = VaultCategories.CAT_IMAGES
@@ -128,7 +128,7 @@ object VaultManager {
     const val CAT_OTHERS = VaultCategories.CAT_OTHERS
     val CATEGORIES = VaultCategories.CATEGORIES
 
-    // ===== 多任务并发进度 + 全局信号：委托 VaultTasks（门面转发，外部调用点不变） =====
+    // ===== 并发进度与全局信号：转发到 VaultTasks，外部调用点不变 =====
     const val TASK_DEFAULT = VaultTasks.TASK_DEFAULT
     const val TASK_DELETE = VaultTasks.TASK_DELETE
     const val TASK_DUPLICATES = VaultTasks.TASK_DUPLICATES
@@ -179,6 +179,7 @@ object VaultManager {
 
     fun notifyResult(result: OperationResult) = VaultTasks.notifyResult(result)
 
+    /** 检查剩余空间：需覆盖 [requiredSize] 并额外预留 100MB，不足时抛 IOException */
     fun ensureDiskSpace(
         context: Context,
         requiredSize: Long = 0,
@@ -188,6 +189,12 @@ object VaultManager {
         }
     }
 
+    /**
+     * 把输入流写入保险库并生成索引实体。
+     *
+     * 先写 cacheDir 下的临时文件再 rename，失败路径会清理临时文件与已落盘的半截目标，
+     * 保证磁盘上不出现「不在数据库里的孤儿文件」。
+     */
     suspend fun digestFileToEntity(
         context: Context,
         fileName: String,
@@ -197,12 +204,11 @@ object VaultManager {
     ): PjmResult<FileEntity> =
         withContext(PjmDispatchers.IO) {
             val category = overrideCategory ?: FileUtils.getCategory(fileName)
-            // 命名和入库时间用同一个时间戳：图片物理名/显示名都按它来
+            // 命名与入库时间共用同一个时间戳，图片的物理名与显示名都由它派生
             val importedAt = System.currentTimeMillis()
             val targetFile = getNextVaultPath(context, category, fileName, importedAt)
             val tempFile = File(context.cacheDir, "digest_${UUID.randomUUID()}.tmp")
-            // 已知大小时先查空间：原实现只在加密/解压路径检查，入库直接写盘，
-            // 分享进来的超大文件（或恶意 .pjm 条目）可以把 filesDir 写满。
+            // 已知大小必须先查空间：入库直接写盘，超大分享文件或恶意 .pjm 条目会把 filesDir 写满
             if (expectedSize > 0) ensureDiskSpace(context, expectedSize)
             try {
                 FileOutputStream(tempFile).use { fos ->
@@ -213,10 +219,9 @@ object VaultManager {
                         }
                     }
                     if (inputStream is FileInputStream) {
-                        // 核心修复：FileChannel.transferTo 不保证一次传完（可能只传一部分就返回）。
-                        // 旧实现只调一次且忽略返回值，随后按 fos.channel.position() 截断，
-                        // 等于把「短传后的长度」当成真实内容固化 —— GB 级合并视频会静默损坏。
-                        // 循环传输并强校验：任何短传都抛异常走失败回滚，绝不产出残缺文件。
+                        // FileChannel.transferTo 不保证一次传完，可能只传一部分就返回。
+                        // 必须循环传输并校验总长度：只调一次会把短传后的长度当作真实内容固化，
+                        // GB 级合并视频会静默损坏。任何短传都抛异常走失败回滚。
                         val srcChannel = inputStream.channel
                         val srcSize = srcChannel.size()
                         var pos = 0L
@@ -235,8 +240,8 @@ object VaultManager {
                             while (inputStream.read(buffer).also { n = it } != -1) {
                                 fos.write(buffer, 0, n)
                                 writtenTotal += n
-                                // 长度未知的流（ZIP entry / 分享 URI）：边写边看剩余空间，
-                                // 避免恶意或异常数据把 filesDir 写满导致系统级故障。
+                                // 长度未知的流（ZIP 条目、分享 URI）边写边查剩余空间：
+                                // 恶意或异常数据写满 filesDir 会引发系统级故障
                                 if (writtenTotal >= nextDiskCheck) {
                                     nextDiskCheck += 16L * 1024 * 1024
                                     if (context.filesDir.usableSpace < 64L * 1024 * 1024) {
@@ -248,11 +253,10 @@ object VaultManager {
                             releaseBuffer(buffer)
                         }
                     }
-                    // 核心修复：posix_fallocate 会先把文件长度撑到 expectedSize。
-                    // 若实际写入的字节更少（源流偏短，或 MediaStore 报的 SIZE 已过期），
-                    // 尾部会留下一大段 0，且入库 size 也按被撑大的长度记录 ——
-                    // 静默产出一个「长度对得上、内容尾部全零」的损坏文件。
-                    // 这里按实际写入量截断，保证 length() 与实际内容一致。
+                    // posix_fallocate 会先把长度撑到 expectedSize。实际写入更少时
+                    // （源流偏短，或 MediaStore 报的 SIZE 已过期），尾部会留下大段 0，
+                    // 索引的 size 也会按撑大的长度记录，产出长度对得上但尾部全零的损坏文件。
+                    // 因此按实际写入量截断，保证 length() 与内容一致。
                     val written = fos.channel.position()
                     if (expectedSize > 0 && written < expectedSize) {
                         fos.channel.truncate(written)
@@ -260,9 +264,8 @@ object VaultManager {
                     fos.channel.force(true)
                 }
                 if (!tempFile.renameTo(targetFile)) {
-                    // 核心修复：`targetFile.outputStream()` 此前是内联创建、从不关闭 ——
-                    // 每次走到这条 rename 回退路径都会泄漏一个 FileOutputStream（fd 耗尽后
-                    // 整个入库流程崩溃）。改为 use{} 包裹并显式 flush + fsync。
+                    // 回退复制必须用 use{} 包裹并显式 flush 与 fsync：内联创建且不关闭的输出流
+                    // 每次走到这里都会泄漏一个 fd，耗尽后整个入库流程失败
                     FileOutputStream(targetFile).use { out ->
                         tempFile.inputStream().use { input -> input.copyTo(out) }
                         out.flush()
@@ -271,9 +274,8 @@ object VaultManager {
                     tempFile.delete()
                 }
 
-                // 注意：这里**不要**再调用 MediaScannerConnection.scanFile。
-                // 保险库位于应用私有目录，媒体库不可能收录它（每次回调均为 uri=null），
-                // 每入库一个文件就白白多一次跨进程扫描 + 一条日志。
+                // 不要调用 MediaScannerConnection.scanFile：保险库在应用私有目录，媒体库不会收录，
+                // 每次回调都是 uri=null，每个文件白付一次跨进程扫描
 
                 PjmResult.Success(
                     FileEntity(
@@ -286,19 +288,19 @@ object VaultManager {
                         extension = FileUtils.getFileExtension(fileName),
                         contentHash = null,
                         importedAt = importedAt,
+                        // 入库日与入库时间同源写入：热力图只读这一列，漏写会让新文件掉进 1970 分组
+                        importedDay = FileEntity.importedDayOf(importedAt, importedAt),
                     ),
                 )
             } catch (e: Exception) {
                 tempFile.delete()
-                // 核心修复：rename 回退复制中途失败时，半截 targetFile 会留在保险库，
-                // 下次全量同步又会把它当正常文件索引（幽灵条目、占空间、可被分享）。
+                // 回退复制中途失败时半截 targetFile 会留在保险库，下次全量同步会把它当正常文件索引，
+                // 形成占空间、可被分享的幽灵条目
                 runCatching { if (targetFile.exists()) shredFile(targetFile) }
                 PjmResult.Failure("Ingest failed", exception = e)
             } finally {
-                // 核心修复：本函数消费完输入流后必须关闭它。
-                // BiliSettingsController 的两处调用（contentResolver 流、merge 临时文件的
-                // inputStream）原来都不关闭 —— 批量导入上百个视频后 fd 耗尽（EMFILE）。
-                // 调用方即使再 close 一次也无害（InputStream.close 约定幂等）。
+                // 输入流由本函数负责关闭：调用方传入的 contentResolver 流与合并临时文件流
+                // 若都不关闭，批量导入上百个视频后 fd 会耗尽。close 幂等，调用方再关一次无害。
                 runCatching { inputStream.close() }
             }
         }
@@ -318,22 +320,22 @@ object VaultManager {
         file: File,
     ): String = VaultPaths.getRelativePath(context, file)
 
-    /** 是否为容器写入过程中的临时文件（不应被索引、不应参与迁移）。 */
+    /** 判断是否为容器写入过程中的临时文件：不索引、不参与迁移 */
     internal fun isTransientFile(file: File): Boolean = file.name.contains(CryptoUtils.TEMP_FILE_MARKER)
 
     /**
      * 冷启动清理的时间窗：只删 1 小时前的残留。
      *
-     * 只按文件名判断会与「正在进行的导出」并发：导出线程刚建好 .tmp_ 容器还没写完，
-     * 冷启动清理就把它删掉（导出随后失败，且没有任何提示）。真正的崩溃残留必然早于 1 小时。
+     * 只按文件名判断会与正在进行的导出并发：导出刚建好 .tmp_ 容器尚未写完，清理就把它删掉，
+     * 导出随即失败且没有任何提示。真正的崩溃残留必然早于 1 小时。
      */
     private fun isStaleTemp(file: File): Boolean = System.currentTimeMillis() - file.lastModified() > STALE_TEMP_MIN_AGE_MS
 
     /**
-     * 冷启动清理：删除崩溃/被杀进程残留的容器临时文件。
+     * 冷启动清理：删除崩溃或被系统杀死时残留的容器临时文件。
      *
-     * 这些文件正常情况下在 rename 成功或 catch 分支里就被删了；只有进程异常终止才会留下。
-     * 它们占空间、会被误索引，且内容多半是不完整容器，没有任何保留价值。
+     * 这些文件正常会在 rename 成功或异常分支中删除，只有进程异常终止才会留下；
+     * 它们占空间、会被误索引，内容也多为不完整容器，没有保留价值。
      *
      * @return 实际清理的数量
      */
@@ -345,9 +347,9 @@ object VaultManager {
                     if (f.isFile && isTransientFile(f) && isStaleTemp(f) && shredFile(f)) removed++
                 }
             }
-            // 特权文件服务/Shizuku 会把解密后的音视频复制到 getExternalFilesDir/tmp 供 shell 读取。
-            // 这些副本不属于保险库、也没有任何清理路径，会长期留在外部私有目录。
-            // 同样加时间窗：可能正被某个进行中的播放/导出任务读取，太新的不动。
+            // 特权文件服务与 Shizuku 会把解密后的音视频复制到 getExternalFilesDir/tmp 供 shell 读取，
+            // 这些副本不在保险库内，也没有其他清理路径。同样套用时间窗：
+            // 它们可能正被播放或导出任务读取，过新的不动。
             context.getExternalFilesDir(null)?.let { ext ->
                 File(ext, "tmp").listFiles()?.forEach { f ->
                     if (f.isFile && (f.name.startsWith("embedded_") || f.name.startsWith("shizuku_")) && isStaleTemp(f)) {
@@ -372,8 +374,7 @@ object VaultManager {
         fileDao: FileDao,
     ) = withContext(PjmDispatchers.IO) {
         val file = getFileFromEntity(context, entity)
-        // 核心修复：提取过程必须有可见反馈（上方横幅 GlobalProgressOverlay），
-        // 否则用户点击"立即提取"后静默执行，成功/失败都无法感知。
+        // 提取过程必须有可见反馈：否则点击「立即提取」后静默执行，成功与失败都无从感知
         updateProgress(0.1f, context.getString(R.string.status_extracting, entity.name), taskId = TASK_EXTRACT)
         var count = 0
         var failed = false
@@ -409,9 +410,8 @@ object VaultManager {
         fileDao: FileDao,
     ) = withContext(PjmDispatchers.IO) {
         mutex.withLock {
-            // 核心修复：顺序改为「先删物理文件 → 成功后再删缓存与索引」。
-            // 旧实现无论物理删除是否成功都会删掉数据库行，删除失败时明文文件会永久
-            // 残留在 pjm_vault 中且不再被任何界面/扫描看到。
+            // 顺序固定为「先删物理文件，成功后再删缓存与索引」：
+            // 先删数据库行时，物理删除失败的明文会永久留在 pjm_vault，且不再被任何界面或扫描看到
             val target = File(File(context.filesDir, VAULT_ROOT), relativePath)
             if (!shredFile(target)) {
                 notifyDeleteFailure(context, 1)
@@ -423,12 +423,12 @@ object VaultManager {
                     ImageFingerprintCache.delete(context, it)
                 }
             } catch (e: Exception) {
-                // 缓存删不掉不影响文件已经删掉这件事，但必须留痕，否则只能看到空间对不上
+                // 缓存删除失败不影响文件已删除的事实，但必须留痕，否则只能看到空间对不上
                 PjmLogger.w(TAG, "清理缩略图/指纹失败: $relativePath", e)
             }
-            // 核心修复：DB 变更必须与写入路径共用同一把锁。旧实现只拿 mutex，而导入/打包/
-            // 查重回写走 dbWriteMutex —— 两者互不排斥，查重那批「删除前算出来的 upsert」
-            // 会把刚删掉的行重新插回去，产生「有行、无文件」的幽灵条目。
+            // 数据库变更必须与写入路径共用同一把锁：只拿 mutex 时，导入、打包与查重回写走的
+            // dbWriteMutex 与之互不排斥，查重那批「删除前算出的 upsert」会把刚删掉的行插回去，
+            // 产生「有行、无文件」的幽灵条目
             withDbWriteLock { fileDao.deleteByRelativePath(relativePath) }
             triggerRefresh()
         }
@@ -444,8 +444,8 @@ object VaultManager {
             val root = File(context.filesDir, VAULT_ROOT)
             val failedPaths = mutableListOf<String>()
             relativePaths.forEach { relPath ->
-                // 核心修复：同 deleteFile —— 物理删除失败的文件保留索引与缓存，
-                // 避免「界面已删除、明文仍在磁盘」的隐私漏洞与空间泄漏。
+                // 同 deleteFile：物理删除失败的文件保留索引与缓存，
+                // 避免界面已删除、明文仍在磁盘的隐私问题与空间泄漏
                 if (!shredFile(File(root, relPath))) {
                     PjmLogger.e(TAG, "物理删除失败，保留索引: $relPath")
                     failedPaths.add(relPath)
@@ -468,11 +468,11 @@ object VaultManager {
     }
 
     /**
-     * 物理删除失败时的用户可见反馈。
+     * 物理删除失败的用户可见反馈。
      *
-     * 不能抛异常：调用方（FileViewerViewModel / SettingsViewModel）都在 viewModelScope 里
-     * 直接 await，抛出去会变成未捕获异常直接崩溃；也不能静默 —— 否则用户以为文件已删除，
-     * 实际明文仍在磁盘上。这里用 Toast 在主线报告知，数据库行保持不动，用户可重试。
+     * 不能抛异常：调用方都在 viewModelScope 中直接 await，抛出去会成为未捕获异常导致崩溃。
+     * 也不能静默：否则用户以为文件已删除，明文其实仍在磁盘上。
+     * 这里用 Toast 在主线程告知，数据库行保持不变，用户可重试。
      */
     private fun notifyDeleteFailure(
         context: Context,
@@ -492,14 +492,14 @@ object VaultManager {
     }
 
     /**
-     * 删除文件。
-     * 核心修复：直接物理删除（快速）—— 之前固定 7 次 SecureRandom 覆写 + 每次 fd.sync，
-     * GB 级大文件删除耗时以分钟计，进度条长时间卡在中间，体验极差。
-     * 闪存介质上覆写也无法真正抹除数据，故统一为直接删除。
+     * 删除文件，直接物理删除而不再覆写。
      *
-     * @return 调用结束后文件是否确实已不存在。此前该函数吞掉 `File.delete()` 的返回值，
-     *   调用方因此会在「物理删除失败」时依然删掉数据库行与缩略图 —— 明文文件永久残留在
-     *   `pjm_vault` 目录中，用户以为已删除却再也找不到它，既违背隐私承诺也无法回收空间。
+     * 闪存介质上覆写无法真正抹除数据，却让 GB 级文件的删除耗时以分钟计，
+     * 进度长时间停在中间。
+     *
+     * @return 调用结束后文件是否确实不存在。返回值必须如实反映删除结果：
+     *   调用方据此决定是否删除索引，否则明文会永久残留在 pjm_vault 中，
+     *   用户以为已删除却再也找不到，既违背隐私承诺也无法回收空间。
      */
     internal fun shredFile(file: File): Boolean {
         if (!file.exists()) return true
@@ -516,54 +516,53 @@ object VaultManager {
         onProgress: (Float) -> Unit = {},
     ) = withContext(PjmDispatchers.IO) {
         mutex.withLock {
-            // 按分类收集文件：后续可以「逐分类取旧行 → 逐分类生成实体」，
-            // 不再需要一次性把全库旧行（4 万行）materialize 到内存里。
+            // 按分类收集文件，后续逐分类取旧行、逐分类生成实体，
+            // 避免一次性把全库旧行读进内存
             val filesByCategory = LinkedHashMap<String, MutableList<File>>()
-            // 核心修复：跳过容器写入过程中残留的临时文件（`*.tmp_*`）。
-            // 它们与正式容器同目录，进程被杀时不会被清理，而 getFileExtension 会把
-            // `X.pjm.1.tmp_123` 判成 "pjm" —— 半成品容器就会被当成正式资产索引进文件柜。
+            // 跳过容器写入残留的临时文件（`*.tmp_*`）：它们与正式容器同目录，进程被杀时不会被清理，
+            // 而 getFileExtension 会把 `X.pjm.1.tmp_123` 判成 "pjm"，半成品容器就会被当成正式资产索引
             var listingFailed = false
             CATEGORIES.forEach { cat ->
                 val files = getCategoryDir(context, cat).listFiles()
                 if (files == null) {
-                    // listFiles() 返回 null 表示目录不可读/IO 失败，绝不能当成"空目录"。
+                    // listFiles() 返回 null 表示目录不可读或 IO 失败，不能当成空目录处理
                     listingFailed = true
                     return@forEach
                 }
-                // 成功列举的空目录也要进 map：本分类会被替换成 0 行，清掉库里已不存在文件的
-                // 残留索引；而列举失败、未进入 map 的分类完全不动。
+                // 列举成功的空目录也要进 map：该分类会被替换成 0 行，清掉已不存在文件的残留索引；
+                // 列举失败而未进入 map 的分类则完全不动
                 val categoryFiles = filesByCategory.getOrPut(cat) { mutableListOf() }
                 files.filter { it.isFile && !isTransientFile(it) }.forEach { f -> categoryFiles.add(f) }
             }
             val totalCount = filesByCategory.values.sumOf { it.size }
 
-            // 核心修复：重建索引时**保留未变化文件的 contentHash**。
+            // 重建索引时必须保留未变化文件的 contentHash：整体替换会把 MD5 与视频感知指纹抹掉，
+            // 下次查重就要把整个库（可能几十 GB）重新读一遍，为清掉一两条幽灵记录付出十几分钟重算。
             //
-            // 旧实现一律写 null，而全量同步是「先清表再插入」—— 于是每次点「修复/找回文件」
-            // 都把全部 MD5 / 视频感知指纹抹掉，下次查重要把整个库（可能几十 GB）重新读一遍。
-            // 用户为了清掉一两条幽灵记录点一次修复，代价是十几分钟的重算，非常不合理。
-            //
-            // 匹配规则：relativePath 相同**且** size、lastModified 都相同，才认为文件未变、
-            // 指纹依然有效。任一项不同就不沿用 —— 宁可重算，也绝不误用过期指纹去判重。
-            // 核心修复：目录列举失败时绝不清空索引。
-            // 「先清表再插入」时，entities 为空会把 name / importedAt / contentHash 全部抹掉；
-            // 文件还在磁盘上，但原始文件名与入库时间永久丢失。
-            // 旧实现为此把整库旧行读进内存；现在只需一个 COUNT 就知道旧索引是否非空。
+            // 沿用条件：relativePath 相同且 size、lastModified 都相同；任一不同则重算，
+            // 绝不拿过期指纹去判重。
+            // 目录列举失败时绝不清空索引：替换时 entities 为空会把 name、importedAt、
+            // contentHash 全部抹掉，文件虽还在磁盘上，原始文件名与入库时间却永久丢失。
+            // 用一个 COUNT 即可判断旧索引是否非空，无需把整库旧行读进内存。
             if (listingFailed && fileDao.getTotalFileCount() > 0L) {
                 PjmLogger.w(TAG, "fullSyncDatabase aborted: category listing failed, keep existing rows")
                 return@withLock
             }
-            // 逐分类构造实体，再统一在写锁内按分类替换：每个分类各自一个事务，
-            // 未参与本次同步的分类一行都不动（replaceAll 的全局清表不再使用）。
+            // 逐分类构造实体，最后在写锁内一次性提交：所有分类的「删旧行、插新行」收在同一事务
+            // （[FileDao.replaceCategories]），未参与本次同步的分类一行都不动，也不再用整库清表。
+            //
+            // 必须合并为单事务：每分类各开事务时，重建中途被杀或 OOM 会留下「前几个分类是新行、
+            // 其余是旧行」的索引，而本次同步仍算完成，界面看不出异常。
+            // 单事务要么全部生效、要么全部回滚，被杀时数据库仍是同步前那份完整索引。
             val entitiesByCategory = LinkedHashMap<String, List<FileEntity>>()
             var done = 0
             filesByCategory.forEach { (category, files) ->
-                // 旧行 map 按分类分批构建、用完即弃：峰值从「全库旧行 + 全库新行」
-                // 降到「单分类旧行 + 全库新行」，4 万行时省下的是成百 MB 的实体拷贝。
+                // 旧行 map 按分类构建、用完即弃：峰值内存从「全库旧行 + 全库新行」
+                // 降到「单分类旧行 + 全库新行」，数万行时省下成百 MB 的实体拷贝
                 val previous = fileDao.getFilesByCategoryOnce(category).associateBy { it.relativePath }
                 val categoryEntities = ArrayList<FileEntity>(files.size)
                 files.forEach { f ->
-                    // totalCount 为 0（所有分类都空）时不做除法，避免 NaN 进度
+                    // totalCount 为 0（所有分类都为空）时不做除法，避免进度出现 NaN
                     if (totalCount > 0) onProgress(done.toFloat() / totalCount)
                     done++
                     val relativePath = getRelativePath(context, f)
@@ -577,10 +576,9 @@ object VaultManager {
                     categoryEntities.add(
                         FileEntity(
                             relativePath = relativePath,
-                            // 核心修复：重建索引绝不能把 name 改回磁盘文件名。
-                            // 命名规范里磁盘名是 UUID / PJM_时间，而 name 存的是"导入时的原名"，
-                            // 之前这里写 f.name，一次「修复/找回文件」就把全库原名清成 UUID，
-                            // 库里的文件从此全变成看不出是什么的乱码名。
+                            // 重建索引绝不能把 name 改回磁盘文件名：磁盘名是 UUID 或 PJM_时间戳，
+                            // name 存的却是导入时的原名，写错会让一次「修复/找回文件」把全库原名
+                            // 清成 UUID，列表里再也看不出文件是什么
                             name = old?.name?.takeIf { it.isNotBlank() } ?: f.name,
                             size = size,
                             category = category,
@@ -588,31 +586,33 @@ object VaultManager {
                             isImage = FileUtils.isImageFile(f.name),
                             extension = FileUtils.getFileExtension(f.name),
                             contentHash = carriedHash,
-                            // 入库时间同理：丢了就只能退回文件时间，图片的 PJM_时间 命名会跟着漂
+                            // 入库时间同理：丢失只能退回文件时间，图片的 PJM_ 时间命名也会跟着漂移
                             importedAt = old?.importedAt ?: 0L,
+                            // 入库日每次同步都按同一规则重算：importedAt 为 0 的老行退回文件时间，
+                            // 与迁移和实体里的算法一致，重建索引不会改变热力图的分桶
+                            importedDay = FileEntity.importedDayOf(old?.importedAt ?: 0L, lastModified),
                         ),
                     )
                 }
                 entitiesByCategory[category] = categoryEntities
             }
             withDbWriteLock {
-                entitiesByCategory.forEach { (category, entities) -> fileDao.replaceCategory(category, entities) }
+                fileDao.replaceCategories(entitiesByCategory)
             }
         }
     }
 
     /**
-     * 一次性命名迁移：把旧命名规则的 PJM 容器统一为最新规范
-     * `前缀_yyyyMMdd_HHmmss.pjm.N`（可读时间戳，N 从 1 开始）。
+     * 一次性命名迁移：把旧命名容器统一为 `前缀_yyyyMMdd_HHmmss.pjm.N`。
      *
-     * 处理的旧格式：
-     *  1. 名字主体时间部分是 13 位毫秒（旧导出风格，如 `Export_1767225600000.pjm.1`）
-     *     → 换算为可读时间 `Export_20260101_000000.pjm.1`；
-     *  2. 单卷文件缺省数字后缀（旧风格 `X.pjm`）→ 补全为 `X.pjm.1`。
+     * 处理两类旧格式：
+     * 1. 名字主体的时间是 13 位毫秒（如 `Export_1767225600000.pjm.1`），换算为可读时间
+     * 2. 单卷缺省数字后缀（如 `X.pjm`），补全为 `X.pjm.1`
      *
-     * - 目标名已存在时不覆盖、跳过（幂等，不视为失败）；
-     * - 物理改名或数据库索引更新失败则抛异常（不写 migration_done，下次启动重试）；
-     * - 同步更新数据库索引（relativePath/name），保留其余字段（如 contentHash）。
+     * - 目标名已存在时跳过，不覆盖、不计失败
+     * - 物理改名失败或索引中没有对应记录时回滚改名并计入失败，最后抛异常，
+     *   使调用方不写 migration_done，下次启动重试
+     * - 同步更新索引的 relativePath 与 name，保留其余字段
      *
      * @return 实际迁移的文件数
      */
@@ -623,7 +623,7 @@ object VaultManager {
         withContext(PjmDispatchers.IO) {
             mutex.withLock {
                 val root = File(context.filesDir, VAULT_ROOT)
-                // 收集所有含 .pjm 的文件（容器 X.pjm / X.pjm.N）；非容器由 legacyToCanonicalName 原样返回自然跳过
+                // 收集所有含 .pjm 的文件（X.pjm 与 X.pjm.N）；非容器由 legacyToCanonicalName 原样返回而被跳过
                 val containers =
                     runCatching {
                         root.walkTopDown().filter { it.isFile && it.name.contains(".pjm") && !isTransientFile(it) }.toList()
@@ -653,21 +653,37 @@ object VaultManager {
                         PjmLogger.w(TAG, "命名迁移失败（重命名失败）: $legacyName -> $canonicalName")
                         return@forEach
                     }
-                    // 同步数据库索引：单事务内把 oldRel 更新为 newPath（其余字段保持不变）。
-                    // 关键：若索引更新失败，必须把文件改回原名回滚，保证磁盘与数据库一致，
-                    // 否则下次重试会因文件已是新名而跳过，数据库将永远指向旧路径（UI 读不到文件）。
-                    val dbOk =
+                    // 在同一事务内把索引的 oldRel 更新为 newPath，其余字段保持不变。
+                    // 索引更新失败时必须把文件改回原名：否则下次重试会因文件已是新名而跳过，
+                    // 数据库将永远指向旧路径，界面读不到文件。
+                    //
+                    // 必须依据实际更新的行数判断成败，不能只看是否抛异常：
+                    // renameRelativePath 是 UPDATE ... WHERE，索引中没有 oldRel 时它不报错、只影响 0 行。
+                    // 把「磁盘已改名、库里无行」当成功会让文件从所有列表消失，
+                    // 而迁移标志已置位，再也不会自动重试。
+                    // targetFileExistedBeforeRename=false：上面已经确认目标文件在本次改名之前
+                    // 并不存在（存在就跳过不覆盖了），所以目标路径上若有数据库行，它索引的是个
+                    // 已经不存在的旧文件，属于可以安全清理的陈旧记录。
+                    val movedRows =
                         runCatching {
-                            fileDao.renameRelativePath(oldRel, getRelativePath(context, target), target.name)
-                        }.isSuccess
-                    if (!dbOk) {
+                            fileDao.renameRelativePath(
+                                oldRel,
+                                getRelativePath(context, target),
+                                target.name,
+                                targetFileExistedBeforeRename = false,
+                            )
+                        }.getOrDefault(0)
+                    if (movedRows <= 0) {
+                        // 索引里没有这条记录：把磁盘改回原名，让文件至少还能被下次全量同步扫回来。
                         val rollbackOk = runCatching { target.renameTo(file) }.getOrDefault(false)
                         if (!rollbackOk) {
-                            // 回滚也失败：文件已在新名但数据库仍指向旧路径，属严重不一致，必须让用户知晓
-                            failed++
-                            PjmLogger.e(TAG, "命名迁移严重错误：$legacyName 已改名但索引更新失败且回滚失败，文件与数据库不一致！")
+                            // 回滚同样失败：磁盘是新名、库里无对应行，属严重不一致，必须让用户知晓
+                            PjmLogger.e(
+                                TAG,
+                                "命名迁移严重错误：$legacyName 已改名但索引里没有对应记录（更新 $movedRows 行）且回滚失败，文件与数据库不一致！",
+                            )
                         } else {
-                            PjmLogger.w(TAG, "命名迁移已回滚（索引更新失败）: $legacyName")
+                            PjmLogger.w(TAG, "命名迁移已回滚（索引中没有该路径的记录，更新 $movedRows 行）: $legacyName")
                         }
                         failed++
                         return@forEach
@@ -675,7 +691,7 @@ object VaultManager {
                     count++
                 }
                 if (failed > 0) {
-                    // 抛出让调用方不要写入 migration_done，下次启动自动重试剩余文件（已改名的不受影响，幂等）
+                    // 抛出使调用方不写 migration_done，下次启动自动重试剩余文件；已改名的文件幂等，不受影响
                     throw IOException("命名迁移未完成：$failed 个文件失败（已成功 $count 个）")
                 }
                 if (count > 0) {
@@ -687,12 +703,13 @@ object VaultManager {
         }
 
     /**
-     * 旧式容器名 → 规范名（委托 [VaultNaming.legacyToCanonicalName]）。
-     * @return 规范名；已是规范名返回原名；非 PJM 容器返回 null
+     * 旧式容器名转换为规范名，委托 [VaultNaming.legacyToCanonicalName]。
+     *
+     * @return 规范名；已是规范名时返回原名；非 PJM 容器返回 null
      */
     private fun legacyToCanonicalName(name: String): String? = VaultNaming.legacyToCanonicalName(name)
 
-    // ===== 健康扫描（完整性/查重/指纹）：委托 VaultScanner（门面转发） =====
+    // ===== 健康扫描（完整性、查重、指纹）：转发到 VaultScanner =====
     suspend fun checkIntegrity(
         context: Context,
         fileDao: FileDao,
@@ -706,8 +723,9 @@ object VaultManager {
     ): List<DuplicateGroup> = VaultScanner.findDuplicateFiles(context, fileDao, onProgress)
 
     /**
-     * 图片感知查重：找出【内容相同但分辨率不同】的图片（原图 vs 聊天软件缩略图等）。
-     * 实现已迁移至 [VaultScanner.findSimilarImages]。
+     * 图片感知查重：找出内容相同但分辨率不同的图片，例如原图与聊天软件缩略图。
+     *
+     * 实现位于 [VaultScanner.findSimilarImages]。
      */
     suspend fun findSimilarImages(
         context: Context,
@@ -739,7 +757,7 @@ object VaultManager {
 
     fun calculateVideoFingerprint(file: File): String? = VaultScanner.calculateVideoFingerprint(file)
 
-    /** 64-bit dHash：缩放 9x8 灰度，逐像素比较生成感知哈希（图片指纹与视频指纹共用） */
+    /** 64 位 dHash：缩放到 9x8 灰度后逐像素比较生成感知哈希，图片与视频指纹共用 */
     internal fun dHash64(bitmap: Bitmap): String = VaultScanner.dHash64(bitmap)
 
     private fun InputStream.copyTo(os: OutputStream) {
@@ -754,8 +772,9 @@ object VaultManager {
 }
 
 /**
- * 单个并发任务的进度状态（多任务进度模型）。
- * @property taskId 任务唯一标识（同 id 防连点；不同 id 可并行显示）
+ * 单个并发任务的进度状态。
+ *
+ * @property taskId 任务标识：同 id 防连点，不同 id 可并行显示
  */
 data class OperationTask(
     val taskId: String = "default",
@@ -764,20 +783,18 @@ data class OperationTask(
     val isActive: Boolean = false,
     val isError: Boolean = false,
     val isIndeterminate: Boolean = false, // 不确定进度（如扫描遍历），UI 显示无限循环条而非百分比
-    // 阶段边界（累计百分比，升序，最后一项为 1f）。非空时 UI 把一条进度条切成若干彩色分段：
-    // 已完成的分段各自着色，用户一眼看出「现在处在哪个阶段、还剩哪些阶段」。
-    // 空列表 = 普通单色进度条（大多数任务）。
+    // 阶段边界：累计百分比、升序，最后一项为 1f。非空时界面把进度条切成若干彩色分段，
+    // 已完成分段各自着色，用户能看出当前阶段与剩余阶段。空列表即普通单色进度条。
     val stages: List<Float> = emptyList(),
 )
 
 /**
- * 重复内容分组（查重结果）。
+ * 重复内容分组，即查重结果。
  *
- * 用于 UI 双图对比展示：组内包含【全部成员】（含建议保留的原图），
- * 用户可并排查看两张图是否真的一样，再决定勾选哪些删除。
+ * 组内包含全部成员（含建议保留的原图），供界面双图对比，由用户确认后再勾选删除。
  *
- * @property members 组内全部文件（按保留优先级排序：第一位为推荐保留项）
- * @property recommendedDelete 建议删除的文件 relativePath 集合（UI 默认勾选这些）
+ * @property members 组内全部文件，按保留优先级排序，第一位为推荐保留项
+ * @property recommendedDelete 建议删除的 relativePath 集合，界面默认勾选
  */
 data class DuplicateGroup(
     val members: List<FileEntity>,
@@ -785,8 +802,8 @@ data class DuplicateGroup(
 )
 
 /**
- * 带全局写锁的 upsert 扩展（核心修复）：全量同步的按分类替换与导入/打包的写入串行，
- * 避免「删分类 → 插入」窗口把刚入库的行删掉。
+ * 带全局写锁的 upsert 扩展：与全量同步的按分类替换串行，
+ * 避免「删分类到插入」之间的窗口把刚入库的行删掉。
  */
 internal suspend fun FileDao.upsertLocked(entity: FileEntity) = VaultManager.withDbWriteLock { upsert(entity) }
 

@@ -7,11 +7,11 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 分类列表内存缓存。
  *
- * 目的：切换分类/重新进入文件库时先用缓存立刻渲染，再等数据库最新结果覆盖，
- * 避免每次都对着 4 万行的查询等 1 秒。
+ * 切换分类、重新进入文件库时先用缓存立即渲染，再由数据库的最新结果覆盖，
+ * 避免每次都在数万行的查询上等待。
  *
- * 只缓存实体引用（几 MB），进程结束自然释放；超过 TTL 视为过期，
- * 避免入库/删除后长时间看到旧列表。
+ * 只缓存实体引用；超过 TTL 或数据版本变化即视为过期，
+ * 避免入库、删除后长时间看到旧列表。
  */
 object CategoryListCache {
     private const val TTL_MS = 45_000L
@@ -24,10 +24,10 @@ object CategoryListCache {
 
     private val cache = ConcurrentHashMap<String, Entry>()
 
+    /** 取缓存的分类列表；不存在或已过期返回 null */
     fun get(category: String): List<FileEntity>? {
         val entry = cache[category] ?: return null
-        // 核心修复：过期条目必须 remove，否则每分类的 List<FileEntity>（4 万行）
-        // 会一直静态持有到进程结束；invalidate() 旧实现也零调用，「清空缓存」清不掉它。
+        // 命中过期条目时一并移除：只返回 null 不移除，会让每分类的整份列表被静态持有到进程结束
         val stale =
             entry.version != VaultTasks.currentDataVersion() ||
                 System.currentTimeMillis() - entry.at > TTL_MS
@@ -38,22 +38,21 @@ object CategoryListCache {
         return entry.files
     }
 
+    /** 写入分类列表，并顺带清理过期条目 */
     fun put(
         category: String,
         files: List<FileEntity>,
     ) {
-        // 核心修复：过期条目原先只在对应分类被 get 时才移除 —— 冷启动预热的分类
-        // 只要用户一直不点，4 万行列表就会静态持有到进程结束。put 时顺带扫一遍
-        // （分类数只有个位数，代价可忽略）。
+        // 写入时顺带清理全部分类的过期条目：过期条目若只在被 get 命中时移除，
+        // 预热后再没人打开的分类会一直把整份列表留在内存里；分类数只有个位数，扫描代价可忽略
         sweep()
         cache[category] = Entry(System.currentTimeMillis(), VaultTasks.currentDataVersion(), files)
     }
 
     /**
-     * 主动清理过期条目。
+     * 清理所有过期条目。
      *
-     * ConcurrentHashMap 的迭代是弱一致的，边遍历边 remove 是安全的；
-     * 这样也不用依赖 API 24+ 的 Collection.removeIf。
+     * ConcurrentHashMap 的迭代是弱一致的，遍历中 remove 安全；也就不需要 API 24+ 的 removeIf。
      */
     private fun sweep() {
         val now = System.currentTimeMillis()
@@ -65,6 +64,7 @@ object CategoryListCache {
         }
     }
 
+    /** 清空全部缓存，数据变更后调用 */
     fun invalidate() {
         cache.clear()
     }

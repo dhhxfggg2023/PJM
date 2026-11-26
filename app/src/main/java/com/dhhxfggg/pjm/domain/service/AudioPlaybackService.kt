@@ -64,7 +64,7 @@ class AudioPlaybackService : MediaSessionService() {
     /**
      * 播放中同步「应用内音量」。
      *
-     * 核心修复：`player.volume` 原先只在 onCreate 读一次 —— 用户在设置页播放中调音量
+     * `player.volume` 原先只在 onCreate 读一次 —— 用户在设置页播放中调音量
      * 要等 MediaSessionService 被重新创建才生效。AudioSettings 只提供同步读取接口
      * （本轮改造范围不含 domain/util），因此只在【播放中】按 500ms 轮询：
      * 读的是进程内 SharedPreferences 内存值，暂停/停止时完全空转，代价可忽略。

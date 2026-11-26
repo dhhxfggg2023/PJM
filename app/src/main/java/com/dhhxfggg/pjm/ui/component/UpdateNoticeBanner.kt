@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,10 +49,9 @@ import kotlinx.coroutines.delay
  *  - 点击横幅 → 应用内直接下载安装（带进度）；完成后自动拉起系统安装器；
  *  - 下载失败给出 Toast 提示。
  *
- * 核心修复：检查与下载的协程都上移到 [UpdateController]（进程级作用域）。
- * 本组件在 MainActivity 中是条件组合的（`if (opTasks.isEmpty())`），旋转屏幕、
- * 或任何后台任务进度出现都会让它离开组合 —— 原来挂在它 `LaunchedEffect` 上的
- * 下载协程会被**静默取消**，用户看不到任何提示。现在组件只是观察者。
+ * 检查与下载的协程都放在 [UpdateController]（进程级作用域），本组件只做观察者：
+ * 它在 MainActivity 中是条件组合的（`if (opTasks.isEmpty())`），旋转屏幕或任何后台
+ * 任务出现都会让它离开组合，协程若挂在这里会被静默取消，用户看不到任何提示。
  *
  * 用法：放在全局最外层 Box 中即可（建议靠后声明以覆盖在内容层之上）。
  */
@@ -63,12 +63,12 @@ fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
     val dismissed by UpdateController.dismissed.collectAsStateWithLifecycle()
     val message by UpdateController.message.collectAsStateWithLifecycle()
 
-    // 1) 启动后静默检查一次（controller 内部幂等，重组不会重复触发）
+    // 启动后静默检查一次（controller 内部幂等，重组不会重复触发）
     LaunchedEffect(Unit) {
         UpdateController.checkOnce(context)
     }
 
-    // 2) 自动消失：出现后约 8 秒淡出（下载中不消失）
+    // 出现约 8 秒后淡出；下载中不消失，避免用户错过进度
     LaunchedEffect(update, downloadProgress) {
         if (update != null && downloadProgress == null && !dismissed) {
             delay(8000)
@@ -76,7 +76,7 @@ fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
         }
     }
 
-    // 3) 一次性提示（下载失败 / 安装回退）
+    // 一次性提示：下载失败或安装回退
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
         Toast.makeText(context, text, Toast.LENGTH_LONG).show()
@@ -142,16 +142,23 @@ fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Spacer(Modifier.width(4.dp))
-                IconButton(
-                    onClick = { UpdateController.dismiss() },
-                    modifier = Modifier.size(28.dp),
+                // 关闭按钮的命中区补到 48dp：图标本身只有 16dp，
+                // 直接用它当触控目标在单手持机时很难点中；视觉尺寸保持 16dp 不变。
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Lucide.X,
-                        contentDescription = stringResource(R.string.update_banner_close),
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+                    IconButton(
+                        onClick = { UpdateController.dismiss() },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Lucide.X,
+                            contentDescription = stringResource(R.string.update_banner_close),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
                 }
             }
             if (progress != null) {

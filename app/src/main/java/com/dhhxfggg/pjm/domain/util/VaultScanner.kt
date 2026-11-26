@@ -17,35 +17,40 @@ import java.security.MessageDigest
 import kotlin.math.abs
 
 /**
- * 保险库健康扫描：完整性检查 / 精确查重 / 感知查重 / 内容指纹。
+ * 保险库健康扫描：完整性检查、精确查重、图片感知查重与内容指纹。
  *
- * 从 VaultManager 拆出的职责块。依赖 VaultManager 门面（PjmDispatchers / 缓冲池 /
- * 取消标志 / 路径），避免对象间循环初始化问题。
+ * 只通过 [VaultManager] 门面取调度器、缓冲池、取消标志与路径，避免对象间循环初始化。
  */
 object VaultScanner {
     private const val TAG = "VaultScanner"
 
-    /** MD5 → 小写十六进制查表（逐字节 String.format 较慢，查表结果等价） */
+    /** MD5 转小写十六进制的查表；逐字节 String.format 较慢，结果等价 */
     private val HEX = "0123456789abcdef".toCharArray()
 
-    /** 查重时回写 contentHash 的批量大小：逐条 upsert 在 4 万文件时是 4 万次事务/写锁 */
+    /** 回写 contentHash 的批量大小：逐条写入会让数万文件产生同等数量的事务与写锁 */
     private const val HASH_FLUSH_BATCH = 500
 
     /**
      * 视频感知指纹在 `contentHash` 列中的前缀标记。
      *
-     * `contentHash` 列被两种语义复用：普通文件存 MD5（32 位十六进制），
-     * 视频存「时长|宽|高|dHash」感知指纹。加前缀后完整性检查才能区分二者，
-     * 否则每次查重之后做完整性检查都会把所有视频误判为「已损坏」。
+     * 该列复用两种语义：普通文件存 MD5（32 位十六进制），视频存「时长|宽|高|dHash」感知指纹。
+     * 完整性检查必须靠前缀区分二者，否则每次查重之后都会把所有视频误判为已损坏。
      *
-     * 声明为 **internal** 是为了让 [IntegritySweeper] 共用同一常量 ——
-     * 判定「能否按 MD5 比对」时必须用它，字面量抄第二遍迟早会漂移。
+     * 声明为 internal 供 [IntegritySweeper] 共用：判定「能否按 MD5 比对」必须用同一常量，
+     * 另抄一份字面量迟早会漂移。
      */
     internal const val VIDEO_FP_PREFIX = "fp:"
 
-    /** 是否为感知指纹（而非 MD5）。同时兼容加前缀之前写入的历史数据。 */
+    /** 是否为感知指纹而非 MD5 */
     private fun isPerceptualFingerprint(hash: String?): Boolean = hash != null && hash.startsWith(VIDEO_FP_PREFIX)
 
+    /**
+     * 完整性检查。
+     *
+     * @return 固定三个桶：`missing`（磁盘上已不存在）、`corrupted`（MD5 与库内记录不符）、
+     *   `unchecked`（没有可比对的指纹，或本次读取失败）。三者互斥，
+     *   调用方必须把 unchecked 单独告知用户 —— 只报告前两项会让「尚未建立指纹」误读成「全部完整」。
+     */
     suspend fun checkIntegrity(
         context: Context,
         fileDao: FileDao,
@@ -55,8 +60,13 @@ object VaultScanner {
             val all = fileDao.getAllFiles().first()
             val missing = mutableListOf<FileEntity>()
             val corrupted = mutableListOf<FileEntity>()
-            // 进度节流：4 万文件逐条回调 = 4 万次 StateFlow 更新（UI 每帧重组）。
-            // 只在跨过 1% 或距上次上报 ≥200ms 时回调。
+            // 没参与比对的记录：contentHash 为 null（指纹尚未建立），或存的是感知指纹
+            // （视频 fp: 前缀，与 MD5 不可比）。它们一个字节都没校验，却被旧实现算进「全部完整」，
+            // 于是「系统一切正常」实际只代表「剩下的那些文件正常」—— 用户以为查过了，
+            // 真损坏时反而毫无提示。这里单独成桶，由界面如实告知未覆盖的范围。
+            val unchecked = mutableListOf<FileEntity>()
+            // 进度节流：数万文件逐条回调会产生同等数量的 StateFlow 更新与界面重组，
+            // 因此只在跨过 1% 或距上次上报 200ms 以上时回调
             var lastProgress = -1f
             var lastReportAt = 0L
             all.forEachIndexed { i, e ->
@@ -69,22 +79,29 @@ object VaultScanner {
                 }
                 val f = VaultManager.getFileFromEntity(context, e)
                 val hash = e.contentHash
-                // 只有「确定是 MD5」的记录才做字节级校验：
-                //  - null        → 尚未计算，无从比对（空转会被用户误解为「校验通过」，但不误报损坏）
-                //  - fp: 前缀    → 视频感知指纹，与 MD5 不可比
-                //  - 视频文件    → 历史上曾直接写入无前缀的感知指纹，一律不按 MD5 比对
+                // 只对「确定是 MD5」的记录做字节级校验：
+                // - null：尚未计算，无从比对，跳过而不误报损坏
+                // - fp: 前缀：视频感知指纹，与 MD5 不可比
+                // - 视频文件：历史数据可能写入无前缀的感知指纹，一律不按 MD5 比对
                 val md5Comparable = hash != null && !isPerceptualFingerprint(hash) && !FileUtils.isVideoFile(e.name)
                 when {
                     !f.exists() -> missing.add(e)
                     md5Comparable -> {
                         val actual = calculateHash(f)
-                        // null 表示读取失败（瞬时 IO 错误 / 文件被占用），不是内容变化。
-                        // 旧写法把 null 直接与已存哈希比较，健康文件会被误报为「已损坏」。
-                        if (actual != null && actual != hash) corrupted.add(e)
+                        // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
+                        // 直接与已存哈希比较会把健康文件误报为已损坏。
+                        // 读失败的这一条同样没有完成比对，计入 unchecked 而不是「已校验」。
+                        when {
+                            actual == null -> unchecked.add(e)
+                            actual != hash -> corrupted.add(e)
+                        }
                     }
+                    else -> unchecked.add(e)
                 }
             }
-            mapOf("missing" to missing, "corrupted" to corrupted)
+            // "unchecked" 与另外两个桶同型（列表），调用方用 size 即得数量，
+            // 不需要把返回类型改成别的结构 —— 现有调用方（含测试）按 key 取值的方式保持不变。
+            mapOf("missing" to missing, "corrupted" to corrupted, "unchecked" to unchecked)
         }
 
     suspend fun findDuplicateFiles(
@@ -93,12 +110,12 @@ object VaultScanner {
         onProgress: (Float) -> Unit,
     ): List<DuplicateGroup> =
         withContext(VaultManager.PjmDispatchers.IO) {
-            // 可变副本：算出的 hash 直接回写到这里，避免末尾再 getAllFiles() 全库物化一次。
-            // 4 万行时两遍全库读取 + 两遍实体列表是纯浪费，且与 upsert 之间还可能出现
-            // "刚写入又被并发 replaceAll 覆盖"的窗口。
+            // 用可变副本就地回写算出的 hash，避免末尾再全库读取一次：
+            // 数万行时两遍全库读取纯属浪费，且两次读取之间还可能出现
+            // 「刚写入又被并发替换覆盖」的窗口
             val allFiles = fileDao.getAllFiles().first().toMutableList()
-            // 预先建 path→index 映射：下面每个 suspect 回写 hash 时 O(1) 定位，
-            // 避免 indexOfFirst 在大库里退化成 O(n²)。
+            // 预先建 path 到下标映射：回写 hash 时 O(1) 定位，
+            // 在大库上用 indexOfFirst 会退化成 O(n²)
             val indexByPath = HashMap<String, Int>(allFiles.size * 2)
             allFiles.forEachIndexed { i, e -> indexByPath[e.relativePath] = i }
             val suspects =
@@ -107,21 +124,20 @@ object VaultScanner {
                     .filter { it.value.size > 1 }
                     .values
                     .flatten()
-            // 攒够一批再落库：逐条 upsert 会让 4 万文件产生 4 万次事务/写锁
+            // 攒够一批再落库：逐条写入会让数万文件产生同等数量的事务与写锁
             val pendingHashes = ArrayList<FileEntity>()
             suspects.forEachIndexed { i, entity ->
                 if (VaultManager.isTaskCancelled(VaultManager.TASK_DUPLICATES)) throw CancellationException("精确查重已取消")
                 onProgress(i.toFloat() / suspects.size)
                 val file = VaultManager.getFileFromEntity(context, entity)
-                // 核心修复：视频用内容级感知指纹（时长+分辨率+关键帧 dHash），
-                // 因为 merge 重封装导致字节级（MD5）不同，但内容相同的视频 MD5 指纹永远检测不到。
-                // 关键：感知指纹必须带 [VIDEO_FP_PREFIX] 前缀与 MD5 区分开 ——
-                // 否则 checkIntegrity 会拿 MD5 去和指纹串比对，把所有跑过查重的视频误报为「已损坏」。
+                // 视频使用内容级感知指纹（时长与分辨率、关键帧 dHash）：重封装会让字节级 MD5 不同，
+                // 内容相同的视频用 MD5 永远查不出。
+                // 指纹必须带 [VIDEO_FP_PREFIX] 前缀与 MD5 区分，否则完整性检查会拿 MD5 与指纹串比对，
+                // 把跑过查重的视频全部误报为已损坏。
                 val hash =
                     if (FileUtils.isVideoFile(entity.name)) {
-                        // 核心优化：视频感知指纹（MediaMetadataRetriever + 抽帧 + dHash）很贵，
-                        // 历史实现**每次都无条件重算**——873 个视频每次查重都白抽一遍帧。
-                        // 文件未变（长度与修改时间都与索引记录一致）时指纹必然不变，直接复用缓存。
+                        // 视频指纹（取元数据、抽帧、算 dHash）开销大，每次都重算等于每轮查重都白抽一遍帧。
+                        // 长度与修改时间都与索引一致时文件未变，指纹必然不变，可直接复用。
                         val reusable =
                             entity.contentHash?.takeIf {
                                 isPerceptualFingerprint(it) &&
@@ -132,8 +148,8 @@ object VaultScanner {
                     } else {
                         entity.contentHash ?: calculateHash(file)
                     }
-                // 核心修复：与其余写入点一致走 upsertLocked，避免与 fullSyncDatabase 的 replaceAll 竞态。
-                // 同时同步内存副本，供下方分组直接使用，省掉第二次 getAllFiles()。
+                // 与其余写入点一致走 upsertLocked，避免与全量同步的整库替换竞态；
+                // 同时更新内存副本，供下方分组直接使用，省掉第二次全库读取。
                 if (hash != entity.contentHash) {
                     val updated = entity.copy(contentHash = hash)
                     pendingHashes.add(updated)
@@ -149,16 +165,15 @@ object VaultScanner {
                 pendingHashes.clear()
             }
             val finalFiles = allFiles
-            // 核心修复：返回【分组】结构 —— 组内包含全部成员（含保留的原图）与建议删除集，
-            // 供 UI 双图对比展示（让用户确认后自行勾选要删除的）
+            // 返回分组结构：组内含全部成员（含保留的原图）与建议删除集，
+            // 供界面双图对比后由用户自行勾选删除
             val result = mutableListOf<DuplicateGroup>()
             finalFiles.filter { it.contentHash != null }.groupBy { it.contentHash }.values.forEach { group ->
                 if (group.size > 1) {
                     val sorted = group.sortedBy { it.lastModified }
-                    // 核心修复：视频组（感知指纹）一律不预勾选。
-                    // 视频指纹只比对「时长 + 分辨率 + 第 1 秒关键帧 dHash」，**没有**图片那样的
-                    // 像素二次验证；同源重封装能命中，但两个时长/分辨率恰好相同、首帧又相似的
-                    // 不同视频也会被分到一组 —— 默认勾选会诱导用户直接误删。
+                    // 视频组（感知指纹）一律不预勾选：视频只比对时长、分辨率与第 1 秒关键帧 dHash，
+                    // 没有图片那样的像素二次验证；同源重封装能命中，但时长与分辨率相同、首帧相似的
+                    // 不同视频也会被归为一组，预勾选会诱导误删。
                     // MD5 组是字节级完全一致，保留预勾选。
                     val groupHash = group.first().contentHash.orEmpty()
                     val isPerceptual = groupHash.startsWith(VIDEO_FP_PREFIX)
@@ -179,23 +194,22 @@ object VaultScanner {
         }
 
     /**
-     * 图片感知查重：找出【内容相同但分辨率不同】的图片（原图 vs 聊天软件缩略图等）。
+     * 图片感知查重：找出内容相同但分辨率不同的图片，例如原图与聊天软件缩略图。
      *
-     * 算法（针对大库优化）：
-     * 1. 指纹（增量）：每张图采样解码算 64-bit dHash + 原始分辨率，落盘 [ImageFingerprintCache]。
-     *    已缓存的直接跳过 —— 下次新增图片只需算新图，秒级增量。
-     * 2. 候选对生成：4×16 位分块倒排索引（[DHashIndex]），不再做 O(n²) 全量两两比较。
-     *    鸽巢原理保证汉明距离 ≤15 的对必然被枚举到；大库从 7.2 亿对降到约 1.06 亿次
-     *    定长数组区间扫描，近似线性。
-     * 3. 候选对按「面积差 ≥1.2 倍 → 宽高比差 ≤3% → 汉明距离 ≤15 → 32×32 灰度」逐级过滤，
-     *    全部是纯内存整数/字节运算。
-     * 4. 候选对**流式**验证，不再物化成候选数组（原实现可涨到几百 MB）；验证签名按需读盘
-     *    并走 512 张内存队列，避免每对读 4 个缓存文件。
-     * 5. 候选对精确确认：[ImageFingerprintCache.verifySameContent]（宽高比一致 + 64 宽
-     *    逐像素亮度差 ≤ 阈值）才算重复 —— 像素验证对重采样鲁棒，是主判定，误报率极低。
-     * 6. Union-Find 连通成组；每组【保留分辨率最高】的，其余标记为建议删除。
+     * 处理顺序：
+     * 1. 指纹增量计算：采样解码得到 64 位 dHash 与原始分辨率，落盘 [ImageFingerprintCache]；
+     *    已缓存直接跳过，新增图片只需计算新图
+     * 2. 候选对生成：4×16 位分块倒排索引（[DHashIndex]），取代 O(n²) 两两比较；
+     *    鸽巢原理保证汉明距离不超过 15 的对必然被枚举到
+     * 3. 候选对按「面积差 1.2 倍以上、宽高比差 3% 以内、汉明距离不超过 15、32×32 灰度」逐级过滤，
+     *    全部是纯内存运算
+     * 4. 候选对流式验证，不物化成候选数组；验证签名按需读盘并走小容量内存缓存，
+     *    避免每一对都读多个缓存文件
+     * 5. 精确确认由 [ImageFingerprintCache.verifySameContent] 完成（宽高比一致 + 64 宽逐像素亮度差），
+     *    像素验证对重采样鲁棒，是主判定
+     * 6. Union-Find 连通成组，每组保留分辨率最高的一张
      *
-     * @return 重复图片分组（组内含全部成员供对比展示，recommendedDelete 默认勾选）
+     * @return 重复图片分组，组内含全部成员供对比，recommendedDelete 为默认勾选集
      */
     suspend fun findSimilarImages(
         context: Context,
@@ -207,15 +221,14 @@ object VaultScanner {
             val images = all.filter { FileUtils.isImageFile(it.name) }
             if (images.size < 2) return@withContext emptyList()
 
-            // 1) 计算/读取感知数据（增量：已缓存跳过）
-            // 核心修复（崩溃/卡死）：
-            //   a. 分批处理（每批 128 张）—— 不一次性创建大量协程，控制内存峰值；
-            //   b. 解码走 PjmDispatchers.Decode（3 路）—— 避免 OOM + 不占满 8 线程 IO 池
-            //      （否则删除等其他操作排队，用户感知"卡死"）；
-            //   c. computeBundle 内部 catch Throwable（含 OOM）+ 显式 recycle，单图失败不影响整体。
-            // 核心优化（一次解码）：dHash 指纹、32×32 灰度、64 宽验证签名三者都来自同一次
-            //   64 宽解码。历史实现里指纹与灰度是**两次独立解码**（都解到 64 宽），
-            //   否则等于把全库白白解码一遍；验证阶段更糟 —— 每个候选对都要重新解码两张原图。
+            // 1) 计算或读取感知数据，已缓存的跳过
+            // 三条约束：
+            // - 每批 128 张分批处理，避免一次性创建大量协程
+            // - 解码走 PjmDispatchers.Decode（3 路），既避免 OOM 也不占满 IO 池，
+            //   否则删除等操作会排队
+            // - computeBundle 内部捕获 Throwable（含 OOM）并显式 recycle，单图失败不影响整体
+            // 指纹、32×32 灰度与 64 宽验证签名都来自同一次解码：分开解码等于把全库多解一遍，
+            // 逐对验证时还要重复解码原图。
             data class Fp(
                 val entity: FileEntity,
                 val fp: ImageFingerprint?,
@@ -228,27 +241,27 @@ object VaultScanner {
                     coroutineScope {
                         batch
                             .map { e ->
-                                // 解码统一走 Decode（3 路）而不是 8 线程 IO 池：大图解码内存密集，
-                                // 混在 IO 池里会同时打满 CPU 与堆，还会挤占删除/导入等用户操作。
+                                // 解码统一走 Decode（3 路）而非 IO 池：大图解码内存密集，
+                                // 混在 IO 池会同时打满 CPU 与堆，并挤占删除、导入等用户操作
                                 async(VaultManager.PjmDispatchers.Decode) {
                                     val cachedFp = ImageFingerprintCache.getFingerprint(context, e)
-                                    // 三项缓存都只做 stat 探测，不把内容读进内存：
-                                    // 全库全读一遍会产生上百 MB 的无效 I/O（内容留给候选对验证阶段按需读）
+                                    // 三项缓存只做存在性探测，不读内容：全库读一遍会产生上百 MB 的无效 IO，
+                                    // 内容留到候选对验证阶段按需读取
                                     val cacheComplete =
                                         cachedFp != null &&
                                             ImageFingerprintCache.hasGray32(context, e) &&
                                             ImageFingerprintCache.hasVerifySignature(context, e)
                                     if (cacheComplete) {
-                                        // 三项全命中 → 零解码（增量场景：第二次起查重是秒级）
+                                        // 三项全命中：无需解码，第二次起查重可在秒级完成
                                         Fp(e, cachedFp)
                                     } else {
-                                        // 任一缺失 → 一次解码同时补齐三项（老缓存升级也走这里）
+                                        // 任一缺失：一次解码补齐三项，旧缓存升级也走这条路径
                                         val bundle = ImageFingerprintCache.computeBundle(context, e)
                                         if (bundle != null) {
                                             ImageFingerprintCache.saveBundle(context, e, bundle)
                                             Fp(e, bundle.fingerprint)
                                         } else {
-                                            // 解码失败：退回已缓存的部分，绝不因单图失败影响整体
+                                            // 解码失败时退回已缓存的部分，单图失败不影响整体
                                             Fp(e, cachedFp)
                                         }
                                     }
@@ -256,27 +269,26 @@ object VaultScanner {
                             }.awaitAll()
                     }
                 processedTotal += batch.size
-                // 进度：每批更新一次
+                // 每批更新一次进度
                 onProgress(0.6f * (processedTotal.toFloat() / images.size))
             }
             if (fps.size < 2) return@withContext emptyList()
-            // 拆成非空 Pair（entity → fingerprint），后续免去 !! 断言（防 NPE）
+            // 过滤成非空 Pair（entity 与 fingerprint），后续无需非空断言
             val fpList: List<Pair<FileEntity, ImageFingerprint>> =
                 fps.mapNotNull { f -> f.fp?.let { f.entity to it } }.filter { it.second.dHash.length == 64 }
             if (fpList.size < 2) return@withContext emptyList()
 
-            // 2) 候选对生成：4×16 位分块倒排索引，替代 O(n²) 全量两两比较。
+            // 2) 候选对生成：4×16 位分块倒排索引，取代全量两两比较。
             //
-            // 大库两两比较是 7.2 亿次。这里把 64 位 dHash 切成 4 个 16 位块，
-            // 对每个块建「块值 → 图片下标」倒排表；查询时枚举与当前块值汉明距离 ≤3 的键。
-            // 鸽巢原理：若两张图总距离 ≤15，4 个块中必有一块差异 ≤3（否则总差 ≥16），
-            // 因此该索引**保证不漏**任何距离 ≤15 的候选对；复杂度从 O(n²) 降到约 O(n × 2788)。
+            // 把 64 位 dHash 切成 4 个 16 位块，为每块建「块值到图片下标」的倒排表，
+            // 查询时枚举与当前块值汉明距离不超过 3 的键。
+            // 鸽巢原理：两张图总距离不超过 15 时，4 个块中必有一块差异不超过 3（否则总差至少 16），
+            // 因此索引保证不漏任何距离不超过 15 的候选对，复杂度从 O(n²) 降到约 O(n × 2788)。
             //
-            // 核心修复（大库直接把查重撑爆的两个根因）：
-            //  a. dHash 原来用 toLongOrNull(2) 解析，首位为 '1' 时溢出成 null → 0L，约一半
-            //     图片的哈希塌缩为 0、汉明距离恒为 0，候选对直接爆炸到数亿；
-            //  b. 候选对先物化成 LongArray 再统一验证，数组可涨到几百 MB；且每个候选对都要
-            //     重新读 4 个缓存文件。现在改为流式逐对验证 + 验证签名内存缓存。
+            // 两个必须遵守的约束：
+            // a. dHash 必须按位模式解析（见 [PerceptualHash.parseBits]），有符号解析溢出成 0L 会让
+            //    大约一半图片的哈希塌缩、汉明距离恒为 0，候选对数量爆炸
+            // b. 候选对必须流式逐对验证，物化成数组会涨到几百 MB，且每一对都要重读多个缓存文件
             val n = fpList.size
             val hashes = LongArray(n) { PerceptualHash.parseBits(fpList[it].second.dHash) }
             val ratios =
@@ -289,8 +301,8 @@ object VaultScanner {
                     val fp = fpList[it].second
                     fp.width.toLong() * fp.height
                 }
-            // 32×32 灰度按需读取 + 小缓存：单张约 1KB，全库驻留量仍可控，
-            // 而只有通过汉明/面积/比例过滤的极少数候选对才需要它。
+            // 32×32 灰度按需读取并做小容量缓存：单张约 1KB，全库驻留量可控，
+            // 且只有通过汉明、面积与比例过滤的少数候选对才会用到
             val grayCache = HashMap<Int, ByteArray>()
 
             fun grayOf(index: Int): ByteArray? {
@@ -321,7 +333,7 @@ object VaultScanner {
                 if (ra != rb) parent[ra] = rb
             }
 
-            // 验证签名（.g64）按需读取，最多缓存 512 张（约 2MB），避免每个候选对都读盘
+            // 验证签名按需读取，最多缓存 512 张（约 2MB），避免每一对候选都读盘
             val sigCache = HashMap<Int, ByteArray>()
 
             fun signatureOf(index: Int): ByteArray? {
@@ -357,19 +369,19 @@ object VaultScanner {
                 },
             ) { i, j ->
                 candidatePairs++
-                // 索引只保证距离 ≤15 的对必然出现，不保证出现的都 ≤15，这里做精确过滤
+                // 索引只保证距离不超过 15 的对必然出现，不保证出现的都满足，这里做精确过滤
                 if ((hashes[i] xor hashes[j]).countOneBits() > DHashIndex.MAX_DISTANCE) return@forEachCandidatePair
-                // 面积差异 < 1.2 倍 → 同分辨率/近似分辨率，非"原图 vs 缩略图"
+                // 面积比小于 1.2：属同分辨率或近似分辨率，不构成原图与缩略图的关系
                 val areaI = areas[i]
                 val areaJ = areas[j]
                 val maxArea = maxOf(areaI, areaJ)
                 val minArea = minOf(areaI, areaJ)
                 if (maxArea < minArea * 1.2f) return@forEachCandidatePair
-                // 宽高比差异 > 3% → 原图 4:3 与 16:9 不可能是缩略图关系
+                // 宽高比差异超过 3%：不可能是同一张图的不同尺寸
                 val ri = ratios[i]
                 val rj = ratios[j]
                 if (abs(ri - rj) / maxOf(ri, rj) > 0.03f) return@forEachCandidatePair
-                // 32×32 灰度预筛（纯内存，砍掉 95%+ 干扰对）
+                // 32×32 灰度预筛，纯内存运算即可排除绝大多数干扰对
                 val g1 = grayOf(i)
                 val g2 = grayOf(j)
                 if (g1 != null && g2 != null && !ImageFingerprintCache.gray32Similar(g1, g2)) return@forEachCandidatePair
@@ -381,7 +393,7 @@ object VaultScanner {
             onProgress(0.9f)
             PjmLogger.i(TAG, "图片感知查重：$n 张图，候选对 $candidatePairs，确认重复对 $verified")
 
-            // 4) 分组：每组 ≥ 2 → 保留分辨率最高，其余标记为建议删除（供 UI 对比展示）
+            // 4) 分组：组内 2 张以上时保留分辨率最高的，其余标记为建议删除，供界面对比
             val groups = HashMap<Int, MutableList<Pair<FileEntity, ImageFingerprint>>>()
             fpList.forEachIndexed { i, f -> groups.getOrPut(find(i)) { mutableListOf() }.add(f) }
             val result = mutableListOf<DuplicateGroup>()
@@ -409,8 +421,9 @@ object VaultScanner {
     }
 
     /**
-     * 计算输入流的 MD5 指纹。
-     * 供内容级去重比对使用；调用方负责关闭流。
+     * 计算输入流的 MD5 指纹，供内容级去重比对。
+     *
+     * 调用方负责关闭流。
      */
     fun calculateHash(input: InputStream): String? {
         val digest = MessageDigest.getInstance("MD5")
@@ -433,13 +446,11 @@ object VaultScanner {
     }
 
     /**
-     * 视频内容级感知指纹（不受重封装影响）。
+     * 视频内容级感知指纹，不受重封装影响。
      *
-     * 背景：B 站视频 merge（MediaMuxer 重封装）后，同一源视频每次输出的
-     * 字节级（MD5）都不同（moov 时间戳/chunk 布局/元数据差异），
-     * 导致 MD5 去重永远检测不到。改用内容特征：
-     *   时长 + 分辨率 + 第 1 秒关键帧的 dHash（感知哈希）
-     * 同一视频无论封装几次，指纹稳定；不同视频区分度高。
+     * MediaMuxer 重封装会改变 moov 时间戳、chunk 布局与元数据，同一源视频每次输出的字节级
+     * MD5 都不同，MD5 去重永远检测不到。因此改用内容特征：
+     * 时长、分辨率与第 1 秒关键帧的 dHash。同一视频无论封装几次指纹都稳定，不同视频区分度高。
      */
     fun calculateVideoFingerprint(file: File): String? {
         if (!file.exists() || !file.isFile) return null
@@ -464,7 +475,7 @@ object VaultScanner {
         }
     }
 
-    /** 64-bit dHash：缩放 9x8 灰度，逐像素比较生成感知哈希（图片指纹与视频指纹共用） */
+    /** 64 位 dHash：缩放到 9x8 灰度后逐像素比较生成感知哈希，图片与视频指纹共用 */
     internal fun dHash64(bitmap: Bitmap): String =
         try {
             val w = 9
@@ -486,7 +497,7 @@ object VaultScanner {
                 }
                 sb.toString()
             } finally {
-                // 回收中间缩放用的 Bitmap，降低大量调用时的 GC 压力（防 OOM 卡死）
+                // 回收缩放产生的中间 Bitmap，降低批量调用时的 GC 压力
                 try {
                     if (scaled != bitmap) scaled.recycle()
                 } catch (_: Exception) {

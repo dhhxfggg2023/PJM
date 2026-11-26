@@ -1,9 +1,15 @@
+/*
+ * PJM 调色板：浅色 / 深色两套 Material3 色槽，外加主页分类预设色。
+ *
+ * 色值成对给出 —— `xxx` 与 `onXxx` 是「正面色 / 其上文字色」的配套关系，
+ * 混用会出现浅底浅字。两套配色按同一色相推导深浅两档，切换明暗时观感连续。
+ */
 package com.dhhxfggg.pjm.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// ==================== 清爽二次元 · 主色（晴空蓝 + 青 + 萌粉） ====================
-// Light
+// ==================== 主色：晴空蓝 / 青绿 / 萌粉 ====================
+// 浅色档
 val PrimaryLight = Color(0xFF0089E0) // 晴空亮蓝
 val OnPrimaryLight = Color(0xFFFFFFFF)
 val PrimaryContainerLight = Color(0xFFD3ECFF) // 淡蓝气泡
@@ -19,7 +25,7 @@ val OnTertiaryLight = Color(0xFFFFFFFF)
 val TertiaryContainerLight = Color(0xFFFFD9E3)
 val OnTertiaryContainerLight = Color(0xFF3F0015)
 
-// Dark（深蓝夜空风，仍保持蓝青清爽）
+// 深色档：深蓝夜空底，主色同族提亮
 val PrimaryDark = Color(0xFF74C6FF)
 val OnPrimaryDark = Color(0xFF003354)
 val PrimaryContainerDark = Color(0xFF0D4E77)
@@ -35,7 +41,7 @@ val OnTertiaryDark = Color(0xFF5E0032)
 val TertiaryContainerDark = Color(0xFF8B2450)
 val OnTertiaryContainerDark = Color(0xFFFFD9E3)
 
-// ==================== 背景（浅=干净白/淡蓝，深=深蓝夜空） ====================
+// ==================== 背景与表面：浅色近白偏蓝，深色深蓝夜空 ====================
 val BackgroundLight = Color(0xFFFBFDFF)
 val SurfaceLight = Color(0xFFFBFDFF)
 val OnBackgroundLight = Color(0xFF1B2A38)
@@ -60,7 +66,7 @@ val InverseSurfaceDark = Color(0xFFE2ECF6)
 val InverseOnSurfaceDark = Color(0xFF2A3A49)
 val InversePrimaryDark = Color(0xFF0063A6)
 
-// ==================== Surface Container 层级（白底淡蓝抬升 / 深底夜色抬升） ====================
+// ==================== Surface Container：随层级递进抬升的表面色 ====================
 val SurfaceContainerLowestLight = Color(0xFFFFFFFF)
 val SurfaceContainerLowLight = Color(0xFFF7FBFF)
 val SurfaceContainerLight = Color(0xFFF0F8FF)
@@ -73,7 +79,7 @@ val SurfaceContainerDark = Color(0xFF172330)
 val SurfaceContainerHighDark = Color(0xFF22303E)
 val SurfaceContainerHighestDark = Color(0xFF2D3B4A)
 
-// ==================== 错误色（Material 标准） ====================
+// ==================== 错误色：沿用 Material 标准语义色 ====================
 val ErrorLight = Color(0xFFBA1A1A)
 val OnErrorLight = Color(0xFFFFFFFF)
 val ErrorContainerLight = Color(0xFFFFDAD6)
@@ -84,7 +90,7 @@ val OnErrorDark = Color(0xFF690005)
 val ErrorContainerDark = Color(0xFF93000A)
 val OnErrorContainerDark = Color(0xFFFFDAD6)
 
-// ==================== 分类预设色（明快二次元糖果色）——主页/存储条使用 ====================
+// ==================== 分类预设色：主页分类卡与存储条按类别取色 ====================
 val PresetBiliPink = Color(0xFFFB7299) // B站 品牌粉
 val PresetSage = Color(0xFF7FB6B6) // 清新薄荷
 val PresetDustyBlue = Color(0xFF5FA8E8) // 天蓝

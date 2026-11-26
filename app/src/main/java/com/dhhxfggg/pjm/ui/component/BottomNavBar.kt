@@ -54,7 +54,7 @@ val BottomNavBarVerticalPadding: Dp = 10.dp
 /**
  * 浮动胶囊式底部导航。
  *
- * 相比裸 [androidx.compose.material3.NavigationBar] 的改动：
+ * 与裸 [androidx.compose.material3.NavigationBar] 的区别：
  *  1. **悬浮**在内容之上（圆角胶囊 + 半透明表面 + 投影），而不是贴底的一条实心色带；
  *  2. **选中项展开**成「图标 + 文字」的渐变胶囊，未选中只留图标与细字 ——
  *     层次靠形状而非仅靠颜色，弱视用户也能分辨；
@@ -105,8 +105,8 @@ fun BottomNavBar(
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = BottomNavBarVerticalPadding),
     ) {
-        // 底栏不再做成「浮在大背景上的一张卡片」：底色直接取页面背景、去掉描边与投影，
-        // 只有选中项的高亮胶囊浮出来，不会出现「底栏一层、背景一层」的割裂感。
+        // 底色直接取页面背景、不加描边与投影，只有选中项的高亮胶囊浮出来，
+        // 避免出现「底栏一层、背景一层」的割裂感。
         Surface(
             modifier = Modifier.fillMaxWidth().height(BottomNavBarContentHeight),
             shape = CircleShape,
@@ -150,8 +150,8 @@ private fun NavBarItem(
     val interaction = remember { MutableInteractionSource() }
 
     Box(
-        // 整格仍然是点击区域，但不再画背景、不再有内边距分割 ——
-        // 三个 Tab 共用底栏这一张背景，视觉上是一整条，而不是三块独立按钮。
+        // 整格都是点击区域但不画背景：三个 Tab 共用底栏这一张背景，
+        // 视觉上是一整条，而不是三块独立按钮。
         modifier =
             modifier
                 .fillMaxHeight()
@@ -164,12 +164,8 @@ private fun NavBarItem(
                 },
         contentAlignment = Alignment.Center,
     ) {
-        // 关键：选中与未选中**使用完全相同的布局**（图标在上、文字在下），
-        // 只切换背景胶囊的显隐。
-        //
-        // 此前选中态把文字挪到图标右侧变成「横排胶囊」—— 切换 Tab 时，
-        // 那个 Tab 的文字会从图标下方跳到右侧，切换时有明显的横向跳动。
-        // 让文字位置恒定后，视觉变化只发生在背景，不再有位移。
+        // 选中与未选中使用完全相同的布局（图标在上、文字在下），只切换背景胶囊的显隐：
+        // 文字位置恒定后，切换 Tab 时视觉变化只发生在背景，不会出现文字位移。
         val pill =
             if (selected) {
                 Modifier.background(gradient)

@@ -29,6 +29,12 @@ import com.dhhxfggg.pjm.ui.screen.SettingsScreen
 import com.dhhxfggg.pjm.ui.screen.VaultHeatmapScreen
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
+/**
+ * 全部导航路由的唯一定义处。
+ *
+ * route 模板与 createRoute 成对出现，参数在这里统一编码，避免手写路径字符串散落各处。
+ * 需要参数的页面用占位符声明模板，再由 createRoute 填入实参。
+ */
 sealed class Screen(
     val route: String,
 ) {
@@ -63,12 +69,19 @@ sealed class Screen(
     object AppBackup : Screen("app_backup")
 }
 
+/**
+ * 应用导航宿主：装配路由表、底栏可见性与转场动画。
+ *
+ * @param navController 导航控制器，默认内部新建
+ * @param startDestination 起始路由
+ * @param pendingRoute 一次性导航事件；由外部（快捷方式、二次分享）投递，消费后置空
+ */
 @Composable
 fun AppNavHost(
     navController: NavHostController = rememberNavController(),
     startDestination: String = Screen.Main.route,
-    // 核心修复：singleTask 下 onNewIntent 只会更新 State，而 NavHost 的 startDestination
-    // 仅在首次建图时生效。快捷方式/二次分享需要一条「一次性导航事件」通道。
+    // singleTask 下 onNewIntent 只会更新 State，而 NavHost 的 startDestination 仅在首次
+    // 建图时生效，所以快捷方式、二次分享需要一条「一次性导航事件」通道。
     pendingRoute: kotlinx.coroutines.flow.StateFlow<String?> =
         remember { kotlinx.coroutines.flow.MutableStateFlow(null) },
 ) {
@@ -81,7 +94,7 @@ fun AppNavHost(
     }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    // 给调试版慢帧统计标注当前页面，日志里能直接看到是哪一屏在掉帧
+    // 给调试版的慢帧统计标注当前页面，日志里能直接看出是哪一屏在掉帧
     LaunchedEffect(currentRoute) { FrameMonitor.currentScreen = currentRoute.orEmpty() }
 
     val iconPack = rememberIconPack()
@@ -104,8 +117,8 @@ fun AppNavHost(
             navController = navController,
             startDestination = startDestination,
             modifier = Modifier.fillMaxSize(),
-            // 只做位移，不再叠加整屏淡入淡出：两层全屏内容同时做 alpha + 位移，
-            // 每次跳页都要多渲染一整屏，手感发飘也更容易掉帧。
+            // 只做位移、不叠加整屏淡入淡出：两层内容同时做 alpha 与位移等于每次跳页多渲染一整屏，
+            // 既显得发飘又更容易掉帧。
             enterTransition = {
                 slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(animDuration, easing = FastOutSlowInEasing))
             },

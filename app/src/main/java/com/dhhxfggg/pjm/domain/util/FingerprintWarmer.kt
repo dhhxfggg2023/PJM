@@ -9,15 +9,15 @@ import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 入库后「默认把指纹算好存下」，**不做任何比对/查重**。
+ * 入库后把指纹预先算好并落盘，不做任何比对或查重。
  *
- * 用户明确要求：保存进 PJM 的文件不要自动查重（耗时且打扰），但指纹要提前算好 ——
- * 这样以后手动跑「清除重复内容」时，这一步已经是增量命中，不必把全库图片重新解码一遍。
+ * 保存时不自动查重（耗时且打扰），但指纹要提前算好：之后手动执行「清除重复内容」时
+ * 即可增量命中，不必把全库图片重新解码一遍。
  *
- * 三件事一次解码产出（dHash 指纹 + 32×32 灰度 + 64 宽验证签名），全部落盘缓存；
- * 已有完整缓存就跳过 —— 重复入库/重装后的增量几乎零成本。
+ * 一次解码产出三份结果（dHash 指纹、32×32 灰度、64 宽验证签名）并全部落盘；
+ * 已有完整缓存则跳过，重复入库与重装后的增量开销接近零。
  *
- * 并发限制 2 路：入库刚结束就解码大图，抢满 IO 线程会让列表滑动卡顿。
+ * 并发限制为 2 路：入库刚结束时解码大图，占满 IO 线程会让列表滑动卡顿。
  */
 object FingerprintWarmer {
     private const val TAG = "FingerprintWarmer"
@@ -50,7 +50,7 @@ object FingerprintWarmer {
                         }
                     }
                 } catch (e: Throwable) {
-                    // OOM 也要挡住：一张解不开的图不该带走整个后台作用域
+                    // 连 OOM 一并挡住：单张图解码失败不得带走整个后台作用域
                     PjmLogger.w(TAG, "指纹预热失败: ${entity.relativePath} (${e.javaClass.simpleName})")
                 } finally {
                     inFlight.remove(entity.relativePath)

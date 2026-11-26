@@ -39,8 +39,8 @@ import kotlin.math.roundToInt
 /**
  * 播放器进度条（自己画，不用 Material 的 Slider）。
  *
- * 原因：Material3 的 Slider 滑块是一条又高又细的竖线，放在视频/音频控件上很突兀。
- * 这里改成「5dp 圆角轨道 + 14dp 圆形滑块」，拖动时只回调本地位置，松手才真正 seek。
+ * Material3 的 Slider 滑块是一条又高又细的竖线，放在视频、音频控件上很突兀。
+ * 这里改为「5dp 圆角轨道 + 14dp 圆形滑块」；拖动时只回调本地位置，松手才真正 seek。
  *
  * @param progress 0f..1f
  * @param onScrub 拖动中回调（不要在这里 seek）
@@ -93,7 +93,7 @@ fun PlayerProgressBar(
                             dragging = false
                             onSeek(dragFraction)
                         },
-                        // 核心修复：拖动被系统取消时如果不回调 onSeek，外层 scrubbing 状态永远为 true，
+                        // 拖动被系统取消时也要回调 onSeek：否则外层的 scrubbing 状态会一直为 true，
                         // 进度条与时间文本会卡在拖动位置直到再点一下。这里回到真实播放位置。
                         onDragCancel = {
                             dragging = false

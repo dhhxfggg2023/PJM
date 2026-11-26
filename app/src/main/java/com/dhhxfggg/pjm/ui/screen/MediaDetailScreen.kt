@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.composables.icons.lucide.*
@@ -69,6 +70,7 @@ import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -95,11 +97,11 @@ private const val TAG_MEDIA_VIEWER = "MediaDetail"
  * 统一的文件查看器：图片 / 视频 / 音频 / 文本。
  *
  * 设计目标（按使用反馈走）：
- * 1. 手势一致：缩放、平移、亮度/音量、拖动进度都在同一套坐标里，不再各页各写一套；
- * 2. 所有渲染都在应用内完成，不再把文件甩给系统应用（除了确实不支持的类型）；
- * 3. 图片按屏幕需要的尺寸解码，避免一次性吃进原图导致卡顿/OOM。
+ * 1. 手势一致：缩放、平移、亮度音量、拖动进度共用同一套坐标，各页不再各写一套；
+ * 2. 渲染都在应用内完成，不把文件甩给系统应用（确实不支持的类型除外）；
+ * 3. 图片按屏幕需要的尺寸解码，避免一次性读入原图导致卡顿与 OOM。
  *
- * 不支持的类型只给一句说明 + 一个「用系统应用打开」，不再假装能预览。
+ * 不支持的类型只给一句说明加一个「用系统应用打开」入口，不假装能预览。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -130,7 +132,7 @@ fun MediaDetailScreen(
                 if (categoryFiles.isEmpty()) {
                     ImageListLoading()
                 } else {
-                    // 列表里没有当前这张时退回「只看这一张」：以前 clamp 到 0 会变成点 A 看 B
+                    // 列表里没有当前这张时退回「只看这一张」：clamp 到 0 会变成点 A 看 B
                     val foundIndex = categoryFiles.indexOfFirst { it.relativePath == entity.relativePath }
                     val startIndex =
                         if (foundIndex < 0) {
@@ -147,15 +149,15 @@ fun MediaDetailScreen(
                 }
             }
             FileUtils.isVideoFile(entity.name) -> {
-                // remember：整个音频/视频列表的过滤只在 categoryFiles 变化时做一次。
-                // 旧写法每次重组（进度更新、控制条显隐）都会把整份分类列表重新扫一遍。
+                // remember：整个音频或视频列表的过滤只在 categoryFiles 变化时做一次。
+                // 放在组合体里会让每次重组（进度更新、控制条显隐）都把整份分类列表重扫一遍。
                 val videos =
                     if (categoryFiles.isEmpty()) {
                         listOf(entity)
                     } else {
                         remember(categoryFiles) { categoryFiles.filter { FileUtils.isVideoFile(it.name) } }
                     }
-                // 列表里没有当前这条时退回「只播这一条」：以前 clamp 到 0 会变成点 A 播 B
+                // 列表里没有当前这条时退回「只播这一条」：clamp 到 0 会变成点 A 播 B
                 val foundIndex = videos.indexOfFirst { it.relativePath == entity.relativePath }
                 val startIndex =
                     if (foundIndex < 0) {
@@ -177,7 +179,7 @@ fun MediaDetailScreen(
                     } else {
                         remember(categoryFiles) { categoryFiles.filter { FileUtils.isAudioFile(it.name) } }
                     }
-                // 队列里没有当前这首时退回「只播这一首」：以前 clamp 到 0 会变成点这首放那首
+                // 队列里没有当前这首时退回「只播这一首」：clamp 到 0 会变成点这首放那首
                 val foundIndex = audios.indexOfFirst { it.relativePath == entity.relativePath }
                 val startIndex =
                     if (foundIndex < 0) {
@@ -270,10 +272,9 @@ private fun ImagePager(
 /**
  * 单张图片：直接用 Telephoto 官方的 ZoomableAsyncImage（Coil3 版）。
  *
- * 之前是自己拿 `Modifier.zoomable` 配 `Image(contentScale = Fit)`，两边各算各的内容边界：
- * Telephoto 以为内容只有 scaledInside 的大小，Image 又按 Fit 画了一遍，缩放/平移的边界就对不上，
- * 一拖就把画面顶出屏幕。官方组件内部把 contentScale / contentLocation 统一交给 zoomableState，
- * 整张图始终完整可见，最大倍率按解码分辨率给。
+ * 官方组件内部把 contentScale 与 contentLocation 统一交给 zoomableState，
+ * 整张图始终完整可见，最大倍率按解码分辨率给出。若自己拿 `Modifier.zoomable` 配
+ * `Image(contentScale = Fit)`，两侧各算各的内容边界，缩放与平移的边界会对不上，一拖就把画面顶出屏幕。
  */
 @Composable
 private fun ZoomableImagePage(file: File) {
@@ -328,28 +329,36 @@ private fun VideoPage(
     // 文案在组合期取好（跟随语言/配置变化），双击手势回调里直接用
     val seekForward10Label = stringResource(R.string.video_seek_forward_10)
     val seekBack10Label = stringResource(R.string.video_seek_back_10)
-    // 和发现页共用播放器复用池：翻页时不再每页新建/销毁 ExoPlayer（MediaCodec 反复初始化很贵）。
-    // 借/还必须成对：文件切走后 DisposableEffect 归还，池里最多留 2 个实例。
-    val player =
-        remember(file.absolutePath) {
+    // 播放器从复用池借用，借与还必须在同一个 DisposableEffect 中配对：
+    // 离开组合时 onDispose 一定归还并释放同一个实例，避免硬解器泄漏。
+    var exoPlayer by remember(file.absolutePath) { mutableStateOf<ExoPlayer?>(null) }
+    DisposableEffect(file.absolutePath) {
+        val p =
             DiscoveryPlayerPool.acquire(context).apply {
                 setMediaItem(MediaItem.fromUri(file.toURI().toString()))
                 prepare()
                 playWhenReady = false
             }
+        exoPlayer = p
+        onDispose {
+            DiscoveryPlayerPool.release(p)
+            exoPlayer = null
         }
-    DisposableEffect(file.absolutePath) {
-        onDispose { DiscoveryPlayerPool.release(player) }
     }
     val isAppVisible = rememberIsAppVisible()
-    LaunchedEffect(player, isActive, isAppVisible) {
-        val p = player ?: return@LaunchedEffect
+    LaunchedEffect(exoPlayer, isActive, isAppVisible) {
+        val p = exoPlayer ?: return@LaunchedEffect
         p.playWhenReady = isActive && isAppVisible
         if (!isActive) p.pause()
     }
 
-    // 进度/时长/播放状态和发现页共用同一份轮询。以前这里是 200ms 轮询 + 把位置写在本层，
-    // 控制条一显示就每 200ms 重组整页（含播放器 AndroidView）。
+    // 借到之前（首帧）和归还之后都只有外层黑底：手势层、控制条、双击跳转全都要一个非空的
+    // 播放器实例，与其在十几处回调里各判一次空，不如在这里把「本页必须有播放器」写成前置条件。
+    // 副作用在上面已经登记好了，这里提前返回不会漏掉 release。
+    val player = exoPlayer ?: return
+
+    // 进度、时长与播放状态和发现页共用同一份轮询。若在本层单独轮询并把位置写进本层状态，
+    // 控制条一显示就会持续重组整页（含播放器 AndroidView）。
     val progress = rememberPlayerProgress(player)
     // 进入播放页不自动弹控制条：画面干净，需要时点一下再出现
     var showControls by remember { mutableStateOf(false) }
@@ -358,7 +367,7 @@ private fun VideoPage(
     var seekHint by remember { mutableStateOf<String?>(null) }
 
     // 长按 = 加速（整个画面统一）：按住 2x，按住的同时左右滑动调整倍速（0.5x~8x）。
-    // 左半边不再有「快速倒退」——那个手势没有实用价值，还容易误触。
+    // 左半边不放「快速倒退」：横向拖动已经能做同样的事，再叠一个手势只会增加误触。
     var turboSpeed by remember { mutableFloatStateOf(0f) }
     var wasPlayingBeforeTurbo by remember { mutableStateOf(false) }
     val turboScope = rememberCoroutineScope()
@@ -368,7 +377,7 @@ private fun VideoPage(
         turboSpeed = 0f
         // 用 playWhenReady（用户是否想让它在播）而不是 isPlaying（此刻是否真的在播）：
         // seek / 换速的瞬间 playbackState 可能短暂离开 READY，isPlaying 会瞬间变 false，
-        // 于是松手时把正在播放的视频停掉 —— 这就是「快进之后自动暂停」的根因。
+        // 于是松手时会把正在播放的视频停掉，表现为「快进之后自动暂停」。
         player.playWhenReady = wasPlayingBeforeTurbo
     }
 
@@ -388,9 +397,9 @@ private fun VideoPage(
     // 全屏 / 竖屏由用户自己选：全屏 = 横屏 + 收起系统栏；竖屏 = 保持正常方向和系统栏。
     // 默认竖屏，想全屏再点一下，不再一进播放页就强行全屏。
     //
-    // 拆成两个 effect：恢复动作只挂在「离开本页」上（DisposableEffect(Unit)），切换全屏只走
-    // LaunchedEffect(fullscreen)。原来两者共用一个 DisposableEffect(fullscreen)，每次切换都会
-    // 先拆（恢复方向 + 弹出系统栏）再装（设回全屏），屏幕会闪一下。
+    // 拆成两个 effect：恢复动作只挂在「离开本页」上（DisposableEffect(Unit)），
+    // 切换全屏只走 LaunchedEffect(fullscreen)。共用一个 DisposableEffect(fullscreen) 时，
+    // 每次切换都会先拆（恢复方向、弹出系统栏）再装（设回全屏），屏幕会闪一下。
     var fullscreen by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose {
@@ -457,8 +466,7 @@ private fun VideoPage(
                                 // 手势开始的一刻直接问播放器，不用等轮询（也就不会用到过期时长）
                                 val total = player.duration.coerceAtLeast(0L)
                                 if (offset.x >= width / 3f && offset.x <= width * 2f / 3f) {
-                                    // 中间双击 = 播放/暂停（最常见的手势，之前被吞了）
-                                    // 双击只做播放/暂停，不弹控制条（一快进就蹦出按钮和进度条很烦）
+                                    // 中间双击只切播放/暂停，不弹控制条：快进时保持画面干净
                                     if (player.isPlaying) player.pause() else player.play()
                                     return@doubleTap
                                 }
@@ -503,8 +511,8 @@ private fun VideoPage(
                                     lastX = change.position.x
                                     change.consume()
                                 } else {
-                                    // 分界：手指先动 → 交给横向拖动去快进；按住不动到长按时长才进加速。
-                                    // 之前长按计时和拖动同时跑，往右拖快进时会被判成长按加速，两个一起动。
+                                    // 分界：手指先动就交给横向拖动去快进，按住不动到长按时长才进入加速。
+                                    // 两套手势若同时生效，往右拖快进会被判成长按加速，两个一起动。
                                     val dx = change.position.x - down.position.x
                                     val dy = change.position.y - down.position.y
                                     if (dx * dx + dy * dy > slop * slop) {
@@ -569,8 +577,7 @@ private fun VideoPage(
                 Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
-        // 倍速角标只在顶部居中显示一处：之前右上角也画了一份，两处不同字号/格式
-        // （一个 12sp 截断字符串、一个 14sp 一位小数）看着像两个读数，留居中这个更清晰。
+        // 倍速角标只在顶部居中显示一处：两处并行、字号与格式还不一致时，看起来会像两个读数。
         // 全屏拖进度时不弹控制栏，只给一个中间的时间提示（控制栏可见时它自己会显示位置）。
         // 读 progress 的部分收进叶子 composable：拖动时位置每帧都在变，整页不该跟着重组。
         VideoScrubHint(progress = progress, visible = !showControls, modifier = Modifier.align(Alignment.Center))
@@ -599,7 +606,7 @@ private fun VideoPage(
                                 if (player.isPlaying) player.pause() else player.play()
                                 showControls = true
                             },
-                            // 中间按钮改成实心白圆 + 深色图标：原来半透明黑圆压在画面上，
+                            // 中间按钮用实心白圆配深色图标：半透明黑圆压在画面上时，
                             // 遇到暗场景几乎看不见按钮边界。
                             modifier =
                                 Modifier
@@ -679,9 +686,6 @@ private data class SleepTimer(
     val leftMs: Long = 0L,
 )
 
-/** 队列内容变化的重查间隔：ViewModel 重发列表时不用等太久，也不会每次重组都查 */
-private const val QUEUE_WATCH_INTERVAL_MS = 500L
-
 /** 单曲循环回绕判定：新位置在这以内、旧位置不小于它，才算「播完一遍」而不是 seek */
 private const val REPEAT_WRAP_TOLERANCE_MS = 1500L
 
@@ -716,9 +720,9 @@ private fun AudioViewer(
     // 进度/时长/播放状态交给共享状态（和发现页、视频页同一份实现），
     // 本层只留队列、播放模式这些低频标量
     val progress = rememberPlayerProgress(controller)
-    // 播放模式：单一四态枚举（顺序 / 列表循环 / 单曲循环 / 随机）。
-    // 以前是「随机开关 + 循环按钮」两个独立状态，shuffle 与 REPEAT_MODE_ONE 同时为真时
-    // ExoPlayer 的实际行为是「随机队列但永远重复当前这一首」，UI 和听到的完全对不上。
+    // 播放模式：单一四态枚举（顺序、列表循环、单曲循环、随机）。
+    // 拆成「随机开关 + 循环按钮」两个独立状态时，shuffle 与 REPEAT_MODE_ONE 会同时为真，
+    // ExoPlayer 的实际行为变成「随机队列但永远重复当前这一首」，与界面显示完全对不上。
     var playMode by remember { mutableStateOf(PlayMode.SEQUENTIAL) }
     // 本地点按播放模式的时间戳，用来屏蔽随后 600ms 内轮询回读的旧值
     var lastModeSetAt by remember { mutableLongStateOf(0L) }
@@ -746,9 +750,9 @@ private fun AudioViewer(
                 }
         }
 
-    // 核心修复：队列不能只在控制器首次连上时设置一次。
-    // categoryFiles 初始是 emptyList()（ViewModel 异步填充），旧实现把首帧的单首队列固定到
-    // MediaController，UI 却按完整队列渲染 —— 点第 N 首/上一首/下一首/随机全部失效。
+    // 队列不能只在控制器首次连上时设置一次：categoryFiles 初始为空列表（ViewModel 异步填充），
+    // 若把首帧的单首队列固定到 MediaController，而 UI 按完整队列渲染，
+    // 点第 N 首、上一首、下一首与随机播放都会失效。
     DisposableEffect(Unit) {
         val token =
             SessionToken(
@@ -773,19 +777,18 @@ private fun AudioViewer(
     // 队列（绝对路径，顺序敏感）决定队列内容；内容快照在下面的协程里算，只有真的变了才重排
     val queueKey = remember(queueFiles) { queueFiles.map { it.absolutePath } }
 
-    // 队列随 categoryFiles 到达 / 变化而更新。
-    // 旧实现用 LaunchedEffect(controller, queueFiles, start)：ViewModel 每次重新发一遍列表
-    // （哪怕只是删了库里另一首音频）都会把整条队列 setMediaItems + prepare + play 重来一次，
-    // 正在听的歌被打断、跳回 start。这里改成：只在「内容真的变了」时更新，
-    // 且更新后按原来的相对路径与播放位置把当前曲目接回去。
+    // 队列随 categoryFiles 到达与变化而更新，且只在内容真的变了时才重建：
+    // 若把整份列表当作 LaunchedEffect 的 key，ViewModel 每次重发列表（哪怕只是删了库里另一首音频）
+    // 都会 setMediaItems + prepare + play 重来一次，正在听的歌被打断并跳回起点。
+    // snapshotFlow 在队列内容变化时直接发值，distinctUntilChanged 滤掉重发的同一份列表。
     val latestQueueKey by rememberUpdatedState(queueKey)
     LaunchedEffect(controller) {
         val c = controller ?: return@LaunchedEffect
         var appliedContent: String? = null
-        while (true) {
-            val keys = latestQueueKey
-            val content = keys.joinToString("\n")
-            if (content != appliedContent) {
+        snapshotFlow { latestQueueKey.joinToString("\n") }
+            .distinctUntilChanged()
+            .collect { content ->
+                val keys = latestQueueKey
                 val firstApply = appliedContent == null
                 val items =
                     if (keys.isEmpty()) {
@@ -821,24 +824,37 @@ private fun AudioViewer(
                 if (firstApply || wasPlaying) c.play()
                 appliedContent = content
             }
-            delay(QUEUE_WATCH_INTERVAL_MS)
-        }
     }
 
-    // 播放模式 / 当前曲目轮询：400ms 一次。进度和时长不在这里读 —— 那是共享状态的活，
-    // 之前两处各存一份 positionMs/durationMs，拖动时还要互相绕开。
-    LaunchedEffect(controller) {
-        val c = controller ?: return@LaunchedEffect
-        while (true) {
-            currentIndex = c.currentMediaItemIndex.coerceAtLeast(0)
-            // 锁屏/通知栏切换播放模式也会经过这里：把成对的两个开关还原成同一个四态枚举。
-            // 刚点过按钮的 600ms 内不回读，等 MediaController 的异步写入落到会话播放器再说，
-            // 否则会先闪回旧模式再跳回来
-            if (SystemClock.elapsedRealtime() - lastModeSetAt > MODE_SETTLE_MS) {
-                playMode = PlayMode.fromPlayerFlags(c.shuffleModeEnabled, c.repeatMode)
+    // 曲目下标与播放模式走播放器回调，不再按固定间隔整库轮询；进度和时长仍由共享状态负责。
+    DisposableEffect(controller) {
+        val c = controller
+        if (c == null) return@DisposableEffect onDispose { }
+        currentIndex = c.currentMediaItemIndex.coerceAtLeast(0)
+        playMode = PlayMode.fromPlayerFlags(c.shuffleModeEnabled, c.repeatMode)
+        val listener =
+            object : Player.Listener {
+                override fun onMediaItemTransition(
+                    mediaItem: MediaItem?,
+                    reason: Int,
+                ) {
+                    currentIndex = c.currentMediaItemIndex.coerceAtLeast(0)
+                }
+
+                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                    if (SystemClock.elapsedRealtime() - lastModeSetAt > MODE_SETTLE_MS) {
+                        playMode = PlayMode.fromPlayerFlags(c.shuffleModeEnabled, c.repeatMode)
+                    }
+                }
+
+                override fun onRepeatModeChanged(repeatMode: Int) {
+                    if (SystemClock.elapsedRealtime() - lastModeSetAt > MODE_SETTLE_MS) {
+                        playMode = PlayMode.fromPlayerFlags(c.shuffleModeEnabled, c.repeatMode)
+                    }
+                }
             }
-            delay(400)
-        }
+        c.addListener(listener)
+        onDispose { c.removeListener(listener) }
     }
 
     // 定时关闭（分钟制）：剩余时间按墙钟算，后台被挂起再回来也不会多跑/少跑。
@@ -904,8 +920,8 @@ private fun AudioViewer(
     LaunchedEffect(sleepTimer.songs) { playedCount = 0 }
 
     // 定时关闭（按首数）：只在「自然播完一首」时计数，手动切歌不算。
-    // 旧实现只认 onMediaItemTransition(AUTO)，单曲循环不会有 item transition（只会原地回绕），
-    // 于是「播完 N 首暂停」永远不会触发。这里两个信号都算一次：
+    // 只认 onMediaItemTransition(AUTO) 不够 —— 单曲循环没有 item transition，只会原地回绕，
+    // 「播完 N 首暂停」永远不会触发。因此两个信号都算一次：
     // 1. 列表里自动切到下一首：MEDIA_ITEM_TRANSITION_REASON_AUTO；
     // 2. 单曲循环原地回绕：onPositionDiscontinuity(AUTO_TRANSITION) 且曲目没变，并做位置回绕校验，
     //    seek / 拖动进度条 / 手动切歌（REASON_SEEK、REASON_SKIP）都不计数。
@@ -955,7 +971,7 @@ private fun AudioViewer(
 
     val iconPack = rememberIconPack()
     val backdrop = info?.artwork
-    // 封面位图与压暗渐变只在封面变化时重建：以前每次重组都 asImageBitmap() + new Brush
+    // 封面位图与压暗渐变只在封面变化时重建：每次重组都 asImageBitmap() 并新建 Brush 是纯开销
     val backdropBitmap = remember(backdrop) { backdrop?.asImageBitmap() }
     val scrimBrush =
         remember {
@@ -1066,8 +1082,8 @@ private fun AudioViewer(
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 // 播放模式：一个按钮在四态里轮换（顺序 → 列表循环 → 单曲循环 → 随机）。
-                // 以前是「随机开关 + 循环按钮」两个独立开关，随机 + 单曲循环同时打开时
-                // ExoPlayer 会在随机队列里死循环同一首 —— 现在两个开关永远成对设置。
+                // 两个独立开关会在「随机 + 单曲循环」同时打开时让 ExoPlayer 在随机队列里死循环同一首；
+                // 单一枚举下不存在这种组合。
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(
                         onClick = {

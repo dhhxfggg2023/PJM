@@ -16,10 +16,13 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 
 /**
- * An enhanced password input field with visibility toggle and a password strength indicator.
+ * 带可见性切换与强度提示的密码输入框。
  *
- * @param password The current text value of the password field.
- * @param onPasswordChange Callback invoked when the password text changes.
+ * 强度只是粗略提示，按长度与字符种类给出，不追求精确评分：
+ * 少于 6 位为弱，8 位以上且同时含数字与字母为强，10 位以上直接满分。
+ *
+ * @param password 当前密码文本
+ * @param onPasswordChange 文本变化回调
  */
 @Composable
 fun EnhancedPasswordInput(

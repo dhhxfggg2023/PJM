@@ -6,8 +6,10 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * PJM 核心资产实体。
- * 增加了复合索引以支撑万级文件的高性能检索。
+ * 库内文件的索引行，files 表的唯一实体。
+ *
+ * 一次入库一行；relativePath 是稳定主键（磁盘上的 UUID 文件名），id 自增，
+ * 其余索引见 [indices]，按实际查询形态成对设计。
  */
 @Entity(
     tableName = "files",
@@ -16,10 +18,13 @@ import androidx.room.PrimaryKey
         Index(value = ["category"]),
         Index(value = ["contentHash"]),
         Index(value = ["lastModified"]),
-        // 分类列表是 WHERE category=? ORDER BY lastModified DESC，复合索引直接出顺序，省掉 4 万行排序
+        // 分类页是 WHERE category=? ORDER BY lastModified DESC，复合索引直接出顺序，免去整分类排序
         Index(value = ["category", "lastModified"]),
-        // 随机抽取 / 键集分页是 WHERE category=? AND id >= ? ORDER BY id，复合索引直接 seek
+        // 随机抽取与键集分页是 WHERE category=? AND id >= ? ORDER BY id，复合索引可直接 seek
         Index(value = ["category", "id"]),
+        // 热力图的按天聚合与「可选日期」都是 GROUP BY 入库日 / ORDER BY 入库日，
+        // 走本列的单列索引可以按序扫描直接分组，不再对每行求日期表达式
+        Index(value = ["importedDay"]),
     ],
 )
 @Immutable
@@ -33,6 +38,38 @@ data class FileEntity(
     val isImage: Boolean, // 快捷识别是否为图片
     val extension: String, // 后缀名
     val contentHash: String?, // MD5 指纹 (延迟计算，用于去重)
-    // 入库时间（毫秒）：与 lastModified（文件自身时间）分开记，命名/统计都用这个
+    // 入库时间（毫秒）：与 lastModified（文件自身时间）分开记，命名与统计只用这一列
     val importedAt: Long = 0,
-)
+    // 入库日（本地时区，自 1970-01-01 起的天数）：写入时就算好，热力图按天聚合/
+    // 取最近日期只按这一列分组排序。此前聚合用 date(COALESCE(...) / 1000, 'unixepoch', 'localtime')，
+    // 那是「每行现算」的表达式，任何索引都用不上，四万行要全表扫 + 建临时表。
+    // 老行由迁移回填，正常写入路径必须写入非 0 值；0 只会出现在异常数据上，会被计入 1970 分组。
+    val importedDay: Int = 0,
+) {
+    companion object {
+        /**
+         * 由「入库时间 / 最后修改时间」算出本地时区的入库日（自 1970-01-01 起的天数）。
+         *
+         * 与旧查询里 `date(COALESCE(NULLIF(importedAt,0), lastModified)/1000,'unixepoch','localtime')`
+         * 取的是同一天：importedAt 为 0 的老数据仍然退回 lastModified，
+         * 因此改列不会让既有热力图分桶发生漂移。
+         *
+         * 用 UTC 偏移手算而不是 Calendar/TimeZone：热力图一次要算几万行，
+         * 每行新建 Calendar 的开销明显；这里按系统默认时区在当天的偏移换算即可。
+         */
+        fun importedDayOf(
+            importedAt: Long,
+            lastModified: Long,
+        ): Int {
+            val millis = if (importedAt > 0L) importedAt else lastModified
+            val offset =
+                java.util.TimeZone
+                    .getDefault()
+                    .getOffset(millis)
+            // 先平移到本地时间再整除：直接对 UTC 毫秒数取整会把 0 点前的文件算到前一天
+            return Math
+                .floorDiv(millis + offset, 86_400_000L)
+                .toInt()
+        }
+    }
+}

@@ -56,7 +56,7 @@ object FileServerMain {
             println("PJM privileged server: usage: FileServerMain <io_dir>")
             return
         }
-        // 核心修复：校验传入目录。
+        // 校验传入目录。
         // 下面会清理该目录，若参数写错（例如误传 /sdcard 或 /data/local/tmp），
         // 旧实现会把这个 shell 可写目录里的文件全部删掉。这里要求路径必须是
         // 本应用的共享 IO 目录 `<外部私有目录>/files/io`，与 EmbeddedPrivilegedIo
@@ -72,7 +72,7 @@ object FileServerMain {
         if (!ioDir.exists()) ioDir.mkdirs()
 
         // 启动时清理残留请求/响应/临时文件。
-        // 核心修复：只删本协议自己的文件。旧实现是 `listFiles()?.forEach { it.delete() }`，
+        // 只删本协议自己的文件。旧实现是 `listFiles()?.forEach { it.delete() }`，
         // 会把该目录下的**所有**文件删光 —— 一旦传错目录就是一次数据破坏。
         ioDir
             .listFiles { f ->
@@ -102,7 +102,7 @@ object FileServerMain {
                     // 两个线程同时写同一目标文件 → 文件被截断为 0 → 客户端报「复制失败」。
                     // 详见 [RequestDispatcher]。
                     if (!dispatcher.tryAcquire(reqFile.name)) return@forEach
-                    // 核心修复：每请求一个线程处理（并发），
+                    // 每请求一个线程处理（并发），
                     // 避免删除大目录（10G+）的 deleteRecursively 阻塞整个服务，导致其他命令全部超时。
                     // 固定线程池：以前是一个请求一个 Thread，请求一多就是几百个线程
                     workerPool.execute {
@@ -309,7 +309,7 @@ object FileServerMain {
                     "delete" -> {
                         val path = parts.getOrNull(1) ?: ""
                         val f = File(path)
-                        // 核心修复：与 AIDL 侧统一，禁止删除共享存储根与一级子目录（DCIM/Download 等）。
+                        // 与 AIDL 侧统一，禁止删除共享存储根与一级子目录（DCIM/Download 等）。
                         if (!PrivilegedPaths.isSafeDeleteTarget(path)) {
                             "ERR\tpath not allowed"
                         } else if (!f.exists()) {

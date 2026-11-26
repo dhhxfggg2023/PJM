@@ -5,19 +5,18 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import java.io.File
 
 /**
- * PJM 保险库在应用私有目录中的路径布局工具。
+ * 保险库在应用私有目录中的路径布局。
  *
- * 布局：`filesDir/pjm_vault/<category>/<UUID>.<ext>`。
- * relativePath 为相对 `pjm_vault` 的路径（如 `pjm/xxx.pjm.1`），用于数据库索引。
+ * 布局为 `filesDir/pjm_vault/<category>/<UUID>.<ext>`；relativePath 是相对 `pjm_vault`
+ * 的路径（如 `pjm/xxx.pjm.1`），数据库索引只存这个相对路径。
  */
 object VaultPaths {
     /** 保险库根目录名（相对 filesDir） */
     const val VAULT_ROOT = "pjm_vault"
 
     /**
-     * 已确认存在的目录（absolutePath）。目录只会被清理文件、不会被删掉，
-     * 所以进程内只需做一次 exists()/mkdirs() —— 列表滚动时每个 item 都会调到这里，
-     * 旧写法每次都 stat 一次（FUSE 上可达毫秒级），是列表卡顿的来源之一。
+     * 已确认存在的目录路径集合。目录只会被清空文件、不会被删除，因此进程内只需
+     * exists()/mkdirs() 一次；列表滚动时每个条目都会走这里，每次 stat 在 FUSE 上可达毫秒级。
      */
     private val ensuredDirs =
         java.util.concurrent.ConcurrentHashMap
@@ -56,11 +55,12 @@ object VaultPaths {
     ): String = file.absolutePath.removePrefix(vaultRoot(context).absolutePath).trimStart(File.separatorChar)
 
     /**
-     * 生成入库目标路径（物理文件名即用户看到的名字）：
-     * - 图片：`PJM_yyyyMMdd_HHmmss.ext`（不暴露原始文件名，和显示名一致）；
-     * - 其他类型：保留原始文件名，重名时追加 (1)、(2)…
+     * 生成入库目标路径。
      *
-     * @param importedAt 入库时间。命名和 entity.importedAt 用同一个时间戳，避免差一秒对不上。
+     * - 图片：`PJM_yyyyMMdd_HHmmssSSS.ext`（精确到毫秒），不暴露原始文件名
+     * - 其他类型：保留原始文件名，再追加 UUID 尾缀
+     *
+     * @param importedAt 入库时间；命名与 entity.importedAt 必须用同一个时间戳
      */
     fun getNextVaultPath(
         context: Context,
@@ -70,26 +70,26 @@ object VaultPaths {
     ): File {
         val dir = getCategoryDir(context, category)
         val safeName = safeFileName(originalName)
-        // 用原始大小写的扩展名（FileUtils.getFileExtension 会小写化，且把 .pjm.1 归成 "pjm"）。
-        // 这里不再限制扩展名长度：旧实现在扩展名超过 10 字符时直接丢掉它，于是
-        // "notes.markdown2" 会变成 "notes.markdown2_<uuid>"（整个名字都被当成 base），
-        // 全量同步再按磁盘名取扩展名就得到 "markdown2_<uuid>"，分类/isImage 全部错判。
-        // 只挡掉明显不是扩展名的超长尾巴（>32 字符），其余原样保留。
+        // 保留原始大小写的扩展名：FileUtils.getFileExtension 会小写化，并把 .pjm.1 归成 "pjm"。
+        // 只丢弃明显不是扩展名的超长尾巴（>32 字符），其余原样保留；
+        // 否则全量同步按磁盘名取扩展名时会得到带 UUID 的错误值，导致分类与 isImage 误判。
         val extension = safeName.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 32 }.orEmpty()
         val suffix = if (extension.isEmpty()) "" else "." + extension
         val base =
             if (category == VaultCategories.CAT_IMAGES) {
-                // formatReadable 是 yyyyMMdd_HHmmssSSS，这里取到秒，和显示名 PJM_yyyyMMdd_HHmmss 一致
-                "PJM_" + VaultNaming.formatReadable(importedAt).take(15)
+                // 保留到毫秒（take(18) = yyyyMMdd_HHmmssSSS）：只截到秒时，同一秒内入库的两张图
+                // 会生成完全相同的「时间部分」，而物理名只靠末尾 16 位 UUID 区分 ——
+                // 全量同步按磁盘名重建索引、导出/分享按显示名落盘时，
+                // 同秒入库的图片于是得到同名文件，互相覆盖。
+                "PJM_" + VaultNaming.formatReadable(importedAt)
             } else {
                 if (extension.isEmpty()) safeName else safeName.dropLast(extension.length + 1).ifBlank { "file" }
             }
-        // 核心修复：物理文件名一律追加 UUID，从根上消除并发同名导入的 TOCTOU 竞态。
-        // 旧实现用 while (candidate.exists()) 轮询 (1)/(2)：IngestionEngine 以 Semaphore(4) 并发
-        // 导入时，两个同名文件会同时看到 exists()==false，拿到同一目标路径，后写入者 renameTo
-        // 原子覆盖先写入者（两条实体 relativePath 相同，数据库 upsert 还会塌缩成一行）—— 静默丢文件。
-        // 数据库 FileEntity.name 仍保存用户可读原名，显示由 FileUtils.normalizedDisplayName 负责；
-        // 只依赖物理名的判断（isImageFile / extension）都基于扩展名，UUID 不影响分类。
+        // 物理文件名一律追加 UUID，消除并发同名导入的竞态：
+        // 以 exists() 轮询重名后缀时，IngestionEngine 的并发导入会让两个同名文件同时判定
+        // 不存在、拿到同一目标路径，后写入者的 rename 覆盖先写入者，最终静默丢文件。
+        // FileEntity.name 仍保存可读原名（显示名由 FileUtils.normalizedDisplayName 处理），
+        // 依赖物理名的判断（isImageFile / extension）只看扩展名，不受 UUID 影响。
         return File(
             dir,
             base + "_" +
@@ -101,7 +101,7 @@ object VaultPaths {
         )
     }
 
-    /** 去掉路径分隔符/控制字符，避免原始文件名把文件写到目录外面去 */
+    /** 去掉路径分隔符与控制字符，避免原始文件名把文件写到目录之外 */
     private fun safeFileName(name: String): String {
         val cleaned =
             name

@@ -43,12 +43,12 @@ import java.util.Locale
 /**
  * 应用图标内存缓存。
  *
- * 为什么不用 Coil：这里要的是「已安装应用的 Icon」，来源是 PackageManager
- * （读 APK 资源），不是图片 URL；走一轮 ImageLoader 反而更绕。
+ * 不用 Coil：这里要的是 PackageManager 提供的「已安装应用图标」（读 APK 资源），
+ * 不是图片 URL，套一层 ImageLoader 反而更绕。
  * LruCache 上限按条数算（128 条 ≈ 5 MB 左右），滚动回来时不必重新解码。
  */
 private object AppIconCache {
-    // android.util.LruCache 的默认 sizeOf 按条数计，这里显式写出来以免被误当成「按字节」
+    // android.util.LruCache 默认的 sizeOf 就是按条数计，这里显式写出以免被误读成按字节
     private val cache =
         object : LruCache<String, ImageBitmap>(128) {
             override fun sizeOf(
@@ -73,7 +73,7 @@ private object AppIconCache {
  * 布局：顶部返回 + 标题 + 搜索框；中间是应用列表（复选框多选）；底部固定一个
  * 「备份选中（N）」按钮 —— 与文件柜的批量操作保持一致，用户不用滚到底部才能提交。
  *
- * 备份只针对安装包（APK），不含应用数据；文案里刻意写成「安装包」以免误导。
+ * 备份只针对安装包（APK），不含应用数据，因此文案统一写「安装包」以免误导。
  *
  * @param bottomPadding 底栏高度（本页是独立路由，通常传 0）
  * @param onBack 返回上一页
@@ -92,8 +92,8 @@ fun AppBackupScreen(
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val outcome by viewModel.outcome.collectAsStateWithLifecycle()
 
-    // 搜索框的即时文本和防抖后的过滤词分开：输入框必须立刻显示用户敲的字，
-    // 而列表过滤走 300ms 防抖（见 AppBackupViewModel.onQueryChange）。
+    // 即时文本与防抖后的过滤词分开：输入框必须立刻回显用户敲的字，
+    // 列表过滤则走 300ms 防抖（见 AppBackupViewModel.onQueryChange）。
     var searchText by remember { mutableStateOf("") }
     val filtered =
         remember(apps, query) {
@@ -203,7 +203,11 @@ fun AppBackupScreen(
                 if (result.failureCount > 0) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = stringResource(R.string.app_backup_result_reason, result.failureReasons.joinToString("；")),
+                        text =
+                            stringResource(
+                                R.string.app_backup_result_reason,
+                                result.failureReasons.joinToString(stringResource(R.string.app_backup_result_reason_sep)),
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -342,7 +346,10 @@ private fun AppBackupRow(
     }
 }
 
-/** 小号标签：系统应用 / 分片数。用弱底色而不是描边，避免和列表里的复选框抢注意力。 */
+/**
+ * 小号标签：系统应用、分片数。
+ * 用弱底色而不是描边，避免和列表里的复选框抢注意力。
+ */
 @Composable
 private fun AppBackupTag(text: String) {
     Text(
@@ -398,7 +405,9 @@ private fun AppIconBox(
     }
 }
 
-/** 备份中弹窗：不可取消（中途退出会留下半截文件），只显示进度与当前应用。 */
+/**
+ * 备份中弹窗：只显示进度与当前应用，不可取消 —— 中途退出会留下半截文件。
+ */
 @Composable
 private fun AppBackupProgressDialog(progress: com.dhhxfggg.pjm.ui.viewmodel.AppBackupProgress) {
     val fraction =

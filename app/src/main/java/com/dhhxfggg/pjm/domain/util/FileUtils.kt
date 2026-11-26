@@ -20,8 +20,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * High-performance File Utilities for the PJM project.
- * Provides abstraction for MediaStore operations, URI resolution, and file type classification.
+ * 文件类型判定、URI 解析与 MediaStore 操作的工具集。
+ *
+ * 分类与扩展名判定是入库、扫描与列表展示的共同依据，改动会同时影响三处的行为。
  */
 object FileUtils {
     private const val TAG = "FileUtils"
@@ -66,7 +67,7 @@ object FileUtils {
     private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts", "rmvb")
     private val AUDIO_EXT = setOf("mp3", "aac", "ogg", "flac", "m4a", "wav", "opus", "amr", "wma", "mid")
 
-    /** 应用内可直接查看的纯文本类型：配置、日志、代码都归这里 */
+    /** 应用内可直接查看的纯文本类型，含配置、日志与代码 */
     private val TEXT_EXT =
         setOf(
             "txt",
@@ -120,56 +121,62 @@ object FileUtils {
             override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         }
 
+    /**
+     * 显示名用的入库时间戳，精确到毫秒（`yyyyMMdd_HHmmssSSS`）。
+     *
+     * 必须与磁盘名里的图片命名（[VaultPaths.getNextVaultPath] 的 `PJM_` + 同一格式）
+     * 保持同一精度：只到秒时，同一秒入库的两张图显示名完全相同，
+     * 「导出到相册 / 分享到外部」按显示名落盘就会互相覆盖，用户只看到一张。
+     */
     private val compactTsFormat =
         object : ThreadLocal<SimpleDateFormat>() {
-            override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+            override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyyMMdd_HHmmssSSS", Locale.US)
         }
 
-    /** 规范命名分享目录（缓存目录下，可被系统自动回收；存放与原文件同内容的硬链接/副本） */
+    /** 规范命名分享目录：位于缓存目录，存放与原文件同内容的硬链接或副本，可被系统回收 */
     private const val NAMED_SHARE_DIR = "pjm_named_share"
 
-    /** 硬链接不可用时，超过该体积的文件不再复制（避免大文件分享卡顿），退回原始命名 */
+    /** 硬链接不可用时的复制上限：超过该体积不再复制，直接退回原始文件名，避免分享卡顿 */
     private const val MAX_COPY_FALLBACK_BYTES = 256L * 1024 * 1024
 
-    /**
-     * Generates a unique fingerprint for a file entity based on its metadata.
-     */
+    /** 由扩展名、大小与修改时间拼出的轻量指纹 */
     fun getFileFingerprint(entity: FileEntity): String = "${entity.extension}_${entity.size}_${entity.lastModified}"
 
     /**
-     * 规范化显示名（用于列表/详情/导出/分享的文件名，磁盘物理文件不变）。
-     * - PJM 加密容器：本身已是规范命名（Export_/Pack_/Random_ + 可读时间），原样返回；
-     * - 图片：统一为 `yyyyMMdd_HHmmss.扩展名`（时间取入库时间）—— 相册里不暴露原始文件名；
-     * - 其他类型（视频/文档/压缩包…）：**保留导入时的原始文件名**，方便辨认；
-     *   如果名字根本就是磁盘上的 UUID（没导入过可读原名），也退回入库时间，别把 UUID 甩到界面上。
+     * 规范化显示名，供列表、详情、导出与分享使用；磁盘文件不改名。
+     *
+     * - 加密容器：本身已是规范命名，原样返回
+     * - 图片：统一为 `yyyyMMdd_HHmmssSSS.扩展名`（毫秒精度），时间取入库时间，不暴露原始文件名
+     * - 其他类型：保留导入时的原始文件名以便辨认；名字若仍是机器名，则退回入库时间
      */
     fun normalizedDisplayName(entity: FileEntity): String {
         if (entity.extension.equals("pjm", ignoreCase = true)) return entity.name
         if (!entity.isImage) {
-            // 数据库里的 name 是导入时的原名，先用它；但老库里可能把磁盘名（带 _<16位hex> 尾巴）存了进去
+            // 先用数据库中的 name（导入时的原名）；旧数据可能把带 16 位十六进制尾缀的磁盘名存了进去
             val stored = stripDiskSuffix(entity.name.trim())
             if (stored.isNotEmpty() && !isUnreadableName(stored)) return stored
-            // 数据库记的名字读不出来（老库/容器的机器名）时，再看磁盘名 —— 同样要剥掉尾巴
+            // 数据库中的名字不可读（机器名）时改用磁盘名，同样要剥掉尾缀
             val diskName = stripDiskSuffix(entity.relativePath.substringAfterLast('/').trim())
             if (diskName.isNotEmpty() && !diskName.equals(stored, ignoreCase = true) && !isUnreadableName(diskName)) {
                 return diskName
             }
         }
-        // 用「入库时间」而不是文件自身时间：重命名/复制过的文件 lastModified 会变，入库时间不会
+        // 用入库时间而非文件自身时间：重命名或复制会改变 lastModified，入库时间不变
         val ts = compactTsFormat.get()?.format(Date(entity.importedAt.takeIf { it > 0 } ?: entity.lastModified)) ?: "unknown"
-        // 只保留时间，不再加 PJM_ 前缀（保持和老库里的命名一致）
+        // 只保留时间，不加 PJM_ 前缀：显示名必须和图片物理名的时间部分采用同一精度，
+        // 否则同一秒入库的两张图在导出/分享时仍会按显示名互相覆盖。
         val ext = entity.extension.lowercase().trim('.')
         return if (ext.isEmpty()) ts else "$ts.$ext"
     }
 
     /**
-     * 剥掉入库时追加在磁盘名里的防重名尾巴 `_<16位小写十六进制>`。
+     * 剥掉入库时追加在磁盘名里的防重名尾缀（下划线加 16 位小写十六进制）。
      *
-     * 磁盘物理名为了并发安全必须唯一，但那个尾巴是给文件系统看的、不是给人看的：
-     * 库里显示、分享、导出都应该呈现原始文件名。**只改显示，不动磁盘、不改数据库**。
+     * 物理名必须唯一，但该尾缀只对文件系统有意义，显示、分享与导出都应呈现原始文件名。
+     * 只改显示，不动磁盘也不改数据库。
      *
-     * 严格匹配我们自己生成的形态（下划线 + 恰好 16 位小写十六进制，且位于扩展名之前），
-     * 避免把「报告_20260101ABCDEF01」这类用户自己的文件名误伤。
+     * 匹配范围严格限定为自身生成的形态（位于扩展名之前），
+     * 避免误伤「报告_20260101ABCDEF01」这类用户自己的文件名。
      */
     internal fun stripDiskSuffix(raw: String): String {
         if (raw.isEmpty()) return raw
@@ -178,19 +185,18 @@ object FileUtils {
         val ext = if (dot > 0) raw.substring(dot) else ""
         val m = DISK_SUFFIX_PATTERN.find(base) ?: return raw
         val stripped = m.groupValues[1].trim()
-        // 剥完只剩空（名字本身就叫 "a1b2c3d4e5f6a7b8.mp4"）时保留原名，交给 isUnreadableName 走时间兜底
+        // 剥完为空（名字本身就是机器名）时保留原名，由 isUnreadableName 走时间兜底
         return if (stripped.isEmpty()) raw else stripped + ext
     }
 
-    /** 与 VaultPaths.getNextVaultPath 写入的形态严格一致：下划线 + 16 位小写十六进制 */
+    /** 与 VaultPaths.getNextVaultPath 写入的形态严格一致：下划线加 16 位小写十六进制 */
     private val DISK_SUFFIX_PATTERN = Regex("^(.*)_[0-9a-f]{16}$")
 
     /**
-     * 名字是不是「读不出内容」的机器名：UUID、纯十六进制哈希、纯数字时间戳。
-     * 这类名字在列表里认不出是什么文件，界面上应该换成可读的名字。
+     * 名字是否为不可读的机器名：UUID、纯十六进制哈希或纯数字时间戳。
      *
-     * 不要再用「名字 == 磁盘文件名」当判据：非图片入库时磁盘名就是用户原名，
-     * 那样会把「我的视频.mp4」也判成机器名，列表里就只剩入库时间了。
+     * 不能用「名字等于磁盘文件名」作判据：非图片入库时磁盘名就是用户原名，
+     * 那样会把「我的视频.mp4」也判成机器名。
      */
     fun isMachineName(entity: FileEntity): Boolean = isUnreadableName(entity.name)
 
@@ -207,9 +213,10 @@ object FileUtils {
         Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
     /**
-     * 获得一个“文件名为规范名、且可被 FileProvider 暴露/分享”的副本。
-     * 优先硬链接（同文件系统、零拷贝、瞬间完成），失败则对小文件复制兜底；
-     * 磁盘原文件始终不被改动。大文件复制兜底不可用时退回原文件（原始命名）。
+     * 取得一个文件名为规范名、可由 FileProvider 暴露的副本。
+     *
+     * 先尝试硬链接（同文件系统、零拷贝），失败则对小文件复制兜底；
+     * 磁盘原文件始终不改动。大文件无法复制时退回原文件，外部看到的是磁盘原名。
      */
     fun obtainNamedShareFile(
         context: Context,
@@ -218,7 +225,7 @@ object FileUtils {
         val src = VaultManager.getFileFromEntity(context, entity)
         if (!src.exists()) return src
         val displayName = normalizedDisplayName(entity)
-        // 磁盘文件已是规范名（如 pjm 容器或已被规范命名的文件）→ 直接用
+        // 磁盘名已是规范名（容器或已规范命名的文件）时直接返回
         if (src.name == displayName) return src
 
         val dir = File(context.cacheDir, NAMED_SHARE_DIR)
@@ -226,21 +233,21 @@ object FileUtils {
         cleanupOldNamedFiles(dir)
 
         val target = uniqueNamedFile(dir, displayName)
-        // 1) 硬链接：零拷贝，与磁盘原文件同 inode，删除不影响原文件（API 26+ 支持）
+        // 1) 硬链接：零拷贝，与原文件同 inode，删除副本不影响原文件；需要 API 26 及以上
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
                 Files.createLink(target.toPath(), src.toPath())
                 return target
             }
         }
-        // 2) 复制兜底：仅限体积适中的文件，避免大文件分享明显卡顿
+        // 2) 复制兜底：仅限体积适中的文件，避免大文件分享卡顿
         if (src.length() <= MAX_COPY_FALLBACK_BYTES) {
             runCatching {
                 src.copyTo(target)
                 return target
             }
         }
-        // 3) 都不行 → 退回原文件（外部看到的仍是磁盘原名）
+        // 3) 两种方式都失败时退回原文件，外部看到的仍是磁盘原名
         PjmLogger.w(TAG, "无法生成规范名副本，退回原文件: ${src.name}")
         return src
     }
@@ -267,10 +274,9 @@ object FileUtils {
     }
 
     /**
-     * Retrieves the size of a file from its Uri.
-     * Supports both "content://" and "file://" schemes.
+     * 读取 URI 指向文件的大小，同时支持 content:// 与 file:// 两种 scheme。
      *
-     * @return File size in bytes, or 0 if retrieval fails.
+     * @return 字节数；读取失败时为 0
      */
     fun getFileSize(
         context: Context,
@@ -290,9 +296,10 @@ object FileUtils {
         }
 
     /**
-     * 接管/分享共用的幂等键：能取到真实路径就用 "file://" + 绝对路径，
-     * 否则退回 uri 字符串。两条导入路径（分享 gateway 与接管服务）必须用同一套键，
-     * 否则同一文件会被各处理一次 —— 一个入库成功，另一个因源文件已被删除而误报失败。
+     * 接管与分享共用的幂等键：能取到真实路径时用 file 前缀加绝对路径，否则退回 URI 字符串。
+     *
+     * 两条导入路径必须使用同一套键，否则同一文件会被各处理一次：
+     * 其中一个入库成功，另一个因源文件已删除而误报失败。
      */
     fun takeoverKey(
         context: Context,
@@ -306,9 +313,7 @@ object FileUtils {
         }
     }
 
-    /**
-     * Resolves the display name of a file from its Uri.
-     */
+    /** 解析 URI 对应的显示名，取不到时返回带时间戳的占位名 */
     fun getFileName(
         context: Context,
         uri: Uri,
@@ -324,18 +329,48 @@ object FileUtils {
             }
         }
         if (result == null) {
-            // 核心修复：同时兼容 '/' 与 Windows '\\' 分隔符。
-            // Android 真机路径均为正斜杠；但在 Windows JVM（如 Robolectric 单测）上
-            // Uri.fromFile 的 path 使用反斜杠，只切 '/' 会返回整条完整路径，
-            // 导致加密包内的条目名变成绝对路径。
+            // 同时兼容正斜杠与反斜杠：真机路径都是正斜杠，但在 Windows JVM（如 Robolectric）上
+            // Uri.fromFile 的 path 使用反斜杠，只按正斜杠切分会返回整条路径，
+            // 使容器内的条目名变成绝对路径。
             result = uri.path?.substringAfterLast('/')?.substringAfterLast('\\')
         }
-        return result ?: "file_${System.currentTimeMillis()}"
+        // 分享图片失败的常见根因：相册/相机/第三方 provider 只给 content://.../media/12345，
+        // DISPLAY_NAME 查不到，path 末段是没有扩展名的数字 ID。无扩展名会被判为 others，
+        // 图片不进 images、不算指纹、不生成缩略图，用户看到的就是「分享图片失败」。
+        // 用 provider 报告的 MIME 补一个真实扩展名，保持与内容一致的分类。
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        val ext =
+            mime
+                ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                ?.takeIf { it.isNotBlank() && it.length <= 32 }
+        return ensureMimeExtension(result, ext)
     }
 
     /**
-     * Extracts the extension from a file name.
-     * Special handling for PJM multi-part containers.
+     * 给没有扩展名的分享文件补真实扩展名。
+     *
+     * 相册/相机/第三方 provider 经常只给 content://.../media/12345，DISPLAY_NAME 查不到时
+     * path 末段是没有扩展名的数字 ID。无扩展名会被判为 others，图片不进 images、不算指纹、
+     * 不生成缩略图，用户看到的就是「分享图片失败」。
+     *
+     * 这里只做「补名」这一纯字符串规则；MIME → 扩展名的解析交给调用方用
+     * MimeTypeMap 完成，沿用 Android 权威映射（text/plain→txt、image/svg+xml→svg 等），
+     * 同时让这段规则可以在 JVM 单测里直接覆盖。已有扩展名时不覆盖，
+     * 避免把文件名自带的正确扩展名改写掉。
+     */
+    internal fun ensureMimeExtension(
+        name: String?,
+        ext: String?,
+    ): String {
+        if (name.isNullOrBlank()) return "file_${System.currentTimeMillis()}"
+        if (name.contains('.') || ext.isNullOrBlank()) return name
+        return "$name.$ext"
+    }
+
+    /**
+     * 取文件扩展名（统一小写）。
+     *
+     * 分卷容器 `X.pjm.N` 一律返回 `pjm`，避免把分卷号当成扩展名。
      */
     fun getFileExtension(fileName: String): String {
         val lower = fileName.lowercase()
@@ -357,9 +392,7 @@ object FileUtils {
 
     fun isArchiveFile(fileName: String): Boolean = getFileExtension(fileName) in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
 
-    /**
-     * Categorizes a file based on its extension.
-     */
+    /** 按扩展名归入保险库分类 */
     fun getCategory(fileName: String): String {
         val ext = getFileExtension(fileName)
         return when (ext) {
@@ -372,9 +405,7 @@ object FileUtils {
         }
     }
 
-    /**
-     * Formats byte size into a human-readable string (GB, MB, KB, B).
-     */
+    /** 把字节数格式化为带单位的可读字符串（GB、MB、KB、B） */
     fun formatFileSize(bytes: Long): String =
         when {
             bytes >= 1_000_000_000 -> "%.2f GB".format(Locale.US, bytes / 1_000_000_000.0)
@@ -383,14 +414,10 @@ object FileUtils {
             else -> "$bytes B"
         }
 
-    /**
-     * Formats a timestamp into a standard date/time string.
-     */
+    /** 把时间戳格式化为 yyyy-MM-dd HH:mm */
     fun formatFileTime(timestamp: Long): String = cachedDateFormat.get()?.format(Date(timestamp)) ?: ""
 
-    /**
-     * Triggers a system intent to open a file with an external application.
-     */
+    /** 通过系统意图用外部应用打开文件；APK 使用安装器类型 */
     fun openFileWithSystemApp(
         context: Context,
         file: File,
@@ -423,8 +450,9 @@ object FileUtils {
     }
 
     /**
-     * Creates a MediaStore delete request for the given Uris (Android 11+).
-     * Includes intelligent URI conversion for cross-provider compatibility.
+     * 构造 MediaStore 删除请求（Android 11 及以上）。
+     *
+     * 非 MediaStore 来源的 URI 会先反查媒体库索引，以获得可删除的 MediaStore URI。
      */
     fun createDeleteRequest(
         context: Context,
@@ -439,7 +467,7 @@ object FileUtils {
             if (uri.authority == MediaStore.AUTHORITY || uri.authority?.contains("media") == true) {
                 mediaStoreUris.add(uri)
             } else {
-                // 核心修复：尝试从非 MediaStore URI 反查媒体库索引
+                // 非 MediaStore URI 先反查媒体库索引，拿到可删除的 MediaStore URI
                 try {
                     val filePath = getPathFromUri(context, uri)
                     if (filePath != null) {
@@ -462,7 +490,7 @@ object FileUtils {
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
-                // 使用去重后的 URI 列表
+                // 同一文件可能被多条路径解析出来，请求前先去重
                 MediaStore.createDeleteRequest(context.contentResolver, mediaStoreUris.distinct()).intentSender
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "System MediaStore delete request failed", e)
@@ -496,7 +524,7 @@ object FileUtils {
         val selection = "${MediaStore.MediaColumns.DATA} = ?"
         val args = arrayOf(file.absolutePath)
 
-        // 分别尝试图片、视频和音频集合，因为 "external" 集合在某些版本上查询 _data 受限
+        // 依次尝试图片、视频、音频集合：external 集合在部分系统版本上查询 _data 受限
         val collections =
             listOf(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -519,9 +547,7 @@ object FileUtils {
         return null
     }
 
-    /**
-     * Exports a file to a public directory (Pictures/Movies) via MediaStore.
-     */
+    /** 经 MediaStore 把图片或视频导出到公共目录 Pictures/PJM 与 Movies/PJM */
     fun exportToPublicDirectory(
         context: Context,
         file: File,

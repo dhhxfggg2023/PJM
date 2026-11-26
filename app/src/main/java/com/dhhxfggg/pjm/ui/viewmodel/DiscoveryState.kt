@@ -6,7 +6,7 @@ import com.dhhxfggg.pjm.domain.util.VaultManager
 import java.io.File
 
 /**
- * Sealed class representing items that can be discovered in the vault.
+ * 发现页可以消费的条目类型。
  */
 @Immutable
 sealed class DiscoveryItem {
@@ -34,7 +34,7 @@ sealed class DiscoveryItem {
 }
 
 /**
- * Enum for discovery modes.
+ * 发现模式。
  */
 enum class DiscoveryMode(
     val value: String,
@@ -46,7 +46,7 @@ enum class DiscoveryMode(
 }
 
 /**
- * UI State for the Discovery Screen.
+ * 发现页的界面状态。
  */
 @Immutable
 data class DiscoveryUiState(

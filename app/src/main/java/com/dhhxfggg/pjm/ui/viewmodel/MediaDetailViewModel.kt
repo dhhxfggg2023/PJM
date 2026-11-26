@@ -14,8 +14,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * ViewModel for managing the state of the Media Detail screen.
- * Handles retrieving file metadata and managing media playback states.
+ * 媒体详情页的状态：负责取文件元数据并维护播放状态。
  */
 @HiltViewModel
 class MediaDetailViewModel
@@ -27,12 +26,17 @@ class MediaDetailViewModel
         private val _fileEntity = MutableStateFlow<FileEntity?>(null)
         val fileEntity: StateFlow<FileEntity?> = _fileEntity
 
-        /** 同分类的文件（按 lastModified 倒序，与文件库列表一致）：查看器靠它左右滑动切下一张 */
+        /**
+         * 同分类的文件（按 lastModified 倒序，与文件库列表一致）。
+         * 查看器靠它在左右滑动时切到下一张。
+         */
         private val _categoryFiles = MutableStateFlow<List<FileEntity>>(emptyList())
         val categoryFiles: StateFlow<List<FileEntity>> = _categoryFiles
 
         /**
-         * Loads the file entity metadata for a given relative path.
+         * 读取指定相对路径的文件元数据。
+         *
+         * @param relativePath 相对 pjm_vault 的路径
          */
         fun loadFile(relativePath: String) {
             viewModelScope.launch {
@@ -47,7 +51,7 @@ class MediaDetailViewModel
                         )
                 _categoryFiles.value =
                     if (wantsSiblings && entity != null) {
-                        // 优先用分类缓存：否则每打开一张图都要重新查 4 万行
+                        // 优先用分类缓存：否则每打开一张图都要重新查一遍整张表
                         CategoryListCache.get(entity.category)
                             ?: runCatching {
                                 fileDao.getFilesByCategoryOnce(entity.category).also {

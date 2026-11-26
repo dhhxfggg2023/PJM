@@ -74,7 +74,7 @@ import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.launch
 
 /**
- * Screen that allows users to discover random media items from their vault.
+ * 发现页：从保险库里随机推送媒体条目（图片、视频、B站视频、音频）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -118,8 +118,7 @@ fun DiscoveryScreen(
     var showDeleteConfirm by remember { mutableStateOf<DiscoveryItem?>(null) }
 
     // 右上角常驻「⋮」菜单的开合状态。
-    // 分享/删除以前挂在长按上，和"长按加速"抢同一个手势，两个功能都半残；
-    // 现在常驻入口，长按专心做加速。
+    // 分享与删除做成常驻入口，长按手势专门用于播放加速，两者不再抢同一个手势
     var itemMenuOpen by remember { mutableStateOf(value = false) }
 
     // 预测性返回：全屏观感下拖动返回手势时画面跟着缩小，松手才退出全屏
@@ -154,8 +153,8 @@ fun DiscoveryScreen(
             }
         }
     }
-    // 全屏状态被提升到导航层、跨路由存活。若在全屏时从外部分享/快捷方式跳走，
-    // 没有这段清理的话整机会被永久锁在横屏 + 隐藏系统栏，用户只能杀进程。
+    // 全屏状态被提升到导航层、跨路由存活。若在全屏时从外部跳走而没有这段清理，
+    // 界面会被永久锁在横屏加隐藏系统栏的状态，用户只能杀进程。
     DisposableEffect(Unit) {
         onDispose {
             activity?.let { act ->
@@ -166,16 +165,16 @@ fun DiscoveryScreen(
         }
     }
 
-    // 核心修复：用「已停稳的页」而不是「当前页」来驱动副作用与播放器激活状态。
+    // 副作用与播放器激活态都基于「已停稳的页」，而不是「当前页」。
     //
-    // 旧写法在两处直接读 `pagerState.currentPage`：
-    //  1) 顶层 `LaunchedEffect(pagerState.currentPage, ...)` —— 顶层读取快照状态意味着
-    //     **每次翻页都会重组整个 DiscoveryScreen**（含模式 Tab 与所有已组合页面）；
-    //  2) 每页的 `isActive = (currentPage == page)` —— 滑动过半阈值时旧页立刻 release、
-    //     新页 setMediaItem + prepare()，来回抖动还会反复重建解码器。
+    // 直接读 `pagerState.currentPage` 有两处问题：
+    //  1) 顶层 `LaunchedEffect(pagerState.currentPage, ...)` 属于组合期读取快照状态，
+    //     每次翻页都会重组整个 DiscoveryScreen（含模式 Tab 与所有已组合页面）；
+    //  2) 每页用 `isActive = (currentPage == page)` 时，滑动刚过阈值旧页就 release、
+    //     新页 setMediaItem 并 prepare()，来回抖动还会反复重建解码器。
     //
-    // `settledPage` 只在页面真正停稳后变化（derivedStateOf 会缓存，滑动过程中不触发重组），
-    // 两个问题一并解决；`LaunchedEffect` 的读取发生在 effect 体内，不构成组合期读取。
+    // `settledPage` 只在页面真正停稳后变化（derivedStateOf 有缓存，滑动过程不触发重组）；
+    // `LaunchedEffect` 的读取发生在 effect 体内，不构成组合期读取。
     val settledPage by remember { derivedStateOf { pagerState.settledPage } }
     val isPagerScrolling by remember { derivedStateOf { pagerState.isScrollInProgress } }
 
@@ -186,11 +185,11 @@ fun DiscoveryScreen(
         }
     }
 
-    // 逐张记录"真的看过"：只有翻到并停稳的那一张才算，未翻到的条目不受牵连。
+    // 逐张记录「真的看过」：只有翻到并停稳的那一张才算，未翻到的条目不受牵连。
     //
-    // 用 settledPage（页面停稳）而不是 currentPage：翻页动画期间被划过的那几张
-    // 并没有真正停留观看，过早计入等于重复了"取批即算看过"的老毛病。
-    // 去重集合按 mode 重建（切分类时才丢），同一个路径只写一次库。
+    // 用 settledPage 而不是 currentPage：翻页动画期间被划过的那几张并没有真正停留观看，
+    // 过早计入会重演「取批即算看过」的问题。
+    // 去重集合按 mode 重建（切分类时才丢弃），同一个路径只写一次库。
     val viewedPaths = remember(uiState.mode) { mutableSetOf<String>() }
     LaunchedEffect(settledPage, queueWindow.baseIndex, queueWindow.items.size) {
         val shown = queueWindow.itemAt(settledPage) ?: return@LaunchedEffect
@@ -198,8 +197,8 @@ fun DiscoveryScreen(
         if (viewedPaths.add(path)) viewModel.markViewed(path)
     }
 
-    // 把「全局页号 + 现在能不能裁剪」回传 VM。canTrim 用 snapshotFlow 收集（不在组合期读
-    // busyItemIds），播放/暂停变化只唤醒这个协程，不会让整屏重组。
+    // 把「全局页号 + 现在能不能裁剪」回传给 ViewModel。canTrim 用 snapshotFlow 收集，
+    // 不在组合期读 busyItemIds，播放状态变化只会唤醒这个协程，不会让整屏重组。
     // 播放/缓冲中传 false —— 播放中不动列表，避免重建页面打断正在用的解码器；
     // 播放一停这里会再发一次，VM 用同一个页序号把该裁的补上。
     LaunchedEffect(settledPage) {
@@ -230,9 +229,8 @@ fun DiscoveryScreen(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 3.dp)
             }
         } else if (queueWindow.items.isEmpty()) {
-            // 核心修复：加载完成但确实没有内容。
-            // 原实现只有上面那个分支 —— 库为空时转圈会**永远转下去**，
-            // 用户会以为卡住了，实际是根本没东西可看。
+            // 加载完成但确实没有内容：只有上面那个分支时，空库会一直转圈，
+            // 用户以为卡住了，实际是没有东西可看。
             Box(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                 contentAlignment = Alignment.Center,
@@ -275,7 +273,7 @@ fun DiscoveryScreen(
                             onToggleFullScreen = { onFullScreenChange(!isFullScreen) },
                             onLockChange = { isInteractionLocked = it },
                             onLongPress = {
-                                // 长按只做触感反馈：播放/查看器内部用它做"加速"
+                                // 长按只做触感反馈，播放与查看器内部用它实现加速
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
                             onVideoEnded = {
@@ -301,8 +299,8 @@ fun DiscoveryScreen(
             }
         }
 
-        // 操作入口固定在右上角，并且整屏只渲染这一个菜单：
-        // 之前菜单写在每个 pager 页面里，翻页时前后几页各弹一个，看起来就是"冒出好几个分享/删除"
+        // 操作入口固定在右上角，整屏只渲染这一个菜单：菜单写进每个 pager 页面时，
+        // 翻页时前后几页会各弹一个，看起来像冒出好几个分享与删除入口
         val currentItem = queueWindow.itemAt(settledPage)
         if (!isFullScreen && currentItem != null) {
             Box(
@@ -313,14 +311,24 @@ fun DiscoveryScreen(
                         // 往下挪：顶部有进度条/模式切换时会盖住这颗按钮，点不到
                         .padding(top = 56.dp, end = 12.dp),
             ) {
-                // 「⋯」图形本身看不出这是分享/删除的入口，补一行小字说清楚。
+                // 「⋯」图形本身看不出是分享与删除的入口，补一行小字说明。
                 // 小字只是视觉补充，语义由图标的 contentDescription 负责，避免读屏念两遍。
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // 命中区 48dp、圆形底色仍是 40dp：装饰圈保持原视觉尺寸，
+                    // 可点范围补到 Material 建议的最小触控目标，避免小圆钮难点中。
                     IconButton(
                         onClick = { itemMenuOpen = true },
-                        modifier = Modifier.size(40.dp).background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                        modifier = Modifier.size(48.dp),
                     ) {
-                        Icon(iconPack.actionMore, contentDescription = stringResource(R.string.action_more), tint = Color.White)
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(40.dp)
+                                    .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(iconPack.actionMore, contentDescription = stringResource(R.string.action_more), tint = Color.White)
+                        }
                     }
                     PjmButtonCaption(
                         caption = stringResource(R.string.hint_more_actions),
@@ -384,7 +392,7 @@ fun DiscoveryScreen(
 
     if (showDeleteConfirm != null) {
         val item = showDeleteConfirm ?: return
-        // 核心修复：归一化删除确认弹窗
+        // 统一使用可勾选的删除确认弹窗，避免一次删除整组候选
         PjmDeleteConfirmDialog(
             title = stringResource(R.string.dialog_delete_title),
             candidates = listOf(item.entity),
@@ -539,7 +547,10 @@ fun DiscoveryAudioRenderer(
     }
 }
 
-/** 音频播放控制条：进度 + 时间 + 播放/暂停（自己画，避免 PlayerView 再叠一层封面） */
+/**
+ * 音频播放控制条：进度、时间与播放/暂停。
+ * 自行绘制而不用 PlayerView，避免在封面上再叠一层画面。
+ */
 @Composable
 private fun DiscoveryAudioControls(player: ExoPlayer?) {
     // 轮询/拖动锁定逻辑和视频页共用一份，这里只管排布
@@ -582,7 +593,10 @@ private fun DiscoveryAudioControls(player: ExoPlayer?) {
 }
 
 /**
- * Renders an individual discovery item, choosing between image, video and audio display.
+ * 渲染单个发现条目：按类型分派到图片、视频或音频。
+ *
+ * @param item 待渲染的条目
+ * @param isActive 当前是否是该条目的激活页
  */
 @Composable
 fun DiscoveryItemRenderer(
@@ -629,7 +643,7 @@ fun DiscoveryItemRenderer(
 }
 
 /**
- * Handles rendering and interactive gestures for image discovery items.
+ * 图片类发现条目的渲染与手势。
  */
 @Composable
 fun DiscoveryImageRenderer(
@@ -646,7 +660,7 @@ fun DiscoveryImageRenderer(
 }
 
 /**
- * Handles rendering and video playback for video discovery items.
+ * 视频类发现条目的渲染与播放控制。
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -665,17 +679,17 @@ fun DiscoveryVideoRenderer(
     val context = LocalContext.current
     // 手势回调不是组合作用域，用 LocalResources（跟随语言/配置变化）而不是 LocalContext 读资源
     val resources = LocalResources.current
-    // 核心优化：从复用池借播放器（避免滑动时反复创建/销毁 MediaCodec 实例）
+    // 从复用池借播放器，避免滑动时反复创建与销毁 MediaCodec 实例
     var exoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
 
-    // 进度/时长/播放状态统一交给共享状态轮询，本层不再自己缓存一份 duration：
-    // 之前父层（READY 时更新一次）和子组件（500ms 轮询）各存一份，切集后会短暂对不上。
+    // 进度、时长与播放状态统一交给共享状态轮询，本层不再自己缓存 duration：
+    // 父层与子组件各存一份时，两边的值在切集后会短暂不一致。
     // 注意：本层只在手势回调里读它（手势回调不属于重组作用域，读它不会引起重组）。
     val progress = rememberPlayerProgress(exoPlayer)
     var showControls by remember { mutableStateOf(false) }
     var seekLabel by remember { mutableStateOf("") }
 
-    // 核心优化：仅激活项借用播放器，非激活项归还（避免多实例并存抢音频焦点）
+    // 只有激活项借用播放器，非激活项归还，避免多实例并存争抢音频焦点
     DisposableEffect(item.displayId, isActive) {
         if (!isActive) {
             onDispose {}
@@ -710,9 +724,8 @@ fun DiscoveryVideoRenderer(
         }
     }
 
-    // 核心修复：播放条件必须并入「App 是否在前台」。
-    // 原来只看 isActive/isScrolling，按 Home 键或熄屏后这些条件依然成立，
-    // 视频音频会继续播放（耗电，隐私场景下也很尴尬）。
+    // 播放条件必须并入「App 是否在前台」：只看 isActive 与 isScrolling 时，
+    // 按 Home 键或熄屏后这些条件依然成立，视频音频会继续播放（耗电，隐私场景也很尴尬）。
     val isAppVisible = rememberIsAppVisible()
     LaunchedEffect(isActive, isScrolling, isAppVisible) {
         if (isActive && !isScrolling && isAppVisible) exoPlayer?.play() else exoPlayer?.pause()
@@ -755,7 +768,7 @@ fun DiscoveryVideoRenderer(
                         var lastPosition = 0L
                         // 边拖边 seek 要节流（和查看器同一套 80ms）：每帧 seek 会不停打断解码器
                         var lastScrubSeekAt = 0L
-                        // 提示文案只在「差几秒」变化时重建：以前每帧 getString + 写 state
+                        // 提示文案只在「差几秒」变化时重建，避免每帧都 getString 并写 state
                         var lastShownDiffSec = Long.MIN_VALUE
                         detectHorizontalDragGestures(
                             onDragStart = {
@@ -864,7 +877,7 @@ fun DiscoveryVideoRenderer(
 }
 
 /**
- * A circular action icon for sharing or deleting items.
+ * 圆形操作图标，用于分享或删除条目。
  */
 @Composable
 fun DiscoveryActionIcon(
@@ -885,7 +898,7 @@ fun DiscoveryActionIcon(
 }
 
 /**
- * A tab button for switching between discovery modes.
+ * 发现模式切换的 Tab 按钮。
  */
 @Composable
 fun DiscoveryModeTab(
@@ -902,7 +915,7 @@ fun DiscoveryModeTab(
 }
 
 /**
- * Shares a discovery item using a system share intent.
+ * 通过系统分享当前发现条目。
  *
  * 统一走 [ShareUtils]：MIME 由真实文件类型推导，并写入 ClipData 保证读权限随 Intent 授予。
  */
@@ -921,5 +934,7 @@ private fun shareDiscoveryItem(
         .onFailure { Toast.makeText(context, context.getString(R.string.toast_share_nothing_available), Toast.LENGTH_SHORT).show() }
 }
 
-/** 播放器是否正在播放/缓冲：发现页据此决定能不能裁剪浏览队列窗口（播放中不动列表）。 */
+/**
+ * 播放器是否正在播放或缓冲。发现页据此决定能否裁剪浏览队列窗口 —— 播放中不动列表。
+ */
 private fun ExoPlayer.isPlaybackBusy(): Boolean = playWhenReady && (isPlaying || playbackState == Player.STATE_BUFFERING)

@@ -18,26 +18,23 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
 /**
- * Hilt 依赖注入模块，提供全局单例对象。
+ * Hilt 依赖注入模块：提供数据库、各 DAO，并把 [FileRepositoryImpl] 绑定到接口。
  */
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class AppModule {
-    /**
-     * 将 [FileRepositoryImpl] 绑定到 [FileRepository] 接口。
-     */
+    /** 把 [FileRepositoryImpl] 绑定到 [FileRepository] 接口。 */
     @Binds
     @Singleton
     abstract fun bindFileRepository(fileRepositoryImpl: FileRepositoryImpl): FileRepository
 
     companion object {
         /**
-         * 提供 Room 数据库实例。
-         * 启用了 WAL 模式以支持高效的读写并发。
+         * 提供 Room 数据库实例，WAL 日志模式以支持读写并发。
          *
-         * 安全策略：不再使用 fallbackToDestructiveMigration ——
-         * 未来 schema 变更必须注册显式 Migration（见 AppDatabase.MIGRATIONS），
-         * 否则版本不一致会 fail-fast 崩溃，而绝不静默删库重建（保护用户索引/数据）。
+         * 不注册 fallbackToDestructiveMigration：schema 变更必须提供显式
+         * Migration（见 [AppDatabase.MIGRATIONS]），版本不一致时按 fail-fast 崩溃，
+         * 绝不静默删库重建。
          */
         @Provides
         @Singleton
@@ -53,30 +50,22 @@ abstract class AppModule {
                 .addMigrations(*AppDatabase.MIGRATIONS)
                 .build()
 
-        /**
-         * 提供数据库访问对象 [FileDao]。
-         */
+        /** 提供 [FileDao]。 */
         @Provides
         @Singleton
         fun provideFileDao(database: AppDatabase): FileDao = database.fileDao()
 
-        /**
-         * 提供浏览历史 DAO（发现页“没看过优先”）。
-         */
+        /** 提供浏览历史 DAO（发现页的「没看过优先」）。 */
         @Provides
         @Singleton
         fun provideViewHistoryDao(database: AppDatabase): ViewHistoryDao = database.viewHistoryDao()
 
-        /**
-         * 提供「应用接管」的 DAO（被接管应用列表）。
-         */
+        /** 提供「应用接管」的 DAO：被接管应用列表。 */
         @Provides
         @Singleton
         fun provideManagedAppDao(database: AppDatabase): ManagedAppDao = database.managedAppDao()
 
-        /**
-         * 提供「应用接管」的 DAO（接管任务记录/失败计数）。
-         */
+        /** 提供「应用接管」的 DAO：接管任务记录与失败计数。 */
         @Provides
         @Singleton
         fun provideTakeoverJobDao(database: AppDatabase): TakeoverJobDao = database.takeoverJobDao()

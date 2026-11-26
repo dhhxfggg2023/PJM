@@ -7,15 +7,14 @@ import androidx.room.PrimaryKey
 /**
  * 接管任务的落库记录（一次「某个媒体文件被接管」就是一行）。
  *
- * 为什么用 uri 当主键而不是自增 id：
- * MediaStore 的 ContentObserver 会对同一次保存回调多次（连拍/多选/相册刷新），
- * uri 作为主键让 [androidx.room.Upsert] 天然幂等 —— 同一个文件永远只有一行，
- * 不会出现「同一个文件被导入两遍」或「失败记录刷出一堆重复」。
+ * 主键取 uri 而非自增 id：MediaStore 的 ContentObserver 会对同一次保存回调多次
+ * （连拍/多选/相册刷新），uri 作主键让 [androidx.room.Upsert] 天然幂等，
+ * 同一文件永远只有一行，既不会重复入库，也不会刷出重复的失败记录。
  *
- * 为什么要落库而不是只放内存：
- * 1. 失败要能被用户看见 —— 设置页显示「有 N 个文件入库成功但原文件删不掉」，
- *    点失败通知还能回到删除确认流程。进程被系统杀掉后这些记录不能丢。
- * 2. 幂等去重的依据必须跨进程存活（见上一条）。
+ * 必须落库而非只放内存：
+ * 1. 失败要让用户看见 —— 设置页显示「有 N 个文件入库成功但原文件删不掉」，
+ *    点失败通知可回到删除确认流程；进程被杀后这些记录不能丢。
+ * 2. 幂等去重的依据必须跨进程存活。
  *
  * @property uri       媒体文件的 content:// uri（主键）
  * @property status    见 [TakeoverStatus]
@@ -23,7 +22,7 @@ import androidx.room.PrimaryKey
  */
 @Entity(
     tableName = "takeover_jobs",
-    // 设置页按状态计数/清理（COUNT / IN），没有索引就是全表扫描
+    // 设置页按状态计数与清理（COUNT / IN），无索引即全表扫描
     indices = [Index(value = ["status"])],
 )
 data class TakeoverJobEntity(
@@ -35,7 +34,7 @@ data class TakeoverJobEntity(
 /**
  * 接管任务状态。
  *
- * - [PENDING]        已登记、正在处理（进程被杀会留下这个状态，按失败计）
+ * - [PENDING]        已登记、正在处理；进程被杀会停留在该状态，按失败处理
  * - [IMPORTED]       已入库且原文件已删除/移入回收站 —— 正常收尾
  * - [DELETE_FAILED]  已入库，但原文件既删不掉也移不进回收站（权限问题）→ 通知用户处理
  * - [IMPORT_FAILED]  入库失败，原文件保持不动（绝不删掉没进库的东西）

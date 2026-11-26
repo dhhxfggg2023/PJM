@@ -44,11 +44,10 @@ private const val PROGRESS_POLL_MS = 500L
 private const val PROGRESS_WARMUP_MS = 250L
 
 /**
- * 播放进度状态：发现页（视频/音频）和查看器共用同一份轮询实现。
+ * 播放进度状态：发现页（视频/音频）与查看器共用同一份轮询实现。
  *
- * 之前每个播放页面各自写一个 `while (true) { 读 currentPosition; delay } `，
- * 有的 200ms、有的 400ms、有的 500ms，还各自缓存一份 duration，同一件事有三个实现、
- * 两个真相（父层缓存的 duration 和子组件轮询到的 duration 会对不上）。
+ * 位置只能靠轮询获得（播放器不推位置事件），因此把轮询收敛到这一处，
+ * 各页面不再各自缓存 duration，避免父层与子组件的时长对不上。
  *
  * 使用约束：状态可以提升，但**只有真正显示位置的组件**才去读 [positionMs] /
  * [shownPositionMs] / [fraction]。读它的作用域每 500ms 重组一次；播放器本体
@@ -145,13 +144,27 @@ class PlayerProgressState internal constructor() {
  *
  * 播放器换了（换集/换曲/借用池里另一个实例）会重新开始轮询并清零，不会把上一首的
  * 进度显示到下一首上。
+ *
+ * @param active 该播放器此刻是否在用（例如列表里只有当前项激活）。为 false 时不轮询：
+ *   预加载进来的播放器还没开始播放，轮询只会白白唤醒主线程。
+ * @param isAppVisible 应用是否在前台。退到后台时停轮询，回到前台自动恢复。
  */
 @Composable
-fun rememberPlayerProgress(player: Player?): PlayerProgressState {
+fun rememberPlayerProgress(
+    player: Player?,
+    active: Boolean = true,
+    isAppVisible: Boolean = true,
+): PlayerProgressState {
     val state = remember { PlayerProgressState() }
-    LaunchedEffect(player) {
+    LaunchedEffect(player, active, isAppVisible) {
         state.reset()
         val current = player ?: return@LaunchedEffect
+        // 不在用或不显示时同步一次就返回：状态里留着上一次的位置，但没有任何定时器在跑。
+        // 门控一旦恢复（回到前台、切到该项），effect 会重启并立刻对齐一次真实位置。
+        if (!active || !isAppVisible) {
+            state.syncFrom(current)
+            return@LaunchedEffect
+        }
         // 播放/暂停走监听器（点一下图标立刻变）；位置/时长只能轮询，
         // 播放器不推位置事件，而位置文本一秒两次已经看不出跳。
         val listener =
@@ -174,11 +187,8 @@ fun rememberPlayerProgress(player: Player?): PlayerProgressState {
 }
 
 /**
- * 视频控制条（进度 + 时间 + 全屏）：发现页和查看器共用一份。
- *
- * 之前两个页面各写一套「进度条 + 时间 + 全屏按钮」，样式和取值方式都不一样
- * （一个用渐变底、时间行是"当前 / 总长"，另一个用半透明黑底、两端各一个时间）。
- * 现在只有这一份，行为不会再各自漂移。
+ * 视频控制条（进度 + 时间 + 全屏）：发现页与查看器共用一份，
+ * 保证两处样式与取值口径一致。
  *
  * @param progress 调用方可以传入自己的状态（全屏手势层拖进度时也写它），不传就在内部建一个
  * @param bottomPadding 控制条底部要留出的安全距离（全屏/底栏不同）
@@ -232,8 +242,8 @@ fun VideoControlBar(
         ) {
             Text(formatPlaybackTime(progress.shownPositionMs), color = Color.White, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
-            // 快退 / 快进：从前只在双击左/右三分区里藏着，撤掉后用户找不到入口，
-            // 变成了「快进没了」。这里做成常驻按钮，双击手势保留（两者都能用）。
+            // 快退 / 快进做成常驻按钮，与双击左右分区的快捷手势并存：
+            // 手势不显眼，只靠手势会让用户以为没有快进功能。
             if (seekStepMs > 0L) {
                 // 快退/快进只有箭头图标，靠小字说清楚方向和步长是「一次 10 秒」
                 PjmIconWithCaption(
@@ -298,8 +308,8 @@ private fun seekBy(
 /**
  * 播放时间文本：`分:秒`。
  *
- * 超过一小时不进位成 `时:分:秒`，而是继续数分钟（`125:03`）—— 视频/音频进度条上
- * 两端对齐看着更整齐，两个页面之前分别写了两份同样的实现。
+ * 超过一小时不进位成 `时:分:秒`，而是继续数分钟（`125:03`）：
+ * 纯分钟数在进度条两端对齐时更整齐。
  *
  * 固定用 [Locale.ROOT]：跟随系统 locale 时，某些语言会把数字格式化成非 ASCII 数字。
  */

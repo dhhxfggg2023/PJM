@@ -13,35 +13,27 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * 定期完整性**抽查**（后台、静默、只报告不修改）。
+ * 后台定期完整性抽查：静默执行，只报告不修改。
  *
- * ## 为什么需要它
- * 几十 GB 的文件长期放在手机闪存上，**静默损坏是真实存在的**（位翻转、坏块、
- * 断电写入中断）。没有这个机制的话，某个文件坏了你不会知道 —— 直到哪天打开它。
+ * 大容量存储长期使用会出现位翻转、坏块与断电写入中断造成的静默损坏，
+ * 没有抽查就只能等到某天打不开文件才发现。
  *
- * ## 它做什么
- * 每天抽查一批文件：把磁盘上的内容重新算一遍哈希，和数据库里记录的比对。
- * 正常时**完全静默**（不打扰用户），只有发现问题才提示。
+ * 每 24 小时抽查一批文件：重新计算磁盘内容的哈希并与数据库记录比对，
+ * 正常时完全静默，只有发现问题才提示。
  *
- * ## 它**不**做什么（重要）
- * - **绝不**删除、移动、重写任何文件 —— 只读 + 报告
- * - **绝不**自动"修复" —— 是否处理由用户决定
- * - 不阻塞启动：由调用方放进后台作用域
+ * 边界固定：
+ * - 不删除、不移动、不重写任何文件，只读取并报告
+ * - 不自动修复，是否处理由用户决定
+ * - 不阻塞启动，由调用方放入后台作用域
  *
- * ## 与手动「检查完整性」的区别
- * | | 手动检查（设置页） | 本抽查 |
- * |---|---|---|
- * | 范围 | 全库 22699 个，一次跑完 | 每轮 500 个，轮流推进 |
- * | 触发 | 用户点击 | 每 24 小时自动 |
- * | 影响 | 前台进度条 | 后台静默 |
- *
- * 两者共用同一套判定规则（见 [isHashComparable]），避免出现"手动说没事、后台说坏了"。
+ * 与设置页的手动「检查完整性」共用同一套判定规则（见 [isHashComparable]），
+ * 避免两处结论互相矛盾。手动检查一次跑完全库，抽查每轮处理 500 个并滚动推进。
  */
 object IntegritySweeper {
     /**
-     * 串行化整轮抽查：cursor / total_bad 是「读-改-写」，
-     * 并发两轮会互相覆盖（丢计数、cursor 回退导致同一批反复抽查）。
-     * 冷启动自动抽查与手动触发可能重叠，这里用一把锁保证状态推进不交叉。
+     * 串行化整轮抽查：游标与累计问题数都是读改写操作，并发两轮会互相覆盖，
+     * 造成计数丢失或游标回退、同一批被反复抽查。冷启动自动抽查与手动触发可能重叠，
+     * 因此用一把锁保证状态推进不交叉。
      */
     private val sweepMutex = Mutex()
 
@@ -51,7 +43,7 @@ object IntegritySweeper {
     private const val KEY_TOTAL_BAD = "total_bad"
     private const val KEY_LAST_SUMMARY = "last_summary"
 
-    /** 每轮抽查的文件数。500 × 平均 2MB ≈ 1GB 读取，约几秒；全库约 45 轮走完一轮 */
+    /** 每轮抽查的文件数：约 1GB 读取量，数秒完成，全库约 45 轮走完一圈 */
     const val BATCH_SIZE = 500
 
     /** 两次抽查的最小间隔（24 小时） */
@@ -61,29 +53,27 @@ object IntegritySweeper {
     private const val BUSY_POLL_MS = 30_000L
 
     /**
-     * 等用户操作结束的**最长**时间，超过就照常执行。
+     * 等待用户操作结束的最长时间，超时后照常执行。
      *
-     * 抽查是只读的、低优先级的，不值得为了"绝对不打扰"而无限等待 ——
-     * 否则只要有任何一个任务卡住（或长期挂着），抽查就永远不会执行，
-     * 这个功能等于不存在。宁可稍微抢一点 IO，也不能不跑。
+     * 抽查只读且低优先级，但不值得为「完全不打扰」而无限等待：只要有一个任务长期卡住，
+     * 抽查就永远不会执行。宁可占用少量 IO，也必须跑起来。
      */
     private const val MAX_BUSY_WAIT_MS = 5 * 60 * 1000L
 
     private val _problems = MutableStateFlow<List<String>>(emptyList())
 
-    /** 最近一轮发现的问题（相对路径 + 原因）。UI 可订阅用于展示。 */
+    /** 最近一轮发现的问题（文件名与原因），界面可订阅展示 */
     val problems: StateFlow<List<String>> = _problems.asStateFlow()
 
     /**
      * 判定一条 [com.dhhxfggg.pjm.data.model.FileEntity.contentHash] 能否用于字节级比对。
      *
-     * 只有**确定是 MD5** 的记录才能比对：
-     *  - `null` → 尚未计算，无从比对（跳过的语义是"未检查"，不能当成"通过"）
-     *  - `fp:` 前缀 → 视频感知指纹，与 MD5 不可比
-     *  - 视频文件 → 历史上曾直接写入无前缀的感知指纹，一律不按 MD5 比对
+     * 只有确定是 MD5 的记录才能比对：
+     * - null：尚未计算，无从比对；跳过表示未检查，不能当成通过
+     * - fp: 前缀：视频感知指纹，与 MD5 不可比
+     * - 视频文件：历史数据可能写入无前缀的感知指纹，一律不按 MD5 比对
      *
-     * 这条规则与 `VaultScanner.checkIntegrity` 保持一致 —— 规则只此一处定义，
-     * 避免两处实现漂移导致结论互相矛盾。
+     * 规则只在此处定义，`VaultScanner.checkIntegrity` 复用同一判定，避免两处漂移。
      */
     fun isHashComparable(
         contentHash: String?,
@@ -97,7 +87,7 @@ object IntegritySweeper {
     /**
      * 抽查结果。
      *
-     * @param wrapped 本轮是否走完了一整圈（回到列表开头）
+     * @param wrapped 本轮是否走完一整圈并回到列表开头
      */
     data class Report(
         val checked: Int,
@@ -111,12 +101,11 @@ object IntegritySweeper {
     )
 
     /**
-     * 距上次抽查已超过 [MIN_INTERVAL_MS] 时才执行。
+     * 距上次抽查超过 [MIN_INTERVAL_MS] 时才执行。
      *
-     * @param now 当前时间，**可注入**。生产代码用默认值即可；测试必须显式传入，
-     *   否则门控逻辑依赖宿主机时钟，在不同环境（尤其 Robolectric）下结果不确定 ——
-     *   这个参数就是为了让"24 小时门控"能被确定性地测试。
-     * @return 未到期返回 null；否则返回本轮结果
+     * @param now 当前时间，可注入：生产代码用默认值，测试必须显式传入，
+     *   否则门控逻辑依赖宿主机时钟，在不同环境（尤其 Robolectric）下结果不确定
+     * @return 未到期返回 null，否则返回本轮结果
      */
     suspend fun sweepIfDue(
         context: Context,
@@ -127,26 +116,23 @@ object IntegritySweeper {
         val lastRun = prefs.getLong(KEY_LAST_RUN, 0L)
         val elapsed = now - lastRun
 
-        // 只有「确实在过去、且不满 24 小时」才跳过。
+        // 只在「上次抽查确实在过去且不足 24 小时」时跳过。
         //
-        // 必须显式排除 lastRun 位于未来的情况：那时 elapsed 是负数，
-        // 而负数**永远** `< MIN_INTERVAL_MS`，会让抽查被永久锁死 ——
-        // 用户改过系统时间、跨时区、或时钟被校准回退一次，这个功能就再也不会执行，
-        // 而且完全静默、没有任何迹象。所以未来时间戳一律视为「需要重新执行」。
+        // 必须显式排除 lastRun 位于未来的情况：那时 elapsed 为负，恒小于间隔下限，
+        // 抽查会被永久锁死。改系统时间、跨时区或时钟回退一次即触发，且完全静默。
+        // 因此未来时间戳一律视为需要重新执行。
         val notDue = lastRun in 1..now && elapsed < MIN_INTERVAL_MS
         if (notDue) return null
 
-        // 先落时间戳再跑：即使本次中途被杀，也不会每次启动都重跑一遍。
-        // 用 apply()：commit() 会同步写盘并阻塞调用线程（sweepIfDue 在 IO 协程里，
-        // 但仍会占住一条 IO 线程做 fsync），返回值也一直没被检查过。
-        // 最坏情况只是进程恰好在这里被杀时下次重复跑一轮抽查 —— 抽查本身只读 + 报告，
-        // 重复执行没有任何副作用，比每次启动都同步等一次磁盘更划算。
+        // 先写时间戳再执行：中途被杀也不会每次启动都重跑。
+        // 用 apply() 而非 commit()：后者同步写盘并阻塞 IO 线程，返回值也未被检查。
+        // 最坏情况是进程恰好在此处被杀导致下次多跑一轮，而抽查只读且幂等，代价可接受。
         prefs.edit().putLong(KEY_LAST_RUN, now).apply()
         return sweep(context, fileDao)
     }
 
     /**
-     * 执行一轮抽查。进度（游标 + 累计问题数）持久化，下次从断点继续。
+     * 执行一轮抽查；游标与累计问题数持久化，下次从断点继续。
      */
     suspend fun sweep(
         context: Context,
@@ -154,8 +140,7 @@ object IntegritySweeper {
     ): Report =
         sweepMutex.withLock {
             withContext(Dispatchers.IO) {
-                // 让位用户操作：抽查不紧急，不值得和导入/删除抢 IO。
-                // 但**不无限等** —— 见 [MAX_BUSY_WAIT_MS]。
+                // 让位用户操作：抽查不紧急，不与导入、删除抢 IO；等待上限见 [MAX_BUSY_WAIT_MS]
                 var waited = 0L
                 while (VaultManager.isOperationActive && waited < MAX_BUSY_WAIT_MS) {
                     delay(BUSY_POLL_MS)
@@ -166,12 +151,11 @@ object IntegritySweeper {
                 if (all.isEmpty()) return@withContext Report(0, 0, 0, 0, false, emptyList())
 
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                // 只排序一次：旧实现在 sortedBy 之后又 drop(...).take(...)，
-                // 4 万行时等于把整表额外复制两遍（内存峰值与 GC 停顿都高）。
-                // 这里直接按下标 subList 取窗口 —— 视图，不复制。
+                // 只排序一次，随后用 subList 取窗口：排序后接 drop/take 会把整表额外复制两遍，
+                // 数万行时内存峰值与 GC 停顿都会升高；subList 返回视图，不复制。
                 val sorted = all.sortedBy { it.relativePath }
                 val cursor = prefs.getString(KEY_CURSOR, null)
-                // 按 relativePath 排序后二分定位游标，避免依赖列表顺序稳定
+                // 按 relativePath 排序后定位游标，不依赖列表的原始顺序
                 val start =
                     if (cursor == null) {
                         0
@@ -195,8 +179,8 @@ object IntegritySweeper {
                     if (isHashComparable(entity.contentHash, entity.name)) {
                         val actual = VaultScanner.calculateHash(file)
                         when {
-                            // null = 读取失败（瞬时 IO 错误 / 文件被占用），不是内容变化。
-                            // 旧写法 `null != 已存哈希` 恒为 true，健康文件会被误报「已损坏」。
+                            // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
+                            // 直接与已存哈希比较恒为不相等，会把健康文件误报为已损坏
                             actual == null -> {
                                 skipped++
                                 PjmLogger.w("IntegritySweeper", "跳过 ${entity.name}：读取失败，无法计算哈希")
@@ -216,8 +200,8 @@ object IntegritySweeper {
                         (if (skipped > 0) "，跳过 $skipped（读取失败）" else "") +
                         (if (wrapped) "（已完成一整轮，游标归零）" else "")
 
-                // 本函数整体跑在 Dispatchers.IO 上，apply() 不会落到主线程；
-                // 游标丢失最多重抽一批，不值得再同步阻塞 IO 线程。
+                // 本函数整体运行在 Dispatchers.IO，apply() 不会落到主线程；
+                // 游标丢失最多重抽一批，不值得为同步写盘再阻塞 IO 线程
                 prefs
                     .edit()
                     .putString(KEY_CURSOR, if (wrapped) null else batch.lastOrNull()?.relativePath)
