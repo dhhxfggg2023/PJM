@@ -64,4 +64,18 @@ interface TakeoverJobDao {
     /** 用户手动清掉失败记录（设置页的「清除失败记录」） */
     @Query("DELETE FROM takeover_jobs WHERE status IN (:statuses)")
     suspend fun clearByStatus(statuses: List<String>)
+
+    /**
+     * 前台确认删除成功后，把对应账本行从 DELETE_FAILED 改回 IMPORTED。
+     *
+     * 触发路径：用户在通知/弹窗里走系统授权删掉了原文件，但删除发生在 Activity 侧，
+     * 后台扫描引擎不知道 —— 不回调这一步的话，设置页的「N 个文件删不掉」会一直挂着，
+     * 直到 7 天后被 pruneFinished 清掉，用户以为删除没生效。
+     */
+    @Query("UPDATE takeover_jobs SET status = :status WHERE uri IN (:uris) AND status = :fromStatus")
+    suspend fun updateStatusByUris(
+        uris: List<String>,
+        fromStatus: String,
+        status: String,
+    )
 }

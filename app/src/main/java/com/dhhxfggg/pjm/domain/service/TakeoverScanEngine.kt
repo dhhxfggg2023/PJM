@@ -14,6 +14,7 @@ import com.dhhxfggg.pjm.data.db.TakeoverJobDao
 import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.data.model.TakeoverJobEntity
 import com.dhhxfggg.pjm.data.model.TakeoverStatus
+import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
@@ -286,6 +287,9 @@ object TakeoverScanEngine {
                     else -> {
                         // IMPORTED / DELETE_FAILED：已经收尾（入库完成；原文件删没删是另一回事），
                         // 水位可以越过这一行 —— 这是水位推进的**唯一**两种允许情形之一。
+                        // 注意：这里不做 DELETE_FAILED 的自愈重试。媒体通道按 _id 水位增量扫描，
+                        // 一旦收尾（哪怕删失败）水位就越过了这一行，本分支对同一行**不会**再次进入；
+                        // 自愈放在目录深扫里（见 sweepManagedAppMediaDirs），那条通道每轮都会重扫时间窗。
                         importAttempts.remove(key)
                         newWatermark = maxOf(newWatermark, item.id)
                         continue
@@ -318,7 +322,7 @@ object TakeoverScanEngine {
                 continue
             }
             importAttempts.remove(key)
-            if (deleteOrTrash(context, item.uri)) {
+            if (deleteOrTrash(context, item.uri, item.dataPath)) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
             } else {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.DELETE_FAILED)
@@ -540,6 +544,15 @@ object TakeoverScanEngine {
             val key = canonicalKey(uri, file.absolutePath)
             val existing = takeoverJobDao.findByUri(key)
             if (existing != null) {
+                // 已入库但当年删不掉的行：每轮重扫时补删一次。用户后来装了 Shizuku、
+                // 或系统后来允许删除，这里就能自动收尾，不必等他去点通知一条条手工清。
+                if (existing.status == TakeoverStatus.DELETE_FAILED) {
+                    if (file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath)) {
+                        takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
+                        PjmLogger.i(TAG, "补删历史失败原件成功: " + file.absolutePath)
+                    }
+                    continue
+                }
                 if (existing.status != TakeoverStatus.IMPORT_FAILED) continue
                 // 只读计数：递增只发生在本次真的入库失败时（见下方 giveUpImport）。
                 // 已达上限就放弃这次重试，但必须让 fullyScanned=false 保住目录水位。
@@ -569,7 +582,11 @@ object TakeoverScanEngine {
                 return DirSweep(handled = handled, budgetExhausted = false, fullyScanned = false)
             }
             importAttempts.remove(key)
-            if (file.delete()) {
+            // 目录通道拿到的是真实文件，file.delete() 失败多半是分区只读或 selinux 拒绝；
+            // 仍走一次三级回退里的特权通道（此时 dataPath 就是该路径本身），
+            // 让 Shizuku/shell 身份再试一次，而不是直接把用户丢进 DELETE_FAILED。
+            val removed = file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath)
+            if (removed) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
                 handled++
             } else {
@@ -748,24 +765,55 @@ object TakeoverScanEngine {
             false
         }
 
+    /**
+     * 删除已入库的原文件（三级回退）。
+     *
+     * 前三步走媒体库授权模型，最后一步走特权通道按真实路径删：Android 11+ 上
+     * 没有「所有文件访问」时，前两步必然抛 SecurityException（需要用户逐次确认），
+     * 光靠它们会让每一张被接管的图都停在 DELETE_FAILED。特权通道（内置 shell / Shizuku）
+     * 不受该模型约束，删掉底层文件后媒体库会自行清理对应行。
+     *
+     * @param dataPath 媒体行里的真实路径；为 null 时无特权回退可用
+     */
     private suspend fun deleteOrTrash(
         context: Context,
         uri: Uri,
+        dataPath: String? = null,
     ): Boolean =
         withContext(Dispatchers.IO) {
-            try {
-                if (context.contentResolver.delete(uri, null, null) > 0) return@withContext true
-            } catch (e: Exception) {
-                PjmLogger.w(TAG, "直接删除失败，尝试移入回收站: " + uri + " (" + e.message + ")")
+            val outcome =
+                TakeoverDeletePolicy.attempt(
+                    direct = { context.contentResolver.delete(uri, null, null) },
+                    trash = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
+                            context.contentResolver.update(uri, values, null, null)
+                        } else {
+                            0
+                        }
+                    },
+                    privileged = { deleteViaPrivilegedChannel(context, dataPath) },
+                )
+            if (!outcome.succeeded) {
+                PjmLogger.w(TAG, "原文件三级删除全部失败: " + uri)
+            } else if (outcome != TakeoverDeletePolicy.Outcome.DIRECT) {
+                // 非直接删除要留痕：用户下次看到「已接管」但文件在回收站/被 shell 删掉时能对上号
+                PjmLogger.i(TAG, "原文件通过 " + outcome + " 删除: " + uri)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
-                    if (context.contentResolver.update(uri, values, null, null) > 0) return@withContext true
-                } catch (e: Exception) {
-                    PjmLogger.w(TAG, "移入回收站失败: " + uri + " (" + e.message + ")")
-                }
-            }
-            false
+            outcome.succeeded
         }
+
+    /**
+     * 特权通道删除：按真实路径让 shell 身份删文件。
+     *
+     * 没有特权通道、或媒体行没给出真实路径时返回 false（调用方继续按失败处理）。
+     */
+    private suspend fun deleteViaPrivilegedChannel(
+        context: Context,
+        dataPath: String?,
+    ): Boolean {
+        if (dataPath.isNullOrBlank()) return false
+        if (!ShizukuBridge.isAvailable()) return false
+        return ShizukuBridge.deletePath(context, dataPath)
+    }
 }
