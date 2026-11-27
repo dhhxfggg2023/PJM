@@ -96,6 +96,10 @@ object IngestionEngine {
 
             // 真正写入数据库的条数（与 collectedEntities.size 可能不同：取消/失败时不会被写入）
             var importedCount = 0
+            // 因「已由接管服务处理过」而跳过的条数。必须如实上报：
+            // 旧实现把 skipped 固定成 0，界面显示「成功 0 · 跳过 0」，
+            // 用户看到的是一次既没成功也没跳过的静默失败。
+            val skippedCount = AtomicInteger(0)
             var cancelled = false
             // 本批次是否已真正提交进数据库。为 true 时文件已是库内正式资产，
             // 取消与异常路径必须先判断它再决定回滚：否则「已提交 + 随后被取消」会留下库中行、
@@ -121,15 +125,29 @@ object IngestionEngine {
                                 if (VaultManager.isTaskCancelled(TASK_STORE)) {
                                     throw CancellationException("入库已取消")
                                 }
-                                if (!processedUris.add(uri)) return@withPermit
-                                // 与接管服务共用去重账本：同一文件已由接管路径入库时直接跳过，不计失败，
-                                // 避免「源文件已被删、导入失败」的误报
+                                if (!processedUris.add(uri)) {
+                                    // 同一批次里的重复 URI（分享器重复投递、多选去重失效）：算一次跳过，
+                                    // 否则「成功 + 跳过」对不上用户选中的张数。
+                                    skippedCount.incrementAndGet()
+                                    return@withPermit
+                                }
+                                // 与接管服务共用去重账本：同一文件已由接管路径**收尾**时直接跳过，
+                                // 避免「源文件已被删除、导入失败」的误报。
+                                //
+                                // 但 DELETE_FAILED 不能跳过：它的含义是「已入库，但原文件还在相册」。
+                                // 用户再次导入这张还在的原图，恰恰说明他想要这份文件 —— 旧实现
+                                // 不分状态一律跳过，这类文件既进不了库、界面还显示「跳过 0」，
+                                // 等于静默吞掉用户的导入请求。库内文件按 UUID 命名，重复导入不会覆盖。
                                 val dao = takeoverJobDao
                                 val jobKey = dao?.let { FileUtils.takeoverKey(context, uri) }
                                 if (dao != null && jobKey != null) {
                                     val existing = dao.findByAnyUri(listOf(jobKey, uri.toString()))
-                                    if (existing != null) {
-                                        PjmLogger.i(TAG, "已由接管服务处理，分享导入跳过: $uri")
+                                    if (IngestionSkipPolicy.shouldSkip(existing?.status)) {
+                                        // 只有真正收尾的状态才跳过：IMPORTED/PENDING/IMPORT_FAILED 表示
+                                        // 「这个文件已由接管通道接管」，重复导入会因为源已被删而误报失败。
+                                        // DELETE_FAILED 例外，理由见上方注释。
+                                        PjmLogger.i(TAG, "已由接管服务处理，分享导入跳过: $uri (status=" + existing?.status + ")")
+                                        skippedCount.incrementAndGet()
                                         return@withPermit // 不增加 failedCount，也不登记为可删
                                     }
                                     // 占位：接管服务见到 PENDING 会跳过，避免重复处理
@@ -319,7 +337,7 @@ object IngestionEngine {
             }
             IngestionSummary(
                 imported = importedCount,
-                skipped = 0,
+                skipped = skippedCount.get(),
                 failed = failedCount.get(),
                 deletableUris = deletableOriginals.toList(),
             )

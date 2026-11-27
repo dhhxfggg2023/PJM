@@ -26,6 +26,9 @@ object SevenZipUtils {
     /** 解压总体积相对压缩包体积的上限倍数，用于压缩炸弹防护 */
     private const val MAX_EXPANSION_RATIO = 50L
 
+    /** CRC 校验前把流读干用的缓冲区大小；内容已被调用方处理，这里只求读得快 */
+    private const val DEFAULT_SINK_SIZE = 8192
+
     class EncryptedArchiveException(
         val fileName: String,
     ) : Exception()
@@ -81,6 +84,18 @@ object SevenZipUtils {
         // 表现为密码正确却报需要密码
         val localPassword = password?.copyOf()
 
+        // 是否已经成功解出过至少一个条目。
+        // 判定「不是压缩包」时唯一可靠的信号是「一个条目都没解出来过」：
+        // 截断的 zip、CRC 错、不支持的压缩方法都会在中途抛 ZipException/EOFException/
+        // IllegalArgumentException，而旧实现把这些异常一律归类为 NOT_AN_ARCHIVE，
+        // 调用方随即把半成品回滚并「按普通文件入库」，失败计数不增加 ——
+        // 用户以为解压成功了，库里躺着的却是一个打不开的坏压缩包，而且完全不可发现。
+        var extractedEntries = 0
+        val countingEntry: suspend (String, InputStream) -> Unit = { name, stream ->
+            onEntry(name, stream)
+            extractedEntries++
+        }
+
         return try {
             appContext.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                 // 必须显式关闭这个 FileInputStream：外层 pfd.use 关闭的是同一个 fd，
@@ -91,30 +106,117 @@ object SevenZipUtils {
                     val lowerName = fileName.lowercase()
                     when {
                         lowerName.endsWith(".7z") ->
-                            extract7z(appContext, channel, localPassword, fileName, onStatus, onProgress, onEntry)
+                            extract7z(appContext, channel, localPassword, fileName, onStatus, onProgress, countingEntry)
                         lowerName.endsWith(".rar") -> {
                             processWithTempFile(appContext, uri, fileName) { tempFile ->
-                                extractRar(tempFile, localPassword, fileName, onStatus, onEntry)
+                                extractRar(tempFile, localPassword, fileName, onStatus, countingEntry)
                             }
                         }
-                        else -> extractZip(appContext, channel, localPassword, fileName, onStatus, onProgress, onEntry)
+                        else -> extractZip(appContext, channel, localPassword, fileName, onStatus, onProgress, countingEntry)
                     }
                     ExtractOutcome.EXTRACTED
                 }
-            } ?: ExtractOutcome.NOT_AN_ARCHIVE
+            } ?: run {
+                // 拿不到 ParcelFileDescriptor（部分云盘/特殊 provider 只给输入流）时，
+                // 不能无条件判「不是压缩包」：魔数命中说明它确实是压缩包，
+                // 打不开属于失败。判据必须与 catch 分支同源，只有一处。
+                classifyFailure(0, looksLikeArchive(appContext, uri))
+            }
         } catch (e: EncryptedArchiveException) {
             throw e
         } catch (e: Exception) {
             coroutineContext.ensureActive()
             PjmLogger.e(TAG, "解压失败: $fileName", e)
-            // 区分「根本不是压缩包」与「解压中失败」：
-            // ZipException、EOF 等说明文件本身无效，回退普通入库；
-            // IO 错误、空间不足、压缩炸弹属于真失败，必须上报
-            if (isNotArchiveError(e)) ExtractOutcome.NOT_AN_ARCHIVE else ExtractOutcome.FAILED
+            // 区分「根本不是压缩包」与「解压中失败」。
+            // 判据有两条，缺一不可：
+            //  1) 异常类型本身像是「格式不对」；
+            //  2) 一个条目都没解出来过 —— 已经解出过内容说明它确实是能打开的压缩包，
+            //     此后的失败（截断、CRC、不支持的压缩方法）都属于「解压中途失败」，必须上报。
+            // 旧实现只看第 1 条，于是截断的 zip 会被降级成「按普通文件入库」且不计失败，
+            // 用户看到的是成功，库里的坏包却永远打不开。
+            // 判据是「文件头魔数 + 已解出条目数」，不是异常措辞：
+            //   - 魔数命中 = 它确实是压缩包，坏的也该报失败，不能悄悄按普通文件入库；
+            //   - 魔数不命中且一个条目都没解出来 = 名字像压缩包、内容是别的东西，回退普通入库。
+            // 旧实现只看异常类型，而 commons-compress 把「EOCD 损坏」和「压根不是 zip」
+            // 包成同一条 IOException，于是截断包被误判成「不是压缩包」—— 正是要消灭的那条路径。
+            classifyFailure(extractedEntries, looksLikeArchive(appContext, uri))
         } finally {
             localPassword?.let { Arrays.fill(it, '0') }
         }
     }
+
+    /**
+     * 这些魔数说明「它确实是压缩包」—— 只是可能已经损坏/截断。
+     *
+     * 为什么要看魔数而不是看异常措辞：commons-compress 1.27 的 ZipFile 在构造阶段就把
+     * 「尾部 EOCD 损坏」和「压根不是 zip」统一包成同一条
+     * `IOException("Error reading Zip content from ...")`，两者无法从异常区分。
+     * 只按措辞判定时，截断的 zip（下载不完整、传输中断 —— 最常见的损坏形态）会被
+     * 归成 NOT_AN_ARCHIVE，调用方回滚半成品、按普通文件入库、失败数不增加，
+     * 用户看到「全部成功」，库里躺着一个永远打不开的包。
+     *
+     * 判据简单且不可伪造：文件头命中这些签名 = 是压缩包格式，损坏就该报失败；
+     * 不命中 = 名字像压缩包但内容是别的东西，允许回退成普通文件入库。
+     */
+    private val ARCHIVE_MAGIC_SIGNATURES:
+        List<ByteArray> =
+        listOf(
+            // ZIP：本地文件头、空归档、跨磁盘片段
+            byteArrayOf(0x50, 0x4B, 0x03, 0x04),
+            byteArrayOf(0x50, 0x4B, 0x05, 0x06),
+            byteArrayOf(0x50, 0x4B, 0x07, 0x08),
+            // 7z：'7z' + 0xBC 0xAF 0x27 0x1C
+            byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C),
+            // RAR4 / RAR5
+            byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07),
+            byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00),
+        )
+
+    /** 读 URI 头部若干字节，判断它是否具有某种压缩包格式的魔数 */
+    private fun looksLikeArchive(
+        context: Context,
+        uri: Uri,
+    ): Boolean {
+        val head = ByteArray(8)
+        // 必须循环读到 8 字节或 EOF：ContentProvider / 管道流常见短读，
+        // 只 read 一次时首读可能只有 4 字节，7z（6 字节）和 RAR5（8 字节）会被漏判，
+        // 于是「截断的 7z」又回到「不是压缩包」的静默降级路径。
+        val read =
+            try {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    var total = 0
+                    while (total < head.size) {
+                        val n = stream.read(head, total, head.size - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                    total
+                } ?: 0
+            } catch (_: Exception) {
+                0
+            }
+        if (read <= 0) return false
+        return ARCHIVE_MAGIC_SIGNATURES.any { sig ->
+            read >= sig.size && sig.indices.all { head[it] == sig[it] }
+        }
+    }
+
+    /**
+     * 把解压中途的异常归类成 [ExtractOutcome]。
+     *
+     * 只有「一个条目都没解出来过」且异常形态像格式错误时，才允许调用方回退成普通文件入库；
+     * 已经解出过内容再失败，一律是「解压中途失败」，必须计入失败让用户知道。
+     * 声明为 internal 供纯 JVM 单测直接验证分类规则。
+     */
+    internal fun classifyFailure(
+        extractedEntries: Int,
+        looksLikeArchive: Boolean,
+    ): ExtractOutcome =
+        if (extractedEntries == 0 && !looksLikeArchive) {
+            ExtractOutcome.NOT_AN_ARCHIVE
+        } else {
+            ExtractOutcome.FAILED
+        }
 
     /** 判断异常是否表示「该文件根本不是有效压缩包」 */
     internal fun isNotArchiveError(e: Exception): Boolean =
@@ -123,7 +225,13 @@ object SevenZipUtils {
             e is java.io.EOFException ||
             e is IllegalArgumentException ||
             e.message?.contains("not a valid", ignoreCase = true) == true ||
-            e.message?.contains("Bad signature", ignoreCase = true) == true
+            e.message?.contains("Bad signature", ignoreCase = true) == true ||
+            // commons-compress 在「文件根本不是 zip」时抛的是裸 IOException，而不是 ZipException：
+            // 实测消息为 "Error reading Zip content from null"（ZipFile 构造期读 End-Of-Central-Directory 失败）。
+            // 旧实现只认 ZipException，于是「把 .txt 改名成 .zip 分享进来」这类再常见不过的输入
+            // 会被判成 FAILED —— 用户的普通文件直接入库失败，还收到一条「解压失败」提示。
+            // 只匹配这一族措辞，不能把所有 IOException 都放进来：真正的磁盘错误必须仍然算失败。
+            e.message?.contains("Error reading Zip content", ignoreCase = true) == true
 
     /**
      * zip 解压前校验剩余空间与膨胀比。
@@ -226,7 +334,59 @@ object SevenZipUtils {
                     if (!entry.isDirectory) {
                         zipFile.getInputStream(entry).use { input ->
                             onStatus(context.getString(R.string.status_extracting, entry.name))
-                            onEntry(entry.name, BatchProgressInputStream(input, onProgress))
+                            // 必须自己校验 CRC：commons-compress 的 ZipFile.getInputStream() 只解压、
+                            // 从不比对 CRC，压缩包里数据被截断/篡改时会**静默**返回坏字节。
+                            // 实测：把 STORED 条目的一个字节改掉，解出来的内容确实不同，
+                            // 而调用链一路成功（ExtractOutcome.EXTRACTED），坏内容照样写进保险库。
+                            // 用户看到的是「解压成功」，库里存的是永久损坏、且无从察觉的文件。
+                            val crc = java.util.zip.CRC32()
+                            val verifying =
+                                object : java.io.FilterInputStream(input) {
+                                    override fun read(): Int {
+                                        val b = super.read()
+                                        if (b >= 0) crc.update(b)
+                                        return b
+                                    }
+
+                                    override fun read(
+                                        b: ByteArray,
+                                        off: Int,
+                                        len: Int,
+                                    ): Int {
+                                        val n = super.read(b, off, len)
+                                        if (n > 0) crc.update(b, off, n)
+                                        return n
+                                    }
+                                }
+                            // 必须包一层「禁止关闭」的 wrapper 再交给调用方：
+                            // 消费方（VaultManager.digestFileToEntity）会在 finally 里关闭传入流，
+                            // 而下面的 drain 与 CRC 比对发生在 onEntry 返回**之后** ——
+                            // 直接传可关闭的流会读到 "Stream closed"，zip 自动解包 100% 失败。
+                            // 与 CryptoUtils 解密容器时的 nonClosing wrapper 保持同一套做法：
+                            // 真正的关闭由这里外层 zipFile.getInputStream(entry).use 负责。
+                            val nonClosing =
+                                object : java.io.FilterInputStream(verifying) {
+                                    override fun close() {}
+                                }
+                            onEntry(entry.name, BatchProgressInputStream(nonClosing, onProgress))
+                            // 调用方可能只读了一部分就返回（例如内部逻辑提前跳过）：
+                            // 那样 CRC 只覆盖已读字节，正常文件会被误判成损坏。
+                            // 这里必须把剩余字节读完再比对 —— 保证 CRC 覆盖整条条目，
+                            // 也让「读不完」本身成为一个可见的错误而不是静默放过。
+
+                            val sink = ByteArray(DEFAULT_SINK_SIZE)
+                            while (nonClosing.read(sink, 0, sink.size) != -1) {
+                                // 只为把流读干、喂给 CRC；内容已由 onEntry 处理，无需保留
+                            }
+                            // 条目实际有 CRC 记录（-1 表示未设置）时才比对；不一致即视为解压失败。
+                            val expected = entry.crc
+                            if (expected >= 0 && crc.value != expected) {
+                                throw java.util.zip.ZipException(
+                                    "CRC 校验失败（数据已损坏）: " + entry.name +
+                                        " 期望=" + java.lang.Long.toHexString(expected) +
+                                        " 实际=" + java.lang.Long.toHexString(crc.value),
+                                )
+                            }
                         }
                     }
                 }
