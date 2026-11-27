@@ -119,6 +119,48 @@ class DatabaseMigrationTest {
     }
 
     /**
+     * v15 → v16：importedDay 必须按本地时区回填，且热力图查询直接命中该列。
+     *
+     * 老库行的 importedAt 为 0，迁移要退回 lastModified；这里钉住回填与实体计算同源，
+     * 避免日期索引改完后热力图反而漂移一天。
+     */
+    @Test
+    fun migration15To16_backfillsImportedDayForHeatmap() {
+        val raw = db.openHelper.writableDatabase
+        val importedAt = 1_700_000_000_000L
+        // 先把库降回 v15 的列形态，否则新建的 v16 表会让 INSERT 因缺少 importedDay 默认值失败。
+        raw.execSQL(
+            "CREATE TABLE `files_v15` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`relativePath` TEXT NOT NULL, `name` TEXT NOT NULL, `size` INTEGER NOT NULL, " +
+                "`category` TEXT NOT NULL, `lastModified` INTEGER NOT NULL, `isImage` INTEGER NOT NULL, " +
+                "`extension` TEXT NOT NULL, `contentHash` TEXT, `importedAt` INTEGER NOT NULL)",
+        )
+        raw.execSQL(
+            "INSERT INTO `files_v15` (relativePath, name, size, category, lastModified, isImage, extension, contentHash, importedAt) " +
+                "VALUES ('images/day.jpg', 'day.jpg', 1, 'images', $importedAt, 1, 'jpg', NULL, $importedAt), " +
+                "('images/legacy.jpg', 'legacy.jpg', 1, 'images', $importedAt, 1, 'jpg', NULL, 0)",
+        )
+        raw.execSQL("DROP TABLE `files`")
+        raw.execSQL("ALTER TABLE `files_v15` RENAME TO `files`")
+
+        val migration = AppDatabase.MIGRATIONS.first { it.endVersion == 16 }
+        migration.migrate(raw)
+
+        val expected = FileEntity.importedDayOf(importedAt, importedAt)
+        raw.query("SELECT importedDay FROM files ORDER BY relativePath").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(expected, cursor.getInt(0))
+            assertTrue(cursor.moveToNext())
+            assertEquals(expected, cursor.getInt(0))
+        }
+        assertTrue("importedDay 索引必须存在", indexExists(raw, "index_files_importedDay"))
+        raw.query("SELECT COUNT(*) FROM files WHERE importedDay = ?", arrayOf(expected.toString())).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(2, cursor.getInt(0))
+        }
+    }
+
+    /**
      * 按分类整体替换只影响目标分类：其它分类的旧行必须原样保留。
      */
     @Test
