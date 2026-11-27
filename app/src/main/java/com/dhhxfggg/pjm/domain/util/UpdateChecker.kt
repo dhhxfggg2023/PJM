@@ -228,8 +228,13 @@ object UpdateChecker {
                 PjmLogger.e(TAG, "无法读取签名证书，拒绝安装")
                 return false
             }
-            val trusted = archiveDigests.all { it in installedDigests }
-            if (!trusted) PjmLogger.e(TAG, "APK 签名与已安装包不一致，已丢弃")
+            // 除了「与已安装包一致」，还要求命中内置的证书指纹白名单：
+            // 只比对已安装包时，信任根就是设备上当前那一份 —— 同签名的伪造安装包
+            // （克隆应用/被替换的安装）会让校验自动成立。判定逻辑见 UpdateSignaturePolicy。
+            val trusted = UpdateSignaturePolicy.isTrusted(archiveDigests, installedDigests)
+            if (!trusted) {
+                PjmLogger.e(TAG, "APK 签名不在可信集合内，已丢弃")
+            }
             trusted
         } catch (e: Exception) {
             PjmLogger.e(TAG, "签名校验失败", e)
@@ -402,8 +407,16 @@ object UpdateChecker {
         return launchInstaller(context, apkFile)
     }
 
-    /** 打开本应用的「安装未知应用」授权页；失败只记日志，调用方仍拿到 false */
+    /**
+     * 打开本应用的「安装未知应用」授权页；失败只记日志，调用方仍拿到 false。
+     *
+     * [Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES] 是 API 26 才有的常量，而 minSdk = 24。
+     * 虽然当前唯一调用方已经做了版本判断，但函数自身不设防：任何人以后直接调用，
+     * 在 24/25 上都会走到一个不存在的 action（最轻是 ActivityNotFoundException，
+     * 某些 ROM 上表现为设备卡在空白页）。这里补上自守卫。
+     */
     private fun openUnknownSourcesSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         try {
             val intent =
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
