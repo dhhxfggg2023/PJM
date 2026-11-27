@@ -368,17 +368,29 @@ object FileUtils {
     }
 
     /**
+     * 容器名的唯一判定规则：`X.pjm` 或分卷 `X.pjm.N`（N 为数字）。
+     *
+     * 全项目只此一处定义。此前有三套口径：
+     *  - 这里用 `contains(".pjm.")`：`report.pjm.pdf`、`a.pjm.zip` 都被误判成容器，
+     *    于是普通文件进了「容器」分类、点开走解密路径失败；
+     *  - [com.dhhxfggg.pjm.domain.util.IngestionEngine] 用严格正则（正确）；
+     *  - 命名迁移按 `contains(".pjm")` 收集候选（更宽）。
+     * 三者边界不同，同一文件在不同路径上会被判成不同东西。
+     */
+    private val PJM_CONTAINER_NAME = Regex(""".*\.pjm(\.\d+)?$""", RegexOption.IGNORE_CASE)
+
+    /** 文件名是否是 `.pjm` 容器（含分卷） */
+    fun isPjmFile(fileName: String): Boolean = PJM_CONTAINER_NAME.matches(fileName)
+
+    /**
      * 取文件扩展名（统一小写）。
      *
      * 分卷容器 `X.pjm.N` 一律返回 `pjm`，避免把分卷号当成扩展名。
      */
     fun getFileExtension(fileName: String): String {
-        val lower = fileName.lowercase()
-        if (lower.contains(".pjm.")) return "pjm"
+        if (isPjmFile(fileName)) return "pjm"
         return fileName.substringAfterLast('.', "").lowercase()
     }
-
-    fun isPjmFile(fileName: String): Boolean = getFileExtension(fileName) == "pjm"
 
     fun shouldCompress(fileName: String): Boolean = getFileExtension(fileName) !in ALREADY_COMPRESSED
 

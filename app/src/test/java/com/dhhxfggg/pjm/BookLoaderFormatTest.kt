@@ -72,11 +72,11 @@ class BookLoaderFormatTest {
         assertTrue(doc.paragraphs.any { it.contains("夜色温柔") })
         assertTrue(doc.paragraphs.any { it.contains("灯火可亲") })
         assertFalse("不应把标签带进正文", doc.paragraphs.any { it.contains("<p>") })
-        // 两个标题都成为章节：当前轻量解析器对块级标签末尾用的是字面量标记，
-        // 标题会带一个尾部字符，故这里校验前缀与章节数量、顺序，不钉死标点和 level。
+        // 块级标签必须转成真正换行：标题精确等于标签文本，不带字面量 \n 尾巴，
+        // HtmlText.headings 的精确匹配才能定位到章节。
         assertEquals(2, doc.chapters.size)
-        assertTrue(doc.chapters[0].title.startsWith("第一章 开端"))
-        assertTrue(doc.chapters[1].title.startsWith("第二节 转折"))
+        assertEquals("第一章 开端", doc.chapters[0].title)
+        assertEquals("第二节 转折", doc.chapters[1].title)
         assertTrue(doc.chapters[0].startParagraph < doc.chapters[1].startParagraph)
     }
 

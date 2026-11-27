@@ -244,7 +244,11 @@ class FileViewerViewModel
             if (trimmed.isBlank() || trimmed == entity.name) return
             viewModelScope.launch {
                 runCatching { repository.updateDisplayName(entity.relativePath, trimmed) }
-                    .onFailure { PjmLogger.e("FileViewerViewModel", "重命名失败", it) }
+                    .onFailure { e ->
+                        // 取消不是失败：吞掉 CancellationException 会破坏结构化并发
+                        if (e is CancellationException) throw e
+                        PjmLogger.e("FileViewerViewModel", "重命名失败", e)
+                    }
             }
         }
 
@@ -320,6 +324,12 @@ class FileViewerViewModel
                     throw e
                 } catch (e: Throwable) {
                     PjmLogger.e("FileViewerVM", "批量删除失败: ${e.javaClass.simpleName}", e as? Exception)
+                    // 必须让用户看到：调用方在启动删除前就清空选区并关掉弹窗，
+                    // 只写日志时用户会以为「删除成功」，而列表其实一个没少。
+                    withContext(Dispatchers.Main) {
+                        val msg = app.getString(R.string.toast_batch_delete_failed)
+                        Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+                    }
                 } finally {
                     VaultManager.endOperation(VaultManager.TASK_DELETE)
                 }

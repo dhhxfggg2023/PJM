@@ -17,6 +17,17 @@ object VaultNaming {
     /** 分卷后缀：`主体.pjm.N` */
     private val VOLUME_SUFFIX = Regex("^(.*)\\.pjm\\.(\\d+)$")
 
+    /**
+     * 命名专用的固定区域设置：强制公历 + ASCII 数字。
+     *
+     * 不能直接用 [Locale.getDefault]：泰语（th-TH）默认是佛历，年份会变成 2569；
+     * 部分区域还会输出非 ASCII 数字。命名时间戳是**机器标识**，一旦随区域变化：
+     *  1. 文件名跨设备不可互换，别人解不开你的容器；
+     *  2. 与 [LEGACY_MILLIS_NAME] 等只认数字的正则天然不匹配。
+     * 显示用的时间格式化仍应使用系统区域，这里只约束文件命名。
+     */
+    private val NAMING_LOCALE: Locale = Locale.ROOT
+
     /** 当前时间的可读命名时间戳（yyyyMMdd_HHmmssSSS），容器命名统一使用 */
     fun readableTimestamp(): String = formatReadable(System.currentTimeMillis())
 
@@ -26,7 +37,7 @@ object VaultNaming {
      * 只到秒时，同一秒内的两次导出或打包会算出相同容器名，后者覆盖前者，
      * 且数据库 relativePath 唯一会让两行塌缩成一行，前一次的产物静默消失。
      */
-    fun formatReadable(millis: Long): String = SimpleDateFormat("yyyyMMdd_HHmmssSSS", Locale.getDefault()).format(Date(millis))
+    fun formatReadable(millis: Long): String = SimpleDateFormat("yyyyMMdd_HHmmssSSS", NAMING_LOCALE).format(Date(millis))
 
     /**
      * 旧式容器名转换为规范名 `前缀_yyyyMMdd_HHmmss.pjm.N`。

@@ -520,6 +520,10 @@ fun FileViewerScreen(
                                                     }
                                                 }
                                             },
+                                            // 单文件删除：deleteTarget 之前从未被赋值，
+                                            // 整段 PjmDeleteConfirmDialog 分支不可达 —— 用户只能
+                                            // 「长按进多选再删一个」。这里把它真正接上。
+                                            onDelete = { deleteTarget = item.entity },
                                         )
                                     }
                                 }
@@ -627,6 +631,10 @@ fun FileViewerScreen(
                                                 scope.launch { openFile(context, item.entity) }
                                             }
                                         },
+                                        // 列表视图也必须接上单文件删除：
+                                        // 只在网格分支接 onDelete 时，列表视图里这个
+                                        // 确认弹窗依然不可达，等于「列表模式没有删除入口」。
+                                        onDelete = { deleteTarget = item.entity },
                                     )
                                 }
                             }
