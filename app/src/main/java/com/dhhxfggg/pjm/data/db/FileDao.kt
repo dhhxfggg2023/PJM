@@ -184,6 +184,40 @@ interface FileDao {
     }
 
     /**
+     * 单事务「改路径 + 改分类」：分类迁移专用。
+     *
+     * 拆成两次调用时，进程在中间被杀会留下「文件已搬到新目录、索引仍指向旧目录」——
+     * 文件从所有列表消失，且下次全量同步才可能找回。必须原子。
+     *
+     * @return 实际更新的行数；0 表示父行不存在，调用方必须据回滚磁盘改名
+     */
+    @Transaction
+    suspend fun renameRelativePathAndCategory(
+        oldPath: String,
+        newPath: String,
+        newName: String,
+        category: String,
+        targetFileExistedBeforeRename: Boolean = false,
+    ): Int {
+        val updated =
+            renameRelativePath(
+                oldPath = oldPath,
+                newPath = newPath,
+                newName = newName,
+                targetFileExistedBeforeRename = targetFileExistedBeforeRename,
+            )
+        if (updated > 0) _internalUpdateCategory(newPath, category)
+        return updated
+    }
+
+    /** 只改分类标签（[renameRelativePathAndCategory] 的事务内部使用） */
+    @Query("UPDATE files SET category = :category WHERE relativePath = :relativePath")
+    suspend fun _internalUpdateCategory(
+        relativePath: String,
+        category: String,
+    ): Int
+
+    /**
      * 批量删除。
      *
      * 按 900 分块：SQLite 单条语句的绑定变量数有上限，整表一次 IN (...) 会超限。

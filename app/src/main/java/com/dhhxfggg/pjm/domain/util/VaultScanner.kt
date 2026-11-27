@@ -45,6 +45,31 @@ object VaultScanner {
     private fun isPerceptualFingerprint(hash: String?): Boolean = hash != null && hash.startsWith(VIDEO_FP_PREFIX)
 
     /**
+     * 判断库内已有的 contentHash 能否直接复用，还是必须重算。
+     *
+     * 依据只有一条：**文件自入库以来确实没变过**（大小与修改时间都一致）。
+     * 少了这道校验，磁盘文件被替换后仍会拿过期哈希去分组，把内容不同的文件判成重复，
+     * 而查重结果默认勾选删除，等于直接删用户数据。
+     *
+     * @param requirePerceptual 视频走感知指纹（fp: 前缀），与非视频的 MD5 不可混用；
+     *   传 true 时只有带前缀的值才算可复用，避免把历史遗留的无前缀指纹当 MD5 用。
+     */
+    internal fun reusableContentHash(
+        entity: FileEntity,
+        actualSize: Long,
+        actualLastModified: Long,
+        requirePerceptual: Boolean,
+    ): String? {
+        val stored = entity.contentHash ?: return null
+        if (requirePerceptual != (isPerceptualFingerprint(stored))) {
+            // requirePerceptual=true 却存着 MD5，或反之：两者语义不同，一律重算
+            return null
+        }
+        val unchanged = actualSize == entity.size && actualLastModified == entity.lastModified
+        return stored.takeIf { unchanged }
+    }
+
+    /**
      * 完整性检查。
      *
      * @return 固定三个桶：`missing`（磁盘上已不存在）、`corrupted`（MD5 与库内记录不符）、
@@ -138,20 +163,48 @@ object VaultScanner {
                     if (FileUtils.isVideoFile(entity.name)) {
                         // 视频指纹（取元数据、抽帧、算 dHash）开销大，每次都重算等于每轮查重都白抽一遍帧。
                         // 长度与修改时间都与索引一致时文件未变，指纹必然不变，可直接复用。
-                        val reusable =
-                            entity.contentHash?.takeIf {
-                                isPerceptualFingerprint(it) &&
-                                    file.length() == entity.size &&
-                                    file.lastModified() == entity.lastModified
-                            }
+                        val reusable = reusableContentHash(entity, file.length(), file.lastModified(), requirePerceptual = true)
                         reusable ?: calculateVideoFingerprint(file)?.let { VIDEO_FP_PREFIX + it }
                     } else {
-                        entity.contentHash ?: calculateHash(file)
+                        // 旧实现直接 entity.contentHash ?: calculateHash(file)，完全不校验文件是否被替换。
+                        // 磁盘文件被换掉（迁移恢复、外部写入、全量同步没覆盖到的路径）而索引还留着旧 MD5 时，
+                        // 查重会拿过期哈希分组，把两个内容不同的文件判成「字节级完全一致」；
+                        // 而 recommendedDelete 默认勾选除最大文件外的全部成员 —— 用户点一下确认就真的删错文件。
+                        // 复用条件必须与视频分支一致：大小与修改时间都对得上，才认为文件没变。
+                        val reusable = reusableContentHash(entity, file.length(), file.lastModified(), requirePerceptual = false)
+                        reusable ?: calculateHash(file)
                     }
                 // 与其余写入点一致走 upsertLocked，避免与全量同步的整库替换竞态；
                 // 同时更新内存副本，供下方分组直接使用，省掉第二次全库读取。
-                if (hash != entity.contentHash) {
-                    val updated = entity.copy(contentHash = hash)
+                //
+                // 回写哈希时必须把「磁盘事实」一并落库（size / lastModified）：
+                // 入库路径写的 lastModified 是 importedAt（VaultManager），而磁盘 mtime 是
+                // 临时文件落盘的时间，两者恒差几毫秒。只回写哈希时，下一次查重的复用条件
+                // 永远不成立 —— 于是每轮都把全部嫌疑文件重读一遍算 MD5，
+                // 修掉「误删」的代价变成「每次查重都全量重算」，只能等用户手动重建索引才好。
+                // 写回前再 stat 一次，确认「算哈希期间文件没被改写」。
+                // 少了这道确认，会把「旧内容的哈希 + 新文件的 mtime/size」写死进库 ——
+                // 之后 reusableContentHash 永远判定「文件没变」，拿着过期哈希分组，
+                // 而 recommendedDelete 默认勾选除最大者外全部成员，等于重新打通误删路径。
+                // 发现变化就不写回：本轮分组仍用刚算出的 hash（是正确的），
+                // 库里的旧记录留给下一轮重新处理。
+                val actualSize = file.length()
+                val actualLastModified = file.lastModified()
+                val changedDuringHash = file.length() != actualSize || file.lastModified() != actualLastModified
+                val needsWriteback =
+                    !changedDuringHash &&
+                        (
+                            hash != entity.contentHash ||
+                                actualSize != entity.size ||
+                                actualLastModified != entity.lastModified
+                        )
+                if (needsWriteback) {
+                    val updated =
+                        entity.copy(
+                            contentHash = hash,
+                            size = actualSize,
+                            lastModified = actualLastModified,
+                        )
                     pendingHashes.add(updated)
                     indexByPath[entity.relativePath]?.let { idx -> allFiles[idx] = updated }
                     if (pendingHashes.size >= HASH_FLUSH_BATCH) {

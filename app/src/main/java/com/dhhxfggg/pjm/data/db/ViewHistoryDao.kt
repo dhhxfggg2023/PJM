@@ -13,12 +13,21 @@ interface ViewHistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun markViewed(entity: ViewHistoryEntity)
 
-    /** 分类内未看过的 relativePath，即排除掉已有浏览记录的行 */
+    /**
+     * 分类内未看过的 relativePath，即排除掉已有浏览记录的行。
+     *
+     * 用 NOT EXISTS 而不是 NOT IN：
+     *  - NOT IN 对子查询需要物化（建临时表并做集合比较），数万行时开销明显；
+     *  - NOT EXISTS 可以走 index_view_history 主键做反连接，且不会被 NULL 语义坑
+     *    （子查询一旦出现 NULL，NOT IN 会静默返回空集）。
+     */
     @Query(
         """
         SELECT f.relativePath FROM files AS f
         WHERE f.category = :category
-        AND f.relativePath NOT IN (SELECT relativePath FROM view_history)
+        AND NOT EXISTS (
+            SELECT 1 FROM view_history AS v WHERE v.relativePath = f.relativePath
+        )
         """,
     )
     suspend fun getUnviewedPathsByCategory(category: String): List<String>

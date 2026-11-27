@@ -60,6 +60,11 @@ object DiscoveryPlayerPool {
     fun release(player: ExoPlayer) {
         if (!inUse.remove(player)) return
         try {
+            // 必须先关掉 playWhenReady 再 stop：stop() 不会清 playWhenReady，
+            // 复用的实例下一次 setMediaItem + prepare() 会立刻自动起播。
+            // 而真正的播放门控（isActive && !isScrolling && isAppVisible）在另一个
+            // LaunchedEffect 里、晚一拍才执行 —— 滑动途中/后台会出现短暂出声。
+            player.playWhenReady = false
             player.stop()
             player.clearMediaItems()
             player.seekTo(0)
@@ -90,8 +95,46 @@ object DiscoveryPlayerPool {
         val idle = pool.size
         pool.forEach { runCatching { it.release() } }
         pool.clear()
-        inUse.forEach { runCatching { it.stop() } }
+        // 在用实例只 stop、不 release（调用方还持有引用）。
+        // 但 stop() 之后播放器进入 IDLE：playWhenReady 仍为 true 也不会自动重新缓冲，
+        // 而 UI 的恢复逻辑只是 play()，不 prepare() —— 结果就是
+        // 「切后台再回来画面永久黑屏」，且没有任何自我恢复路径。
+        // 这里统一重置为 IDLE 前的干净状态，并记下需要重新 prepare，
+        // 由调用方（PlaybackRecovery）在恢复可见时先 prepare 再 play。
+        inUse.forEach { player ->
+            runCatching {
+                player.playWhenReady = false
+                player.stop()
+            }
+        }
         if (idle > 0) PjmLogger.d(TAG, "内存压力回收：释放空闲播放器 " + idle + " 个，停止在用播放器 " + inUse.size + " 个")
+    }
+
+    /**
+     * 播放器是否被停到了 IDLE、需要先 prepare() 才能恢复播放。
+     *
+     * 判定必须**按实例**，不能用一个池级布尔：trimMemory 会停掉所有在用实例，
+     * 而各个渲染器（视频 / 音频 / 详情页）各自的恢复时机不同；
+     * 一个共享标记会被「第一个恢复的渲染器」清掉，其余实例便只 play() 不 prepare()，
+     * 仍然卡在 IDLE —— 正是要修的「切后台回来黑屏/无声」。
+     *
+     * 因此直接读该实例自身的 playbackState：被 trim 停掉的必然是 STATE_IDLE，
+     * 而正常 setMediaItem + prepare() 之后状态至少是 BUFFERING。
+     */
+    fun needsReprepare(player: ExoPlayer): Boolean = player.playbackState == Player.STATE_IDLE
+
+    /**
+     * 只回收空闲实例，不动在用播放器。
+     *
+     * 供 [MainApplication] 的 onLowMemory 使用：该回调在前台也会触发，
+     * 而 [trimMemory] 会 stop 正在播放的实例，等于「看视频看到一半被打断」。
+     */
+    @Synchronized
+    fun releaseIdle() {
+        val idle = pool.size
+        pool.forEach { runCatching { it.release() } }
+        pool.clear()
+        if (idle > 0) PjmLogger.d(TAG, "内存压力：释放空闲播放器 " + idle + " 个（在用实例保持播放）")
     }
 
     /** 应用级清理；通常无需调用，进程结束时会自动释放。 */

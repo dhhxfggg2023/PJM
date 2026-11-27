@@ -210,13 +210,18 @@ class MainApplication :
                 if (prefs.getBoolean("texts_category_migrated", false)) return@launch
                 val entry = EntryPointAccessors.fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
                 val dao = entry.fileDao()
-                var moved = 0
-                dao.getFilesByCategoryOnce(VaultManager.CAT_OTHERS).forEach { entity ->
-                    if (FileUtils.isTextFile(entity.name)) {
-                        dao.updateCategory(entity.relativePath, VaultManager.CAT_TEXTS)
-                        moved++
-                    }
-                }
+                // 必须连磁盘一起搬：全量同步按目录重建索引、category 完全由所在目录决定。
+                // 只改数据库标签时，用户一旦点「重建索引」，被迁移的文件会静默回到「其他」，
+                // 而迁移标志已置位、不会再跑第二次 —— 迁移等于永久失效。
+                val moved =
+                    VaultManager.migrateCategoryOnDisk(
+                        context = this@MainApplication,
+                        fileDao = dao,
+                        fromCategory = VaultManager.CAT_OTHERS,
+                        toCategory = VaultManager.CAT_TEXTS,
+                        shouldMove = { name -> FileUtils.isTextFile(name) },
+                    )
+                // 只有真正搬完才置位标志：抛异常时走 onFailure，下次启动继续重试剩余文件
                 prefs.edit().putBoolean("texts_category_migrated", true).apply()
                 if (moved > 0) PjmLogger.i("MainApplication", "文本分类迁移完成: " + moved + " 个文件")
             }.onFailure { e -> PjmLogger.w("MainApplication", "文本分类迁移跳过: " + e.message) }
@@ -317,7 +322,10 @@ class MainApplication :
         }
 
         override fun onLowMemory() {
-            DiscoveryPlayerPool.trimMemory()
+            // onLowMemory 在前台也会回调，而 trimMemory() 会 stop 正在播放的实例。
+            // 前台可见时调用等于「看视频看到一半被系统内存回调打断」，
+            // 因此这里只回收空闲池，不动在用实例。
+            DiscoveryPlayerPool.releaseIdle()
         }
 
         override fun onConfigurationChanged(newConfig: Configuration) = Unit

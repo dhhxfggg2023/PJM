@@ -378,17 +378,28 @@ object VaultManager {
         updateProgress(0.1f, context.getString(R.string.status_extracting, entity.name), taskId = TASK_EXTRACT)
         var count = 0
         var failed = false
+        // 单条目失败计数。旧实现只挂 onSuccess，落盘失败的条目既不计入 count、也不记日志、
+        // 也不通知用户：一个含 10 个条目的容器，若 3 个因空间不足/IO 错误写入失败，
+        // 界面仍显示「已成功提取 7 个」，用户以为内容完整 —— 而那 3 个条目
+        // 的源数据早已随容器一起不可见，等于静默丢文件。
+        var failedEntries = 0
+        var lastEntryError: String? = null
         try {
             CryptoUtils.decryptPjmToEntries(context, listOf(Uri.fromFile(file))) { name, input ->
-                digestFileToEntity(context, name, input).onSuccess {
-                    fileDao.upsertLocked(it)
-                    count++
-                    VaultManager.updateProgress(
-                        0.1f + 0.8f * (count / 100f).coerceAtMost(1f),
-                        context.getString(R.string.status_extracting, entity.name),
-                        taskId = TASK_EXTRACT,
-                    )
-                }
+                digestFileToEntity(context, name, input)
+                    .onFailure { failure ->
+                        failedEntries++
+                        lastEntryError = failure.message
+                        PjmLogger.e(TAG, "容器条目入库失败: " + name + " -> " + failure.message)
+                    }.onSuccess {
+                        fileDao.upsertLocked(it)
+                        count++
+                        VaultManager.updateProgress(
+                            0.1f + 0.8f * (count / 100f).coerceAtMost(1f),
+                            context.getString(R.string.status_extracting, entity.name),
+                            taskId = TASK_EXTRACT,
+                        )
+                    }
             }
         } catch (e: Exception) {
             failed = true
@@ -396,6 +407,15 @@ object VaultManager {
         }
         if (failed || count == 0) {
             updateProgress(0f, context.getString(R.string.error_extract_failed, entity.name), taskId = TASK_EXTRACT, isError = true)
+        } else if (failedEntries > 0) {
+            // 部分条目失败绝不能报「提取完成」：用户必须知道有几个没进来。
+            updateProgress(
+                1f,
+                context.getString(R.string.status_extract_partial, count, failedEntries),
+                taskId = TASK_EXTRACT,
+                isError = true,
+            )
+            PjmLogger.w(TAG, "容器部分条目未入库: " + count + " 成功 / " + failedEntries + " 失败，最后错误: " + lastEntryError)
         } else {
             updateProgress(1f, context.getString(R.string.status_extract_complete, count), taskId = TASK_EXTRACT)
         }
@@ -699,6 +719,91 @@ object VaultManager {
                     PjmLogger.i(TAG, "命名迁移完成：$count 个旧命名文件已统一为 前缀_yyyyMMdd_HHmmss.pjm.N 格式")
                 }
                 count
+            }
+        }
+
+    /**
+     * 把一批文件从 [fromCategory] 搬到 [toCategory]：**磁盘与索引同时迁移**。
+     *
+     * 为什么必须搬磁盘：全量同步（[fullSyncDatabase]）是按**目录**重建索引的，
+     * category 完全由文件所在目录决定。只改数据库标签不搬文件时，
+     * 用户一旦点「重建索引」或触发找回，被迁移的文件会静默回到原分类，
+     * 而一次性迁移标志已置位、不会再跑第二次 —— 迁移等于永久失效，
+     * 用户看到的是「分类里的文件凭空消失」（其实是被搬回去了）。
+     *
+     * 每个文件按「先改名、再更新索引」的顺序处理，索引更新影响 0 行时回滚磁盘改名，
+     * 与 [migrateLegacyPjmNaming] 保持同一套一致性策略。
+     *
+     * @param shouldMove 依据文件名判断该文件是否应搬到新分类；返回 false 表示跳过
+     * @return 成功迁移的文件数
+     */
+    suspend fun migrateCategoryOnDisk(
+        context: Context,
+        fileDao: FileDao,
+        fromCategory: String,
+        toCategory: String,
+        shouldMove: (String) -> Boolean,
+    ): Int =
+        withContext(PjmDispatchers.IO) {
+            mutex.withLock {
+                val fromDir = VaultPaths.getCategoryDir(context, fromCategory)
+                val toDir = VaultPaths.getCategoryDir(context, toCategory)
+                val candidates =
+                    runCatching { fromDir.listFiles()?.filter { it.isFile && !isTransientFile(it) } }
+                        .getOrNull()
+                        .orEmpty()
+                var moved = 0
+                var failed = 0
+                candidates.forEach { file ->
+                    if (!shouldMove(file.name)) return@forEach
+                    val target = File(toDir, file.name)
+                    if (target.exists()) {
+                        // 目标已有同名文件：正常不会发生（物理名带 UUID）。
+                        // 这种情况**不可重试自愈**（磁盘状态不会自己变），不能计入 failed ——
+                        // 计了就会每次冷启动重跑整目录、再抛一次、迁移标志永远不置位。
+                        // 与 migrateLegacyPjmNaming 的处理一致：只记警告并跳过。
+                        PjmLogger.w(TAG, "分类迁移跳过（目标已存在）: ${file.name} -> $toCategory")
+                        return@forEach
+                    }
+                    val oldRel = VaultPaths.getRelativePath(context, file)
+                    val newRel = VaultPaths.getRelativePath(context, target)
+                    if (!runCatching { file.renameTo(target) }.getOrDefault(false)) {
+                        failed++
+                        PjmLogger.w(TAG, "分类迁移失败（改名失败）: ${file.name} -> $toCategory")
+                        return@forEach
+                    }
+                    // 走 withDbWriteLock 并调用**单事务**的 renameRelativePathAndCategory：
+                    // 直接调 DAO 会绕过全库写锁（与 replaceCategories 等并发），
+                    // 而「改路径」与「改分类」拆成两次事务时，进程在中间被杀会留下
+                    // 「文件已搬到新目录、索引仍指向旧目录」—— 文件从所有列表消失。
+                    val updatedRows =
+                        withDbWriteLock {
+                            runCatching {
+                                fileDao.renameRelativePathAndCategory(
+                                    oldPath = oldRel,
+                                    newPath = newRel,
+                                    newName = file.name,
+                                    category = toCategory,
+                                    targetFileExistedBeforeRename = false,
+                                )
+                            }.getOrDefault(0)
+                        }
+                    if (updatedRows > 0) {
+                        moved++
+                    } else {
+                        // 索引里没有这条记录：把文件改回去，保持两边一致
+                        if (!runCatching { target.renameTo(file) }.getOrDefault(false)) {
+                            PjmLogger.e(TAG, "分类迁移严重错误：${file.name} 已改名但索引无对应记录且回滚失败")
+                        }
+                        failed++
+                    }
+                }
+                if (failed > 0) {
+                    // 不吞掉失败：调用方据此不写迁移标志，下次启动重试剩余文件
+                    throw IOException("分类迁移未完成：$failed 个文件失败（已成功 $moved 个）")
+                }
+                if (moved > 0) triggerRefresh()
+                moved
             }
         }
 
