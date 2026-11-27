@@ -75,7 +75,12 @@ object PermissionManager {
      */
     fun checkPermissions(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager()
+            // 这行在 MainActivity 的启动路径上：某些 ROM / 系统服务异常时
+            // isExternalStorageManager() 会抛异常（而不是返回 false），
+            // 未加防护就是「一打开应用就闪退」，用户完全无从恢复。
+            // 失败时保守地判为「未授权」——最坏只是多显示一次权限引导页，
+            // 绝不会在未授权状态下放行。
+            return runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
         }
         // Android 10 及以下：逐个检查运行时读写权限
         return REQUIRED_PERMISSIONS.all { permission ->
@@ -85,8 +90,16 @@ object PermissionManager {
 
     /** 打开系统权限设置页：R+ 优先引导到「所有文件访问」，其余落到应用详情页 */
     fun openPermissionSettings(activity: Activity) {
-        // R+ 且尚未授予全盘访问时，直接跳到该权限的专属设置页
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+        // R+ 且尚未授予全盘访问时，直接跳到该权限的专属设置页。
+        // isExternalStorageManager() 必须与 checkPermissions 一样做异常防护：
+        // 这个函数现在被放在 MainActivity 的启动路径上，某些 ROM 抛异常时
+        // 未防护就等于「一打开应用就闪退」—— 而且崩溃点从 checkPermissions
+        // 挪到了这里，更难联想到权限。判定失败时保守地当作「未授权」，
+        // 正好就是要引导用户去开启的那条分支。
+        val hasAllFiles =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        if (!hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 val intent =
                     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
@@ -94,7 +107,10 @@ object PermissionManager {
                     }
                 activity.startActivity(intent)
             } catch (e: Exception) {
-                activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                // 兜底再失败（ActivityNotFoundException 等）时保持静默：
+                // 权限页本身还有「打开设置」按钮，最坏是不跳转，绝不能因此崩溃。
+                runCatching { activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                    .onFailure { PjmLogger.w("PermissionManager", "打开权限设置页失败: " + it.message) }
             }
         } else {
             try {

@@ -6,6 +6,7 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -31,13 +32,22 @@ class ThumbnailSyncManager
         @ApplicationContext private val context: Context,
         private val fileDao: FileDao,
     ) {
-        private var syncJob: Job? = null
-
         /** 上次清扫孤儿指纹的时间；构建全量图片集合代价高，需要限频 */
+        @Volatile
         private var lastFingerprintSweepAt = 0L
+
+        /**
+         * 每个视频的解码失败次数。
+         * 解码不出缩略图的视频（0 字节、编码不支持、分片流）永远生成不出来，
+         * 不记次数就会每轮都白解一遍、反复耗电。
+         */
+        private val failedAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
         private companion object {
             const val FINGERPRINT_SWEEP_INTERVAL_MS = 30L * 60 * 1000
+
+            /** 同一视频连续解码失败多少次后，本进程内不再重试 */
+            const val MAX_DECODE_ATTEMPTS = 3
         }
 
         /** 解码并发限制（避免与浏览列表解码抢 IO） */
@@ -60,24 +70,48 @@ class ThumbnailSyncManager
          *
          * @param initialDelayMs 启动延迟，冷启动时让位首屏加载
          */
+        @Volatile
+        private var syncJob: Job? = null
+
+        /** 正在进行的调度锁：scheduleSync 会被主线程与 IO 线程同时调用 */
+        private val scheduleLock = Any()
+
         fun scheduleSync(initialDelayMs: Long = 2000) {
-            if (syncJob?.isActive == true) return
-            syncJob =
-                MainApplication.applicationScope.launch {
-                    delay(initialDelayMs)
-                    // 有其他任务进行中时等待让位，不抢占进度提示
-                    while (isActive && VaultManager.isOperationActive) delay(10_000)
-                    while (isActive) {
-                        if (VaultManager.isOperationActive) {
-                            delay(10_000)
-                            continue
-                        }
-                        val more = syncOnce()
-                        if (!more) break
-                        delay(1500)
-                    }
-                }
+            // 「检查后赋值」不加锁时，主线程（MainApplication.onCreate）与 IO 线程
+            // （refreshSignal 收集协程）可能同时通过判断、各自 launch，
+            // 后写者覆盖前者的 Job 引用 —— 先启动的那个协程从此无人引用、无法取消，
+            // 会一直循环 syncOnce() 反复解码视频帧（耗电、抢 IO）。
+            synchronized(scheduleLock) {
+                if (syncJob?.isActive == true) return
+                syncJob = MainApplication.applicationScope.launch { runSyncLoop(initialDelayMs) }
+            }
         }
+
+        /** 一轮一轮对齐缩略图，直到没有可处理的缺口或被取消 */
+        private suspend fun runSyncLoop(initialDelayMs: Long) {
+            delay(initialDelayMs)
+            // 有其他任务进行中时等待让位，不抢占进度提示
+            while (currentCoroutineContext().isActive && VaultManager.isOperationActive) delay(10_000)
+            while (currentCoroutineContext().isActive) {
+                if (VaultManager.isOperationActive) {
+                    delay(10_000)
+                    continue
+                }
+                if (!syncOnce()) break
+                // 解码失败（0 字节 / 编码不支持 / 分片流）的视频永远生成不出缩略图，
+                // missing 集合不会收敛，旧实现 1.5 秒一轮无退避地反复
+                // setDataSource + getFrameAtTime，持续耗电发热。
+                // 连续空转时指数退避，给系统与用户一个喘息窗口。
+                idleRounds++
+                delay(backoffMs(idleRounds))
+            }
+        }
+
+        /** 连续「还有缺失但没生成出一个」的轮次，用于退避 */
+        @Volatile
+        private var idleRounds = 0
+
+        private fun backoffMs(rounds: Int): Long = ThumbnailSyncPolicy.backoffMs(rounds)
 
         /**
          * 执行一轮对齐：先清理孤儿缩略图，再生成缺失缩略图。
@@ -139,21 +173,106 @@ class ThumbnailSyncManager
 
             // 2) 只处理缺缩略图的视频，数量在几十到一千量级
             val missing = videos.filter { !ThumbnailCache.hasThumbnail(context, it) }
-            if (missing.isEmpty()) return false
+            if (missing.isEmpty()) {
+                // 全部对齐：顺手清掉不再相关的失败计数，避免进程内无界增长
+                failedAttempts.keys.retainAll(videos.mapTo(HashSet()) { it.relativePath })
+                return false
+            }
 
-            // 3) 分批生成；期间用户操作抢占时让位，下一轮继续
-            val batch = missing.take(BATCH_SIZE)
+            // 3) 分批生成；期间用户操作抢占时让位，下一轮继续。
+            // 批次选取整体交给 ThumbnailSyncPolicy.selectBatch：它先剔除已达失败上限的视频、
+            // 再取前 N 个。顺序不能反 —— 反了就等于「坏文件继续占满每一个批次」。
+            val missingPaths = missing.map { it.relativePath }
+            val batchPaths = ThumbnailSyncPolicy.selectBatch(missingPaths, failedAttempts, BATCH_SIZE)
+            if (batchPaths.isEmpty()) {
+                // 剩下全是解不出来的坏文件：本轮到此为止（返回 false 结束循环），
+                // 不再空转；用户下次真正删掉/替换这些文件后会重新进入候选。
+                return false
+            }
+            val batchByPath = missing.associateBy { it.relativePath }
+            val batch = batchPaths.mapNotNull { batchByPath[it] }
+            var generated = 0
             batch.forEach { entity ->
                 if (VaultManager.isOperationActive) return true
                 decodeSemaphore.withPermit {
                     withContext(Dispatchers.IO) {
                         try {
-                            ThumbnailCache.generateVideoThumbnail(context, entity)
+                            if (ThumbnailCache.generateVideoThumbnail(context, entity) != null) {
+                                generated++
+                                // 这个视频能出缩略图，把它从失败计数里清掉
+                                failedAttempts.remove(entity.relativePath)
+                            } else {
+                                // 解码失败（0 字节、编码不支持、分片流）的视频永远生成不出缩略图；
+                                // 记次数，超过阈值后本轮跳过，避免每轮都白解一遍。
+                                val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
+                                failedAttempts[entity.relativePath] = attempts
+                            }
                         } catch (_: Exception) {
+                            val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
+                            failedAttempts[entity.relativePath] = attempts
                         }
                     }
                 }
             }
-            return missing.size > BATCH_SIZE
+            // 本轮真的产出了缩略图 → 重置退避；一个都没产出说明卡在坏文件上
+            if (generated > 0) idleRounds = 0
+            // 从已经算好的 missing 派生，不要对全库视频再逐条 stat 一遍
+            // （那是 O(N) 次磁盘 IO，恰好与本同步任务「降低后台 IO」的目标相反）。
+            return ThumbnailSyncPolicy.hasRemaining(missingPaths, failedAttempts)
         }
     }
+
+/**
+ * 缩略图同步的纯策略：退避节奏与批次筛选。
+ *
+ * 抽成独立对象是为了让这两条规则可被纯 JVM 测试直接验证 ——
+ * 在测试里复制一份实现是防不住回归的（实现改错，副本照旧通过）。
+ */
+internal object ThumbnailSyncPolicy {
+    /** 同一视频连续解码失败多少次后不再重试（避免每轮白解一遍） */
+    const val MAX_DECODE_ATTEMPTS = 3
+
+    /** 连续空转时的退避间隔：1.5s → 3s → 6s → 12s → 24s，上限 30s */
+    fun backoffMs(rounds: Int): Long {
+        if (rounds <= 1) return 1500L
+        val shifted = 1500L shl (rounds - 1).coerceAtMost(5)
+        return shifted.coerceAtMost(30_000L)
+    }
+
+    /**
+     * 该视频本轮是否仍值得尝试。
+     *
+     * 必须参与**批次选取**而不只是收敛判定：视频列表顺序固定（lastModified 倒序），
+     * 坏文件会一直排在队头；若只把上限用在收敛判定，40 个坏文件会永久占满每一批，
+     * 后面的好视频一个都进不来，循环也永不收敛。
+     */
+    fun isEligible(
+        relativePath: String,
+        failedAttempts: Map<String, Int>,
+    ): Boolean = (failedAttempts[relativePath] ?: 0) < MAX_DECODE_ATTEMPTS
+
+    /**
+     * 从「按既有序号排好的缺失列表」里挑出本轮该处理的批次。
+     *
+     * 先把达到失败上限的坏文件过滤掉，再取前 [batchSize] 个 —— 顺序不能反。
+     * 反了（先 take 再过滤）就等于「坏文件继续占满每一个批次」。
+     * 这是本同步任务最容易回归的一处，因此把整个决策收进这个纯函数，
+     * 测试直接用真实列表（坏文件在队头、好文件在队尾）验证。
+     *
+     * @param orderedPaths 已按查询顺序排好的缺失缩略图的相对路径
+     */
+    fun selectBatch(
+        orderedPaths: List<String>,
+        failedAttempts: Map<String, Int>,
+        batchSize: Int,
+    ): List<String> =
+        orderedPaths
+            .filter { isEligible(it, failedAttempts) }
+            .take(batchSize)
+
+    /** 过滤之后是否还有值得重试的项（决定循环继续还是收敛） */
+    fun hasRemaining(
+        orderedPaths: List<String>,
+        failedAttempts: Map<String, Int>,
+    ): Boolean = orderedPaths.any { isEligible(it, failedAttempts) }
+}
