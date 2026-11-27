@@ -65,6 +65,14 @@ object ShizukuBridge {
     private val _serviceReady = MutableStateFlow(false)
     val serviceReady: StateFlow<Boolean> = _serviceReady.asStateFlow()
 
+    /**
+     * UserService 的 AIDL 代理。
+     *
+     * 必须 @Volatile：写入发生在 ServiceConnection 回调（binder 线程）与 binderDeadListener，
+     * 读取发生在 withService 及各文件操作的调用线程。没有 happens-before 时读线程可能
+     * 一直看到 null，表现为「服务已连接但文件操作始终走回退路径」。
+     */
+    @Volatile
     private var boundService: IFileBridgeService? = null
 
     private val requestPermissionListener =
@@ -87,6 +95,13 @@ object ShizukuBridge {
             _authState.value = AuthState.NotRunning
             _serviceReady.value = false
             boundService = null
+            // 必须显式解绑：Shizuku 侧仍保留上一次的 UserService 记录，
+            // 不解除就再次 bindUserService 会拿到一个不再回调 onServiceConnected 的僵尸连接，
+            // 表现为「Shizuku 重启后必须杀掉 App 才能恢复文件访问」。
+            val args = userServiceArgs
+            if (args != null) {
+                runCatching { Shizuku.unbindUserService(args, serviceConnection, true) }
+            }
         }
 
     /** Shizuku 13.x 使用标准 android.content.ServiceConnection */

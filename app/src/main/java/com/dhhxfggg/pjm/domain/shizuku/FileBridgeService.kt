@@ -20,6 +20,12 @@ import java.io.FileOutputStream
 class FileBridgeService : IFileBridgeService.Stub() {
     companion object {
         private const val TAG = "FileBridgeService"
+
+        /**
+         * 单目录 list 的条目上限，与 FileServerMain.LIST_MAX_ENTRIES 保持一致：
+         * 两条通道回传的是同一种数据结构，上限不同会让「换个通道就能炸」。
+         */
+        private const val LIST_MAX_ENTRIES = 4000
     }
 
     override fun listFiles(path: String): Array<String> {
@@ -30,8 +36,15 @@ class FileBridgeService : IFileBridgeService.Stub() {
         return try {
             val dir = File(path)
             if (!dir.exists() || !dir.isDirectory) return emptyArray()
-            dir
-                .listFiles()
+            // 单目录条目上限：AIDL 一次回传的是一个 Array<String>，几万条目会超过
+            // Binder 的 1MB 事务上限，调用方拿到的是 TransactionTooLarge 或半截数组。
+            // 超限时明确返回空数组并由调用方改走 walk（walk 有 20000 条上限且带截断标志）。
+            val all = dir.listFiles()
+            if (all != null && all.size > LIST_MAX_ENTRIES) {
+                Log.w(TAG, "listFiles 条目过多(${all.size} > $LIST_MAX_ENTRIES)，请改用 walk: $path")
+                return emptyArray()
+            }
+            all
                 ?.mapNotNull { f ->
                     try {
                         val type = if (f.isDirectory) "D" else "F"

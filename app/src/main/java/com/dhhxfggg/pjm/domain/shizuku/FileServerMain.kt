@@ -7,7 +7,10 @@ import java.util.concurrent.ConcurrentHashMap
  * PJM 内置特权服务入口（app_process 启动）。
  *
  * 通过 adb 以 shell (UID 2000) 身份运行：
- *   adb shell sh /sdcard/Android/data/com.dhhxfggg.pjm/start.sh
+ *   adb shell sh /sdcard/Android/data/com.dhhxfggg.pjm/files/start.sh
+ *   （脚本按自身位置推导 IO 目录，不依赖执行者的当前用户；但 adb 固定以 user 0
+ *     运行，工作资料 / 多用户下读不到本用户存储（实测 Permission denied），
+ *     那种场景只能用 Shizuku 启动。）
  *
  * 通信方式：文件队列（而非 TCP socket —— Android 14 SELinux 禁止
  * untrusted_app 连接 shell 域监听的 TCP 端口）。
@@ -48,6 +51,15 @@ object FileServerMain {
      * 实际缺文件"的列表，那种错误比慢得多更糟。调用方收到 ERR 会退回逐目录遍历。
      */
     private const val WALK_MAX_ENTRIES = 20000
+
+    /**
+     * 单目录 list 的条目上限。
+     *
+     * walk 通道返回的是整棵树的文件清单（有 20000 条上限），而 list 只列一层目录；
+     * 一层目录超过这个数量几乎是「下载缓存根目录」这种极端情况，此时应改走 walk。
+     * 重点是**不要**把几万行拼成一条响应：那会直接撑爆 Binder 事务。
+     */
+    internal const val LIST_MAX_ENTRIES = 4000
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -237,10 +249,18 @@ object FileServerMain {
         println("PJM server got req: ${reqFile.name}, lines=${lines.size}, first=${lines.firstOrNull()}")
         System.out.flush()
         if (lines.isEmpty()) return
-        // 第一行鉴权
+        // 第一行鉴权。
+        // 失败时必须写回响应文件：客户端在等 resp_<seq>.txt，服务端直接 return 的话
+        // 它要白等满一次超时（15s/60s），表现为「文件操作莫名卡住然后失败」，日志里还看不到原因。
+        // 同时不要把 token 原文打进日志：它存放在应用外部目录，日志又常被导出分享。
         if (lines[0] != AUTH_TOKEN) {
-            println("PJM server: auth failed: [${lines[0]}] vs [$AUTH_TOKEN]")
+            println("PJM server: auth failed (token mismatch) for ${reqFile.name}")
             System.out.flush()
+            val seq = reqFile.name.removePrefix(REQ_PREFIX).removeSuffix(".txt")
+            val respFile = File(ioDir, "${RESP_PREFIX}$seq.txt")
+            val tmpFile = File(ioDir, "${RESP_PREFIX}$seq.tmp")
+            tmpFile.writeText("ERR\tunauthorized\n")
+            if (!tmpFile.renameTo(respFile)) respFile.writeText("ERR\tunauthorized\n")
             return
         }
         // 第二行命令
@@ -269,18 +289,25 @@ object FileServerMain {
                             // 名字里出现它时按 `|` 切分会静默截断路径、把大小读成 0，
                             // 且不报任何错。NUL 是 POSIX 文件名里唯一不可能出现的字节。
                             // 与 walk 通道 / AIDL 通道（FileBridgeService）保持同一套编码。
-                            val items =
-                                dir
-                                    .listFiles()
-                                    ?.mapNotNull { f ->
-                                        try {
-                                            val type = if (f.isDirectory) "D" else "F"
-                                            "$type\u0000${f.name}\u0000${f.length()}"
-                                        } catch (_: Exception) {
-                                            null
-                                        }
-                                    }?.joinToString("\n") ?: ""
-                            "OK\t$items"
+                            val children = dir.listFiles()
+                            if (children != null && children.size > LIST_MAX_ENTRIES) {
+                                // 不设上限时，一个几万条目的目录会被拼成一个巨大的单行响应，
+                                // 一次 IPC 就超过 Binder 的 1MB 事务上限，结果是 TransactionTooLarge
+                                // 被系统杀掉或静默截断。目录分页由调用方负责（walk 通道仍可整棵树一次取）。
+                                "ERR\tlist too large (>$LIST_MAX_ENTRIES)"
+                            } else {
+                                val items =
+                                    children
+                                        ?.mapNotNull { f ->
+                                            try {
+                                                val type = if (f.isDirectory) "D" else "F"
+                                                "$type\u0000${f.name}\u0000${f.length()}"
+                                            } catch (_: Exception) {
+                                                null
+                                            }
+                                        }?.joinToString("\n") ?: ""
+                                "OK\t$items"
+                            }
                         }
                     }
                     "copy" -> {

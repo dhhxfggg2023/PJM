@@ -27,6 +27,11 @@ class PrivilegedPathsTest {
         assertFalse("DCIM 整目录不可删", PrivilegedPaths.isSafeDeleteTarget("/storage/emulated/0/DCIM"))
         assertFalse("Download 整目录不可删", PrivilegedPaths.isSafeDeleteTarget("/storage/emulated/0/Download"))
         assertTrue("应用缓存子目录可删", PrivilegedPaths.isSafeDeleteTarget("/storage/emulated/0/Android/data/tv.danmaku.bili/download/123"))
+        // 纯路径白名单不认识业务语义：B 站下载根之外的整目录删除由 BiliSettingsController 守卫。
+        assertTrue(
+            "路径守卫只判层级，业务边界由调用方负责",
+            PrivilegedPaths.isSafeDeleteTarget("/storage/emulated/0/Documents/project/sub"),
+        )
     }
 
     @Test
