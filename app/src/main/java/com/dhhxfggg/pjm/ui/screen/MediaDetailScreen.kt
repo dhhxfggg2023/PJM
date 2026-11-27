@@ -348,7 +348,11 @@ private fun VideoPage(
     val isAppVisible = rememberIsAppVisible()
     LaunchedEffect(exoPlayer, isActive, isAppVisible) {
         val p = exoPlayer ?: return@LaunchedEffect
-        p.playWhenReady = isActive && isAppVisible
+        val shouldPlay = isActive && isAppVisible
+        // 内存压力会把在用实例 stop 到 IDLE：此时 playWhenReady 不会触发重新缓冲，
+        // 必须先 prepare()，否则详情页视频在切后台回来后永久黑屏。
+        if (shouldPlay && DiscoveryPlayerPool.needsReprepare(p)) p.prepare()
+        p.playWhenReady = shouldPlay
         if (!isActive) p.pause()
     }
 

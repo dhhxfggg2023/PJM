@@ -31,6 +31,8 @@ import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmSlider
+import com.dhhxfggg.pjm.ui.navigation.NavTab
+import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
@@ -335,6 +337,37 @@ internal fun DiscoverySettings(
             "audios" to R.string.cat_short_audios,
         )
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // 页签可见性放在「发现页」设置里：用户想收起哪一页，第一反应是来这里找。
+        // 隐藏集合存的是「不要显示什么」，主页由 NavTabPolicy 钉死永远可见。
+        SettingsCategory(title = stringResource(R.string.settings_cat_bottom_tabs)) {
+            Text(
+                text = stringResource(R.string.settings_desc_bottom_tabs),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            NavTab.entries
+                .filter { it !in NavTabPolicy.PINNED }
+                .forEach { tab ->
+                    val visible = tab.id !in settings.hiddenNavTabs
+                    SettingsSwitch(
+                        icon = if (tab == NavTab.DISCOVERY) Lucide.Compass else Lucide.LayoutGrid,
+                        title = stringResource(tab.labelRes),
+                        description = stringResource(R.string.settings_desc_tab_visible),
+                        checked = visible,
+                        onCheckedChange = { checked ->
+                            // 关掉开关 = 把该页签加进隐藏集合；打开 = 移除。
+                            val next =
+                                if (checked) {
+                                    settings.hiddenNavTabs - tab.id
+                                } else {
+                                    settings.hiddenNavTabs + tab.id
+                                }
+                            settingsViewModel.updateSetting(Settings.KEY_HIDDEN_NAV_TABS, next)
+                        },
+                    )
+                }
+        }
         SettingsCategory(title = stringResource(R.string.discovery_default_cat)) {
             Text(
                 text = stringResource(R.string.discovery_default_cat_hint),
@@ -690,9 +723,17 @@ internal fun BilibiliSettings(
     // 电脑 adb 启动内置特权服务的命令对话框（命令带设备序列号，避免多设备时发错目标）
     if (showPrivilegedAdbDialog) {
         // 先弹窗、再算命令：取设备序列号要走系统调用，不能拖慢弹窗第一帧
-        val adbCommand by produceState(initialValue = "") {
-            value = withContext(Dispatchers.IO) { EmbeddedPrivilegedIo.getStartCommand(context) }
+        // 空串有两种完全不同的原因：外部存储不可用 vs. 运行在工作资料/其他用户下。
+        // 一起算出来，UI 才能给出正确指引（后者只能改用 Shizuku）。
+        val adbState by produceState(initialValue = "" to false) {
+            value =
+                withContext(Dispatchers.IO) {
+                    val command = EmbeddedPrivilegedIo.getStartCommand(context)
+                    command to !EmbeddedPrivilegedIo.isPrimaryUser(context)
+                }
         }
+        val adbCommand = adbState.first
+        val adbCommandSecondaryUser = adbState.second
         PjmAeroDialog(
             onDismissRequest = { showPrivilegedAdbDialog = false },
             title = stringResource(R.string.settings_title_adb_start_service_dialog),
@@ -723,7 +764,23 @@ internal fun BilibiliSettings(
                             ).background(MaterialTheme.colorScheme.surfaceVariant)
                             .padding(12.dp),
                 ) {
-                    Text(adbCommand, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    if (adbCommand.isEmpty()) {
+                        // getStartCommand 返回空串：直接显示空白框会让用户以为「命令还没加载完」
+                        // 而一直等，必须明确说明失败原因，并区分两种成因。
+                        Text(
+                            stringResource(
+                                if (adbCommandSecondaryUser) {
+                                    R.string.dialog_msg_adb_command_secondary_user
+                                } else {
+                                    R.string.dialog_msg_adb_command_unavailable
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        Text(adbCommand, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(

@@ -67,6 +67,7 @@ import com.dhhxfggg.pjm.ui.theme.PresetRose
 import com.dhhxfggg.pjm.ui.theme.PresetSage
 import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,8 +78,20 @@ import java.io.File
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private companion object {
+        /** 权限自动引导的持久化标记所在的偏好文件 */
+        const val PERMISSION_PREFS = "pjm_permission_prefs"
+
+        /** 是否已经自动跳转过一次「所有文件访问」设置页 */
+        const val KEY_PERMISSION_AUTO_PROMPTED = "auto_prompted_all_files_access"
+    }
+
     private val settingsViewModel: SettingsViewModel by viewModels()
     private val cryptoViewModel: CryptoViewModel by viewModels()
+
+    // 只用于「系统授权删除成功后回写接管账本」：删除发生在 Activity 侧，
+    // 后台扫描引擎无从得知，账本里的 DELETE_FAILED 需要有人改回 IMPORTED。
+    private val takeoverViewModel: TakeoverViewModel by viewModels()
 
     private var permissionsGrantedState by mutableStateOf(false)
     private var shareGatewayUris by mutableStateOf<List<Uri>?>(null)
@@ -88,9 +101,18 @@ class MainActivity : ComponentActivity() {
 
     private var deletePendingUris by mutableStateOf<List<Uri>?>(null)
 
+    /**
+     * 点「接管删除失败」通知后待发起的系统删除请求。
+     *
+     * 不能在 onCreate/handleIntent 里直接 launch：那时 Activity 还没 RESUMED，
+     * 发起 IntentSender 请求在部分 ROM 上会抛 IllegalStateException。
+     */
+    private var pendingSystemDeleteForTakeover: List<Uri>? = null
+
     // 权限门：Android 11+ 的「所有文件访问」允许用户跳过（保险库本身不需要它）
     private var permissionBypassed by mutableStateOf(false)
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
+
     private var deleteCandidateUris: List<Uri>? = null // 增加候选池，防止系统/自定义弹窗冲突
     private lateinit var deleteResultLauncher: ActivityResultLauncher<IntentSenderRequest>
 
@@ -107,6 +129,10 @@ class MainActivity : ComponentActivity() {
             registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
                 if (res.resultCode == RESULT_OK) {
                     PjmLogger.i("MainActivity", "System delete confirmed by user")
+                    // 删除是在 Activity 侧走系统授权完成的，后台扫描引擎无从得知：
+                    // 不回写账本的话，设置页的「N 个文件删不掉」会一直挂着到 7 天后被清理，
+                    // 用户会以为刚才的删除没生效。
+                    markTakeoverDeletesResolved(deleteCandidateUris.orEmpty())
                     deleteCandidateUris = null
                     deletePendingUris = null
                     Toast.makeText(this, getString(R.string.toast_original_files_deleted), Toast.LENGTH_SHORT).show()
@@ -128,7 +154,9 @@ class MainActivity : ComponentActivity() {
                 checkPermissionsInternal()
             }
         checkPermissionsInternal()
-        requestMissingPermissions()
+        // 不在 onCreate 里直接跳系统设置页：此时 Activity 还没可见，冷启动会被设置页覆盖，
+        // 部分 ROM 上表现为「白屏闪一下再跳走」，也会打乱紧随其后的 handleIntent。
+        // 真正的跳转放在 onResume（见 requestMissingPermissions 的调用点）。
         handleIntent(intent)
 
         setContent {
@@ -203,6 +231,9 @@ class MainActivity : ComponentActivity() {
                                 AppNavHost(
                                     startDestination = Screen.Main.route,
                                     pendingRoute = initialRoute,
+                                    // 底栏页签可见性由设置页控制：隐藏的页面不占底栏位置，
+                                    // 以后功能页变多时用户能自己收起来。
+                                    hiddenTabIds = settings.hiddenNavTabs,
                                 )
                             }
 
@@ -286,7 +317,15 @@ class MainActivity : ComponentActivity() {
                                     modifier =
                                         Modifier
                                             .fillMaxSize()
-                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.1f)),
+                                            // Modifier.blur 只在 API 31+ 生效（低版本是 no-op）。
+                                            // 低版本上如果还留 10% 透明，遮罩等于没有：
+                                            // 缩略图、文件名、播放画面全都清晰可读。
+                                            // 没有真正的模糊可用时，必须用不透明遮罩把它们彻底盖住。
+                                            .background(
+                                                MaterialTheme.colorScheme.surface.copy(
+                                                    alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.1f else 1f,
+                                                ),
+                                            ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     // 仅展示一个大图标引导
@@ -329,6 +368,27 @@ class MainActivity : ComponentActivity() {
             setRecentsScreenshotEnabled(true)
         }
         checkPermissionsInternal()
+        // 只在**首次**自动引导：Android 11+ 没有运行时权限能解锁共享存储，
+        // 唯一入口是「所有文件访问」设置页。但每次都跳会让用户每次冷启动都被弹走
+        // （permissionBypassed 只在内存里，进程重启就失效）。
+        // 因此用持久化标记确保只自动引导一次，之后停留在权限页由用户主动点。
+        if (!PermissionManager.checkPermissions(this) && !hasAutoPromptedPermission()) {
+            markAutoPromptedPermission()
+            requestMissingPermissions()
+        }
+        // 通知里带来的「删除失败」请求在这里才真正发起：此刻 Activity 已 RESUMED，
+        // 系统授权框能正常弹出（见 handleIntent 里的说明）。
+        pendingSystemDeleteForTakeover?.let { uris ->
+            pendingSystemDeleteForTakeover = null
+            triggerSystemDelete(uris)
+        }
+    }
+
+    /** 是否已经自动引导过一次权限设置页（持久化，跨进程有效） */
+    private fun hasAutoPromptedPermission(): Boolean = getSharedPreferences(PERMISSION_PREFS, MODE_PRIVATE).getBoolean(KEY_PERMISSION_AUTO_PROMPTED, false)
+
+    private fun markAutoPromptedPermission() {
+        getSharedPreferences(PERMISSION_PREFS, MODE_PRIVATE).edit().putBoolean(KEY_PERMISSION_AUTO_PROMPTED, true).apply()
     }
 
     override fun onPause() {
@@ -388,6 +448,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 系统授权删除成功后，把接管账本里对应的 DELETE_FAILED 行改回 IMPORTED。
+     *
+     * 只影响已经收尾（已入库）的行：状态过滤写在 SQL 里，其它状态不会被误改。
+     * 失败只记日志 —— 这只是让设置页计数尽快归零，不该因为一次 DB 异常影响用户操作。
+     */
+    private fun markTakeoverDeletesResolved(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        takeoverViewModel.markDeletesResolved(uris)
+    }
+
     private fun performFinalDelete(uris: List<Uri>) {
         lifecycleScope.launch(Dispatchers.IO) {
             var deletedCount = 0
@@ -408,6 +479,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (deletedCount > 0) {
+                // 自定义弹窗这条回退路径同样要回写账本：用户确实删掉了，
+                // 设置页的「N 个文件删不掉」必须跟着归零，否则界面在说谎。
+                markTakeoverDeletesResolved(uris)
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@MainActivity, getString(R.string.toast_cleaned_originals, deletedCount), Toast.LENGTH_SHORT).show()
                 }
@@ -646,8 +720,15 @@ class MainActivity : ComponentActivity() {
         if (!takeoverFailedUris.isNullOrEmpty()) {
             val uris = takeoverFailedUris.mapNotNull { raw -> runCatching { Uri.parse(raw) }.getOrNull() }.take(20)
             if (uris.isNotEmpty()) {
-                deletePendingUris = uris
                 PjmLogger.i("MainActivity", "接管失败通知：${uris.size} 个原文件待处理")
+                // 直接走系统删除请求（用户点通知的本意就是「把这些删掉」）：
+                // 之前只把 uri 塞进自定义弹窗，而弹窗最后用 contentResolver.delete 逐条删，
+                // 在 Android 11+ 没有全盘访问时同样是 SecurityException —— 用户点两次还是删不掉。
+                // triggerSystemDelete 会优先弹系统授权框；系统框不可用时才回退自定义弹窗。
+                // 这里只登记、不立即 launch：handleIntent 在 onCreate 里跑，此时 Activity 还没
+                // RESUMED，此时 launch 一个 IntentSender 在部分 ROM 上会抛 IllegalStateException；
+                // 真正的发起放在 onResume（见 pendingSystemDeleteForTakeover 的消费点）。
+                pendingSystemDeleteForTakeover = uris
                 return
             }
         }
@@ -724,10 +805,32 @@ class MainActivity : ComponentActivity() {
      * Android 13+ 的 POST_NOTIFICATIONS 同样从未请求，前台服务进度通知因此不显示。
      */
     private fun requestMissingPermissions() {
-        if (!PermissionManager.checkPermissions(this) && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            permissionLauncher.launch(PermissionManager.REQUIRED_PERMISSIONS)
-            return
+        requestStorageAccessIfMissing()
+        // 通知权限必须**独立**于存储权限处理：
+        // 两者条件互斥（存储未授予时上面会提前 return），
+        // 一旦写在上面的 if 后面，已授予全盘访问的设备就再也不会被请求通知权限，
+        // 前台服务的进度通知因此静默不显示。
+        requestNotificationPermissionIfMissing()
+    }
+
+    /** Android 11+ 引导到「所有文件访问」设置页；10 及以下弹运行时权限 */
+    private fun requestStorageAccessIfMissing() {
+        if (!PermissionManager.checkPermissions(this)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                // Android 10 及以下：运行时读写权限可以弹窗申请
+                permissionLauncher.launch(PermissionManager.REQUIRED_PERMISSIONS)
+                return
+            }
+            // Android 11+：没有任何运行时权限能解锁共享存储，唯一入口是「所有文件访问」设置页。
+            // 旧实现只在 SDK < R 时申请，R+ 分支只处理通知权限 —— 于是用户在没有全盘访问时
+            // 一次请求都不会收到，权限页永远停在未授权状态（用户以为应用坏了）。
+            // 这里必须主动把用户送到那个设置页。
+            PermissionManager.openPermissionSettings(this)
         }
+    }
+
+    /** Android 13+ 的通知权限：被拒时前台服务的进度通知不可见，必须单独申请一次 */
+    private fun requestNotificationPermissionIfMissing() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED

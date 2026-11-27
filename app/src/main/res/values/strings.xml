@@ -46,10 +46,10 @@
     <string name="status_processing_split_volume">正在处理混淆分卷: %1$s</string>
     <string name="status_ingesting_file">正在入库: %1$s</string>
     <string name="status_updating_index">正在更新索引…</string>
-    <string name="status_ingestion_complete_with_skips">入库完成 (跳过 %1$d 个重复文件)</string>
     <string name="status_all_tasks_complete">任务全部完成</string>
     <string name="status_extracting">正在解压: %1$s</string>
     <string name="status_extract_complete">提取完成：%1$d 个文件已入库</string>
+    <string name="status_extract_partial">提取部分完成：成功 %1$d 个，失败 %2$d 个（失败条目未入库）</string>
     <string name="error_extract_failed">提取失败：%1$s</string>
     <string name="status_recovering_files">正在自动找回以前的文件…</string>
     <string name="status_recovering_assets">正在自动找回资源…</string>
@@ -83,6 +83,7 @@
     <string name="error_decrypt_failed">解密失败: %1$s</string>
     <string name="error_open_file_failed">无法打开文件: %1$s</string>
     <string name="error_delete_failed">删除失败: %1$s</string>
+    <string name="toast_batch_delete_failed">删除失败，文件仍完整保留在库中，请重试</string>
     <string name="error_export_failed">导出失败: %1$s</string>
     <string name="error_read_failed">读取失败</string>
     <string name="error_processing_failed">处理失败: %1$s</string>
@@ -284,6 +285,9 @@
     <string name="settings_cat_bili">Bilibili 内容适配</string>
     <string name="settings_cat_maintenance">高级维护工具</string>
     <string name="settings_cat_interaction">交互</string>
+    <string name="settings_cat_bottom_tabs">底部导航</string>
+    <string name="settings_desc_bottom_tabs">收起不常用的页面。主页固定显示；被收起的页面仍可通过其它入口进入。</string>
+    <string name="settings_desc_tab_visible">关闭后在底部导航里隐藏这一页</string>
     <string name="settings_title_predictive_back">预测性返回手势</string>
     <string name="settings_desc_predictive_back">返回时先跟手预览，松手才真正返回（系统支持时生效）</string>
     <string name="settings_cat_theme_colors">色彩与主题</string>
@@ -331,6 +335,8 @@
     <string name="action_copy_command">复制命令</string>
     <string name="dialog_label_steps">步骤：</string>
     <string name="dialog_msg_adb_steps">1. 手机 USB 连接电脑，开启开发者选项 + USB 调试\n2. 在电脑终端执行下面这条命令（已带你的设备序列号）\n3. 服务启动后即可以 shell 身份访问所有应用目录</string>
+    <string name="dialog_msg_adb_command_unavailable">无法生成启动脚本（外部存储不可用），请检查存储权限后重试。</string>
+    <string name="dialog_msg_adb_command_secondary_user">当前运行在工作资料 / 其他用户下，电脑 adb 以主用户身份执行，读不到本用户的脚本目录，因此无法用 adb 命令启动。请改用 Shizuku 方式启动特权服务。</string>
     <string name="dialog_msg_adb_multi_device_hint">若 adb 提示多个设备，请先运行 adb devices 查看你手机的序列号，再手动替换命令中的 -s 参数。</string>
 
     <!-- Bili 目录授权与选择器 -->

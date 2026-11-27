@@ -11,6 +11,8 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.*
+import com.dhhxfggg.pjm.ui.navigation.NavTab
+import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -42,6 +44,8 @@ data class SettingsUiState(
     val shizukuState: ShizukuBridge.AuthState = ShizukuBridge.AuthState.NotInstalled,
     val isShizukuServiceReady: Boolean = false,
 )
+
+private const val TAG = "SettingsViewModel"
 
 /**
  * 设置页的 ViewModel：设置项读写与 uiState 组装。
@@ -188,128 +192,183 @@ class SettingsViewModel
 
         // ---------------- 设置项 ----------------
 
+        /**
+         * 设置写入失败（DataStore 抛 IOException 等）时的一次性提示。
+         *
+         * viewModelScope 没有全局 CoroutineExceptionHandler：不接住的话，
+         * 磁盘满 / DataStore 文件损坏这类完全与用户操作无关的异常会直接闪退，
+         * 用户看到的是「改个设置就崩」。
+         */
+        private val _settingsError = MutableStateFlow<String?>(null)
+        val settingsError: StateFlow<String?> = _settingsError.asStateFlow()
+
+        fun consumeSettingsError() {
+            _settingsError.value = null
+        }
+
         fun updateSetting(
             key: String,
             value: Any?,
         ) {
             viewModelScope.launch {
-                when (key) {
-                    Settings.KEY_CUSTOM_BACKGROUND_ENABLED ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_CUSTOM_BACKGROUND_ENABLED,
-                                value,
-                            )
-                        }
-                    Settings.KEY_AUTO_DELETE_ORIGINAL ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_AUTO_DELETE_ORIGINAL,
-                                value,
-                            )
-                        }
-                    Settings.KEY_THEME ->
-                        if (value == null ||
-                            value is String
-                        ) {
-                            settingsManager.updateStringSetting(SettingsManager.KEY_THEME, value as? String)
-                        }
-                    Settings.KEY_DYNAMIC_COLOR ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_DYNAMIC_COLOR,
-                                value,
-                            )
-                        }
-                    Settings.KEY_CUSTOM_BACKGROUND_URI ->
-                        if (value == null ||
-                            value is String
-                        ) {
-                            settingsManager.updateStringSetting(SettingsManager.KEY_CUSTOM_BACKGROUND_URI, value as? String)
-                        }
-                    Settings.KEY_FILE_VIEW_MODE ->
-                        if (value == null ||
-                            value is String
-                        ) {
-                            settingsManager.updateStringSetting(SettingsManager.KEY_FILE_VIEW_MODE, value as? String)
-                        }
-                    Settings.KEY_GRID_SPAN_COUNT ->
-                        if (value is Int) {
-                            settingsManager.updateIntSetting(
-                                SettingsManager.KEY_GRID_SPAN_COUNT,
-                                value,
-                            )
-                        }
-                    Settings.KEY_ARCHIVE_AUTO_EXTRACTION ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_ARCHIVE_AUTO_EXTRACTION,
-                                value,
-                            )
-                        }
-                    Settings.KEY_BACKGROUND_OPACITY ->
-                        if (value is Float) {
-                            settingsManager.updateFloatSetting(
-                                SettingsManager.KEY_BACKGROUND_OPACITY,
-                                value,
-                            )
-                        }
-                    Settings.KEY_GLOBAL_UI_SCALE ->
-                        if (value is Float) {
-                            settingsManager.updateFloatSetting(
-                                SettingsManager.KEY_GLOBAL_UI_SCALE,
-                                value,
-                            )
-                        }
-                    Settings.KEY_BILI_ROOT_URI ->
-                        if (value == null ||
-                            value is String
-                        ) {
-                            settingsManager.updateStringSetting(SettingsManager.KEY_BILI_ROOT_URI, value as? String)
-                        }
-                    Settings.KEY_BILI_AUTO_DELETE ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_BILI_AUTO_DELETE,
-                                value,
-                            )
-                        }
-                    Settings.KEY_BILI_MERGED_AUTO_DELETE ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_BILI_MERGED_AUTO_DELETE,
-                                value,
-                            )
-                        }
-                    Settings.KEY_DISCOVERY_DEFAULT_MODE ->
-                        if (value == null || value is String) {
-                            settingsManager.updateStringSetting(SettingsManager.KEY_DISCOVERY_DEFAULT_MODE, value as? String)
-                        }
-                    Settings.KEY_COVER_ENABLED ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_COVER_ENABLED,
-                                value,
-                            )
-                        }
-                    Settings.KEY_COVER_REFRESH ->
-                        if (value == null || value is String) {
-                            settingsManager.updateStringSetting(SettingsManager.KEY_COVER_REFRESH, value as? String)
-                        }
-                    // 每个分支都必须真正落库：漏掉一个分支时，开关点下去没有任何写入，表现为「关闭失败」
-                    Settings.KEY_PREDICTIVE_BACK ->
-                        if (value is Boolean) {
-                            settingsManager.updateBooleanSetting(
-                                SettingsManager.KEY_PREDICTIVE_BACK,
-                                value,
-                            )
-                        }
+                runCatching {
+                    when (key) {
+                        Settings.KEY_CUSTOM_BACKGROUND_ENABLED ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_CUSTOM_BACKGROUND_ENABLED,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_AUTO_DELETE_ORIGINAL ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_AUTO_DELETE_ORIGINAL,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_THEME ->
+                            if (value == null ||
+                                value is String
+                            ) {
+                                settingsManager.updateStringSetting(SettingsManager.KEY_THEME, value as? String)
+                            }
+                        Settings.KEY_DYNAMIC_COLOR ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_DYNAMIC_COLOR,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_CUSTOM_BACKGROUND_URI ->
+                            if (value == null ||
+                                value is String
+                            ) {
+                                settingsManager.updateStringSetting(SettingsManager.KEY_CUSTOM_BACKGROUND_URI, value as? String)
+                            }
+                        Settings.KEY_FILE_VIEW_MODE ->
+                            if (value == null ||
+                                value is String
+                            ) {
+                                settingsManager.updateStringSetting(SettingsManager.KEY_FILE_VIEW_MODE, value as? String)
+                            }
+                        Settings.KEY_GRID_SPAN_COUNT ->
+                            if (value is Int) {
+                                settingsManager.updateIntSetting(
+                                    SettingsManager.KEY_GRID_SPAN_COUNT,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_ARCHIVE_AUTO_EXTRACTION ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_ARCHIVE_AUTO_EXTRACTION,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_BACKGROUND_OPACITY ->
+                            if (value is Float) {
+                                settingsManager.updateFloatSetting(
+                                    SettingsManager.KEY_BACKGROUND_OPACITY,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_GLOBAL_UI_SCALE ->
+                            if (value is Float) {
+                                settingsManager.updateFloatSetting(
+                                    SettingsManager.KEY_GLOBAL_UI_SCALE,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_BILI_ROOT_URI ->
+                            if (value == null ||
+                                value is String
+                            ) {
+                                settingsManager.updateStringSetting(SettingsManager.KEY_BILI_ROOT_URI, value as? String)
+                            }
+                        Settings.KEY_BILI_AUTO_DELETE ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_BILI_AUTO_DELETE,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_BILI_MERGED_AUTO_DELETE ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_BILI_MERGED_AUTO_DELETE,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_DISCOVERY_DEFAULT_MODE ->
+                            if (value == null || value is String) {
+                                settingsManager.updateStringSetting(SettingsManager.KEY_DISCOVERY_DEFAULT_MODE, value as? String)
+                            }
+                        Settings.KEY_COVER_ENABLED ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_COVER_ENABLED,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_COVER_REFRESH ->
+                            if (value == null || value is String) {
+                                settingsManager.updateStringSetting(SettingsManager.KEY_COVER_REFRESH, value as? String)
+                            }
+                        // 每个分支都必须真正落库：漏掉一个分支时，开关点下去没有任何写入，表现为「关闭失败」
+                        Settings.KEY_PREDICTIVE_BACK ->
+                            if (value is Boolean) {
+                                settingsManager.updateBooleanSetting(
+                                    SettingsManager.KEY_PREDICTIVE_BACK,
+                                    value,
+                                )
+                            }
+                        Settings.KEY_HIDDEN_NAV_TABS ->
+                            if (value is Collection<*>) {
+                                // 只有被允许收起的页签才会落库：主页由 NavTabPolicy 钉死，
+                                // 这里再挡一层，防止以后 UI 出错把主页也写进隐藏集合。
+                                val ids =
+                                    value
+                                        .mapNotNull { it as? String }
+                                        .filter { id -> NavTab.ofId(id)?.let { it !in NavTabPolicy.PINNED } == true }
+                                        .distinct()
+                                        .sorted()
+                                settingsManager.updateStringSetting(
+                                    SettingsManager.KEY_HIDDEN_NAV_TABS,
+                                    ids.joinToString(","),
+                                )
+                            }
+                    }
+                }.onFailure { e ->
+                    // runCatching 会连 CancellationException 一起抓。
+                    // viewModelScope 被取消（页面销毁 / Hilt 清理）时若当成写入失败，
+                    // 会记一条假日志、还可能给已销毁的界面弹一条莫名的 Toast，
+                    // 并且吞掉取消异常破坏结构化并发。必须原样抛出。
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    PjmLogger.e(TAG, "设置写入失败: " + key, e as? Exception)
+                    _settingsError.value = e.message ?: "设置保存失败"
                 }
             }
         }
 
-        fun resetAllSettings() {
-            viewModelScope.launch { settingsManager.resetAllSettings() }
+        /**
+         * 恢复出厂设置。
+         *
+         * @param onDone 真正的终态回调：true=成功，false=失败。
+         *   旧实现是「立即返回 + 后台协程」，调用方拿不到成败，只能无条件弹「已重置」，
+         *   失败时用户会先看到成功提示、再看到失败提示，两个 Toast 打架。
+         */
+        fun resetAllSettings(onDone: (Boolean) -> Unit = {}) {
+            viewModelScope.launch {
+                val ok =
+                    runCatching { settingsManager.resetAllSettings() }
+                        .onFailure { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            PjmLogger.e(TAG, "恢复出厂设置失败", e as? Exception)
+                            _settingsError.value = e.message ?: "设置重置失败"
+                        }.isSuccess
+                onDone(ok)
+            }
         }
 
         companion object {

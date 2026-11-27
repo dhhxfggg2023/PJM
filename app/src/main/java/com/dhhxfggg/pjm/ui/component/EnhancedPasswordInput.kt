@@ -31,16 +31,7 @@ fun EnhancedPasswordInput(
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
 
-    val strength =
-        remember(password) {
-            when {
-                password.isEmpty() -> 0f
-                password.length < 6 -> 0.3f
-                password.any { it.isDigit() } && password.any { it.isLetter() } -> 0.8f
-                password.length >= 10 -> 1f
-                else -> 0.5f
-            }
-        }
+    val strength = remember(password) { evaluatePasswordStrength(password) }
 
     val strengthColor by animateColorAsState(
         targetValue =
@@ -107,5 +98,40 @@ fun EnhancedPasswordInput(
             color = strengthColor,
             modifier = Modifier.padding(top = 4.dp),
         )
+    }
+}
+
+/**
+ * 密码强度评分（0f..1f），供 UI 上色与文案使用。
+ *
+ * 判定顺序必须「先长度、后字符种类」：
+ * 旧顺序把「含字母+数字」放在「长度 ≥ 10」之前，于是 20 位字母数字混合密码
+ * 永远只得到 0.8（显示「中」），而 10 位纯字母反而满分 —— 越安全被判得越低。
+ *
+ * 同时弱密码不得被高估：8 位单一字符类（aaaaaaaa）不能因为「够 8 位」就变绿，
+ * 必须真的有字符种类多样性。
+ *
+ * 声明为 internal 供纯 JVM 单测直接验证评分规则（UI 只做上色）。
+ */
+internal fun evaluatePasswordStrength(password: String): Float {
+    if (password.isEmpty()) return 0f
+    if (password.length < 6) return 0.3f
+    // 够长直接满分
+    if (password.length >= 10) return 1f
+    // 8–9 位：必须真的有「字符类别」多样性才算中偏好。
+    // 这里数的是**类别**（小写 / 大写 / 数字 / 符号），不是去重字符数 ——
+    // 用 toSet().size 会把 abcdefgh 这种 8 个不同小写字母判成 0.7（绿色「强」），
+    // 那等于把弱密码高估，比原来的 bug 更糟。
+    val classes =
+        listOf(
+            password.any { it.isLowerCase() },
+            password.any { it.isUpperCase() },
+            password.any { it.isDigit() },
+            password.any { !it.isLetterOrDigit() },
+        ).count { it }
+    return when {
+        classes >= 3 -> 1f
+        classes >= 2 -> 0.8f
+        else -> 0.5f
     }
 }

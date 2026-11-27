@@ -293,6 +293,10 @@ fun DiscoveryScreen(
                                     busyItemIds.remove(item.displayId)
                                 }
                             },
+                            // ViewModel 专门为音频模式查了一张随机图片当兜底封面，
+                            // 旧实现从没把它传下去（渲染器一直用默认 null）：
+                            // 既白跑一次随机查询，无内嵌封面的音频又永远显示灰色占位。
+                            audioCoverPath = uiState.audioCoverPath,
                         )
                     }
                 }
@@ -463,7 +467,15 @@ fun DiscoveryAudioRenderer(
     }
 
     LaunchedEffect(isActive, isScrolling, isAppVisible) {
-        if (isActive && !isScrolling && isAppVisible) exoPlayer?.play() else exoPlayer?.pause()
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (isActive && !isScrolling && isAppVisible) {
+            // 与视频渲染器同一条恢复路径：内存压力会把在用实例 stop 到 IDLE，
+            // 只 play() 不会重新缓冲，音频会「切后台回来就不响了」。
+            if (DiscoveryPlayerPool.needsReprepare(player)) player.prepare()
+            player.play()
+        } else {
+            player.pause()
+        }
     }
 
     Box(
@@ -493,33 +505,32 @@ fun DiscoveryAudioRenderer(
                     contentScale = ContentScale.Crop,
                 )
             } else if (fallbackCover != null) {
-                AsyncImage(
-                    model = fallbackCover,
-                    contentDescription = null,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth(0.72f)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(20.dp)),
-                    contentScale = ContentScale.Crop,
-                )
-            } else {
+                // 兜底封面来自「随机取一张图片」，那张图随时可能被用户删掉。
+                // 加载失败时必须回落到**音符图标**，而不是一块 6% 白的空方块 ——
+                // 后者和「没有封面」几乎一样难看出区别，用户只会觉得界面坏了。
+                var coverFailed by remember(fallbackCover) { mutableStateOf(false) }
                 Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth(0.72f)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.White.copy(alpha = 0.06f)),
+                    modifier = Modifier.fillMaxWidth(0.72f).aspectRatio(1f),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = iconPack.fileAudio,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(96.dp),
-                    )
+                    if (coverFailed) {
+                        AudioCoverPlaceholder(iconPack = iconPack)
+                    } else {
+                        AsyncImage(
+                            model = fallbackCover,
+                            contentDescription = null,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(20.dp)),
+                            contentScale = ContentScale.Crop,
+                            onError = { coverFailed = true },
+                            onSuccess = { coverFailed = false },
+                        )
+                    }
                 }
+            } else {
+                AudioCoverPlaceholder(iconPack = iconPack)
             }
             Spacer(Modifier.height(24.dp))
             Text(
@@ -728,7 +739,16 @@ fun DiscoveryVideoRenderer(
     // 按 Home 键或熄屏后这些条件依然成立，视频音频会继续播放（耗电，隐私场景也很尴尬）。
     val isAppVisible = rememberIsAppVisible()
     LaunchedEffect(isActive, isScrolling, isAppVisible) {
-        if (isActive && !isScrolling && isAppVisible) exoPlayer?.play() else exoPlayer?.pause()
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (isActive && !isScrolling && isAppVisible) {
+            // 内存压力回调会把在用播放器 stop 到 IDLE（见 DiscoveryPlayerPool.trimMemory）。
+            // 此时直接 play() 不会重新缓冲，画面会永久黑屏 —— 必须先 prepare()。
+            // 判定按实例（读自身的 playbackState），多个渲染器互不影响。
+            if (DiscoveryPlayerPool.needsReprepare(player)) player.prepare()
+            player.play()
+        } else {
+            player.pause()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -938,3 +958,24 @@ private fun shareDiscoveryItem(
  * 播放器是否正在播放或缓冲。发现页据此决定能否裁剪浏览队列窗口 —— 播放中不动列表。
  */
 private fun ExoPlayer.isPlaybackBusy(): Boolean = playWhenReady && (isPlaying || playbackState == Player.STATE_BUFFERING)
+
+/** 音频没有内嵌封面时的占位：居中音符图标 + 淡背景 */
+@Composable
+private fun AudioCoverPlaceholder(iconPack: com.dhhxfggg.pjm.ui.theme.IconPack) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth(0.72f)
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.White.copy(alpha = 0.06f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = iconPack.fileAudio,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.7f),
+            modifier = Modifier.size(96.dp),
+        )
+    }
+}

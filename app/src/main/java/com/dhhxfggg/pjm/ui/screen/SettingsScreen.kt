@@ -80,6 +80,14 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
+    // 设置写入失败（DataStore 抛 IOException 等）必须让用户看到：
+    // 否则表现为「开关点了自己弹回去」，用户会反复点、以为界面卡死。
+    val settingsError by settingsViewModel.settingsError.collectAsStateWithLifecycle()
+    LaunchedEffect(settingsError) {
+        val text = settingsError ?: return@LaunchedEffect
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        settingsViewModel.consumeSettingsError()
+    }
     // 应用接管：主页卡片要显示已接管数量，页面本身也复用同一个 ViewModel
     val takeoverViewModel: TakeoverViewModel = hiltViewModel()
     val managedApps by takeoverViewModel.managedApps.collectAsStateWithLifecycle()
@@ -564,19 +572,27 @@ fun SettingsScreen(
                                     resettingMsg,
                                     taskId = VaultManager.TASK_RESET,
                                 )
-                                settingsViewModel.resetAllSettings()
-                                VaultManager.updateProgress(
-                                    1f,
-                                    resetDoneMsg,
-                                    taskId = VaultManager.TASK_RESET,
-                                )
-                                delay(1200)
-                                VaultManager.clearProgress(VaultManager.TASK_RESET)
+                                // 用回调拿真实成败：resetAllSettings 内部是另一个协程，
+                                // 直接顺序执行会在它还没跑完时就报「完成」，失败时更会
+                                // 先弹「已重置」再弹「重置失败」。
+                                val succeeded = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                                settingsViewModel.resetAllSettings { ok -> succeeded.complete(ok) }
+                                val ok = succeeded.await()
+                                if (ok) {
+                                    VaultManager.updateProgress(
+                                        1f,
+                                        resetDoneMsg,
+                                        taskId = VaultManager.TASK_RESET,
+                                    )
+                                    delay(1200)
+                                    VaultManager.clearProgress(VaultManager.TASK_RESET)
+                                } else {
+                                    VaultManager.clearProgress(VaultManager.TASK_RESET)
+                                }
                             } finally {
                                 VaultManager.endOperation(VaultManager.TASK_RESET)
                             }
                         }
-                        Toast.makeText(context, R.string.toast_settings_reset, Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) { Text(stringResource(R.string.action_confirm_reset)) }
