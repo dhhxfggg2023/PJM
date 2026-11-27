@@ -37,7 +37,7 @@ class DatabaseMigrationTest {
         )
 
     /** 必须与 AppDatabase.version 同步；升版本时改这里，迁移测试才会跑到最新 schema。 */
-    private val latestVersion = 15
+    private val latestVersion = 16
 
     @Test
     fun migrate9ToLatest_keepsDataAndAddsAllTables() {
@@ -112,6 +112,37 @@ class DatabaseMigrationTest {
         db.query("SELECT COUNT(*) FROM managed_apps").use { cursor ->
             cursor.moveToFirst()
             assertEquals(0, cursor.getInt(0))
+        }
+        db.close()
+    }
+
+    /**
+     * v15 → v16 单独一条：新增 importedDay 列与索引，历史行按本地时区回填。
+     */
+    @Test
+    fun migrate15To16_backfillsImportedDayAndKeepsRows() {
+        val dbName = "pjm-migration-test-15"
+        helper.createDatabase(dbName, 15).apply {
+            // 用跨天的真实时间戳（UTC 2021-01-02 12:00:00），本地时区下 epochDay 必为非零，
+            // 否则 4000ms 的 epochDay 恰好等于列默认值 0，断言无法验证回填是否真的执行。
+            val importedAt = 1609588800000L
+            execSQL(
+                "INSERT INTO files " +
+                    "(id, relativePath, name, size, category, lastModified, isImage, extension, contentHash, importedAt) " +
+                    "VALUES (4, 'images/d.jpg', 'd.jpg', 40, 'images', $importedAt, 1, 'jpg', NULL, $importedAt)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(dbName, latestVersion, true, *AppDatabase.MIGRATIONS)
+        assertTrue("importedDay 索引必须建好", indexExists(db, "index_files_importedDay"))
+        db.query("SELECT importedDay FROM files WHERE id = 4").use { cursor ->
+            cursor.moveToFirst()
+            val expectedDay =
+                java.util.TimeZone.getDefault().getOffset(1609588800000L).let { offset ->
+                    Math.floorDiv(1609588800000L + offset, 86_400_000L).toInt()
+                }
+            assertEquals("v15 的行必须保留且 importedDay 必须按本地时区回填", expectedDay, cursor.getInt(0))
         }
         db.close()
     }
