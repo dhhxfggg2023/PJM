@@ -84,6 +84,8 @@ fun AppNavHost(
     // 建图时生效，所以快捷方式、二次分享需要一条「一次性导航事件」通道。
     pendingRoute: kotlinx.coroutines.flow.StateFlow<String?> =
         remember { kotlinx.coroutines.flow.MutableStateFlow(null) },
+    // 被用户收起的页签 id（设置页可改）。传空集合 = 全部显示。
+    hiddenTabIds: Set<String> = emptySet(),
 ) {
     val pending by pendingRoute.collectAsStateWithLifecycle()
     LaunchedEffect(pending) {
@@ -101,16 +103,39 @@ fun AppNavHost(
 
     var isDiscoveryFullScreen by remember { mutableStateOf(false) }
 
+    val visibleTabs = remember(hiddenTabIds) { NavTabPolicy.visibleTabs(hiddenTabIds) }
+    val visibleRoutes = remember(visibleTabs) { visibleTabs.map { it.route }.toSet() }
+
     val showBottomBar =
-        remember(currentRoute, isDiscoveryFullScreen) {
-            (currentRoute in listOf(Screen.Main.route, Screen.Discovery.route, Screen.Settings.route)) &&
+        remember(currentRoute, isDiscoveryFullScreen, visibleRoutes) {
+            (currentRoute in visibleRoutes) &&
                 !(currentRoute == Screen.Discovery.route && isDiscoveryFullScreen)
         }
+
+    // 当前页被收起时回落到主页：否则这一页会变成「没有入口的孤岛」，
+    // 底栏上没有它、返回键又退到别处，用户会以为应用坏了。
+    LaunchedEffect(currentRoute, hiddenTabIds) {
+        val fallback = NavTabPolicy.fallbackRoute(currentRoute, hiddenTabIds)
+        if (fallback != null) {
+            navController.navigate(fallback) {
+                popUpTo(navController.graph.startDestinationId) { inclusive = false }
+                launchSingleTop = true
+            }
+        }
+    }
 
     val animDuration = 220
 
     Scaffold(
-        bottomBar = { if (showBottomBar) BottomNavBar(navController = navController, iconPack = iconPack) },
+        bottomBar = {
+            if (showBottomBar) {
+                BottomNavBar(
+                    navController = navController,
+                    iconPack = iconPack,
+                    visibleTabs = visibleTabs,
+                )
+            }
+        },
         containerColor = Color.Transparent,
     ) { innerPadding ->
         NavHost(

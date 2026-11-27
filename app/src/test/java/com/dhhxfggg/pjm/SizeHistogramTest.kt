@@ -29,6 +29,45 @@ class SizeHistogramTest {
     }
 
     @Test
+    fun zeroByteFilesDoNotCollapseTheWholeHistogram() {
+        // 这是修「0 字节被夹进第一档」时差点引入的回归：
+        // 若直接把 min 取成 0，ln(0) = -Infinity 会让所有档边界塌缩，
+        // 结果是「4 个相差 16 MB 的文件全挤进同一档」，直方图彻底失去意义。
+        val input = listOf(0L, 1024L, 1L shl 20, 1L shl 24)
+        val histogram = buildSizeHistogram(input)
+        // 只看「非零文件」占了几档：零字节档本身不算，否则断言会被它蒙混过关。
+        val nonzeroBuckets = histogram.buckets.count { it.start >= 1L }
+        assertTrue(
+            "有 0 字节文件时，非零文件仍必须分散到多个档，不能被塌缩成一档（实际 " +
+                nonzeroBuckets + " 档）",
+            nonzeroBuckets >= 2,
+        )
+        assertEquals("各档计数之和必须等于总数", input.size, histogram.buckets.sumOf { it.count })
+        // 0 字节必须落在 [0,1)，与查询条件 size >= 0 AND size < 1 精确对应
+        val zeroBucket = histogram.buckets.first()
+        assertEquals("0 字节文件必须单独成档", 0L, zeroBucket.start)
+        assertEquals("0 字节档的上界必须是 1", 1L, zeroBucket.end)
+        assertEquals("0 字节档只能装 0 字节文件", 1, zeroBucket.count)
+    }
+
+    @Test
+    fun zeroByteFilesFallIntoABucketWhoseRangeActuallyContainsThem() {
+        // 回归点：旧实现用 coerceAtLeast(1) 把最小刻度抬到 1，
+        // 0 字节文件被 binarySearch 塞进第 0 档，而第 0 档的区间是 [1, end)，
+        // 点击后 SQL 也是 size >= 1 → 计数里有它、点进去却查不到，
+        // 数字与内容自相矛盾。
+        val input = listOf(0L, 0L, 1024L, 4096L, 1L shl 20)
+        val histogram = buildSizeHistogram(input)
+        assertEquals("总数必须包含 0 字节文件", input.size, histogram.total)
+        assertEquals("各档计数之和必须等于总数", input.size, histogram.buckets.sumOf { it.count })
+        val first = histogram.buckets.first()
+        assertTrue(
+            "第一档的下界必须覆盖 0 字节文件，否则点击该档查不到它们：实际 [" + first.start + ", " + first.end + ")",
+            first.start <= 0L,
+        )
+    }
+
+    @Test
     fun totalEqualsInputSizeEvenBeyondSampleLimit() {
         // 5000 条远超旧实现的 200 条抽样上限：这是本 bug 的回归点
         val input = sizes(5000)

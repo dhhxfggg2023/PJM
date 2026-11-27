@@ -50,6 +50,9 @@ class SettingsManager
             val KEY_COVER_ENABLED = booleanPreferencesKey(Settings.KEY_COVER_ENABLED)
             val KEY_COVER_REFRESH = stringPreferencesKey(Settings.KEY_COVER_REFRESH)
 
+            /** 被收起的底部页签 id（逗号分隔，见 NavTab.id） */
+            val KEY_HIDDEN_NAV_TABS = stringPreferencesKey(Settings.KEY_HIDDEN_NAV_TABS)
+
             /** 把 DataStore 里的偏好读成设置快照，未写入的键取默认值 */
             fun getSettingsFlow(context: Context): Flow<Settings.AppSettings> =
                 context.dataStore.data.map { preferences ->
@@ -72,6 +75,15 @@ class SettingsManager
                         discoveryDefaultMode = preferences[KEY_DISCOVERY_DEFAULT_MODE] ?: "bili_videos",
                         coverEnabled = preferences[KEY_COVER_ENABLED] ?: true,
                         coverRefresh = preferences[KEY_COVER_REFRESH] ?: "each",
+                        // 空串与缺省都按「什么都没收起」处理：split 空串会得到 [""]，
+                        // 直接 toSet() 会把一个空 id 塞进去，虽然不影响可见性判定但会污染设置快照。
+                        hiddenNavTabs =
+                            preferences[KEY_HIDDEN_NAV_TABS]
+                                ?.split(',')
+                                ?.map { it.trim() }
+                                ?.filter { it.isNotEmpty() }
+                                ?.toSet()
+                                .orEmpty(),
                     )
                 }
         }

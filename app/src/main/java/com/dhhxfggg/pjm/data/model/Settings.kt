@@ -60,6 +60,14 @@ object Settings {
     /** 首页库封面刷新节奏（daily = 每日一换，each = 每次一换） */
     const val KEY_COVER_REFRESH = "library_cover_refresh"
 
+    /**
+     * 被用户收起的底部页签 id，逗号分隔（见 NavTab.id）。
+     *
+     * 存「隐藏了什么」而不是「显示了什么」：以后新增页面默认就是可见的，
+     * 老用户不会因为升级而发现新功能凭空消失。
+     */
+    const val KEY_HIDDEN_NAV_TABS = "hidden_nav_tabs"
+
     /** 设置的内存快照；各字段默认值即首次安装时的行为 */
     data class AppSettings(
         val theme: String = "system",
@@ -80,5 +88,7 @@ object Settings {
         val discoveryDefaultMode: String = "bili_videos",
         val coverEnabled: Boolean = true,
         val coverRefresh: String = "each",
+        /** 被收起的底部页签 id 集合；主页永远可见，不在此列 */
+        val hiddenNavTabs: Set<String> = emptySet(),
     )
 }

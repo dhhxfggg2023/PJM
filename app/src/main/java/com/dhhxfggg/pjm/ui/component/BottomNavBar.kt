@@ -40,8 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
-import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.ui.navigation.Screen
+import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PrimaryDark
 
@@ -66,23 +65,23 @@ val BottomNavBarVerticalPadding: Dp = 10.dp
 fun BottomNavBar(
     navController: NavHostController,
     iconPack: IconPack,
+    visibleTabs: List<NavTab>,
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val haptic = LocalHapticFeedback.current
 
-    data class NavItem(
-        val route: String,
-        val icon: ImageVector,
-        val labelRes: Int,
-    )
+    // 页签不再硬编码在这三个位置：NavTab 里声明，按用户的隐藏设置过滤。
+    // 新增功能页只需在 NavTab 加一项（并补 iconPack 与文案），底栏自动跟上。
+    val items = visibleTabs
 
-    val items =
-        listOf(
-            NavItem(Screen.Main.route, iconPack.home, R.string.nav_home),
-            NavItem(Screen.Discovery.route, iconPack.discovery, R.string.nav_discovery),
-            NavItem(Screen.Settings.route, iconPack.settings, R.string.nav_settings),
-        )
+    // 图标按页签查表：IconPack 是接口，这里不能写死具体实现，只能逐个取。
+    fun iconOf(tab: NavTab): ImageVector =
+        when (tab) {
+            NavTab.HOME -> iconPack.home
+            NavTab.DISCOVERY -> iconPack.discovery
+            NavTab.SETTINGS -> iconPack.settings
+        }
 
     val onNavigate =
         remember(navController, currentRoute) {
@@ -121,7 +120,7 @@ fun BottomNavBar(
                 items.forEach { item ->
                     NavBarItem(
                         modifier = Modifier.weight(1f),
-                        icon = item.icon,
+                        icon = iconOf(item),
                         label = stringResource(item.labelRes),
                         selected = currentRoute == item.route,
                         onClick = { onNavigate(item.route) },

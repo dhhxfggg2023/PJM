@@ -46,10 +46,10 @@
     <string name="status_processing_split_volume">Processing obfuscated split volume: %1$s</string>
     <string name="status_ingesting_file">Ingesting: %1$s</string>
     <string name="status_updating_index">Updating index…</string>
-    <string name="status_ingestion_complete_with_skips">Ingestion Complete (%1$d duplicates skipped)</string>
     <string name="status_all_tasks_complete">All tasks complete</string>
     <string name="status_extracting">Extracting: %1$s</string>
     <string name="status_extract_complete">Extraction complete: %1$d files stored</string>
+    <string name="status_extract_partial">Partially extracted: %1$d succeeded, %2$d failed (failed entries were not added)</string>
     <string name="error_extract_failed">Extraction failed: %1$s</string>
     <string name="status_recovering_files">Recovering previous files…</string>
     <string name="status_recovering_assets">Recovering assets…</string>
@@ -83,6 +83,7 @@
     <string name="error_decrypt_failed">Decryption failed: %1$s</string>
     <string name="error_open_file_failed">Unable to open file: %1$s</string>
     <string name="error_delete_failed">Deletion failed: %1$s</string>
+    <string name="toast_batch_delete_failed">Delete failed. Files are still intact and kept in the vault; please retry</string>
     <string name="error_export_failed">Export failed: %1$s</string>
     <string name="error_read_failed">Read failed</string>
     <string name="error_processing_failed">Processing failed: %1$s</string>
@@ -312,6 +313,8 @@
     <string name="action_copy_command">Copy command</string>
     <string name="dialog_label_steps">Steps:</string>
     <string name="dialog_msg_adb_steps">1. Connect your phone to the PC via USB and enable Developer options + USB debugging\n2. Run the command below in the PC terminal (it already includes your device serial)\n3. After the service starts, it can access all app directories as shell</string>
+    <string name="dialog_msg_adb_command_unavailable">Cannot generate the launch script (external storage unavailable). Check storage permission and try again.</string>
+    <string name="dialog_msg_adb_command_secondary_user">PJM is running in a work profile or secondary user. The adb command runs as the primary user and cannot read this user\'s script directory, so it cannot start the service here. Use Shizuku instead.</string>
     <string name="dialog_msg_adb_multi_device_hint">If adb reports multiple devices, run &quot;adb devices&quot; to find your serial and replace the -s argument.</string>
 
     <!-- Bili directory auth & pickers -->
@@ -434,6 +437,9 @@
     <string name="settings_group_content">Content &amp; import</string>
     <string name="settings_group_data">Data &amp; maintenance</string>
     <string name="settings_cat_interaction">Interaction</string>
+    <string name="settings_cat_bottom_tabs">Bottom navigation</string>
+    <string name="settings_desc_bottom_tabs">Hide pages you do not use. Home always stays; hidden pages remain reachable from other entry points.</string>
+    <string name="settings_desc_tab_visible">Turn off to hide this page from the bottom navigation</string>
     <string name="settings_title_predictive_back">Predictive back gesture</string>
     <string name="settings_desc_predictive_back">Preview the previous screen while swiping back, release to go back (when supported)</string>
     <string name="takeover_section_switch">App takeover</string>
