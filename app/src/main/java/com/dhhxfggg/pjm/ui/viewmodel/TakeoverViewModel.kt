@@ -12,6 +12,7 @@ import com.dhhxfggg.pjm.data.model.TakeoverStatus
 import com.dhhxfggg.pjm.domain.service.TakeoverBackgroundPermission
 import com.dhhxfggg.pjm.domain.service.TakeoverPrefs
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +103,8 @@ class TakeoverViewModel
                         }.distinctBy { it.packageName }
                         .sortedBy { it.label.lowercase() }
                 }.getOrElse { e ->
+                    // 取消不是失败：吞掉 CancellationException 会破坏结构化并发
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     PjmLogger.w("TakeoverViewModel", "读取已安装应用失败: ${e.message}")
                     emptyList()
                 }
@@ -168,11 +171,52 @@ class TakeoverViewModel
                 lastGapMs = TakeoverPrefs.lastBackgroundGapMs(app),
             )
 
+        /**
+         * 用户在系统授权框里删掉原文件后，把账本里对应的 DELETE_FAILED 行改回 IMPORTED。
+         *
+         * 不清这一步的话，设置页会一直显示「N 个文件删不掉」，直到 7 天后被
+         * pruneFinished 清掉 —— 用户明明已经删了，界面却说没删，是最典型的误导。
+         * 只改 DELETE_FAILED 行（状态过滤在 SQL 里），其它状态不受影响。
+         */
+        fun markDeletesResolved(uris: List<android.net.Uri>) {
+            if (uris.isEmpty()) return
+            viewModelScope.launch {
+                // viewModelScope 没有全局 CoroutineExceptionHandler：DB 异常冒出去就是闪退
+                runCatching {
+                    // 用与接管/分享完全相同的键规则（FileUtils.takeoverKey）：
+                    // 账本主键是「file:// + 绝对路径」，取不到路径时才退回 uri 字符串。
+                    // 自己拼字符串会在前缀与规范化上出错，导致回写命不中任何行。
+                    val keys =
+                        withContext(Dispatchers.IO) {
+                            uris.map { uri -> FileUtils.takeoverKey(app, uri) }
+                        }
+                    if (keys.isNotEmpty()) {
+                        takeoverJobDao.updateStatusByUris(
+                            uris = keys,
+                            fromStatus = TakeoverStatus.DELETE_FAILED,
+                            status = TakeoverStatus.IMPORTED,
+                        )
+                    }
+                }.onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    PjmLogger.e("TakeoverViewModel", "回写删除结果失败", e as? Exception)
+                }
+            }
+        }
+
         fun clearFailureRecords() {
             viewModelScope.launch {
-                takeoverJobDao.clearByStatus(
-                    listOf(TakeoverStatus.DELETE_FAILED, TakeoverStatus.IMPORT_FAILED),
-                )
+                // viewModelScope 没有全局 CoroutineExceptionHandler：
+                // DB 异常（磁盘满、WAL 写失败）冒出去就是用户可见的闪退。
+                runCatching {
+                    takeoverJobDao.clearByStatus(
+                        listOf(TakeoverStatus.DELETE_FAILED, TakeoverStatus.IMPORT_FAILED),
+                    )
+                }.onFailure { e ->
+                    // 取消不是失败：runCatching 会连 CancellationException 一起抓，必须抛出
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    PjmLogger.e("TakeoverViewModel", "清除失败记录失败", e as? Exception)
+                }
             }
         }
     }
