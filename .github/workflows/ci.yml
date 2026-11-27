@@ -77,12 +77,11 @@ jobs:
         run: ./gradlew -Dgradle.user.home=$HOME/.gradle :app:assembleDebugAndroidTest --stacktrace
 
       # 核心修复：此前只有 assembleDebugAndroidTest（编译），仪器化测试从未真正执行过。
-      # 注意（非门禁）：模拟器架构 x86_64 与 abiFilters 不匹配，native 库不可用，该步骤不作为门禁。
-      #  - app/build.gradle.kts 的 abiFilters 只有 armeabi-v7a / arm64-v8a，
-      #    x86_64 模拟器上原生库不可用；当前两个用例（ExampleInstrumentedTest /
-      #    DatabaseMigrationTest）都不触达 JNI，因此可以跑通，但无法覆盖加密等原生路径；
-      #  - continue-on-error: true 保留，模拟器/ABI 环境问题不阻塞主 CI；
-      #    等 debug 构建补上 x86_64 ABI 后，再考虑去掉 continue-on-error 变成硬门禁。
+      # 现在 debug 变体已包含 x86_64 原生库（见 app/build.gradle.kts 的 buildTypes.debug），
+      # NativeLibraryTest 会在设备上真实加载 libpjm.so 并跑加解密往返，
+      # 因此本步骤是硬门禁：仪器化测试失败 = CI 失败。
+      # 之前这里是 continue-on-error: true，配合「模拟器没有原生库」的注释，
+      # 等于把唯一能覆盖 JNI 的通道永久标成可忽略。
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -90,8 +89,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Instrumented tests (emulator)
-        if: github.event_name != 'pull_request'
-        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

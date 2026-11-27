@@ -51,11 +51,10 @@ android {
         versionCode = 57
         versionName = "2.1.10"
 
-        ndk {
-            // 只留真机架构：x86/x86_64 只有模拟器用得上，留在包里等于让每个用户
-            // 多下载两个用不到的原生库
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
-        }
+        // ABI 过滤放在 buildTypes 里（见下方 debug / release）：
+        // 之前写在 defaultConfig，导致 debug 包也不含 x86_64 原生库，模拟器上
+        // System.loadLibrary("pjm") 必然抛 UnsatisfiedLinkError、静默回退 Kotlin 实现。
+        // 后果是 JNI 加密路径在开发与 CI 环境从未被执行过，却能带着缺陷发布。
     }
 
     // 重新启用 C++ 构建链接
@@ -90,8 +89,18 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debug")
+            // debug 包额外带 x86_64：模拟器/CI 上才能跑真正的 JNI 加密路径。
+            // 只影响本机与 CI 产物，release 仍只含真机 ABI。
+            ndk {
+                abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86_64"))
+            }
         }
         release {
+            // 只留真机架构：x86/x86_64 只有模拟器用得上，留在包里等于让每个用户
+            // 多下载两个用不到的原生库
+            ndk {
+                abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             // 只认正式证书；缺配置时留空，由 requireReleaseSigning 在打包前拦截
@@ -239,6 +248,20 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
+
+    // 迁移测试能真正跑起来的前提：kotlinx-serialization 各模块必须同版本。
+    //
+    // room-migration:2.8.4 依赖 kotlinx-serialization-json:1.8.1，而 navigation-runtime:2.9.8
+    // 会带入 kotlinx-serialization-core:1.7.3；Gradle 的 androidTest 一致解析沿用主配置版本，
+    // 于是 json 1.8.1 配 core 1.7.3。json 1.8 会调用 core 1.8 才有的
+    // GeneratedSerializer.typeParametersSerializers()，运行时抛 AbstractMethodError：
+    //   DatabaseMigrationTest → MigrationTestHelper.loadSchema() 直接崩，
+    //   7 条 Room 迁移断言全部失败，等于「迁移从未被验证过」。
+    // 用约束把 core 抬到 1.8.1（与 json 对齐），主配置与 androidTest 一并生效。
+    constraints {
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1")
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.8.1")
+    }
 }
 
 tasks.withType<KotlinCompile>().configureEach {
