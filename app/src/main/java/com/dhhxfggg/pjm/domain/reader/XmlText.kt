@@ -7,7 +7,17 @@ package com.dhhxfggg.pjm.domain.reader
  * 裸的 & 符号），严格解析器会整本解析失败；这里的正则/手写扫描对脏数据更宽容。
  */
 object XmlText {
-    private val TAG = Regex("<[^>]+>")
+    /**
+     * 标签匹配：**必须以标签名开头**（字母、斜杠+字母、感叹号、问号）。
+     *
+     * 旧写法是 `<[^>]+>`，而 [^>] 包含换行，于是正文里只要出现一个裸 `<`
+     *（数学式 `a < b`、代码片段、脏 XHTML），就会一路吞到下一个 `>` 甚至文件末尾：
+     * 实测 `<p>MATH: a < b and c > d</p>` 被剥成 `MATH: a  d` —— 中间正文凭空消失，
+     * 而加载路径不做任何「内容变短」校验，读者只会觉得「这本书少了一半」。
+     *
+     * 新规则要求 `<` 之后紧跟标签名才当作标签，`a < b` 里的 `< b` 不匹配，正文得以保留。
+     */
+    private val TAG = Regex("</?[A-Za-z][A-Za-z0-9:-]*(\\s[^<>]*)?/?>|<![^<>]*>|<\\?[^<>]*\\?>")
     private val SCRIPT_STYLE = Regex("(?is)<(script|style)[^>]*>.*?</\\1>")
     private val BR = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
     private val BLOCK_CLOSE = Regex("</(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>", RegexOption.IGNORE_CASE)

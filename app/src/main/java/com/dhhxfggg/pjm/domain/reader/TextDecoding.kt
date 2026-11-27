@@ -12,12 +12,28 @@ import java.nio.charset.Charset
  * 也不会把 UTF-8 里的少数替换字符误判成 GBK 从而整本乱码。
  */
 object TextDecoding {
-    /** 一段文本里「像正常内容」的得分：常用字符加分，控制字符和替换字符大幅扣分 */
+    /**
+     * 一段文本里「像正常内容」的得分：常用字符加分，控制字符与替换字符大幅扣分。
+     *
+     * 判定必须带**结构惩罚**，不能只按字符类别加分。
+     * 反例（实测踩过的）：纯 ASCII 的 XML 被当作 UTF-16LE 解码时，
+     * 每两个 ASCII 字节拼成一个 CJK 区汉字（`<?xm` → `㼼`），而汉字每字符 +3 分，
+     * 于是这份**乱码**的得分 2.18 反而高于正确 UTF-8 解码的 1.00 ——
+     * 结果整个 EPUB 的 container.xml / opf 被判成 UTF-16 解成乱码，
+     * 书籍加载直接返回 null（实测两个 EPUB 用例挂掉）。
+     *
+     * 因此增加两项惩罚：
+     *  - 文本几乎不含 ASCII（真实文本，哪怕是纯中文小说，也会带标点/数字/换行）；
+     *  - 汉字集中在单一区段且没有任何常用标点（UTF-16 误读的典型形态）。
+     */
     fun score(text: String): Double {
         if (text.isEmpty()) return Double.NEGATIVE_INFINITY
         var score = 0.0
         // 只看前 8K 字符就够判断了，大文件不必整本扫
         val limit = minOf(text.length, 8192)
+        var asciiCount = 0
+        var cjkCount = 0
+        var punctCount = 0
         for (i in 0 until limit) {
             val c = text[i]
             when {
@@ -26,15 +42,40 @@ object TextDecoding {
                 c.code < 0x09 -> score -= 8.0
                 c.code in 0x0E..0x1F -> score -= 8.0
                 // 常用中文标点 / 汉字区间
-                c.code in 0x4E00..0x9FFF -> score += 3.0
-                c.code in 0x3000..0x303F -> score += 3.0
-                c.code in 0xFF00..0xFFEF -> score += 1.0
-                c.code in 0x20..0x7E -> score += 1.0
-                c == '\n' || c == '\r' || c == '\t' -> score += 1.0
+                c.code in 0x4E00..0x9FFF -> {
+                    score += 3.0
+                    cjkCount++
+                }
+                c.code in 0x3000..0x303F -> {
+                    score += 3.0
+                    punctCount++
+                }
+                c.code in 0xFF00..0xFFEF -> {
+                    score += 1.0
+                    punctCount++
+                }
+                c.code in 0x20..0x7E -> {
+                    score += 1.0
+                    asciiCount++
+                }
+                c == '\n' || c == '\r' || c == '\t' -> {
+                    score += 1.0
+                    asciiCount++
+                }
                 else -> score += 0.2
             }
         }
-        return score / limit
+        val average = score / limit
+        // 真实文本（含纯中文小说）总有换行与少量 ASCII 标点；整段零 ASCII 几乎只可能是误读
+        if (asciiCount == 0) {
+            return average - 1.5
+        }
+        // UTF-16 误读会把 ASCII 成对拼成汉字：汉字占比极高且完全没有常用标点
+        val cjkRatio = cjkCount.toDouble() / limit
+        if (cjkRatio > 0.9 && punctCount == 0) {
+            return average - 1.5
+        }
+        return average
     }
 
     private fun isUtf8Bom(head: ByteArray) = head.size >= 3 && head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() && head[2] == 0xBF.toByte()
@@ -83,8 +124,24 @@ object TextDecoding {
         }
     }
 
-    /** 候选编码：GB18030 是 GBK 的超集，先试它即可覆盖 GBK / GB2312 */
-    private val candidates: List<Charset?> = listOf(Charsets.UTF_8, runCatching { Charset.forName("GB18030") }.getOrNull())
+    /**
+     * 候选编码。
+     *
+     * GB18030 是 GBK 的超集，试它即可覆盖 GBK / GB2312。
+     *
+     * 必须**同时**列出 UTF-16LE/BE：无 BOM 的纯中文 UTF-16 里几乎没有 ASCII，
+     * [guessUtf16] 的「高字节为 0」判据失效；而 UTF-8 解出来是一堆 U+FFFD、
+     * GB18030 却能解出一串「看起来像中文」的错字，评分反而更高。
+     * 实测「这是一个纯中文测试没有英文数字」的 UTF-16LE 字节被 GB18030 解得面目全非。
+     * 纳入两种 UTF-16 后，正确编码解出的零散控制字符更少，会自然胜出。
+     */
+    private val candidates: List<Charset?> =
+        listOf(
+            Charsets.UTF_8,
+            runCatching { Charset.forName("GB18030") }.getOrNull(),
+            Charsets.UTF_16LE,
+            Charsets.UTF_16BE,
+        )
 
     /** 解码一段字节（自动识别编码） */
     fun decode(bytes: ByteArray): String {

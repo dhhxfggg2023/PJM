@@ -152,8 +152,8 @@ class FileUtilsTest {
                 contentHash = null,
             )
         val name = FileUtils.normalizedDisplayName(e)
-        // 只有 yyyyMMdd_HHmmss.扩展名，不带 PJM_ 前缀（与老库里的图片名一致）
-        assertTrue("should be time-only name, got: $name", Regex("^\\d{8}_\\d{6}\\.jpg$").matches(name))
+        // 毫秒精度时间.扩展名，不带 PJM_ 前缀：同秒入库的图片不能因显示名撞名而互相覆盖
+        assertTrue("should be time-only name, got: $name", Regex("^\\d{8}_\\d{9}\\.jpg$").matches(name))
         assertFalse("should not keep a PJM_ prefix: $name", name.startsWith("PJM_"))
     }
 
@@ -197,7 +197,7 @@ class FileUtilsTest {
         val name = FileUtils.normalizedDisplayName(e)
         // 磁盘名是 UUID 时不能把 UUID 甩到界面上，退回入库时间
         assertFalse("不该显示 UUID: $name", name.contains("0eb14345"))
-        assertTrue("应是 时间.mp4: $name", Regex("^\\d{8}_\\d{6}\\.mp4$").matches(name))
+        assertTrue("应是 时间.mp4: $name", Regex("^\\d{8}_\\d{9}\\.mp4$").matches(name))
     }
 
     @Test

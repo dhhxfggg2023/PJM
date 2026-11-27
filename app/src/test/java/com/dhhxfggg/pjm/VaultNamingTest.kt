@@ -4,6 +4,7 @@ import com.dhhxfggg.pjm.domain.util.VaultNaming
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.util.Locale
 
 /**
  * VaultNaming 容器命名规范的纯 JVM 单元测试（不依赖 Android / 网络）。
@@ -77,5 +78,32 @@ class VaultNamingTest {
     @Test
     fun malformedVolume_returnsNull() {
         assertNull(VaultNaming.legacyToCanonicalName("Export_20260715_183000.pjm.x"))
+    }
+
+    // ---------- 非公历/非 ASCII 区域设置 ----------
+    @Test
+    fun formatReadable_ignoresLocaleCalendar() {
+        // 泰语区域默认使用佛历（BuddhistCalendar），年份是 2569 而不是 2026，
+        // 而且部分区域会输出非 ASCII 数字。命名一旦带上这些字符：
+        //  1. 与迁移正则 LEGACY_MILLIS_NAME 的 \\d{13} 天然不匹配；
+        //  2. 文件名在不同区域设备之间不可互换，跨设备解包找不到容器。
+        // 命名时间戳是机器标识，必须与显示语言无关，只认公历 + ASCII 数字。
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("th-TH-u-ca-buddhist"))
+            val readable = VaultNaming.formatReadable(sampleMillis)
+            assertEquals(18, readable.length)
+            assertNull(
+                "命名时间戳必须是纯 ASCII 数字（除第 9 位下划线），实际=$readable",
+                // 必须用 '0'..'9' 而不是 Char.isDigit()：ar-EG 等区域的本地数字
+                // （٠١٢…）isDigit() 同样返回 true，那会让这条守门断言假通过。
+                readable.filterIndexed { i, c -> i != 8 && c !in '0'..'9' }.takeIf { it.isNotEmpty() },
+            )
+            assertNull("下标 8 必须是下划线，实际=$readable", readable[8].takeUnless { it == '_' })
+            // 公历换算：毫秒样本是 2026-01-01T00:00:00Z 附近，年份必须以 20 开头
+            assertNull("必须是公历年份而不是佛历，实际=$readable", readable.substring(0, 4).takeUnless { it.startsWith("20") })
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 }
