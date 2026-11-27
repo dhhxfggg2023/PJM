@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.shizuku
 
 import android.content.Context
+import android.os.UserManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -420,14 +421,52 @@ object EmbeddedPrivilegedIo {
     }
 
     /**
+     * adb 启动命令在当前用户下是否可行。
+     *
+     * 抽出纯逻辑便于单测：UI 只拿得到空串，无法自己区分「外部存储不可用」和
+     * 「当前是工作资料」这两种完全不同的失败原因，只能笼统报错。
+     *
+     * @param isSystemUser 当前进程是否运行在主用户（user 0）下
+     * @param hasExternalStorage getExternalFilesDir 是否可用
+     */
+    internal fun canStartViaAdb(
+        isSystemUser: Boolean,
+        hasExternalStorage: Boolean,
+    ): Boolean = isSystemUser && hasExternalStorage
+
+    /**
+     * 当前进程是否运行在主用户（user 0）下。
+     *
+     * 这条限制是机制性的，不是没做好：adb shell 以 user 0 身份执行，
+     * 实测连 /storage/emulated/10 都不允许列目录（Permission denied），
+     * 因此工作资料 / 多用户下无论如何都读不到本用户的脚本。
+     * 那种场景只能用 Shizuku（运行在同一用户内）。
+     */
+    fun isPrimaryUser(context: Context): Boolean =
+        try {
+            (context.getSystemService(Context.USER_SERVICE) as UserManager).isSystemUser
+        } catch (_: Exception) {
+            true
+        }
+
+    /**
      * 生成通过电脑 adb 启动 PJM 内置特权服务的命令。
      * 优先带设备序列号（adb -s <serial>），避免开着模拟器时命令发错设备。
      */
     fun getStartCommand(context: Context): String {
-        val externalDir = context.getExternalFilesDir(null)
-        val scriptPath =
-            externalDir?.let { "/sdcard/Android/data/${context.packageName}/files/start.sh" }
-                ?: "/sdcard/Android/data/${context.packageName}/start.sh"
+        // 路径必须与 prepareStartScript 实际写入的位置一致：那里写的是
+        // getExternalFilesDir(null)/start.sh。硬编码 "/sdcard/..." 在两种情况下一字不差地错：
+        //  1. 多用户 / 工作资料（user 10）下真实路径是 /storage/emulated/10/...，adb 执行找不到文件；
+        //  2. getExternalFilesDir 返回 null 时旧代码悄悄退化成 files/ 的上一级，指向一个不存在的脚本。
+        // 直接用 File 的真实路径，不再自己拼字符串。
+        //
+        // 工作资料下即使路径正确也没用：adb 以 user 0 执行，实测连
+        // /storage/emulated/10 都 Permission denied，读不到本用户的脚本。
+        // 这里提前返回空串，让 UI 报「当前用户不可用」而不是让用户拿去执行后失败。
+        val scriptFile = prepareStartScript(context)
+        val ready = canStartViaAdb(isPrimaryUser(context), hasExternalStorage = scriptFile != null)
+        if (!ready || scriptFile == null) return ""
+        val scriptPath = scriptFile.absolutePath
         val serial = getDeviceSerial()
         return if (serial != null) {
             "adb -s $serial shell sh $scriptPath"
