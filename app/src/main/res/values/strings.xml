@@ -8,6 +8,7 @@
     <string name="action_batch_select">批量选择</string>
     <string name="action_export_short">导出</string>
     <string name="action_share">分享</string>
+    <string name="toast_share_packed">文件过多，已打包成一个容器分享</string>
     <string name="action_open">打开</string>
     <string name="action_delete">删除</string>
     <string name="action_cancel">取消</string>

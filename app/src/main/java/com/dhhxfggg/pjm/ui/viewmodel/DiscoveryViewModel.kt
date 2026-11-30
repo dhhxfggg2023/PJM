@@ -34,6 +34,11 @@ private const val WINDOW_KEEP_BEHIND = 100
 private const val WINDOW_TRIM_ABOVE = 300
 
 /**
+ * 窗口起点之前保留的历史条数。向左加载时从这里取，避免把整个会话看过的页都留在内存。
+ */
+private const val WINDOW_KEEP_HISTORY = 100
+
+/**
  * 发现页浏览队列的「窗口」：[baseIndex] 是窗口起点对应的**全局页序号**，[items] 是窗口内条目。
  *
  * 队列原本只增不减，长会话里内存随观看向后无限增长。裁剪只从**队头**丢弃不可见页：
@@ -51,8 +56,28 @@ data class DiscoveryWindow(
     /** Pager 总页数：包含已被裁掉的头部，所以裁剪不会改变当前页的位置。 */
     val pageCount: Int get() = baseIndex + items.size
 
-    /** 全局页序号 → 窗口内条目；超出窗口（正常不会发生）时返回 null，由调用方显示占位。 */
+    /** 全局页序号 → 窗口内条目；落在窗口之外（历史已裁剪/尚未加载）时返回 null，由调用方显示占位。 */
     fun itemAt(globalIndex: Int): DiscoveryItem? = items.getOrNull(globalIndex - baseIndex)
+
+    /** 窗口起点之前是否还有可加载的历史页。 */
+    val canLoadEarlier: Boolean get() = baseIndex > 0
+}
+
+/**
+ * 向左扩展窗口：把起点前移 [count] 条，[items] 由调用方同步补上对应历史条目。
+ * 纯函数，便于单测直接断言。
+ */
+fun expandWindowBackward(
+    current: DiscoveryWindow,
+    count: Int,
+    history: List<DiscoveryItem>,
+): DiscoveryWindow {
+    if (count <= 0 || history.isEmpty() || current.baseIndex <= 0) return current
+    val take = minOf(count, current.baseIndex, history.size)
+    return DiscoveryWindow(
+        baseIndex = current.baseIndex - take,
+        items = history.takeLast(take) + current.items,
+    )
 }
 
 /**
@@ -104,6 +129,12 @@ class DiscoveryViewModel
         private val settingsManager: SettingsManager,
     ) : AndroidViewModel(application) {
         private val _window = MutableStateFlow(DiscoveryWindow())
+
+        /**
+         * 被裁剪掉的历史条目，按全局页序号缓存，供向左回看时重新装入窗口。
+         * 只保留最近一段（[WINDOW_KEEP_HISTORY] 条），避免整个会话的条目常驻内存。
+         */
+        private val droppedHistory = ArrayDeque<DiscoveryItem>()
         private val _discoveryMode = MutableStateFlow(DiscoveryMode.BILI_VIDEOS)
         private val _isLoading = MutableStateFlow(value = false)
         private val _audioCover = MutableStateFlow<String?>(null)
@@ -251,8 +282,26 @@ class DiscoveryViewModel
                 if (dropped <= 0) {
                     current
                 } else {
+                    // 把裁掉的页留作历史，向左回看时可原样装回（同一个 displayId，播放器状态不重建）
+                    current.items.take(dropped).forEach { droppedHistory.addLast(it) }
+                    while (droppedHistory.size > WINDOW_KEEP_HISTORY) droppedHistory.removeFirst()
                     current.copy(baseIndex = newBase, items = current.items.drop(dropped))
                 }
+            }
+        }
+
+        /**
+         * 向左回看：把缓存的历史条目装回窗口起点之前。
+         * 历史按全局页序号连续保存；不足 [count] 条时只装回已有的部分。
+         */
+        fun loadEarlier(count: Int = WINDOW_KEEP_HISTORY) {
+            if (count <= 0 || droppedHistory.isEmpty()) return
+            _window.update { current ->
+                val take = minOf(count, current.baseIndex, droppedHistory.size)
+                if (take <= 0) return@update current
+                val restored = droppedHistory.takeLast(take)
+                repeat(take) { droppedHistory.removeLast() }
+                expandWindowBackward(current, take, restored)
             }
         }
 
@@ -266,6 +315,7 @@ class DiscoveryViewModel
             _discoveryMode.value = mode
             // 换分类 = 换一份列表：窗口起点必须一起归零，否则页号会指到不存在的条目
             _window.value = DiscoveryWindow()
+            droppedHistory.clear()
             viewModelScope.launch {
                 // 只丢弃已排队的部分；浏览历史与分类无关，故意保留，
                 // 免得切回来时把刚看过的内容重播一遍。

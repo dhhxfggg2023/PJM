@@ -170,4 +170,38 @@ object ShareUtils {
 
     /** 批量分享的经验安全上限（Binder 事务 1MB）；只用于日志提示，不强制截断 */
     private const val MAX_SAFE_SHARE_ITEMS = 200
+
+    /**
+     * 判断一批文件是否需要先打包成单个容器再分享。
+     *
+     * Binder 事务上限约 1MB，每个 Uri 在 Intent 里还会附带 ClipData 与安全标记，
+     * 经验上超过约 200 项时接收方可能抛 TransactionTooLargeException。
+     * 纯函数，便于单测钉住阈值。
+     */
+    fun shouldPackBeforeShare(files: List<File>): Boolean = files.size > MAX_SAFE_SHARE_ITEMS
+
+    /**
+     * 为一批文件构造分享 Intent：超过安全上限时先打包成单个 .pjm 容器再分享。
+     *
+     * 打包由调用方提供的 [pack] 回调完成（真正实现在 VaultPackager，涉及数据库与 IO）；
+     * 打包失败时回退到原文件列表并如实返回，让调用方提示用户，绝不静默少发。
+     *
+     * @return chooser 与「是否已改为打包分享」标记
+     */
+    fun createShareChooserWithPacking(
+        context: Context,
+        files: List<File>,
+        chooserTitle: String,
+        pack: (List<File>) -> File?,
+    ): Pair<Intent?, Boolean> {
+        if (files.isEmpty()) return Pair<Intent?, Boolean>(null, false)
+        val (uris, _) = toShareUris(context, files)
+        if (!shouldPackBeforeShare(files)) return createShareChooser(context, uris, chooserTitle) to false
+        val packed = runCatching { pack(files) }.getOrNull()
+        if (packed == null) {
+            PjmLogger.w(TAG, "批量分享打包失败，回退到原文件列表（可能触发 TransactionTooLargeException）")
+            return createShareChooser(context, uris, chooserTitle) to false
+        }
+        return createShareChooser(context, packed, chooserTitle, "application/octet-stream") to true
+    }
 }

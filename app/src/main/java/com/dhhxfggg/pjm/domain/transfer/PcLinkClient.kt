@@ -51,7 +51,13 @@ data class PcFile(
  */
 class PcLinkClient(
     private val base: String = "http://127.0.0.1:8788",
+    /**
+     * 与电脑端共享的传输令牌。每次开启传输服务由 TransferViewModel 重新生成，
+     * PC 端经 adb 读取同一个文件后校验；不传时保持旧行为（单测/老协议）。
+     */
+    private val authTokenProvider: () -> String? = { null },
 ) {
+    private fun authHeader(): String? = authTokenProvider()?.takeIf { it.isNotBlank() }
     // 快速上传通道：PC 端在 8789 开了裸 TCP 接收器，专门服务大量小文件推送。
     // 实测原 HttpListener(8788) 每请求约 93ms、整体约 10 MB/s；裸 TCP 约 25ms、约 39 MB/s。
     // 全部走 adb reverse 隧道，不消耗手机流量。快速通道不可用时自动回退到 8788。
@@ -266,7 +272,9 @@ class PcLinkClient(
                 "X-PJM-Name: " + header(name) + "\r\n" +
                 "X-PJM-Uuid: " + header(uuid) + "\r\n" +
                 "X-PJM-Index: " + index + "\r\n" +
-                "X-PJM-Total: " + total + "\r\n\r\n"
+                "X-PJM-Total: " + total + "\r\n" +
+                (authHeader()?.let { "X-PJM-Token: " + header(it) + "\r\n" } ?: "") +
+                "\r\n"
         conn.out.write(head.toByteArray(Charsets.UTF_8))
         var sent = 0L
         file.inputStream().buffered(256 * 1024).use { input ->
@@ -328,6 +336,7 @@ class PcLinkClient(
         conn.setRequestProperty("Content-Type", "application/octet-stream")
         conn.setRequestProperty("X-PJM-Index", index.toString())
         conn.setRequestProperty("X-PJM-Total", total.toString())
+        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
         conn.setFixedLengthStreamingMode(length)
         try {
             var sent = 0L
@@ -417,6 +426,7 @@ class PcLinkClient(
         conn.connectTimeout = 1500
         conn.readTimeout = 8000
         conn.requestMethod = "GET"
+        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
         try {
             if (conn.responseCode != 200) error("HTTP " + conn.responseCode)
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -435,6 +445,7 @@ class PcLinkClient(
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
         try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode != 200) error("HTTP " + conn.responseCode)
