@@ -8,6 +8,7 @@
     <string name="action_batch_select">Select</string>
     <string name="action_export_short">Export</string>
     <string name="action_share">Share</string>
+    <string name="toast_share_packed">Too many files; packed into one container for sharing</string>
     <string name="action_open">Open</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>

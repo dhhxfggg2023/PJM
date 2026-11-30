@@ -974,14 +974,20 @@ private fun shareFiles(
     context: Context,
     files: List<File>,
     chooserTitle: String,
+    packFiles: (List<File>) -> File? = { null },
 ) {
     if (files.isEmpty()) return
-    val (uris, failed) = ShareUtils.toShareUris(context, files)
-    if (failed.isNotEmpty()) {
-        val msg = context.getString(R.string.toast_share_partial_failed, failed.size)
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    val (chooser, packed) =
+        ShareUtils.createShareChooserWithPacking(context, files, chooserTitle, packFiles)
+    if (packed) {
+        Toast.makeText(context, R.string.toast_share_packed, Toast.LENGTH_SHORT).show()
+    } else {
+        val (_, failed) = ShareUtils.toShareUris(context, files)
+        if (failed.isNotEmpty()) {
+            val msg = context.getString(R.string.toast_share_partial_failed, failed.size)
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
     }
-    val chooser = ShareUtils.createShareChooser(context, uris, chooserTitle)
     if (chooser == null) {
         Toast.makeText(context, context.getString(R.string.toast_share_nothing_available), Toast.LENGTH_SHORT).show()
         return

@@ -95,7 +95,9 @@ class TransferViewModel
         // 服务线程会并发读取；整体替换为不可变 List，标记 volatile 保证可见性
         @Volatile
         private var files: List<FileEntity> = emptyList()
-        private val client = PcLinkClient()
+        // 与电脑端共享同一个令牌：手机端写文件，PC 经 adb 读取后校验；
+        // 每次开服务都会换令牌，关闭后清空，旧令牌立即失效。
+        private val client = PcLinkClient(authTokenProvider = { transferToken })
         private var pollJob: Job? = null
 
         // 短时间连点只保留最后一条提示，否则 Toast 会排队连弹好几次

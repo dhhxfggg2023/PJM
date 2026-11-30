@@ -410,7 +410,8 @@ function Invoke-PullJob {
         $ledger = Read-Ledger
         $url = 'http://127.0.0.1:8787/api/files?category=&from=0&to=0'
         Write-Log '正在获取手机文件清单…'
-        $pjmToken = Get-PjmToken -AdbPath ([string]$Runtime.State.Adb)
+        $script:PjmToken = Get-PjmToken -AdbPath ([string]$Runtime.State.Adb)
+$pjmToken = $script:PjmToken
         $req = [System.Net.HttpWebRequest]::Create($url)
         $req.Timeout = 20000
         $req.ReadWriteTimeout = 30000
@@ -564,6 +565,21 @@ function Invoke-PullJob {
 }
 
 
+
+# 手机端每次开启传输服务都会把令牌写到外部私有目录，PC 经 adb 读到 $script:PjmToken。
+# 电脑端服务（8788/8789）用它校验所有来自手机的请求。
+# 读不到令牌时保持放行（老手机端兼容），但写日志提示；读到后严格校验，不匹配直接 401。
+function Test-PcRequestToken {
+    param($Headers, [string]$TokenFromFastChannel = $null)
+    $expected = $script:PjmToken
+    if ([string]::IsNullOrEmpty($expected)) { return $true }
+    $actual = $TokenFromFastChannel
+    if ([string]::IsNullOrEmpty($actual) -and $null -ne $Headers) {
+        $actual = [string]$Headers['X-PJM-Token']
+    }
+    if ([string]::IsNullOrEmpty($actual)) { return $false }
+    return [string]::Equals($expected, $actual, [StringComparison]::Ordinal)
+}
 
 function Write-HttpText {
     param($Context, [int]$Code, [string]$Text)
@@ -748,7 +764,7 @@ public class PjmFastUpload
 {
     public sealed class Req
     {
-        public string Cat, Date, Name, Uuid;
+        public string Cat, Date, Name, Uuid, Token;
         public int Index, Total;
         public long Length;
     }
@@ -785,6 +801,7 @@ public class PjmFastUpload
                 case "x-pjm-uuid": req.Uuid = v; break;
                 case "x-pjm-index": int.TryParse(v, out req.Index); break;
                 case "x-pjm-total": int.TryParse(v, out req.Total); break;
+                case "x-pjm-token": req.Token = v; break;
             }
         }
         return req;
@@ -846,6 +863,11 @@ function Receive-FastUpload {
     $number = [int]$Req.Total
     $buf = [byte[]]::new(262144)
 
+    if (-not (Test-PcRequestToken -Headers $null -TokenFromFastChannel ([string]$Req.Token))) {
+        [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
+        [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"auth","upgrade":1}')
+        return
+    }
     if ($script:Categories -notcontains $cat) {
         [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
         [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"bad category"}')
@@ -1099,6 +1121,10 @@ function Invoke-ServerLoop {
             try {
                 $path = $ctx.Request.Url.AbsolutePath
                 $query = $ctx.Request.QueryString
+                if (-not (Test-PcRequestToken -Headers $ctx.Request.Headers)) {
+                    Write-HttpText $ctx 401 '{"ok":false,"error":"auth","upgrade":1}'
+                    continue
+                }
                 switch ($path) {
                     '/api/pc/state' { Write-HttpText $ctx 200 (Get-RequestJson $ctx) }
                     '/api/pc/files' {
