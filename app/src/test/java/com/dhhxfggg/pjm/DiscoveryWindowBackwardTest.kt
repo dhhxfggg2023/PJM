@@ -31,6 +31,7 @@ class DiscoveryWindowBackwardTest {
                 lastModified = 0L,
                 isImage = true,
                 extension = "jpg",
+                contentHash = null,
             ),
         )
 

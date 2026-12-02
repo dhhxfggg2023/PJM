@@ -1,9 +1,10 @@
 package com.dhhxfggg.pjm
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
@@ -20,21 +21,16 @@ import org.junit.Test
 class TakeoverCancelBeforeDeleteTest {
     @Test
     fun cancelledJobMustNotDeleteOriginal() = runBlocking {
-        val deleted = CompletableDeferred<Boolean>()
-        val job =
-            launch(Job()) {
-                try {
-                    // 模拟入库完成后的挂起点：此时任务被取消
-                    kotlinx.coroutines.delay(1000)
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    deleted.complete(true)
-                } catch (e: CancellationException) {
-                    deleted.complete(false)
-                }
-            }
+        var deleted = false
+        val job = launch(Job()) {
+            delay(1000)
+            // 取消后这行必须先抛异常，后面的删除动作不得执行
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            deleted = true
+        }
         job.cancel()
         job.join()
-        assertFalse("取消后不得删除原件", deleted.await())
+        assertFalse("取消后不得删除原件", deleted)
     }
 
     @Test
