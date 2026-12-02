@@ -35,7 +35,11 @@ import java.io.File
 class EncryptedArchiveEndToEndTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private fun buildAesZip(password: String, name: String, content: String): File {
+    private fun buildAesZip(
+        password: String,
+        name: String,
+        content: String,
+    ): File {
         val dir = File(context.cacheDir, "enc_" + System.nanoTime())
         dir.mkdirs()
         val payload = File(dir, "payload.txt").apply { writeText(content) }

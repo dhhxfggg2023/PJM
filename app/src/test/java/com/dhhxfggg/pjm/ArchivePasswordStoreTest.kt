@@ -30,7 +30,9 @@ class ArchivePasswordStoreTest {
 
     private fun keystoreWorks(): Boolean =
         runCatching {
-            java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            java.security.KeyStore
+                .getInstance("AndroidKeyStore")
+                .apply { load(null) }
             true
         }.getOrDefault(false)
 

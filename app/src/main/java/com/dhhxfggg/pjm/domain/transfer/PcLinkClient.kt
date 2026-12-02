@@ -58,6 +58,7 @@ class PcLinkClient(
     private val authTokenProvider: () -> String? = { null },
 ) {
     private fun authHeader(): String? = authTokenProvider()?.takeIf { it.isNotBlank() }
+
     // 快速上传通道：PC 端在 8789 开了裸 TCP 接收器，专门服务大量小文件推送。
     // 实测原 HttpListener(8788) 每请求约 93ms、整体约 10 MB/s；裸 TCP 约 25ms、约 39 MB/s。
     // 全部走 adb reverse 隧道，不消耗手机流量。快速通道不可用时自动回退到 8788。

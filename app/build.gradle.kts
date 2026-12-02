@@ -48,9 +48,8 @@ android {
         applicationId = "com.dhhxfggg.pjm"
         minSdk = 24
         targetSdk = 35
-        versionCode = 57
-        versionName = "2.1.10"
-
+        versionCode = 58
+        versionName = "2.1.11"
 
         // ABI 过滤放在 buildTypes 里（见下方 debug / release）：
         // 之前写在 defaultConfig，导致 debug 包也不含 x86_64 原生库，模拟器上
@@ -136,7 +135,6 @@ android {
             isIncludeAndroidResources = true
         }
     }
-
 
     // Room 迁移测试需要把导出的 schema JSON 作为 androidTest assets（MigrationTestHelper 读取）
     sourceSets {

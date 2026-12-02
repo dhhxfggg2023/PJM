@@ -23,16 +23,17 @@ class DiscoveryWindowBackwardTest {
         DiscoveryItem.Image(
             displayId = id,
             file = File("/tmp/$id.jpg"),
-            entity = FileEntity(
-                relativePath = "images/$id.jpg",
-                name = "$id.jpg",
-                size = 1L,
-                category = "images",
-                lastModified = 0L,
-                isImage = true,
-                extension = "jpg",
-                contentHash = null,
-            ),
+            entity =
+                FileEntity(
+                    relativePath = "images/$id.jpg",
+                    name = "$id.jpg",
+                    size = 1L,
+                    category = "images",
+                    lastModified = 0L,
+                    isImage = true,
+                    extension = "jpg",
+                    contentHash = null,
+                ),
         )
 
     @Test

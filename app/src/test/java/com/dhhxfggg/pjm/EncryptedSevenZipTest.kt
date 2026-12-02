@@ -31,16 +31,20 @@ import java.io.File
 class EncryptedSevenZipTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private fun buildEncrypted7z(password: String, content: String): File {
+    private fun buildEncrypted7z(
+        password: String,
+        content: String,
+    ): File {
         val dir = File(context.cacheDir, "enc7z_" + System.nanoTime())
         dir.mkdirs()
         val f = File(dir, "secret.7z")
         SevenZOutputFile(f, password.toCharArray()).use { out ->
             out.setContentCompression(SevenZMethod.LZMA2)
-            val e = SevenZArchiveEntry().apply {
-                name = "payload.txt"
-                setSize(content.toByteArray().size.toLong())
-            }
+            val e =
+                SevenZArchiveEntry().apply {
+                    name = "payload.txt"
+                    setSize(content.toByteArray().size.toLong())
+                }
             out.putArchiveEntry(e)
             out.write(content.toByteArray())
             out.closeArchiveEntry()

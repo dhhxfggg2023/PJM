@@ -178,12 +178,12 @@ fun DiscoveryScreen(
     val settledPage by remember { derivedStateOf { pagerState.settledPage } }
     val isPagerScrolling by remember { derivedStateOf { pagerState.isScrollInProgress } }
 
-        // 向左滑到窗口第一页时，把缓存的历史装回去（播放停稳后才操作，避免重建正在用的解码器）
-        LaunchedEffect(settledPage, queueWindow.baseIndex) {
-            if (settledPage <= queueWindow.baseIndex && queueWindow.canLoadEarlier && busyItemIds.isEmpty()) {
-                viewModel.loadEarlier()
-            }
+    // 向左滑到窗口第一页时，把缓存的历史装回去（播放停稳后才操作，避免重建正在用的解码器）
+    LaunchedEffect(settledPage, queueWindow.baseIndex) {
+        if (settledPage <= queueWindow.baseIndex && queueWindow.canLoadEarlier && busyItemIds.isEmpty()) {
+            viewModel.loadEarlier()
         }
+    }
 
     LaunchedEffect(settledPage, queueWindow.baseIndex, queueWindow.items.size) {
         isInteractionLocked = false

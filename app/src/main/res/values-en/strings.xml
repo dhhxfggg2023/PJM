@@ -115,6 +115,13 @@
     <string name="toast_batch_processed">%1$d files processed</string>
     <string name="toast_original_files_deleted">Original files cleaned successfully</string>
     <string name="dialog_title_encrypted_archive">Password-Protected archive</string>
+    <string name="notice_saved_password_title">Unlocked with a saved password</string>
+    <string name="notice_saved_password_used">%1$s was unlocked automatically with a previously saved password (%2$d characters); you were not asked again.</string>
+    <string name="settings_remember_archive_password">Remember archive passwords</string>
+    <string name="settings_remember_archive_password_desc">Save the password after unlocking an encrypted archive and try it automatically next time</string>
+    <string name="settings_saved_password_count">%1$d password(s) saved</string>
+    <string name="settings_clear_saved_password">Clear saved passwords</string>
+    <string name="toast_saved_password_cleared">Saved passwords cleared</string>
     <string name="dialog_msg_password_required">File %1$s is password-protected, please enter password:</string>
     <string name="dialog_msg_new_file_found">New files found, how to store them?</string>
     <string name="toast_pjm_archive_detected">PJM obfuscated package detected, auto-storing…</string>

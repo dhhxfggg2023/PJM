@@ -1,10 +1,9 @@
 package com.dhhxfggg.pjm
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
@@ -20,26 +19,29 @@ import org.junit.Test
  */
 class TakeoverCancelBeforeDeleteTest {
     @Test
-    fun cancelledJobMustNotDeleteOriginal() = runBlocking {
-        var deleted = false
-        val job = launch(Job()) {
-            delay(1000)
-            // 取消后这行必须先抛异常，后面的删除动作不得执行
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            deleted = true
+    fun cancelledJobMustNotDeleteOriginal() =
+        runBlocking {
+            var deleted = false
+            val job =
+                launch(Job()) {
+                    delay(1000)
+                    // 取消后这行必须先抛异常，后面的删除动作不得执行
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    deleted = true
+                }
+            job.cancel()
+            job.join()
+            assertFalse("取消后不得删除原件", deleted)
         }
-        job.cancel()
-        job.join()
-        assertFalse("取消后不得删除原件", deleted)
-    }
 
     @Test
-    fun activeJobDeletesOriginal() = runBlocking {
-        var deleted = false
-        launch {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            deleted = true
-        }.join()
-        assertTrue("未取消时照常删除原件", deleted)
-    }
+    fun activeJobDeletesOriginal() =
+        runBlocking {
+            var deleted = false
+            launch {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                deleted = true
+            }.join()
+            assertTrue("未取消时照常删除原件", deleted)
+        }
 }

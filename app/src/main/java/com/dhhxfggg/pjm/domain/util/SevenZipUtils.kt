@@ -7,8 +7,8 @@ import com.github.junrar.Archive
 import com.github.junrar.rarfile.FileHeader
 import kotlinx.coroutines.ensureActive
 import org.apache.commons.compress.PasswordRequiredException
-import org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException
 import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.File
 import java.io.InputStream
@@ -395,7 +395,12 @@ object SevenZipUtils {
                                         if (b >= 0) crc.update(b)
                                         return b
                                     }
-                                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+
+                                    override fun read(
+                                        b: ByteArray,
+                                        off: Int,
+                                        len: Int,
+                                    ): Int {
                                         val n = super.read(b, off, len)
                                         if (n > 0) crc.update(b, off, n)
                                         return n
@@ -438,26 +443,28 @@ object SevenZipUtils {
     ) {
         try {
             channel.position(0L)
-            net.lingala.zip4j.io.inputstream.ZipInputStream(
-                java.nio.channels.Channels.newInputStream(channel),
-                password,
-            ).use { zip ->
-                var header = zip.nextEntry
-                while (header != null) {
-                    coroutineContext.ensureActive()
-                    if (!header.isDirectory) {
-                        onStatus(context.getString(R.string.status_extracting, header.fileName))
-                        val nonClosing =
-                            object : java.io.FilterInputStream(zip) {
-                                override fun close() {}
-                            }
-                        onEntry(header.fileName, BatchProgressInputStream(nonClosing, onProgress))
-                        val sink = ByteArray(DEFAULT_SINK_SIZE)
-                        while (nonClosing.read(sink, 0, sink.size) != -1) { }
+            net.lingala.zip4j.io.inputstream
+                .ZipInputStream(
+                    java.nio.channels.Channels
+                        .newInputStream(channel),
+                    password,
+                ).use { zip ->
+                    var header = zip.nextEntry
+                    while (header != null) {
+                        coroutineContext.ensureActive()
+                        if (!header.isDirectory) {
+                            onStatus(context.getString(R.string.status_extracting, header.fileName))
+                            val nonClosing =
+                                object : java.io.FilterInputStream(zip) {
+                                    override fun close() {}
+                                }
+                            onEntry(header.fileName, BatchProgressInputStream(nonClosing, onProgress))
+                            val sink = ByteArray(DEFAULT_SINK_SIZE)
+                            while (nonClosing.read(sink, 0, sink.size) != -1) { }
+                        }
+                        header = zip.nextEntry
                     }
-                    header = zip.nextEntry
                 }
-            }
         } catch (e: Exception) {
             if (isZip4jPasswordError(e)) throw EncryptedArchiveException(fileName)
             throw e
@@ -472,7 +479,9 @@ object SevenZipUtils {
             if (type.contains("PASSWORD", true) ||
                 msg.contains("password", true) ||
                 msg.contains("decrypt", true)
-            ) return true
+            ) {
+                return true
+            }
         }
         return false
     }
@@ -557,7 +566,6 @@ object SevenZipUtils {
         }
     }
 
-
     /**
      * 判定异常是否表示「压缩包被密码保护，需要用户提供密码」。
      *
@@ -570,8 +578,10 @@ object SevenZipUtils {
      */
     internal fun isPasswordError(e: Exception): Boolean =
         (e is PasswordRequiredException) ||
-            (e is UnsupportedZipFeatureException &&
-                e.feature == UnsupportedZipFeatureException.Feature.ENCRYPTION) ||
+            (
+                e is UnsupportedZipFeatureException &&
+                    e.feature == UnsupportedZipFeatureException.Feature.ENCRYPTION
+            ) ||
             (
                 e.message?.contains(
                     "password",
