@@ -2,16 +2,13 @@ package com.dhhxfggg.pjm.domain.service
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
-import com.dhhxfggg.pjm.MainActivity
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.PermissionManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 
@@ -73,30 +70,16 @@ object TakeoverNotifications {
         context: Context,
         uris: List<Uri>,
     ) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val pendingIntent =
-            PendingIntent.getActivity(
-                context,
-                1,
-                Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(EXTRA_FAILED_URIS, uris.take(20).map { it.toString() }.toTypedArray())
-                },
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        val notification =
-            NotificationCompat
-                .Builder(context, CHANNEL_FAILURE)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(context.getString(R.string.takeover_failure_title))
-                .setContentText(context.getString(R.string.takeover_failure_text, uris.size))
-                .setStyle(
-                    NotificationCompat.BigTextStyle().bigText(context.getString(R.string.takeover_failure_bigtext)),
-                ).setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .build()
-        runCatching { manager.notify(NOTIFICATION_ID_FAILURE, notification) }
+        // 走应用内提示而不是系统通知：与整体视觉一致，也不在通知栏留下一次性提醒。
+        // 失败明细仍写进日志与「删除失败」页，用户回到应用后能看到完整的重试入口。
+        AppNoticeBus.post(
+            AppNoticeBus.Notice(
+                title = context.getString(R.string.takeover_failure_title),
+                detail = context.getString(R.string.takeover_failure_text, uris.size),
+                tone = AppNoticeBus.Tone.Warning,
+                durationMs = 4500L,
+            ),
+        )
     }
 
     /**
@@ -120,55 +103,30 @@ object TakeoverNotifications {
     fun notifyPermissionRestricted(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
+        // 限流保留：扫描每 3 分钟一轮，不限流会让同一条提示反复刷屏
         if (now - prefs.getLong(KEY_PERMISSION_NOTICE_AT, 0L) < PERMISSION_NOTICE_INTERVAL_MS) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val pendingIntent =
-            PendingIntent.getActivity(
-                context,
-                4,
-                Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                },
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        val notification =
-            NotificationCompat
-                .Builder(context, CHANNEL_FAILURE)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(context.getString(R.string.takeover_permission_restricted_title))
-                .setContentText(context.getString(R.string.takeover_permission_restricted_text))
-                .setStyle(NotificationCompat.BigTextStyle().bigText(context.getString(R.string.takeover_permission_restricted_bigtext)))
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .build()
-        runCatching { manager.notify(NOTIFICATION_ID_PERMISSION, notification) }
-            .onSuccess { prefs.edit { putLong(KEY_PERMISSION_NOTICE_AT, now) } }
-        PjmLogger.w(TAG, "已发送「接管受限」通知（缺少所有文件访问且无特权服务）")
+        AppNoticeBus.post(
+            AppNoticeBus.Notice(
+                title = context.getString(R.string.takeover_permission_restricted_title),
+                detail = context.getString(R.string.takeover_permission_restricted_text),
+                tone = AppNoticeBus.Tone.Warning,
+                durationMs = 5000L,
+            ),
+        )
+        prefs.edit { putLong(KEY_PERMISSION_NOTICE_AT, now) }
+        PjmLogger.w(TAG, "已弹出「接管受限」应用内提示（缺少所有文件访问且无特权服务）")
     }
 
     /** 连续读不到相册索引时提醒：不是「没有新文件」，而是接管暂时失效 */
     fun notifyQueryFailure(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val pendingIntent =
-            PendingIntent.getActivity(
-                context,
-                3,
-                Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                },
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        val notification =
-            NotificationCompat
-                .Builder(context, CHANNEL_FAILURE)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(context.getString(R.string.takeover_query_failed_title))
-                .setContentText(context.getString(R.string.takeover_query_failed_text))
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .build()
-        runCatching { manager.notify(NOTIFICATION_ID_QUERY_FAILED, notification) }
-        PjmLogger.w(TAG, "已发送「接管暂时失效」通知")
+        AppNoticeBus.post(
+            AppNoticeBus.Notice(
+                title = context.getString(R.string.takeover_query_failed_title),
+                detail = context.getString(R.string.takeover_query_failed_text),
+                tone = AppNoticeBus.Tone.Warning,
+                durationMs = 4500L,
+            ),
+        )
+        PjmLogger.w(TAG, "已弹出「接管暂时失效」应用内提示")
     }
 }

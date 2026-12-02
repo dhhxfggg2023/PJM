@@ -122,6 +122,13 @@
     <string name="toast_original_files_deleted">原文件已成功清理</string>
     <string name="dialog_title_encrypted_archive">加密归档</string>
     <string name="dialog_msg_password_required">文件 %1$s 已加密，请输入密码：</string>
+    <string name="notice_saved_password_title">已用保存的密码解压</string>
+    <string name="notice_saved_password_used">%1$s 使用了之前保存的密码（%2$d 位）自动解开，本次没有再询问你。</string>
+    <string name="settings_remember_archive_password">记住解压密码</string>
+    <string name="settings_remember_archive_password_desc">成功解开加密压缩包后保存密码，下次自动尝试，不再重复询问</string>
+    <string name="settings_saved_password_count">已保存 %1$d 个密码</string>
+    <string name="settings_clear_saved_password">清除已保存的密码</string>
+    <string name="toast_saved_password_cleared">已清除保存的密码</string>
     <string name="dialog_msg_new_file_found">发现新文件，如何存放？</string>
     <string name="toast_pjm_archive_detected">识别到 PJM 混淆包，自动存放中…</string>
     <string name="dialog_delete_msg_discovery">确定要永久移除这项资源吗？</string>

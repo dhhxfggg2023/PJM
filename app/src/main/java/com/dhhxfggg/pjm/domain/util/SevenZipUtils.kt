@@ -540,26 +540,23 @@ object SevenZipUtils {
             ) {
                 throw EncryptedArchiveException(fileName)
             }
-            // 已提供密码、包内确有加密条目，但解出来校验不过 = 密码不对。
-            // 这条分支不能漏：junrar 对错误密码抛的是 CrcErrorException（消息里没有
-            // password/decrypt 字样），旧实现会把它归成「解压失败」，于是用户输错一次
-            // 密码后，加密 RAR 就被当成普通文件存进 others，再也见不到密码框。
-            if (password != null && sawEncryptedEntry && isRarContentCorruption(e)) {
+            // 已提供密码、包内确有加密条目，却仍然解不开：密码不对或数据已损坏。
+            //
+            // 这里刻意不按异常措辞区分，因为 junrar 的异常几乎都不带 message —— 实测
+            // 错误密码抛出的是 RarException(EOFException) 与 CorruptHeaderException(null)，
+            // message 全为 null，任何 contains 判据都会落空（旧实现正是因此把它归成
+            // 「解压失败」，用户输错一次密码后加密 RAR 就被当普通文件存进 others）。
+            //
+            // 两种成因无法可靠区分，但恢复动作是同一个：回到密码框让用户重试。
+            // 这比「按普通文件入库」安全得多 —— 后者会把加密数据当明文资产存进库，
+            // 既泄露了形态又让用户以为导入成功。
+            if (password != null && sawEncryptedEntry) {
                 throw EncryptedArchiveException(fileName)
             }
             throw e
         }
     }
 
-    /** RAR 密码错误的表现：解密出乱码后 CRC 校验失败或解压出错 */
-    private fun isRarContentCorruption(e: Exception): Boolean {
-        val n = e.javaClass.name
-        if (n.endsWith("CrcErrorException") || n.endsWith("BadRarArchiveException")) return true
-        val msg = e.message.orEmpty()
-        return msg.contains("crc", ignoreCase = true) ||
-            msg.contains("corrupt", ignoreCase = true) ||
-            msg.contains("damaged", ignoreCase = true)
-    }
 
     /**
      * 判定异常是否表示「压缩包被密码保护，需要用户提供密码」。

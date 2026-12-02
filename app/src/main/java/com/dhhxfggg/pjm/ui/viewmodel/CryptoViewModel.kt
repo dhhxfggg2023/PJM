@@ -84,6 +84,19 @@ class CryptoViewModel
             data class RequestDeletePermission(
                 val uris: List<Uri>,
             ) : CryptoEvent()
+
+            /**
+             * 本次解压自动套用了保存过的密码。
+             *
+             * 必须让用户看到：否则加密包自己解开了，用户会以为文件本来就没密码。
+             *
+             * @param fileName 压缩包名
+             * @param passwordLength 命中的密码长度（不暴露密码本身）
+             */
+            data class SavedPasswordUsed(
+                val fileName: String,
+                val passwordLength: Int,
+            ) : CryptoEvent()
         }
 
         init {
@@ -137,6 +150,12 @@ class CryptoViewModel
                             android.widget.Toast
                                 .makeText(app, result.message, android.widget.Toast.LENGTH_SHORT)
                                 .show()
+                        }
+                        is OperationResult.AutoPasswordUsed -> {
+                            // 走应用内提示，不弹系统通知：与整体视觉一致，且不打扰通知栏
+                            _events.trySend(
+                                CryptoEvent.SavedPasswordUsed(result.fileName, result.passwordLength),
+                            )
                         }
                         is OperationResult.PasswordRequired -> {
                             // 先把这一批文件都排进队列（同一批可能有多个加密包），

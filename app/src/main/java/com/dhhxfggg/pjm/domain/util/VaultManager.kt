@@ -35,6 +35,20 @@ sealed class OperationResult {
         val fileName: String,
         val uris: List<Uri>,
     ) : OperationResult()
+
+    /**
+     * 本次解压没有让用户输密码，而是自动套用了「以前保存过的密码」。
+     *
+     * 必须上报给界面：不提示的话用户看到加密包自己解开了，会误以为文件本来就没加密，
+     * 从而对文件的实际保护状态产生错误判断。
+     *
+     * @param fileName 压缩包名
+     * @param passwordLength 命中的密码长度（只给长度，不暴露密码本身）
+     */
+    data class AutoPasswordUsed(
+        val fileName: String,
+        val passwordLength: Int,
+    ) : OperationResult()
 }
 
 /** 导入操作的统计结果，用于完成后的汇总反馈 */
