@@ -55,5 +55,9 @@ tools/pc-link/adb/
 tools/PJM-Link/
 tools/PJM-Link.zip
 
+# ===== 截图（不入库，避免界面截图随代码公开）=====
+docs/preview/
+*.screenshot.png
+
 # ===== Room schema（入库，供迁移测试）=====
 !app/schemas/
