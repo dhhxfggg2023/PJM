@@ -51,6 +51,7 @@ android {
         versionCode = 57
         versionName = "2.1.10"
 
+
         // ABI 过滤放在 buildTypes 里（见下方 debug / release）：
         // 之前写在 defaultConfig，导致 debug 包也不含 x86_64 原生库，模拟器上
         // System.loadLibrary("pjm") 必然抛 UnsatisfiedLinkError、静默回退 Kotlin 实现。
@@ -135,6 +136,7 @@ android {
             isIncludeAndroidResources = true
         }
     }
+
 
     // Room 迁移测试需要把导出的 schema JSON 作为 androidTest assets（MigrationTestHelper 读取）
     sourceSets {
