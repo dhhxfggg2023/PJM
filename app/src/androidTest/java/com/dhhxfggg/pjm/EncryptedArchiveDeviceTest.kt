@@ -108,6 +108,40 @@ class EncryptedArchiveDeviceTest {
     }
 
     @Test
+    fun contentOnlyEncryptedRarAsksForPassword() {
+        // 只加密文件内容（不是加密头）的 RAR：旧实现只看 isEncrypted，漏判这类包
+        val dir = File(context.cacheDir, "devrar_" + System.nanoTime()).apply { mkdirs() }
+        val rar = File(dir, "secret.rar").apply {
+            writeBytes(RarFixtures.build("RAR_SECRET_PAYLOAD", RarFixtures.Encryption.FILE))
+        }
+        try {
+            runBlocking {
+                SevenZipUtils.extractArchive(context, Uri.fromFile(rar)) { _, input -> input.readBytes() }
+            }
+            fail("只加密内容的 RAR 必须请求密码")
+        } catch (e: SevenZipUtils.EncryptedArchiveException) {
+            assertEquals("secret.rar", e.fileName)
+        }
+    }
+
+    @Test
+    fun plainRarExtractsWithoutPassword() {
+        val body = "PLAIN_RAR_BODY"
+        val dir = File(context.cacheDir, "devrar2_" + System.nanoTime()).apply { mkdirs() }
+        val rar = File(dir, "plain.rar").apply {
+            writeBytes(RarFixtures.build(body, RarFixtures.Encryption.NONE))
+        }
+        val out = mutableListOf<String>()
+        val outcome = runBlocking {
+            SevenZipUtils.extractArchive(context, Uri.fromFile(rar)) { _, input ->
+                out.add(input.readBytes().toString(Charsets.UTF_8))
+            }
+        }
+        assertEquals(SevenZipUtils.ExtractOutcome.EXTRACTED, outcome)
+        assertEquals(body, out.first())
+    }
+
+    @Test
     fun wrongPasswordOnEncrypted7zAsksAgain() {
         val archive = buildEncrypted7z("secret123", "device-7z-body")
         try {

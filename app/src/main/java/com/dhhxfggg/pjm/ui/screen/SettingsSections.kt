@@ -27,6 +27,7 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.shizuku.EmbeddedPrivilegedIo
+import com.dhhxfggg.pjm.domain.util.ArchivePasswordStore
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -573,6 +574,39 @@ internal fun IngestionSettings(
                     settingsViewModel.updateSetting(Settings.KEY_ARCHIVE_AUTO_EXTRACTION, it)
                 },
             )
+
+            // 密码记忆：开关状态存在 SharedPreferences（与密码本体同一个存储），
+            // 用本地状态刷新，因为它不参与 Settings 数据流的整体序列化。
+            val composeContext = LocalContext.current
+            var rememberPassword by remember { mutableStateOf(ArchivePasswordStore.isEnabled(composeContext)) }
+            var savedCount by remember { mutableStateOf(ArchivePasswordStore.size(composeContext)) }
+            SettingsSwitch(
+                icon = Lucide.KeyRound,
+                title = stringResource(R.string.settings_remember_archive_password),
+                description =
+                    if (rememberPassword) {
+                        stringResource(R.string.settings_saved_password_count, savedCount)
+                    } else {
+                        stringResource(R.string.settings_remember_archive_password_desc)
+                    },
+                checked = rememberPassword,
+                onCheckedChange = { enabled ->
+                    rememberPassword = enabled
+                    ArchivePasswordStore.setEnabled(composeContext, enabled)
+                    savedCount = ArchivePasswordStore.size(composeContext)
+                },
+            )
+            if (rememberPassword && savedCount > 0) {
+                TextButton(
+                    onClick = {
+                        ArchivePasswordStore.clear(composeContext)
+                        savedCount = 0
+                    },
+                    modifier = Modifier.padding(start = 12.dp),
+                ) {
+                    Text(stringResource(R.string.settings_clear_saved_password))
+                }
+            }
         }
         SettingsBottomSpacer()
     }

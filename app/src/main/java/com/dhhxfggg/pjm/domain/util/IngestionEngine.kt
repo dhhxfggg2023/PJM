@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream
 import java.io.*
+import java.util.Arrays
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -194,13 +195,19 @@ object IngestionEngine {
                                             // 解出的条目只写进 uriEntities，整体成功后才在末尾并入全局列表；
                                             // 中途失败由 shredEntities 回滚，不污染数据库
                                             try {
+                                                // 用户没给密码时，先拿「之前成功用过的密码」逐个试一遍。
+                                                // 这是用户明确要求的行为：同一个加密包反复导入不该每次都问。
+                                                // 命中时必须让用户知道 —— 否则会误以为文件本身没密码。
+                                                var autoUsedPassword: String? = null
                                                 val outcome =
-                                                    SevenZipUtils.extractArchive(
-                                                        context,
-                                                        uri,
-                                                        passwordChars,
-                                                        onStatus,
-                                                        { reportProgress(it) },
+                                                    extractWithRememberedPassword(
+                                                        context = context,
+                                                        uri = uri,
+                                                        explicitPassword = passwordChars,
+                                                        archiveName = name,
+                                                        onStatus = onStatus,
+                                                        onProgress = { reportProgress(it) },
+                                                        onAutoPassword = { autoUsedPassword = it },
                                                     ) { entryName, inputStream ->
                                                         processRecursiveStream(
                                                             context,
@@ -216,6 +223,14 @@ object IngestionEngine {
                                                 when (outcome) {
                                                     SevenZipUtils.ExtractOutcome.EXTRACTED -> {
                                                         handled = true
+                                                        autoUsedPassword?.let { pwd ->
+                                                            // 用户没有主动输密码，是软件用记住的密码解开的：
+                                                            // 必须明确告知，否则用户会以为这个包本来就没加密。
+                                                            ArchivePasswordStore.touch(context, pwd)
+                                                            VaultManager.notifyResult(
+                                                                OperationResult.AutoPasswordUsed(name, pwd.length),
+                                                            )
+                                                        }
                                                     }
                                                     SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE -> {
                                                         // 名字像压缩包但内容不是：丢弃局部产物，改为按普通文件入库
@@ -347,6 +362,61 @@ object IngestionEngine {
                 deletableUris = deletableOriginals.toList(),
             )
         }
+
+    /**
+     * 解压一个压缩包：优先用用户本次输入的密码，否则依次尝试「记住的密码」。
+     *
+     * 为什么要逐个试而不是只试一个：用户可能攒了多个压缩包密码。命中即返回，
+     * 并把命中的密码通过 [onAutoPassword] 上报，让界面提示「用的是保存的密码」。
+     *
+     * 全部试完仍解不开时，抛 [SevenZipUtils.EncryptedArchiveException] 让调用方弹密码框 ——
+     * 这与「用户主动输错密码」走同一条恢复路径，界面不需要区分。
+     */
+    private suspend fun extractWithRememberedPassword(
+        context: Context,
+        uri: Uri,
+        explicitPassword: CharArray?,
+        archiveName: String,
+        onStatus: (String) -> Unit,
+        onProgress: (Long) -> Unit,
+        onAutoPassword: (String) -> Unit,
+        onEntry: suspend (String, InputStream) -> Unit,
+    ): SevenZipUtils.ExtractOutcome {
+        if (explicitPassword != null) {
+            val outcome = SevenZipUtils.extractArchive(context, uri, explicitPassword, onStatus, onProgress, onEntry)
+            // 用户自己输的密码成功解开：记下来供下次自动尝试
+            if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED) {
+                ArchivePasswordStore.remember(context, String(explicitPassword))
+            }
+            return outcome
+        }
+        val candidates = ArchivePasswordStore.candidates(context)
+        if (candidates.isEmpty()) {
+            return SevenZipUtils.extractArchive(context, uri, null, onStatus, onProgress, onEntry)
+        }
+        // 先试记住的密码；第一个失败后不再重复检查「是不是压缩包」的判定逻辑，
+        // 由 extractArchive 自己保证每次调用互不影响。
+        candidates.forEachIndexed { index, candidate ->
+            val chars = candidate.toCharArray()
+            try {
+                val outcome = SevenZipUtils.extractArchive(context, uri, chars, onStatus, onProgress, onEntry)
+                if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED) {
+                    onAutoPassword(candidate)
+                    return outcome
+                }
+                // 不是「需要密码」而是别的问题（不是压缩包/真损坏）：直接返回，别再试密码
+                return outcome
+            } catch (_: SevenZipUtils.EncryptedArchiveException) {
+                // 这个密码不对，试下一个；最后一个失败时把异常抛给调用方弹密码框
+                if (index == candidates.lastIndex) {
+                    throw SevenZipUtils.EncryptedArchiveException(archiveName)
+                }
+            } finally {
+                Arrays.fill(chars, '0')
+            }
+        }
+        return SevenZipUtils.extractArchive(context, uri, null, onStatus, onProgress, onEntry)
+    }
 
     /**
      * 批次入库成功后，把本批次占位的账本键统一置为 IMPORTED。

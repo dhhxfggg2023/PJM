@@ -139,6 +139,12 @@ android {
     // Room 迁移测试需要把导出的 schema JSON 作为 androidTest assets（MigrationTestHelper 读取）
     sourceSets {
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        // 共享测试夹具：压缩包构造器等需要同时被 JVM 单测与真机 instrumented 测试引用。
+        // 复制两份会立刻漂移 —— 一边修了夹具另一边还在用旧字节。
+        // 必须走 kotlin.srcDir：AGP 9 的 java.srcDir 只加进 Java 编译，
+        // Kotlin 编译不看它，夹具会在两边都「找不到符号」。
+        getByName("test").kotlin.srcDir("$projectDir/src/sharedTest/java")
+        getByName("androidTest").kotlin.srcDir("$projectDir/src/sharedTest/java")
     }
 }
 

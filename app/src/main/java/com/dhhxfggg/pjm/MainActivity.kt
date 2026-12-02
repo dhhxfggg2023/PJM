@@ -52,6 +52,9 @@ import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.domain.service.TakeoverNotifications
 import com.dhhxfggg.pjm.domain.util.*
 import com.dhhxfggg.pjm.ui.component.EnhancedPasswordInput
+import com.dhhxfggg.pjm.ui.component.PjmNotice
+import com.dhhxfggg.pjm.ui.component.PjmNoticeHost
+import com.dhhxfggg.pjm.ui.component.PjmNoticeTone
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.UpdateNoticeBanner
 import com.dhhxfggg.pjm.ui.navigation.AppNavHost
@@ -96,6 +99,9 @@ class MainActivity : ComponentActivity() {
     private var permissionsGrantedState by mutableStateOf(false)
     private var shareGatewayUris by mutableStateOf<List<Uri>?>(null)
     private var passwordRequestInfo by mutableStateOf<String?>(null)
+
+    /** 应用内提示条（自绘，不用系统通知/Toast）：当前显示的一条 */
+    private var activeNotice by mutableStateOf<PjmNotice?>(null)
     private val initialRoute = MutableStateFlow<String?>(null)
     private var isShieldActive by mutableStateOf(true)
 
@@ -178,12 +184,45 @@ class MainActivity : ComponentActivity() {
             // 而这个遮罩只需要「盖住或撤掉」两种状态，直接切换既省帧也不会闪。
             val contentBlur = if (isShieldVisible) 80.dp else 0.dp
 
+            // 后台服务（接管扫描等）投递的应用内提示：界面不在前台时投递的也会在
+            // 恢复后显示，因为 AppNoticeBus 持有当前值而不是一次性事件。
+            val busNotice by AppNoticeBus.current.collectAsStateWithLifecycle()
+            LaunchedEffect(busNotice) {
+                val n = busNotice ?: return@LaunchedEffect
+                activeNotice =
+                    PjmNotice(
+                        title = n.title,
+                        detail = n.detail,
+                        tone =
+                            when (n.tone) {
+                                AppNoticeBus.Tone.Info -> PjmNoticeTone.Info
+                                AppNoticeBus.Tone.Success -> PjmNoticeTone.Success
+                                AppNoticeBus.Tone.Warning -> PjmNoticeTone.Warning
+                            },
+                        durationMs = n.durationMs,
+                    )
+                AppNoticeBus.consume(n)
+            }
+
             LaunchedEffect(Unit) {
                 // collectLatest 会在后一事件到来时取消前一事件的处理块，
                 // 而该块内含 IO 计算删除候选，连续两次结果会丢前一次。改用 collect 保证逐个处理完。
                 cryptoViewModel.events.collect { event ->
                     when (event) {
                         is CryptoViewModel.CryptoEvent.RequestPassword -> passwordRequestInfo = event.fileName
+                        is CryptoViewModel.CryptoEvent.SavedPasswordUsed -> {
+                            // 明确告知「这次没让你输密码，是软件用记住的密码解开的」。
+                            // 不提示的话，加密包自己解开会让用户误判文件本来的保护状态。
+                            val pattern = getString(R.string.notice_saved_password_used)
+                            activeNotice =
+                                PjmNotice(
+                                    title = getString(R.string.notice_saved_password_title),
+                                    detail = String.format(pattern, event.fileName, event.passwordLength),
+                                    tone = PjmNoticeTone.Info,
+                                    icon = Lucide.LockKeyholeOpen,
+                                    durationMs = 4200L,
+                                )
+                        }
                         is CryptoViewModel.CryptoEvent.RequestDeletePermission -> {
                             // 直接从 ViewModel 获取最新设置，不再信任闭包捕获的 stale 值
                             val currentSettings = settingsViewModel.uiState.value.settings
@@ -497,6 +536,13 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun GatewaysOverlay() {
+        // 应用内提示条放在最上层：它是一个覆盖层，不参与布局、不挤压底栏。
+        // 放在这里而不是各个页面里，是为了让后台服务发来的提示在任何页面都能显示。
+        PjmNoticeHost(
+            notice = activeNotice,
+            onDismiss = { activeNotice = null },
+            modifier = Modifier.padding(top = 48.dp),
+        )
         shareGatewayUris?.let { uris ->
             ShareGatewayDialog(
                 onStore = {
