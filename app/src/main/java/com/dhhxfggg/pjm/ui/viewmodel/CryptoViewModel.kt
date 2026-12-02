@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.service.VaultService
 import com.dhhxfggg.pjm.domain.util.*
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -111,25 +112,29 @@ class CryptoViewModel
                             when (result.action) {
                                 VaultService.ACTION_STORE -> {
                                     // 入库结果的汇总提示：失败数非零时用长提示并列出跳过与失败
+                                    // 走应用内提示而不是系统 Toast：系统 Toast 的字体与圆角
+                                    // 不受主题控制，和整体界面风格不一致。
                                     if (result.failed > 0) {
-                                        android.widget.Toast
-                                            .makeText(
-                                                app,
-                                                app.getString(
-                                                    R.string.toast_ingest_summary_failed,
-                                                    result.imported,
-                                                    result.skipped,
-                                                    result.failed,
-                                                ),
-                                                android.widget.Toast.LENGTH_LONG,
-                                            ).show()
+                                        AppNoticeBus.post(
+                                            AppNoticeBus.Notice(
+                                                title =
+                                                    app.getString(
+                                                        R.string.toast_ingest_summary_failed,
+                                                        result.imported,
+                                                        result.skipped,
+                                                        result.failed,
+                                                    ),
+                                                tone = AppNoticeBus.Tone.Warning,
+                                                durationMs = 4200L,
+                                            ),
+                                        )
                                     } else {
-                                        android.widget.Toast
-                                            .makeText(
-                                                app,
-                                                app.getString(R.string.toast_ingest_summary, result.imported, result.skipped),
-                                                android.widget.Toast.LENGTH_SHORT,
-                                            ).show()
+                                        AppNoticeBus.post(
+                                            AppNoticeBus.Notice(
+                                                title = app.getString(R.string.toast_ingest_summary, result.imported, result.skipped),
+                                                tone = AppNoticeBus.Tone.Success,
+                                            ),
+                                        )
                                     }
                                     // 只有确实入库成功才询问「是否删除原件」，护栏还另有两道（VaultService 与 IngestionEngine）
                                     if (result.imported > 0 && result.uris.isNotEmpty()) {
@@ -152,9 +157,22 @@ class CryptoViewModel
                                 .show()
                         }
                         is OperationResult.AutoPasswordUsed -> {
-                            // 走应用内提示，不弹系统通知：与整体视觉一致，且不打扰通知栏
-                            _events.trySend(
-                                CryptoEvent.SavedPasswordUsed(result.fileName, result.passwordLength),
+                            // 走应用内提示，不弹系统通知：与整体视觉一致，且不打扰通知栏。
+                            // 标为 Important：紧随其后的「导入完成：成功 N」是通用汇总，
+                            // 若让它顶掉这条，用户就看不到「密码被自动套用」这个关键信息。
+                            AppNoticeBus.post(
+                                AppNoticeBus.Notice(
+                                    title = app.getString(R.string.notice_saved_password_title),
+                                    detail =
+                                        app.getString(
+                                            R.string.notice_saved_password_used,
+                                            result.fileName,
+                                            result.passwordLength,
+                                        ),
+                                    tone = AppNoticeBus.Tone.Info,
+                                    durationMs = 4200L,
+                                    priority = AppNoticeBus.Priority.Important,
+                                ),
                             )
                         }
                         is OperationResult.PasswordRequired -> {

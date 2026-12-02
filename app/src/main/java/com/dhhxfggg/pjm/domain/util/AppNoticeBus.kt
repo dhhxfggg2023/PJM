@@ -6,8 +6,8 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * 全局应用内提示总线：后台服务把「需要让用户知道的事」投进来，界面渲染成自绘提示条。
  *
- * ### 为什么不用系统通知
- * 系统通知的字体、圆角、配色都不受应用主题控制，在一套玻璃拟态界面里格格不入；
+ * ### 为什么不用系统通知 / 系统 Toast
+ * 它们的字体、圆角、配色都不受应用主题控制，在一套玻璃拟态界面里格格不入；
  * 而这些提醒（原文件删不掉、接管受限、自动用了保存的密码）都是一次性告知，
  * 没有留在通知栏回顾的价值。
  *
@@ -16,12 +16,29 @@ import kotlinx.coroutines.flow.asStateFlow
  * Android 规定 startForeground 必须携带通知，去掉会被系统立即杀进程。
  * 那是平台契约，不是样式选择。
  *
- * ### 界面不在前台时
- * 提示进 [pending]，等界面恢复时一次性取出显示，不会丢。
+ * ### 优先级
+ * 提示是「覆盖式」的：后到的直接替换当前那条。但通用汇总（「导入完成：成功 1」）
+ * 会在关键提示（「已用保存的密码解压」）之后到达并把它顶掉，用户就错过了真正重要的信息。
+ * 因此带优先级：高优先级提示在展示期内不会被低优先级顶替。
  */
 object AppNoticeBus {
     /** 提示语气，与 UI 层的 PjmNoticeTone 对应 */
     enum class Tone { Info, Success, Warning }
+
+    /**
+     * 提示优先级。
+     *
+     * 数值越大越重要；低优先级无法顶替仍在展示期的高优先级提示。
+     */
+    enum class Priority(
+        val rank: Int,
+    ) {
+        /** 通用结果汇总，谁都能顶替 */
+        Normal(0),
+
+        /** 需要用户留意的行为变化（如自动套用了保存的密码） */
+        Important(1),
+    }
 
     /** 一条待展示的提示 */
     data class Notice(
@@ -29,6 +46,7 @@ object AppNoticeBus {
         val detail: String? = null,
         val tone: Tone = Tone.Info,
         val durationMs: Long = 3200L,
+        val priority: Priority = Priority.Normal,
     )
 
     private val _current = MutableStateFlow<Notice?>(null)
@@ -36,26 +54,51 @@ object AppNoticeBus {
     /** 当前待展示的提示；界面消费后应调用 [consume] 清空 */
     val current = _current.asStateFlow()
 
-    private val pending = ArrayDeque<Notice>()
+    /** 当前提示应当展示到什么时候（用于判断是否允许被低优先级顶替） */
+    @Volatile
+    private var visibleUntilMs: Long = 0L
+
+    /**
+     * 重要提示的保护窗口截止时间。
+     *
+     * 与 [visibleUntilMs] 分开维护的关键原因：界面一取走提示就会 [consume] 清空当前值，
+     * 但「这段时间内别再拿通用汇总盖掉它」还需要继续生效。
+     * 早期把两者合成一个变量，结果自动密码提示刚显示就被「导入完成」顶掉。
+     */
+    @Volatile
+    private var importantUntilMs: Long = 0L
 
     /**
      * 投递一条提示。
      *
-     * 同一时刻只展示一条：直接覆盖。这些提示都是「刚刚发生了一件事」，
-     * 排队展示过时的提醒没有意义。
+     * 高优先级可以顶替任何提示；低优先级只在当前提示已过展示期时才生效。
      */
     fun post(notice: Notice) {
+        val now = System.currentTimeMillis()
+        // 保护窗口内的通用提示直接丢弃：它只是「成功 N 个」这类汇总，
+        // 顶掉「密码被自动套用」会让用户彻底错过那条关键信息。
+        if (notice.priority == Priority.Normal && now < importantUntilMs) return
         _current.value = notice
+        visibleUntilMs = now + notice.durationMs
+        if (notice.priority == Priority.Important) {
+            importantUntilMs = now + notice.durationMs
+        }
     }
 
     /** 界面处理完当前提示后清空，避免重组时重复显示 */
     fun consume(notice: Notice?) {
-        if (notice != null && _current.value === notice) _current.value = null
+        // 只清「当前值」，不动 importantUntilMs：保护窗口要继续有效，
+        // 否则紧随其后的通用汇总会立刻把这条重要提示覆盖掉。
+        if (notice != null && _current.value === notice) {
+            _current.value = null
+            visibleUntilMs = 0L
+        }
     }
 
     /** 清空（退出界面等场景） */
     fun clear() {
         _current.value = null
-        pending.clear()
+        visibleUntilMs = 0L
+        importantUntilMs = 0L
     }
 }

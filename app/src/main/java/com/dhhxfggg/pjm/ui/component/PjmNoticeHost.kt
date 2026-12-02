@@ -112,7 +112,9 @@ private fun PjmNoticeCard(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        // 必须不透明：提示条悬在内容之上，半透明会让底下的标题透出来，
+        // 看起来像两层字叠在一起。
+        color = MaterialTheme.colorScheme.surface,
         tonalElevation = 8.dp,
         shadowElevation = 10.dp,
         onClick = onDismiss,
