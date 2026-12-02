@@ -121,7 +121,17 @@
     <string name="settings_remember_archive_password_desc">Save the password after unlocking an encrypted archive and try it automatically next time</string>
     <string name="settings_saved_password_count">%1$d password(s) saved</string>
     <string name="settings_clear_saved_password">Clear saved passwords</string>
+    <string name="settings_view_saved_password">View saved passwords</string>
+    <string name="dialog_title_saved_passwords">Saved archive passwords</string>
+    <string name="dialog_msg_saved_passwords">These passwords are tried automatically. They stay encrypted in the system keystore and can only be read on this device.</string>
+    <string name="dialog_msg_saved_passwords_empty">No passwords saved yet. One is saved after you successfully open an encrypted archive.</string>
+    <string name="dialog_saved_password_used_at">Last used: %1$s</string>
+    <string name="dialog_saved_password_never_used">Not used automatically yet</string>
+    <string name="dialog_title_clear_saved_password">Clear saved passwords?</string>
+    <string name="dialog_msg_clear_saved_password">This deletes all %1$d saved passwords and cannot be undone. You will need to enter them again for those archives.</string>
     <string name="toast_saved_password_cleared">Saved passwords cleared</string>
+    <string name="toast_file_missing">File no longer exists</string>
+    <string name="toast_no_app_for_file">No app can open this file</string>
     <string name="dialog_msg_password_required">File %1$s is password-protected, please enter password:</string>
     <string name="dialog_msg_new_file_found">New files found, how to store them?</string>
     <string name="toast_pjm_archive_detected">PJM obfuscated package detected, auto-storing…</string>

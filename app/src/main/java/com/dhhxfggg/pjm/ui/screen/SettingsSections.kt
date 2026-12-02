@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -27,6 +26,7 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.shizuku.EmbeddedPrivilegedIo
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.ArchivePasswordStore
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.FileUtils
@@ -596,19 +596,132 @@ internal fun IngestionSettings(
                     savedCount = ArchivePasswordStore.size(composeContext)
                 },
             )
+            var showPasswordList by remember { mutableStateOf(false) }
+            var showClearConfirm by remember { mutableStateOf(false) }
+            // 文案在组合期取好：stringResource 只能在 @Composable 上下文调用，
+            // 放进 onClick 这类普通 lambda 里编译期就会报错。
+            val clearedMsg = stringResource(R.string.toast_saved_password_cleared)
             if (rememberPassword && savedCount > 0) {
-                TextButton(
-                    onClick = {
-                        ArchivePasswordStore.clear(composeContext)
-                        savedCount = 0
-                    },
-                    modifier = Modifier.padding(start = 12.dp),
-                ) {
-                    Text(stringResource(R.string.settings_clear_saved_password))
+                Row(modifier = Modifier.padding(start = 12.dp)) {
+                    TextButton(onClick = { showPasswordList = true }) {
+                        Text(stringResource(R.string.settings_view_saved_password))
+                    }
+                    TextButton(
+                        onClick = {
+                            // 清除不可撤销：必须先弹确认，不能一点就抹掉全库密码
+                            showClearConfirm = true
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_clear_saved_password),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
+            }
+            if (showClearConfirm) {
+                PjmAeroDialog(
+                    onDismissRequest = { showClearConfirm = false },
+                    title = stringResource(R.string.dialog_title_clear_saved_password),
+                    icon = { Icon(Lucide.Trash2, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                ArchivePasswordStore.clear(composeContext)
+                                savedCount = 0
+                                showClearConfirm = false
+                                AppNoticeBus.success(title = clearedMsg)
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearConfirm = false }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.dialog_msg_clear_saved_password, savedCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            if (showPasswordList) {
+                SavedPasswordsDialog(
+                    entries = ArchivePasswordStore.savedEntries(composeContext),
+                    onDismiss = { showPasswordList = false },
+                )
             }
         }
         SettingsBottomSpacer()
+    }
+}
+
+/**
+ * 已保存的解压密码列表。
+ *
+ * 只读展示：密码明文可见（本机密钥库解密后才会到这里），但没有任何修改入口 ——
+ * 改密码没有意义（下次自动尝试的仍是压缩包真正的那一个），要调整只能清除后重新积累。
+ */
+@Composable
+private fun SavedPasswordsDialog(
+    entries: List<ArchivePasswordStore.SavedEntry>,
+    onDismiss: () -> Unit,
+) {
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.dialog_title_saved_passwords),
+        icon = { Icon(Lucide.KeyRound, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_confirm))
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                text =
+                    if (entries.isEmpty()) {
+                        stringResource(R.string.dialog_msg_saved_passwords_empty)
+                    } else {
+                        stringResource(R.string.dialog_msg_saved_passwords)
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+            entries.forEach { entry ->
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Text(
+                        // 等宽字体：密码常含易混字符（l/1、O/0），比例字体下对不齐也看不清
+                        text = entry.password,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            if (entry.usedAt > 0L) {
+                                stringResource(
+                                    R.string.dialog_saved_password_used_at,
+                                    FileUtils.formatFileTime(entry.usedAt),
+                                )
+                            } else {
+                                stringResource(R.string.dialog_saved_password_never_used)
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -647,7 +760,7 @@ internal fun BilibiliSettings(
         if (privilegedReady != lastPrivilegedReady) {
             lastPrivilegedReady = privilegedReady
             val msg = if (privilegedReady) privilegedReadyMsg else privilegedNotRunningMsg
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            AppNoticeBus.info(title = msg)
         }
     }
 
@@ -727,7 +840,7 @@ internal fun BilibiliSettings(
                         }
                     }
                     settingsViewModel.updateSetting(Settings.KEY_BILI_ROOT_URI, null)
-                    Toast.makeText(context, authRecordsDestroyedMsg, Toast.LENGTH_SHORT).show()
+                    AppNoticeBus.success(title = authRecordsDestroyedMsg)
                 },
             )
             SettingsButton(
@@ -777,7 +890,7 @@ internal fun BilibiliSettings(
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("pjm_start", adbCommand))
                         showPrivilegedAdbDialog = false
-                        Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                        AppNoticeBus.info(title = copiedMsg)
                     },
                     enabled = adbCommand.isNotEmpty(),
                 ) { Text(stringResource(R.string.action_copy_command)) }

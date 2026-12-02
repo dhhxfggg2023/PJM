@@ -3,7 +3,6 @@ package com.dhhxfggg.pjm.ui.screen
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
@@ -51,6 +50,7 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ShareUtils
@@ -954,11 +954,11 @@ private fun shareDiscoveryItem(
     val mimeType = if (item is DiscoveryItem.Image) "image/*" else "video/*"
     val chooser = ShareUtils.createShareChooser(context, item.file, chooserTitle, mimeType)
     if (chooser == null) {
-        Toast.makeText(context, context.getString(R.string.toast_share_nothing_available), Toast.LENGTH_SHORT).show()
+        AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
         return
     }
     runCatching { context.startActivity(chooser) }
-        .onFailure { Toast.makeText(context, context.getString(R.string.toast_share_nothing_available), Toast.LENGTH_SHORT).show() }
+        .onFailure { AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available)) }
 }
 
 /**

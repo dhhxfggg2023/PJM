@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.widget.Toast
 import androidx.documentfile.provider.DocumentFile
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
@@ -56,7 +55,7 @@ class BiliSettingsController(
         scope.launch {
             // 同一任务防连点，不同任务可并行
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_SCAN)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
             try {
@@ -82,7 +81,7 @@ class BiliSettingsController(
                     }
 
                 if (items.isEmpty()) {
-                    Toast.makeText(app, app.getString(R.string.toast_bili_no_cache_found), Toast.LENGTH_LONG).show()
+                    AppNoticeBus.warning(title = app.getString(R.string.toast_bili_no_cache_found))
                 }
 
                 _biliItems.value = if (items.isNotEmpty()) items else null
@@ -118,7 +117,7 @@ class BiliSettingsController(
     fun scanBiliMerged(rootUri: Uri) {
         scope.launch {
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_SCAN_MERGED)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
             try {
@@ -140,7 +139,7 @@ class BiliSettingsController(
                     }
 
                 if (items.isEmpty()) {
-                    Toast.makeText(app, app.getString(R.string.toast_bili_merged_empty), Toast.LENGTH_LONG).show()
+                    AppNoticeBus.warning(title = app.getString(R.string.toast_bili_merged_empty))
                 }
 
                 _biliMergedVideos.value = if (items.isNotEmpty()) items else null
@@ -163,7 +162,7 @@ class BiliSettingsController(
         _biliMergedVideos.value = null
         scope.launch {
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_IMPORT_MERGED)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 _biliMergedVideos.value = items
                 return@launch
             }
@@ -346,7 +345,7 @@ class BiliSettingsController(
         _biliItems.value = null
         scope.launch {
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_IMPORT)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 _biliItems.value = items
                 return@launch
             }

@@ -291,10 +291,25 @@ object VaultManager {
                 // 不要调用 MediaScannerConnection.scanFile：保险库在应用私有目录，媒体库不会收录，
                 // 每次回调都是 uri=null，每个文件白付一次跨进程扫描
 
+                // 音频入库即按标签标题命名：等到首次打开播放器才显示正确名字，
+                // 列表里就一直是「一串数字.mp3」，用户根本认不出是哪个文件。
+                // 标签读不出来时 AudioLabeler 会原样返回文件名。
+                val displayName =
+                    if (category == VaultCategories.CAT_AUDIOS) {
+                        AudioLabeler.resolve(
+                            rawName = fileName,
+                            title = AudioLabeler.readTitle(targetFile),
+                            extension = FileUtils.getFileExtension(fileName),
+                            isMachineName = { FileUtils.isMachineNameText(it) },
+                        )
+                    } else {
+                        fileName
+                    }
+
                 PjmResult.Success(
                     FileEntity(
                         relativePath = getRelativePath(context, targetFile),
-                        name = fileName,
+                        name = displayName,
                         size = targetFile.length(),
                         category = category,
                         lastModified = importedAt,
@@ -506,23 +521,14 @@ object VaultManager {
      *
      * 不能抛异常：调用方都在 viewModelScope 中直接 await，抛出去会成为未捕获异常导致崩溃。
      * 也不能静默：否则用户以为文件已删除，明文其实仍在磁盘上。
-     * 这里用 Toast 在主线程告知，数据库行保持不变，用户可重试。
+     * 这里走应用内提示条，数据库行保持不变，用户可重试。
      */
     private fun notifyDeleteFailure(
         context: Context,
         failedCount: Int,
     ) {
         PjmLogger.e(TAG, "物理删除失败 $failedCount 个，已保留索引以便重试")
-        android.os
-            .Handler(android.os.Looper.getMainLooper())
-            .post {
-                android.widget.Toast
-                    .makeText(
-                        context.applicationContext,
-                        context.getString(R.string.toast_delete_failed, failedCount),
-                        android.widget.Toast.LENGTH_LONG,
-                    ).show()
-            }
+        AppNoticeBus.warning(title = context.getString(R.string.toast_delete_failed, failedCount))
     }
 
     /**

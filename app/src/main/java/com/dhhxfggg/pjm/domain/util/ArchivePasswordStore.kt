@@ -116,6 +116,27 @@ object ArchivePasswordStore {
     /** 已保存密码条数，供设置页显示 */
     fun size(context: Context): Int = runCatching { load(context).size }.getOrDefault(0)
 
+    /**
+     * 已保存密码的明细，按最近使用倒序。
+     *
+     * 设置页要让用户看见「到底存了哪几个密码」：只给一个数量、连内容都不给看，
+     * 用户没法判断该不该清空，也不可能发现某次输错的密码被记了下来。
+     */
+    fun savedEntries(context: Context): List<SavedEntry> {
+        if (!isEnabled(context)) return emptyList()
+        return runCatching { load(context).map { SavedEntry(it.password, it.usedAt) } }
+            .getOrElse {
+                PjmLogger.w(TAG, "读取已保存密码明细失败", it)
+                emptyList()
+            }
+    }
+
+    /** 单条已保存密码：[password] 为明文（设置页展示用），[usedAt] 为最近一次命中的时间 */
+    data class SavedEntry(
+        val password: String,
+        val usedAt: Long,
+    )
+
     private data class Entry(
         val password: String,
         val usedAt: Long,

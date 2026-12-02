@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen
 
 import android.content.Context
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -54,6 +53,7 @@ import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
@@ -119,7 +119,6 @@ fun FileViewerScreen(
 
     // 长按卡片重命名（只改库里的显示名）；库里不放「⋮」，那个入口只属于发现页
     var renameTarget by remember { mutableStateOf<FileEntity?>(null) }
-    var deleteTarget by remember { mutableStateOf<FileEntity?>(null) }
 
     val iconPack = rememberIconPack()
 
@@ -362,7 +361,7 @@ fun FileViewerScreen(
                                                         String.format(java.util.Locale.US, exportPartialTemplate, count, selectedFiles.size)
                                                     else -> exportSuccessMsg
                                                 }
-                                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                            AppNoticeBus.success(title = message)
                                             if (count > 0) {
                                                 selected = emptySet()
                                                 fileViewModel.setBatchMode(false)
@@ -520,10 +519,6 @@ fun FileViewerScreen(
                                                     }
                                                 }
                                             },
-                                            // 单文件删除：deleteTarget 之前从未被赋值，
-                                            // 整段 PjmDeleteConfirmDialog 分支不可达 —— 用户只能
-                                            // 「长按进多选再删一个」。这里把它真正接上。
-                                            onDelete = { deleteTarget = item.entity },
                                         )
                                     }
                                 }
@@ -631,10 +626,6 @@ fun FileViewerScreen(
                                                 scope.launch { openFile(context, item.entity) }
                                             }
                                         },
-                                        // 列表视图也必须接上单文件删除：
-                                        // 只在网格分支接 onDelete 时，列表视图里这个
-                                        // 确认弹窗依然不可达，等于「列表模式没有删除入口」。
-                                        onDelete = { deleteTarget = item.entity },
                                     )
                                 }
                             }
@@ -727,19 +718,6 @@ fun FileViewerScreen(
                 // 改完名就退出多选，省得再按一次返回
                 selected = emptySet()
                 fileViewModel.setBatchMode(false)
-            },
-        )
-    }
-
-    deleteTarget?.let { entity ->
-        PjmDeleteConfirmDialog(
-            title = stringResource(R.string.dialog_title_shred_confirm),
-            candidates = listOf(entity),
-            message = stringResource(R.string.msg_delete_select_hint),
-            onDismiss = { deleteTarget = null },
-            onConfirm = { selected ->
-                deleteTarget = null
-                MainApplication.applicationScope.launch { fileViewModel.deleteFiles(selected) }
             },
         )
     }
@@ -980,22 +958,21 @@ private fun shareFiles(
     val (chooser, packed) =
         ShareUtils.createShareChooserWithPacking(context, files, chooserTitle, packFiles)
     if (packed) {
-        Toast.makeText(context, R.string.toast_share_packed, Toast.LENGTH_SHORT).show()
+        AppNoticeBus.info(title = context.getString(R.string.toast_share_packed))
     } else {
         val (_, failed) = ShareUtils.toShareUris(context, files)
         if (failed.isNotEmpty()) {
-            val msg = context.getString(R.string.toast_share_partial_failed, failed.size)
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            AppNoticeBus.warning(title = context.getString(R.string.toast_share_partial_failed, failed.size))
         }
     }
     if (chooser == null) {
-        Toast.makeText(context, context.getString(R.string.toast_share_nothing_available), Toast.LENGTH_SHORT).show()
+        AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
         return
     }
     runCatching { context.startActivity(chooser) }
         .onFailure {
             PjmLogger.e("FileViewer", "No activity to handle share", it)
-            Toast.makeText(context, context.getString(R.string.toast_share_nothing_available), Toast.LENGTH_SHORT).show()
+            AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
         }
 }
 

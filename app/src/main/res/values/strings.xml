@@ -128,7 +128,17 @@
     <string name="settings_remember_archive_password_desc">成功解开加密压缩包后保存密码，下次自动尝试，不再重复询问</string>
     <string name="settings_saved_password_count">已保存 %1$d 个密码</string>
     <string name="settings_clear_saved_password">清除已保存的密码</string>
+    <string name="settings_view_saved_password">查看已保存的密码</string>
+    <string name="dialog_title_saved_passwords">已保存的解压密码</string>
+    <string name="dialog_msg_saved_passwords">下面这些密码会被自动尝试。密码本身仍加密保存在系统密钥库里，只有本机能读出。</string>
+    <string name="dialog_msg_saved_passwords_empty">还没有保存任何密码。成功解开一个加密压缩包后才会保存。</string>
+    <string name="dialog_saved_password_used_at">最近使用：%1$s</string>
+    <string name="dialog_saved_password_never_used">尚未自动使用过</string>
+    <string name="dialog_title_clear_saved_password">清除已保存的密码？</string>
+    <string name="dialog_msg_clear_saved_password">将删除全部 %1$d 个已保存的密码，此操作不可撤销。删除后再遇到这些加密压缩包，需要重新手动输入密码。</string>
     <string name="toast_saved_password_cleared">已清除保存的密码</string>
+    <string name="toast_file_missing">文件已不存在</string>
+    <string name="toast_no_app_for_file">没有可以打开这个文件的应用</string>
     <string name="dialog_msg_new_file_found">发现新文件，如何存放？</string>
     <string name="toast_pjm_archive_detected">识别到 PJM 混淆包，自动存放中…</string>
     <string name="dialog_delete_msg_discovery">确定要永久移除这项资源吗？</string>

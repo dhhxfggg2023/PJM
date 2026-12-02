@@ -6,13 +6,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -23,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.CircleCheck
 import com.composables.icons.lucide.Lucide
-import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.theme.fileIconForExtension
@@ -47,10 +51,6 @@ fun FileCard(
     showThumbnail: Boolean = true,
     imageOnly: Boolean = false,
     gridSpanCount: Int = 2,
-    /** 右上角常驻菜单的动作（分享、重命名、删除）；三个都为空时不显示 */
-    onShare: (() -> Unit)? = null,
-    onRename: (() -> Unit)? = null,
-    onDelete: (() -> Unit)? = null,
 ) {
     val iconPack = rememberIconPack()
 
@@ -120,15 +120,6 @@ fun FileCard(
                             .align(Alignment.TopStart)
                             .padding(8.dp)
                             .size(24.dp),
-                )
-            }
-            if (onShare != null || onRename != null || onDelete != null) {
-                CardMoreMenu(
-                    iconPack = iconPack,
-                    onShare = onShare,
-                    onRename = onRename,
-                    onDelete = onDelete,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
                 )
             }
         }
@@ -219,85 +210,6 @@ fun FileCard(
             }
             if (isSelected) {
                 Checkbox(checked = true, onCheckedChange = { onClick() })
-            }
-            if (onShare != null || onRename != null || onDelete != null) {
-                CardMoreMenu(
-                    iconPack = iconPack,
-                    onShare = onShare,
-                    onRename = onRename,
-                    onDelete = onDelete,
-                )
-            }
-        }
-    }
-}
-
-/**
- * 卡片右上角的「⋮」常驻菜单。
- *
- * 分享、重命名、删除统一收在这个菜单里，长按手势留给播放加速。
- */
-@Composable
-private fun CardMoreMenu(
-    iconPack: com.dhhxfggg.pjm.ui.theme.IconPack,
-    onShare: (() -> Unit)?,
-    onRename: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box(modifier = modifier) {
-        // 32dp 圆底只是视觉，触控区撑到 48dp；不然网格里这个小按钮点不准。
-        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            IconButton(
-                onClick = { expanded = true },
-                modifier =
-                    Modifier
-                        .size(32.dp)
-                        .background(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                            androidx.compose.foundation.shape.CircleShape,
-                        ),
-            ) {
-                Icon(
-                    imageVector = iconPack.actionMore,
-                    contentDescription = stringResource(R.string.action_more),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            if (onShare != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_share)) },
-                    leadingIcon = { Icon(iconPack.actionShare, contentDescription = null) },
-                    onClick = {
-                        expanded = false
-                        onShare()
-                    },
-                )
-            }
-            if (onRename != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_rename)) },
-                    leadingIcon = { Icon(iconPack.actionRename, contentDescription = null) },
-                    onClick = {
-                        expanded = false
-                        onRename()
-                    },
-                )
-            }
-            if (onDelete != null) {
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
-                    leadingIcon = { Icon(iconPack.actionDelete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    onClick = {
-                        expanded = false
-                        onDelete()
-                    },
-                )
             }
         }
     }

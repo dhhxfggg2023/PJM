@@ -6,7 +6,6 @@ import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -15,10 +14,12 @@ import coil3.memory.MemoryCache
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.FrameMonitor
@@ -38,7 +39,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 
 /**
@@ -192,10 +192,9 @@ class MainApplication :
                 val report = IntegritySweeper.sweepIfDue(this@MainApplication, entry.fileDao())
                 if (report != null && (report.missing > 0 || report.corrupted > 0)) {
                     val n = report.missing + report.corrupted
-                    withContext(Dispatchers.Main) {
-                        val text = getString(R.string.toast_integrity_sweep_found, n)
-                        Toast.makeText(this@MainApplication, text, Toast.LENGTH_LONG).show()
-                    }
+                    AppNoticeBus.warning(
+                        title = getString(R.string.toast_integrity_sweep_found, n),
+                    )
                 }
             }.onFailure { e -> PjmLogger.w("MainApplication", "完整性抽查跳过: ${e.message}") }
         }

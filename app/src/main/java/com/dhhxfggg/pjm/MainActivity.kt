@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -141,7 +140,7 @@ class MainActivity : ComponentActivity() {
                     markTakeoverDeletesResolved(deleteCandidateUris.orEmpty())
                     deleteCandidateUris = null
                     deletePendingUris = null
-                    Toast.makeText(this, getString(R.string.toast_original_files_deleted), Toast.LENGTH_SHORT).show()
+                    AppNoticeBus.success(title = getString(R.string.toast_original_files_deleted))
                 } else {
                     PjmLogger.w("MainActivity", "System delete rejected: ${res.resultCode}")
                     // 如果系统弹窗被拦截（Code 0），则从候选池激活 PJM 自定义确认框
@@ -522,13 +521,13 @@ class MainActivity : ComponentActivity() {
                 // 设置页的「N 个文件删不掉」必须跟着归零，否则界面在说谎。
                 markTakeoverDeletesResolved(uris)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, getString(R.string.toast_cleaned_originals, deletedCount), Toast.LENGTH_SHORT).show()
+                    AppNoticeBus.success(title = getString(R.string.toast_cleaned_originals, deletedCount))
                 }
             } else {
                 // 普通 content:// 既不是 document 也不是 file 时，旧实现什么都不做、
                 // 连提示都没有，用户以为已删除。现在明确告知需要手动删除。
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, getString(R.string.toast_delete_original_manual), Toast.LENGTH_LONG).show()
+                    AppNoticeBus.warning(title = getString(R.string.toast_delete_original_manual))
                 }
             }
         }
@@ -822,7 +821,7 @@ class MainActivity : ComponentActivity() {
                     (namedPjm + detectedPjm) to others
                 }
             if (allPjm.isNotEmpty()) {
-                Toast.makeText(this@MainActivity, getString(R.string.toast_pjm_archive_detected), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.info(title = getString(R.string.toast_pjm_archive_detected))
                 cryptoViewModel.handleStore(allPjm)
             }
             if (rest.isNotEmpty()) shareGatewayUris = rest
