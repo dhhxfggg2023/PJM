@@ -7,6 +7,7 @@ import com.github.junrar.Archive
 import com.github.junrar.rarfile.FileHeader
 import kotlinx.coroutines.ensureActive
 import org.apache.commons.compress.PasswordRequiredException
+import org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.File
@@ -423,8 +424,20 @@ object SevenZipUtils {
         }
     }
 
-    private fun isPasswordError(e: Exception): Boolean =
+    /**
+     * 判定异常是否表示「压缩包被密码保护，需要用户提供密码」。
+     *
+     * commons-compress 1.27 的 ZipFile 打开加密条目时抛的是
+     * `UnsupportedZipFeatureException(Feature.ENCRYPTION)`，消息为
+     * "Unsupported feature ENCRYPTION used in entry ..."，既不是 PasswordRequiredException，
+     * 消息里也没有 password/decrypt —— 旧实现漏掉它，于是加密 ZIP 被归类成 FAILED，
+     * 原包按普通文件入库（进 others），用户从没见到密码输入框。这里按异常类型 + feature 判定，
+     * 不再依赖容易漂移的异常措辞。声明为 internal 供纯 JVM 单测直接锁定该分支。
+     */
+    internal fun isPasswordError(e: Exception): Boolean =
         (e is PasswordRequiredException) ||
+            (e is UnsupportedZipFeatureException &&
+                e.feature == UnsupportedZipFeatureException.Feature.ENCRYPTION) ||
             (
                 e.message?.contains(
                     "password",
