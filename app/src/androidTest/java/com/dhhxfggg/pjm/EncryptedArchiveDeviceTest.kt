@@ -14,7 +14,6 @@ import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZMethod
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,31 +30,39 @@ class EncryptedArchiveDeviceTest {
 
     private fun newDir(tag: String): File = File(context.cacheDir, tag + "_" + System.nanoTime()).apply { mkdirs() }
 
-    private fun buildAesZip(password: String, body: String): File {
+    private fun buildAesZip(
+        password: String,
+        body: String,
+    ): File {
         val dir = newDir("devzip")
         val payload = File(dir, "payload.txt").apply { writeText(body) }
         val zip = File(dir, "secret.zip")
         ZipFile(zip, password.toCharArray()).use { zf ->
-            val p = ZipParameters().apply {
-                isEncryptFiles = true
-                encryptionMethod = EncryptionMethod.AES
-                aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
-            }
+            val p =
+                ZipParameters().apply {
+                    isEncryptFiles = true
+                    encryptionMethod = EncryptionMethod.AES
+                    aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                }
             zf.addFile(payload, p)
         }
         return zip
     }
 
-    private fun buildEncrypted7z(password: String, body: String): File {
+    private fun buildEncrypted7z(
+        password: String,
+        body: String,
+    ): File {
         val dir = newDir("dev7z")
         val bytes = body.toByteArray()
         val archive = File(dir, "secret.7z")
         SevenZOutputFile(archive, password.toCharArray()).use { out ->
             out.setContentCompression(SevenZMethod.LZMA2)
-            val e = SevenZArchiveEntry().apply {
-                name = "payload.txt"
-                size = bytes.size.toLong()
-            }
+            val e =
+                SevenZArchiveEntry().apply {
+                    name = "payload.txt"
+                    size = bytes.size.toLong()
+                }
             out.putArchiveEntry(e)
             out.write(bytes)
             out.closeArchiveEntry()
@@ -76,11 +83,12 @@ class EncryptedArchiveDeviceTest {
             assertEquals("secret.zip", e.fileName)
         }
         val out = mutableListOf<String>()
-        val outcome = runBlocking {
-            SevenZipUtils.extractArchive(context, Uri.fromFile(zip), password = "secret123".toCharArray()) { _, input ->
-                out.add(input.readBytes().toString(Charsets.UTF_8))
+        val outcome =
+            runBlocking {
+                SevenZipUtils.extractArchive(context, Uri.fromFile(zip), password = "secret123".toCharArray()) { _, input ->
+                    out.add(input.readBytes().toString(Charsets.UTF_8))
+                }
             }
-        }
         assertEquals(SevenZipUtils.ExtractOutcome.EXTRACTED, outcome)
         assertEquals(body, out.first())
     }
@@ -98,11 +106,12 @@ class EncryptedArchiveDeviceTest {
             assertEquals("secret.7z", e.fileName)
         }
         val out = mutableListOf<String>()
-        val outcome = runBlocking {
-            SevenZipUtils.extractArchive(context, Uri.fromFile(archive), password = "secret123".toCharArray()) { _, input ->
-                out.add(input.readBytes().toString(Charsets.UTF_8))
+        val outcome =
+            runBlocking {
+                SevenZipUtils.extractArchive(context, Uri.fromFile(archive), password = "secret123".toCharArray()) { _, input ->
+                    out.add(input.readBytes().toString(Charsets.UTF_8))
+                }
             }
-        }
         assertEquals(SevenZipUtils.ExtractOutcome.EXTRACTED, outcome)
         assertEquals(body, out.first())
     }
@@ -111,9 +120,10 @@ class EncryptedArchiveDeviceTest {
     fun contentOnlyEncryptedRarAsksForPassword() {
         // 只加密文件内容（不是加密头）的 RAR：旧实现只看 isEncrypted，漏判这类包
         val dir = File(context.cacheDir, "devrar_" + System.nanoTime()).apply { mkdirs() }
-        val rar = File(dir, "secret.rar").apply {
-            writeBytes(RarFixtures.build("RAR_SECRET_PAYLOAD", RarFixtures.Encryption.FILE))
-        }
+        val rar =
+            File(dir, "secret.rar").apply {
+                writeBytes(RarFixtures.build("RAR_SECRET_PAYLOAD", RarFixtures.Encryption.FILE))
+            }
         try {
             runBlocking {
                 SevenZipUtils.extractArchive(context, Uri.fromFile(rar)) { _, input -> input.readBytes() }
@@ -128,15 +138,17 @@ class EncryptedArchiveDeviceTest {
     fun plainRarExtractsWithoutPassword() {
         val body = "PLAIN_RAR_BODY"
         val dir = File(context.cacheDir, "devrar2_" + System.nanoTime()).apply { mkdirs() }
-        val rar = File(dir, "plain.rar").apply {
-            writeBytes(RarFixtures.build(body, RarFixtures.Encryption.NONE))
-        }
-        val out = mutableListOf<String>()
-        val outcome = runBlocking {
-            SevenZipUtils.extractArchive(context, Uri.fromFile(rar)) { _, input ->
-                out.add(input.readBytes().toString(Charsets.UTF_8))
+        val rar =
+            File(dir, "plain.rar").apply {
+                writeBytes(RarFixtures.build(body, RarFixtures.Encryption.NONE))
             }
-        }
+        val out = mutableListOf<String>()
+        val outcome =
+            runBlocking {
+                SevenZipUtils.extractArchive(context, Uri.fromFile(rar)) { _, input ->
+                    out.add(input.readBytes().toString(Charsets.UTF_8))
+                }
+            }
         assertEquals(SevenZipUtils.ExtractOutcome.EXTRACTED, outcome)
         assertEquals(body, out.first())
     }

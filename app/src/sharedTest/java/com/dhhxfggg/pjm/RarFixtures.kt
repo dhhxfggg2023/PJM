@@ -67,7 +67,8 @@ internal object RarFixtures {
         b.write((flags shr 8) and 0xFF)
         b.write(headSize and 0xFF)
         b.write((headSize shr 8) and 0xFF)
-        repeat(2) { // PACK_SIZE + UNP_SIZE
+        repeat(2) {
+            // PACK_SIZE + UNP_SIZE
             b.write(data.size and 0xFF)
             b.write((data.size shr 8) and 0xFF)
             b.write((data.size shr 16) and 0xFF)

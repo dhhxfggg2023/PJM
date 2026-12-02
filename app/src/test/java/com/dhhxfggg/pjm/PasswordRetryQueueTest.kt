@@ -16,9 +16,10 @@ import org.robolectric.annotation.Config
  *
  * 缺陷背景：入库引擎对每个加密包各发一次 PasswordRequired，旧实现用单个字段保存待办，
  * 第二个事件覆盖第一个 —— 弹框写的是文件 A，用户输完密码重试的却是 B，A 被静默丢弃。
+ *
+ * 运行环境：Uri.parse 在纯 JVM 下是未实现的桩（RuntimeException: not mocked），
+ * 必须跑在 Robolectric 上才能用真实的 android.net.Uri。
  */
-// Uri.parse 在纯 JVM 下是未实现的桩（RuntimeException: not mocked），
-// 必须跑在 Robolectric 上才能用真实的 android.net.Uri。
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PasswordRetryQueueTest {

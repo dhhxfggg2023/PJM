@@ -121,8 +121,7 @@ object ArchivePasswordStore {
         val usedAt: Long,
     )
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun load(context: Context): List<Entry> {
         val raw = prefs(context).getString(KEY_PAYLOADS, null) ?: return emptyList()
