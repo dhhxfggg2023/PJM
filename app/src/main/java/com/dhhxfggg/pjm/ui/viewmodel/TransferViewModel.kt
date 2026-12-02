@@ -10,6 +10,7 @@ import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.transfer.PcLinkClient
 import com.dhhxfggg.pjm.domain.transfer.PcTask
 import com.dhhxfggg.pjm.domain.transfer.VaultTransferServer
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CryptoUtils
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -102,7 +103,6 @@ class TransferViewModel
         private var pollJob: Job? = null
 
         // 短时间连点只保留最后一条提示，否则 Toast 会排队连弹好几次
-        private var lastToast: android.widget.Toast? = null
         // 「这个文件电脑上有没有」只由电脑端判断：它先查自己的账本 .pjm-push.tsv，
         // 再 stat 磁盘确认文件确实在，两者都对才回 skipped:true。
         // 手机端不能先用本地 pushed 集合预筛：换接收目录、换电脑或重装工具后该集合会全部失效，
@@ -265,14 +265,9 @@ class TransferViewModel
          */
         private fun toast(text: String) {
             if (text.isBlank()) return
-            viewModelScope.launch {
-                withContext(Dispatchers.Main) {
-                    runCatching { lastToast?.cancel() }
-                    val t = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT)
-                    lastToast = t
-                    t.show()
-                }
-            }
+            // 走应用内自绘提示条：系统 Toast 的字体与圆角不受主题控制，
+            // 在这套玻璃拟态界面里是唯一不符合风格的控件。
+            AppNoticeBus.info(title = text)
         }
 
         /** 手动测试与电脑端的连通性（「测试连接」按钮） */

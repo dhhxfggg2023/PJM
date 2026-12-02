@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.ui.component
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.UpdateController
 import kotlinx.coroutines.delay
 
@@ -79,7 +79,7 @@ fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
     // 一次性提示：下载失败或安装回退
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
-        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        AppNoticeBus.warning(title = text)
         UpdateController.consumeMessage()
     }
 

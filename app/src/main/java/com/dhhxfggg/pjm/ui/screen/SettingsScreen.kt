@@ -3,7 +3,6 @@ package com.dhhxfggg.pjm.ui.screen
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,6 +31,7 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
@@ -85,7 +85,7 @@ fun SettingsScreen(
     val settingsError by settingsViewModel.settingsError.collectAsStateWithLifecycle()
     LaunchedEffect(settingsError) {
         val text = settingsError ?: return@LaunchedEffect
-        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        AppNoticeBus.warning(title = text)
         settingsViewModel.consumeSettingsError()
     }
     // 应用接管：主页卡片要显示已接管数量，页面本身也复用同一个 ViewModel
@@ -198,12 +198,9 @@ fun SettingsScreen(
                         kotlinx.coroutines.delay(300)
                         reopenPicker()
                     }
-                    Toast
-                        .makeText(
-                            context,
-                            if (persisted) authGrantedMsg else authGrantedSessionMsg,
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                    AppNoticeBus.success(
+                        title = if (persisted) authGrantedMsg else authGrantedSessionMsg,
+                    )
                     pendingSafAction = null
                 }
             }
@@ -243,7 +240,7 @@ fun SettingsScreen(
                             ?.forEach { it.delete() }
                         withContext(Dispatchers.Main) {
                             settingsViewModel.updateSetting(Settings.KEY_CUSTOM_BACKGROUND_URI, bgFile.toUri().toString())
-                            Toast.makeText(context, R.string.toast_bg_set, Toast.LENGTH_SHORT).show()
+                            AppNoticeBus.success(title = context.getString(R.string.toast_bg_set))
                         }
                     } catch (e: Exception) {
                         PjmLogger.e("SettingsScreen", "Failed to copy background image", e)
@@ -440,7 +437,7 @@ fun SettingsScreen(
                                             }
                                             VaultManager.updateProgress(1f, systemCleanedMsg, taskId = VaultManager.TASK_CLEAR_CACHE)
                                             withContext(Dispatchers.Main) {
-                                                Toast.makeText(context, systemCleanedMsg, Toast.LENGTH_SHORT).show()
+                                                AppNoticeBus.success(title = systemCleanedMsg)
                                                 maintenanceRefresh++
                                             }
                                             delay(1200)
@@ -468,12 +465,7 @@ fun SettingsScreen(
                                                 taskId = VaultManager.TASK_CLEAR_LOGS,
                                             )
                                             withContext(Dispatchers.Main) {
-                                                Toast
-                                                    .makeText(
-                                                        context,
-                                                        logsClearedMsg,
-                                                        Toast.LENGTH_SHORT,
-                                                    ).show()
+                                                AppNoticeBus.success(title = logsClearedMsg)
                                                 maintenanceRefresh++
                                             }
                                             delay(1200)
@@ -919,7 +911,7 @@ fun SettingsScreen(
     // 可能引发额外的重组循环。
     LaunchedEffect(duplicateGroups) {
         if (duplicateGroups != null && duplicateGroups.isEmpty()) {
-            Toast.makeText(context, noDuplicatesMsg, Toast.LENGTH_SHORT).show()
+            AppNoticeBus.info(title = noDuplicatesMsg)
             settingsViewModel.clearDuplicateState()
         }
     }
@@ -964,23 +956,11 @@ private fun shareRandomPickedFiles(
 ) {
     if (activity == null || filePaths.isEmpty()) return
     if (skipped > 0) {
-        val skippedToast =
-            Toast.makeText(
-                activity,
-                activity.getString(R.string.toast_random_share_skipped, skipped),
-                Toast.LENGTH_SHORT,
-            )
-        skippedToast.show()
+        AppNoticeBus.info(title = activity.getString(R.string.toast_random_share_skipped, skipped))
     }
     val (uris, failed) = ShareUtils.toShareUris(activity, filePaths.map(::File))
     if (failed.isNotEmpty()) {
-        val partialToast =
-            Toast.makeText(
-                activity,
-                activity.getString(R.string.toast_share_partial_failed, failed.size),
-                Toast.LENGTH_SHORT,
-            )
-        partialToast.show()
+        AppNoticeBus.warning(title = activity.getString(R.string.toast_share_partial_failed, failed.size))
     }
     val chooser =
         ShareUtils.createShareChooser(
@@ -989,24 +969,12 @@ private fun shareRandomPickedFiles(
             activity.getString(R.string.chooser_title_share_content),
         )
     if (chooser == null) {
-        val nothingToast =
-            Toast.makeText(
-                activity,
-                activity.getString(R.string.toast_share_nothing_available),
-                Toast.LENGTH_SHORT,
-            )
-        nothingToast.show()
+        AppNoticeBus.warning(title = activity.getString(R.string.toast_share_nothing_available))
         return
     }
     runCatching { activity.startActivity(chooser) }
         .onFailure {
             PjmLogger.e("SettingsScreen", "No activity to handle share", it)
-            val failedToast =
-                Toast.makeText(
-                    activity,
-                    activity.getString(R.string.toast_share_nothing_available),
-                    Toast.LENGTH_SHORT,
-                )
-            failedToast.show()
+            AppNoticeBus.warning(title = activity.getString(R.string.toast_share_nothing_available))
         }
 }

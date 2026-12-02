@@ -2,7 +2,6 @@ package com.dhhxfggg.pjm.ui.viewmodel
 
 import android.app.Application
 import android.media.MediaMetadataRetriever
-import android.widget.Toast
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +11,7 @@ import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
 import com.dhhxfggg.pjm.data.repository.FileRepository
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.domain.util.VaultManager
@@ -435,7 +435,7 @@ class DiscoveryViewModel
                 // 同一任务（删除）防连点；查重、扫描等可并行
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(application, application.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                        AppNoticeBus.warning(title = application.getString(R.string.toast_operation_in_progress))
                     }
                     return@launch
                 }

@@ -151,7 +151,7 @@ class VaultService : Service() {
         // 有运行中的通知就原样复用，只有没有时才显示准备文案。
         val foregroundNotification =
             (if (jobs.isNotEmpty()) lastNotification else null)
-                ?: createNotification(getString(R.string.status_processing), 0)
+                ?: createNotification(getString(R.string.status_processing))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -295,7 +295,7 @@ class VaultService : Service() {
         // Critical states (0% or 100%) bypass throttling for immediate feedback.
         if (currentTime - lastNotificationTime > 1000 || progress == 100 || progress == 0) {
             val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            val notification = createNotification(status ?: getString(R.string.status_processing), progress)
+            val notification = createNotification(status ?: getString(R.string.status_processing))
             // 记下这一份：随后重复触发 startForeground 时原样复用，不覆盖运行中任务的进度
             lastNotification = notification
             notificationManager.notify(NOTIFICATION_ID, notification)
@@ -320,10 +320,14 @@ class VaultService : Service() {
             .firstOrNull { it.taskId == taskId }
             ?.progress ?: 0f
 
-    private fun createNotification(
-        content: String,
-        progress: Int,
-    ): Notification {
+    /**
+     * 前台服务的常驻通知。
+     *
+     * 只保留平台强制的部分（图标、标题、状态文案、点击进入应用），
+     * **不带进度条**：进度由应用内自绘的进度条展示，样式与其余界面统一。
+     * 系统通知栏里再画一条进度条，等于同一件事用两套视觉各说一遍。
+     */
+    private fun createNotification(content: String): Notification {
         val intent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
 
@@ -334,8 +338,7 @@ class VaultService : Service() {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setProgress(100, progress, progress < 0)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .build()
     }

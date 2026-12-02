@@ -5,6 +5,7 @@ import android.net.Uri
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.TakeoverJobDao
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.AudioLabeler
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.IngestionSummary
@@ -172,23 +173,15 @@ class FileRepositoryImpl
                 if (!FileUtils.isMachineName(entity)) return@forEach
                 val file = runCatching { VaultManager.getFileFromEntity(context, entity) }.getOrNull() ?: return@forEach
                 if (!file.exists() || file.length() <= 0L) return@forEach
-                val title =
-                    runCatching {
-                        val retriever = android.media.MediaMetadataRetriever()
-                        try {
-                            retriever.setDataSource(file.absolutePath)
-                            retriever
-                                .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
-                                ?.trim()
-                                ?.takeIf { it.isNotBlank() }
-                        } finally {
-                            runCatching { retriever.release() }
-                        }
-                    }.getOrNull()
-                if (title == null) return@forEach
-                val ext = entity.extension.lowercase().trim('.')
-                val newName = if (ext.isEmpty()) title else title + "." + ext
-                if (newName.length > 120) return@forEach
+                val newName =
+                    AudioLabeler.resolve(
+                        rawName = entity.name,
+                        title = AudioLabeler.readTitle(file),
+                        extension = entity.extension,
+                        isMachineName = { FileUtils.isMachineNameText(it) },
+                    )
+                // 解析不出标签时 resolve 会原样返回旧名，此时没有可写的更新
+                if (newName == entity.name) return@forEach
                 runCatching { fileDao.updateDisplayName(entity.relativePath, newName) }.onSuccess { changed++ }
             }
         }

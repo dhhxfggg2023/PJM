@@ -85,6 +85,24 @@ object AppNoticeBus {
         }
     }
 
+    /** 普通告知 */
+    fun info(
+        title: String,
+        detail: String? = null,
+    ) = post(Notice(title = title, detail = detail, tone = Tone.Info))
+
+    /** 操作成功 */
+    fun success(
+        title: String,
+        detail: String? = null,
+    ) = post(Notice(title = title, detail = detail, tone = Tone.Success))
+
+    /** 需要用户注意的失败或风险 */
+    fun warning(
+        title: String,
+        detail: String? = null,
+    ) = post(Notice(title = title, detail = detail, tone = Tone.Warning, durationMs = 4200L))
+
     /** 界面处理完当前提示后清空，避免重组时重复显示 */
     fun consume(notice: Notice?) {
         // 只清「当前值」，不动 importantUntilMs：保护窗口要继续有效，

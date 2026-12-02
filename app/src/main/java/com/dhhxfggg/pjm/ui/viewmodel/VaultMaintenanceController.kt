@@ -1,12 +1,12 @@
 package com.dhhxfggg.pjm.ui.viewmodel
 
 import android.app.Application
-import android.widget.Toast
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.*
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -57,7 +57,7 @@ class VaultMaintenanceController(
         scope.launch(VaultManager.PjmDispatchers.IO) {
             // 同一任务防连点，不同任务（如删除）可并行；整个查重跑在 IO 线程池，避免阻塞主线程
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_DUPLICATES)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
             try {
@@ -134,7 +134,7 @@ class VaultMaintenanceController(
         scope.launch {
             // 同一任务防连点，不同任务可并行
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_SYNC)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
             try {
@@ -172,7 +172,7 @@ class VaultMaintenanceController(
         scope.launch {
             // 同一任务（删除）防连点，不同任务（如查重）可并行
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
             try {
@@ -198,7 +198,7 @@ class VaultMaintenanceController(
         scope.launch {
             // 同一任务防连点，不同任务可并行
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_INTEGRITY)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 onResult(emptyMap())
                 return@launch
             }

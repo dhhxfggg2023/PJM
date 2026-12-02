@@ -2,10 +2,10 @@ package com.dhhxfggg.pjm.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.runtime.Immutable
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.VaultManager
 import com.dhhxfggg.pjm.domain.util.VaultNaming
@@ -57,7 +57,7 @@ class RandomPickController(
         scope.launch {
             // 同一任务（打包）防连点，不同任务可并发
             if (!VaultManager.tryBeginOperation(VaultManager.TASK_ENCRYPT)) {
-                Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 onDone(false)
                 return@launch
             }
@@ -66,7 +66,7 @@ class RandomPickController(
                 // 从图片库随机取 count 张，不足时取全部
                 val entities = pickRandomImages(count.coerceIn(1, MAX_RANDOM_PICK))
                 if (entities.isEmpty()) {
-                    Toast.makeText(app, app.getString(R.string.toast_random_pick_empty), Toast.LENGTH_LONG).show()
+                    AppNoticeBus.warning(title = app.getString(R.string.toast_random_pick_empty))
                     onDone(false)
                     return@launch
                 }
@@ -77,7 +77,7 @@ class RandomPickController(
                         if (f.exists()) Uri.fromFile(f) else null
                     }
                 if (images.isEmpty()) {
-                    Toast.makeText(app, app.getString(R.string.toast_random_pick_empty), Toast.LENGTH_LONG).show()
+                    AppNoticeBus.warning(title = app.getString(R.string.toast_random_pick_empty))
                     onDone(false)
                     return@launch
                 }
@@ -105,7 +105,7 @@ class RandomPickController(
                         app.getString(R.string.toast_random_pick_done, images.size),
                         taskId = VaultManager.TASK_ENCRYPT,
                     )
-                    Toast.makeText(app, app.getString(R.string.toast_random_pick_done, images.size), Toast.LENGTH_LONG).show()
+                    AppNoticeBus.success(title = app.getString(R.string.toast_random_pick_done, images.size))
                     onDone(true)
                 } else {
                     VaultManager.updateProgress(
@@ -150,7 +150,7 @@ class RandomPickController(
                 runCatching { pickRandomImages(count.coerceIn(1, MAX_RANDOM_PICK)) }
                     .getOrDefault(emptyList())
             if (entities.isEmpty()) {
-                Toast.makeText(app, app.getString(R.string.toast_random_pick_empty), Toast.LENGTH_LONG).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_random_pick_empty))
                 onPicked(RandomPickResult(emptyList(), 0))
                 return@launch
             }
@@ -159,7 +159,7 @@ class RandomPickController(
                     VaultManager.getFileFromEntity(app, entity).takeIf { it.exists() }
                 }
             if (files.isEmpty()) {
-                Toast.makeText(app, app.getString(R.string.toast_random_pick_empty), Toast.LENGTH_LONG).show()
+                AppNoticeBus.warning(title = app.getString(R.string.toast_random_pick_empty))
                 onPicked(RandomPickResult(emptyList(), entities.size))
                 return@launch
             }

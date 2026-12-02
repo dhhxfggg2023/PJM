@@ -10,8 +10,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
-import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import java.io.File
 import java.nio.file.Files
@@ -199,6 +199,14 @@ object FileUtils {
      * 那样会把「我的视频.mp4」也判成机器名。
      */
     fun isMachineName(entity: FileEntity): Boolean = isUnreadableName(entity.name)
+
+    /**
+     * 名字字符串本身是否为不可读的机器名（UUID / 哈希 / 纯数字）。
+     *
+     * 面向「还没有实体」的场景：入库阶段要先判断导入名能不能直接当显示名，
+     * 此时只有字符串可用。判定规则与 [isMachineName] 完全一致。
+     */
+    fun isMachineNameText(raw: String): Boolean = isUnreadableName(raw)
 
     private fun isUnreadableName(raw: String): Boolean {
         val base = raw.substringBeforeLast('.').trim()
@@ -435,7 +443,7 @@ object FileUtils {
         file: File,
     ) {
         if (!file.exists()) {
-            Toast.makeText(context, "File no longer exists", Toast.LENGTH_SHORT).show()
+            AppNoticeBus.warning(title = context.getString(R.string.toast_file_missing))
             return
         }
         try {
@@ -457,7 +465,7 @@ object FileUtils {
             context.startActivity(intent)
         } catch (e: Exception) {
             PjmLogger.e(TAG, "Failed to open file: ${file.absolutePath}", e)
-            Toast.makeText(context, "No app found to open this file", Toast.LENGTH_SHORT).show()
+            AppNoticeBus.warning(title = context.getString(R.string.toast_no_app_for_file))
         }
     }
 

@@ -2,7 +2,6 @@ package com.dhhxfggg.pjm.ui.screen
 
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.BiliBridge
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
@@ -133,17 +133,17 @@ internal fun exportPjmLogs(
         if (logFile != null && logFile.exists() && logFile.length() > 0) {
             val chooser = ShareUtils.createShareChooser(context, logFile, chooserTitle, "text/plain")
             if (chooser == null) {
-                Toast.makeText(context, context.getString(R.string.toast_share_nothing_available), Toast.LENGTH_SHORT).show()
+                AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
                 return
             }
             context.startActivity(chooser.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
         } else {
-            Toast.makeText(context, context.getString(R.string.toast_log_not_generated), Toast.LENGTH_SHORT).show()
+            AppNoticeBus.warning(title = context.getString(R.string.toast_log_not_generated))
         }
     } catch (
         e: Exception,
     ) {
         PjmLogger.e("SettingsScreen", "Log export failed", e)
-        Toast.makeText(context, "$errorMsg: ${e.message}", Toast.LENGTH_SHORT).show()
+        AppNoticeBus.warning(title = "$errorMsg: ${e.message}")
     }
 }

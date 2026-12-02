@@ -142,19 +142,14 @@ class CryptoViewModel
                                     }
                                 }
                                 VaultService.ACTION_ENCRYPT -> {
-                                    android.widget.Toast
-                                        .makeText(
-                                            app,
-                                            app.getString(R.string.toast_encrypt_volumes, result.volumes),
-                                            android.widget.Toast.LENGTH_SHORT,
-                                        ).show()
+                                    AppNoticeBus.success(
+                                        title = app.getString(R.string.toast_encrypt_volumes, result.volumes),
+                                    )
                                 }
                             }
                         }
                         is OperationResult.Error -> {
-                            android.widget.Toast
-                                .makeText(app, result.message, android.widget.Toast.LENGTH_SHORT)
-                                .show()
+                            AppNoticeBus.warning(title = result.message)
                         }
                         is OperationResult.AutoPasswordUsed -> {
                             // 走应用内提示，不弹系统通知：与整体视觉一致，且不打扰通知栏。

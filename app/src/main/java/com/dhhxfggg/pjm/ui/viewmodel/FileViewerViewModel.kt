@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.ui.viewmodel
 
 import android.app.Application
-import android.widget.Toast
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +10,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.CategoryListCache
 import com.dhhxfggg.pjm.data.repository.FileRepository
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
@@ -264,7 +264,7 @@ class FileViewerViewModel
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
                     withContext(
                         Dispatchers.Main,
-                    ) { Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show() }
+                    ) { AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress)) }
                     return@withContext
                 }
                 try {
@@ -301,7 +301,7 @@ class FileViewerViewModel
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
                     withContext(
                         Dispatchers.Main,
-                    ) { Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show() }
+                    ) { AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress)) }
                     return@withContext
                 }
                 try {
@@ -328,7 +328,7 @@ class FileViewerViewModel
                     // 只写日志时用户会以为「删除成功」，而列表其实一个没少。
                     withContext(Dispatchers.Main) {
                         val msg = app.getString(R.string.toast_batch_delete_failed)
-                        Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+                        AppNoticeBus.warning(title = msg)
                     }
                 } finally {
                     VaultManager.endOperation(VaultManager.TASK_DELETE)
@@ -344,7 +344,7 @@ class FileViewerViewModel
                 if (!VaultManager.tryBeginOperation(VaultManager.TASK_EXTRACT)) {
                     withContext(
                         Dispatchers.Main,
-                    ) { Toast.makeText(app, app.getString(R.string.toast_operation_in_progress), Toast.LENGTH_SHORT).show() }
+                    ) { AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress)) }
                     return@launch
                 }
                 try {
