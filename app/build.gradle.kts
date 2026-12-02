@@ -48,7 +48,7 @@ android {
         applicationId = "com.dhhxfggg.pjm"
         minSdk = 24
         targetSdk = 35
-        versionCode = 58
+        versionCode = 59
         versionName = "2.1.11"
 
         // ABI 过滤放在 buildTypes 里（见下方 debug / release）：
