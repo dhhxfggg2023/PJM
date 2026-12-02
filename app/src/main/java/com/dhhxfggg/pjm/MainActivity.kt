@@ -517,7 +517,12 @@ class MainActivity : ComponentActivity() {
                     passwordRequestInfo = null
                     cryptoViewModel.retryWithPassword(pwd)
                 },
-                onDismiss = { passwordRequestInfo = null },
+                // 取消只丢弃当前这个文件，并让队列把下一个待解压的加密包接着提示出来：
+                // 直接清空状态会让批量分享里剩下的加密包既不解压也不报错。
+                onDismiss = {
+                    passwordRequestInfo = null
+                    cryptoViewModel.dismissPasswordPrompt()
+                },
             )
         }
     }
