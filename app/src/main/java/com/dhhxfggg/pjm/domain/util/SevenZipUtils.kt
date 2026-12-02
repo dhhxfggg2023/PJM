@@ -312,6 +312,14 @@ object SevenZipUtils {
         }
     }
 
+    /**
+     * ZIP 解压：普通包走 commons-compress（保留它对损坏/非 zip 内容的健壮分类），
+     * 带密码重试时走 zip4j —— commons-compress 1.27 的 ZipFile 根本不支持加密解压
+     * （构造器第三个 String 是字符集名，实测传密码得到 UnsupportedCharsetException: secret；
+     *  遇加密条目无条件抛 UnsupportedZipFeatureException，既不弹密码框还把包按普通文件入库）。
+     * 首次无密码尝试遇到加密条目抛 EncryptedArchiveException 触发密码弹窗；
+     * 用户输入密码重试后由 zip4j 真正解开（支持 ZipCrypto/AES，自带 CRC 校验）。
+     */
     private suspend fun extractZip(
         context: Context,
         channel: FileChannel,
@@ -321,12 +329,12 @@ object SevenZipUtils {
         onProgress: (Long) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ) {
+        if (password != null) {
+            extractZipWithPassword(context, channel, password, fileName, onStatus, onProgress, onEntry)
+            return
+        }
         try {
-            // commons-compress 的 ZipFile.Builder 没有 setPassword；支持密码的是构造器
-            // ZipFile(channel, charset, password, useUnicodeExtraFields)。
-            // 之前形参改名成 _password 后从不使用，加密 ZIP 永远解不开、只报「需要密码」。
-            val passwordString = password?.let { String(it) }
-            ZipFile(channel, null, passwordString, true).use { zipFile ->
+            ZipFile(channel, null, null, true).use { zipFile ->
                 precheckZip(context, zipFile, channel.size())
                 val entries = zipFile.entries
                 while (entries.hasMoreElements()) {
@@ -335,11 +343,6 @@ object SevenZipUtils {
                     if (!entry.isDirectory) {
                         zipFile.getInputStream(entry).use { input ->
                             onStatus(context.getString(R.string.status_extracting, entry.name))
-                            // 必须自己校验 CRC：commons-compress 的 ZipFile.getInputStream() 只解压、
-                            // 从不比对 CRC，压缩包里数据被截断/篡改时会**静默**返回坏字节。
-                            // 实测：把 STORED 条目的一个字节改掉，解出来的内容确实不同，
-                            // 而调用链一路成功（ExtractOutcome.EXTRACTED），坏内容照样写进保险库。
-                            // 用户看到的是「解压成功」，库里存的是永久损坏、且无从察觉的文件。
                             val crc = java.util.zip.CRC32()
                             val verifying =
                                 object : java.io.FilterInputStream(input) {
@@ -348,38 +351,19 @@ object SevenZipUtils {
                                         if (b >= 0) crc.update(b)
                                         return b
                                     }
-
-                                    override fun read(
-                                        b: ByteArray,
-                                        off: Int,
-                                        len: Int,
-                                    ): Int {
+                                    override fun read(b: ByteArray, off: Int, len: Int): Int {
                                         val n = super.read(b, off, len)
                                         if (n > 0) crc.update(b, off, n)
                                         return n
                                     }
                                 }
-                            // 必须包一层「禁止关闭」的 wrapper 再交给调用方：
-                            // 消费方（VaultManager.digestFileToEntity）会在 finally 里关闭传入流，
-                            // 而下面的 drain 与 CRC 比对发生在 onEntry 返回**之后** ——
-                            // 直接传可关闭的流会读到 "Stream closed"，zip 自动解包 100% 失败。
-                            // 与 CryptoUtils 解密容器时的 nonClosing wrapper 保持同一套做法：
-                            // 真正的关闭由这里外层 zipFile.getInputStream(entry).use 负责。
                             val nonClosing =
                                 object : java.io.FilterInputStream(verifying) {
                                     override fun close() {}
                                 }
                             onEntry(entry.name, BatchProgressInputStream(nonClosing, onProgress))
-                            // 调用方可能只读了一部分就返回（例如内部逻辑提前跳过）：
-                            // 那样 CRC 只覆盖已读字节，正常文件会被误判成损坏。
-                            // 这里必须把剩余字节读完再比对 —— 保证 CRC 覆盖整条条目，
-                            // 也让「读不完」本身成为一个可见的错误而不是静默放过。
-
                             val sink = ByteArray(DEFAULT_SINK_SIZE)
-                            while (nonClosing.read(sink, 0, sink.size) != -1) {
-                                // 只为把流读干、喂给 CRC；内容已由 onEntry 处理，无需保留
-                            }
-                            // 条目实际有 CRC 记录（-1 表示未设置）时才比对；不一致即视为解压失败。
+                            while (nonClosing.read(sink, 0, sink.size) != -1) { }
                             val expected = entry.crc
                             if (expected >= 0 && crc.value != expected) {
                                 throw java.util.zip.ZipException(
@@ -396,6 +380,57 @@ object SevenZipUtils {
             if (isPasswordError(e)) throw EncryptedArchiveException(fileName)
             throw e
         }
+    }
+
+    /** 带密码的 ZIP 解压：zip4j 流式支持 ZipCrypto/AES，自带 CRC 校验 */
+    private suspend fun extractZipWithPassword(
+        context: Context,
+        channel: FileChannel,
+        password: CharArray,
+        fileName: String,
+        onStatus: (String) -> Unit,
+        onProgress: (Long) -> Unit,
+        onEntry: suspend (String, InputStream) -> Unit,
+    ) {
+        try {
+            channel.position(0L)
+            net.lingala.zip4j.io.inputstream.ZipInputStream(
+                java.nio.channels.Channels.newInputStream(channel),
+                password,
+            ).use { zip ->
+                var header = zip.nextEntry
+                while (header != null) {
+                    coroutineContext.ensureActive()
+                    if (!header.isDirectory) {
+                        onStatus(context.getString(R.string.status_extracting, header.fileName))
+                        val nonClosing =
+                            object : java.io.FilterInputStream(zip) {
+                                override fun close() {}
+                            }
+                        onEntry(header.fileName, BatchProgressInputStream(nonClosing, onProgress))
+                        val sink = ByteArray(DEFAULT_SINK_SIZE)
+                        while (nonClosing.read(sink, 0, sink.size) != -1) { }
+                    }
+                    header = zip.nextEntry
+                }
+            }
+        } catch (e: Exception) {
+            if (isZip4jPasswordError(e)) throw EncryptedArchiveException(fileName)
+            throw e
+        }
+    }
+
+    /** zip4j 密码错误识别：空/错密码、AES 解密失败等 */
+    private fun isZip4jPasswordError(e: Exception): Boolean {
+        if (e is net.lingala.zip4j.exception.ZipException) {
+            val type = e.type?.name ?: ""
+            val msg = e.message.orEmpty()
+            if (type.contains("PASSWORD", true) ||
+                msg.contains("password", true) ||
+                msg.contains("decrypt", true)
+            ) return true
+        }
+        return false
     }
 
     private suspend fun extractRar(

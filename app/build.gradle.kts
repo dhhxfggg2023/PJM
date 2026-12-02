@@ -198,6 +198,10 @@ dependencies {
 
     // 压缩 / 归档
     implementation(libs.apache.commons.compress)
+    // commons-compress 的 ZipFile 不支持 ZIP 加密解压（密码参数会被当字符集名），
+    // 加密 zip 必须走 zip4j，否则加密条目抛 UnsupportedZipFeatureException 后
+    // 被按普通文件入库，用户也见不到密码输入框。
+    implementation(libs.zip4j)
     implementation(libs.tukaani.xz)
     implementation(libs.junrar)
     implementation(libs.slf4j.android)
