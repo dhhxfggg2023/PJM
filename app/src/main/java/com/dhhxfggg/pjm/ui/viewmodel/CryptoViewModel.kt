@@ -55,6 +55,15 @@ class CryptoViewModel
         private var pendingUris: List<Uri>? = null
 
         /**
+         * 等用户输入密码的文件队列。
+         *
+         * 批量分享多个加密包时，入库引擎会为每个包各发一次 PasswordRequired；
+         * 旧实现用单个字段保存，第二个事件直接覆盖第一个 —— 弹框写着文件 A，
+         * 用户输完密码重试的却是文件 B，A 既不重试也不报错，等于被静默丢弃。
+         */
+        private val passwordQueue = PasswordRetryQueue()
+
+        /**
          * 加解密过程中需要界面响应的事件。
          */
         sealed class CryptoEvent {
@@ -130,8 +139,16 @@ class CryptoViewModel
                                 .show()
                         }
                         is OperationResult.PasswordRequired -> {
-                            pendingUris = result.uris
-                            _events.send(CryptoEvent.RequestPassword(result.fileName))
+                            // 先把这一批文件都排进队列（同一批可能有多个加密包），
+                            // 只有队列空闲时才弹框；后续文件在用户逐个确认后依次提示。
+                            var shouldPrompt = false
+                            result.uris.forEach { uri ->
+                                if (passwordQueue.enqueue(uri, result.fileName)) shouldPrompt = true
+                            }
+                            if (shouldPrompt) {
+                                val head = passwordQueue.peek()
+                                if (head != null) _events.send(CryptoEvent.RequestPassword(head.fileName))
+                            }
                         }
                     }
                 }
@@ -159,7 +176,26 @@ class CryptoViewModel
          * @param password 加密密码
          */
         fun retryWithPassword(password: String) {
-            pendingUris?.let { handleStore(it, password) }
+            // 只重试队首这一个文件：把整批一起重试会让「A 需要密码、B 不需要」的
+            // 混合批次里 B 被反复解压，而且失败的那个会一直卡住后面的文件。
+            val entry = passwordQueue.takeForRetry() ?: return
+            pendingUris = listOf(entry.uri)
+            VaultService.startStore(app, listOf(entry.uri), password)
+            // 还有别的文件在等密码：接着提示下一个，用户不必再手动分享一次
+            val next = passwordQueue.peek()
+            if (next != null) {
+                _events.trySend(CryptoEvent.RequestPassword(next.fileName))
+            }
+        }
+
+        /**
+         * 用户关闭了密码框：丢掉当前文件，并接着提示下一个待解压的加密包。
+         */
+        fun dismissPasswordPrompt() {
+            if (passwordQueue.cancelCurrent()) {
+                val next = passwordQueue.peek()
+                if (next != null) _events.trySend(CryptoEvent.RequestPassword(next.fileName))
+            }
         }
 
         /**
