@@ -110,7 +110,7 @@ object SevenZipUtils {
                             extract7z(appContext, channel, localPassword, fileName, onStatus, onProgress, countingEntry)
                         lowerName.endsWith(".rar") -> {
                             processWithTempFile(appContext, uri, fileName) { tempFile ->
-                                extractRar(tempFile, localPassword, fileName, onStatus, countingEntry)
+                                extractRar(appContext, tempFile, localPassword, fileName, onStatus, countingEntry)
                             }
                         }
                         else -> extractZip(appContext, channel, localPassword, fileName, onStatus, onProgress, countingEntry)
@@ -290,6 +290,9 @@ object SevenZipUtils {
         onProgress: (Long) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ) {
+        // 是否遇到过加密条目。密码错误与「内容真损坏」在中下层抛的是同一族异常，
+        // 只有加密包才可能由密码引起，靠这个标记把两者分开。
+        var sawEncryptedEntry = false
         try {
             val builder = SevenZFile.builder().setSeekableByteChannel(channel)
             password?.let { builder.setPassword(it) }
@@ -298,6 +301,14 @@ object SevenZipUtils {
                 while (entry != null) {
                     coroutineContext.ensureActive()
                     if (!entry.isDirectory) {
+                        // 条目头里声明了 AES256SHA256 就是「有密码才解得开」，与是否已给密码无关。
+                        // 7z 的加密只覆盖内容流、条目头照常可读，所以必须在这里主动拦下。
+                        // 只在还没有密码时拦下：已给密码就继续读，密码对不对由下面的
+                        // 内容损坏判据决定（否则正确密码也会被反复要求输入）。
+                        if (isSevenZEntryEncrypted(entry)) {
+                            sawEncryptedEntry = true
+                            if (password == null) throw EncryptedArchiveException(fileName)
+                        }
                         onStatus(context.getString(R.string.status_extracting, entry.name))
                         val entryStream = s7f.getInputStream(entry)
                         val progressStream = BatchProgressInputStream(entryStream, onProgress)
@@ -307,9 +318,42 @@ object SevenZipUtils {
                 }
             }
         } catch (e: Exception) {
+            if (e is EncryptedArchiveException) throw e
+            // 密码错误时 7z 不报「密码错」，而是把解密出的乱码喂给 LZMA2，
+            // 抛出 org.tukaani.xz.CorruptedInputException("Compressed data is corrupt")。
+            // 已提供密码却出现内容损坏，只能是密码不对：必须回到密码框重试，
+            // 不能报「解压失败」把加密包按原文件入库。
+            if (password != null && sawEncryptedEntry && isSevenZContentCorruption(e)) throw EncryptedArchiveException(fileName)
             if (isPasswordError(e)) throw EncryptedArchiveException(fileName)
             throw e
         }
+    }
+
+    /**
+     * 条目是否被 7z 的 AES256SHA256 加密。
+     *
+     * 7z 把加密记录在条目内容方法链里（AES256SHA256 作为最后一道），条目头本身不加密，
+     * 因此 SevenZFile 能正常枚举条目、正常调用 getInputStream，只有在真正读内容时才失败。
+     */
+    private fun isSevenZEntryEncrypted(entry: org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry): Boolean =
+        entry.contentMethods?.any {
+            it.method == org.apache.commons.compress.archivers.sevenz.SevenZMethod.AES256SHA256
+        } == true
+
+    /**
+     * 7z 密码错误的表现：解密出乱码后交给压缩解码器，抛出内容损坏类异常。
+     *
+     * 实测（commons-compress 1.27.1 + XZ 1.10）错误密码得到
+     * org.tukaani.xz.CorruptedInputException: Compressed data is corrupt，
+     * 消息里既没有 password 也没有 decrypt，旧实现据此判成「解压失败」。
+     */
+    private fun isSevenZContentCorruption(e: Exception): Boolean {
+        if (e.javaClass.name.startsWith("org.tukaani.xz.")) return true
+        val msg = e.message.orEmpty()
+        return msg.contains("Compressed data is corrupt", ignoreCase = true) ||
+            msg.contains("Corrupted", ignoreCase = true) ||
+            msg.contains("range coder", ignoreCase = true) ||
+            msg.contains("RangeCoder", ignoreCase = true)
     }
 
     /**
@@ -434,29 +478,87 @@ object SevenZipUtils {
     }
 
     private suspend fun extractRar(
+        context: Context,
         file: File,
         password: CharArray?,
         fileName: String,
         _onStatus: (String) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ) {
+        // 是否遇到过加密条目。junrar 用密码错误解出来的乱码去解压，最终抛的是
+        // CrcErrorException / RarException（「校验失败」「数据损坏」），与密码无关的
+        // 真损坏长得一样，只能靠「这个包确实带加密条目」来区分。
+        var sawEncryptedEntry = false
         try {
             Archive(file, password?.let { String(it) }).use { archive ->
-                if (archive.isEncrypted) throw EncryptedArchiveException(fileName)
-                var header: FileHeader? = archive.nextFileHeader()
-                while (header != null) {
-                    coroutineContext.ensureActive()
-                    if (!header.isDirectory) {
+                // isPasswordProtected = 加密头 或 任一条目带 ENCRYPTED 标志。
+                // 旧实现只看 isEncrypted（仅加密头），于是「只加密文件内容」的常见 RAR
+                // 完全不检查，被按普通文件入库。
+                if (archive.isPasswordProtected) {
+                    // 有密码保护的包一律走 extractFile：它在当前线程解压并把 RarException 抛出来。
+                    // getInputStream 把解压丢进后台线程（PipedOutputStream + Executor），
+                    // 且把捕获到的 RarException 直接吞掉 —— 密码错误时只会得到一条被截断的
+                    // 管道流，内容被静默写坏、外层完全看不到异常。
+                    if (password == null) throw EncryptedArchiveException(fileName)
+                    for (header in archive.fileHeaders) {
+                        if (header.isDirectory) continue
+                        coroutineContext.ensureActive()
+                        sawEncryptedEntry = true
                         val name = header.fileName ?: "unk"
-                        archive.getInputStream(header).use { onEntry(name, it) }
+                        // 先解到临时文件再交给调用方：extractFile 的异常能在这一层抛出，
+                        // 密码不对时立刻归回密码框，不会把半截内容当成正确结果入库。
+                        val temp = File(context.cacheDir, "rar_entry_" + System.nanoTime())
+                        try {
+                            temp.outputStream().use { out -> archive.extractFile(header, out) }
+                            temp.inputStream().use { onEntry(name, it) }
+                        } finally {
+                            VaultManager.shredFile(temp)
+                        }
                     }
-                    header = archive.nextFileHeader()
+                } else {
+                    var header: FileHeader? = archive.nextFileHeader()
+                    while (header != null) {
+                        coroutineContext.ensureActive()
+                        if (!header.isDirectory) {
+                            val name = header.fileName ?: "unk"
+                            archive.getInputStream(header).use { onEntry(name, it) }
+                        }
+                        header = archive.nextFileHeader()
+                    }
                 }
             }
         } catch (e: Exception) {
-            if (e.message?.contains("password", true) == true) throw EncryptedArchiveException(fileName)
+            if (e is EncryptedArchiveException) throw e
+            // junrar 的加密相关异常：UnsupportedRarEncryptedException 表示加密头不被支持，
+            // InitDeciphererFailedException 表示解密器初始化失败（无密码或密码不对）。
+            // 两者都必须回到密码框，不能落到「解压失败」分支把加密包按普通文件入库。
+            val n = e.javaClass.name
+            if (n.endsWith("UnsupportedRarEncryptedException") ||
+                n.endsWith("InitDeciphererFailedException") ||
+                e.message?.contains("password", true) == true ||
+                e.message?.contains("decipher", true) == true
+            ) {
+                throw EncryptedArchiveException(fileName)
+            }
+            // 已提供密码、包内确有加密条目，但解出来校验不过 = 密码不对。
+            // 这条分支不能漏：junrar 对错误密码抛的是 CrcErrorException（消息里没有
+            // password/decrypt 字样），旧实现会把它归成「解压失败」，于是用户输错一次
+            // 密码后，加密 RAR 就被当成普通文件存进 others，再也见不到密码框。
+            if (password != null && sawEncryptedEntry && isRarContentCorruption(e)) {
+                throw EncryptedArchiveException(fileName)
+            }
             throw e
         }
+    }
+
+    /** RAR 密码错误的表现：解密出乱码后 CRC 校验失败或解压出错 */
+    private fun isRarContentCorruption(e: Exception): Boolean {
+        val n = e.javaClass.name
+        if (n.endsWith("CrcErrorException") || n.endsWith("BadRarArchiveException")) return true
+        val msg = e.message.orEmpty()
+        return msg.contains("crc", ignoreCase = true) ||
+            msg.contains("corrupt", ignoreCase = true) ||
+            msg.contains("damaged", ignoreCase = true)
     }
 
     /**
