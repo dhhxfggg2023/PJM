@@ -32,6 +32,7 @@ coroutines = "1.11.0"
 
 # 压缩 / 归档
 commonsCompress = "1.27.1"
+zip4j = "2.11.5"
 xz = "1.10"
 junrar = "7.5.5"
 slf4j = "1.7.36"
@@ -98,6 +99,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 # ---- 压缩 / 归档 ----
 apache-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 slf4j-android = { group = "org.slf4j", name = "slf4j-android", version.ref = "slf4j" }

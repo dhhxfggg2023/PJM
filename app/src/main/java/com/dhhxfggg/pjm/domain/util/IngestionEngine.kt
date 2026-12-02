@@ -235,6 +235,11 @@ object IngestionEngine {
                                             } catch (e: SevenZipUtils.EncryptedArchiveException) {
                                                 shredEntities(context, uriEntities)
                                                 uriEntities.clear()
+                                                // 必须撤销本 URI 的 PENDING 占位：这次导入因「需要密码」中止，
+                                                // 尚未落库。若留着 PENDING，用户输入密码重试时会被
+                                                // IngestionSkipPolicy.shouldSkip(PENDING) 静默跳过 ——
+                                                // 表现就是弹了密码框、输了密码却什么都没导入。
+                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
                                                 VaultManager.notifyResult(OperationResult.PasswordRequired(e.fileName, listOf(uri)))
                                                 return@withPermit
                                             } catch (e: Exception) {
