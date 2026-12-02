@@ -312,7 +312,18 @@ object SevenZipUtils {
                         onStatus(context.getString(R.string.status_extracting, entry.name))
                         val entryStream = s7f.getInputStream(entry)
                         val progressStream = BatchProgressInputStream(entryStream, onProgress)
-                        progressStream.use { onEntry(entry.name ?: "unk", it) }
+                        // 统计实际解出的字节数：7z 的 AES 解密不校验密码，密码错误时
+                        // 会解出一段长度不符的乱码而不是报错。调用方读干后比对声明大小，
+                        // 是唯一不依赖下游抛异常的判据。
+                        val counter = ByteCounter(progressStream)
+                        counter.use { onEntry(entry.name ?: "unk", it) }
+                        // 调用方可能没读到 EOF（例如只取前若干字节），这里补齐并结算
+                        val sink = ByteArray(DEFAULT_SINK_SIZE)
+                        while (counter.read(sink, 0, sink.size) != -1) { }
+                        // 声明了大小才比对：流式 7z 的 size 可能为 -1（未知）
+                        if (password != null && sawEncryptedEntry && entry.size >= 0 && counter.count != entry.size) {
+                            throw EncryptedArchiveException(fileName)
+                        }
                     }
                     entry = s7f.nextEntry
                 }
@@ -589,6 +600,36 @@ object SevenZipUtils {
                 ) == true
             ) ||
             (e.message?.contains("decrypt", ignoreCase = true) == true)
+
+    /**
+     * 统计已读字节数的包装流。
+     *
+     * 用于校验 7z 加密条目是否被正确解开：AES 解密本身不校验密码，
+     * 密码错误时会解出一段长度不符的乱码。比对实际读出的字节数与条目声明的大小，
+     * 是唯一不依赖下游解码器抛异常的判据。
+     */
+    private class ByteCounter(
+        input: InputStream,
+    ) : java.io.FilterInputStream(input) {
+        var count: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b >= 0) count++
+            return b
+        }
+
+        override fun read(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) count += n
+            return n
+        }
+    }
 
     /**
      * 每 64KB 汇报一次进度，降低回调开销
