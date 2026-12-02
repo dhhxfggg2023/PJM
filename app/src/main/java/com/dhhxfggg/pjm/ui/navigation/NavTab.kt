@@ -34,19 +34,36 @@ enum class NavTab(
  * 底栏页签的可见性判定（纯逻辑，便于单测）。
  *
  * 三条不变式：
- * 1. [NavTab.HOME] 永远可见 —— 它是整个应用的入口，藏掉等于把用户关在当前页；
+ * 1. [PINNED] 里的页签永远可见；
  * 2. 未知 id 一律忽略（旧版本写入的键、手工改坏的偏好都不该让底栏空掉）；
  * 3. 只剩一个页签时依然显示：底栏是「当前位置」的唯一提示，藏掉会让用户失去方向感。
  */
 internal object NavTabPolicy {
-    /** 永远不能被隐藏的页签 */
-    val PINNED: Set<NavTab> = setOf(NavTab.HOME)
+    /**
+     * 永远不能被隐藏的页签。
+     *
+     * 设置页必须钉死：它是「取消隐藏」的唯一入口，藏掉之后用户没有任何办法改回来 ——
+     * 应用里不存在第二条通往设置页的路径（没有深链接、没有别的页面入口），
+     * 等于把自己锁死在主页。这不是偏好问题，是可用性底线。
+     */
+    val PINNED: Set<NavTab> = setOf(NavTab.HOME, NavTab.SETTINGS)
 
     /** 按「已隐藏的 id 集合」算出实际可见的页签（保持 [NavTab] 的声明顺序） */
-    fun visibleTabs(hiddenIds: Set<String>): List<NavTab> {
-        val hidden = hiddenIds.mapNotNull { NavTab.ofId(it) }.toSet() - PINNED
-        return NavTab.entries.filter { it !in hidden }
-    }
+    fun visibleTabs(hiddenIds: Set<String>): List<NavTab> = NavTab.entries.filter { isVisible(it, hiddenIds) }
+
+    /**
+     * 把已存配置收敛到合法取值：剔除 [PINNED] 与无法识别的 id。
+     *
+     * 老版本允许隐藏设置页，那些用户升级后会带着「设置被隐藏」的旧配置进来。
+     * 只改 [visibleTabs] 的判定还不够 —— 设置页里的开关仍会显示成「已关闭」，
+     * 用户打开设置看到的却是开着的，状态自相矛盾。所以要在读取时就把脏值清掉。
+     */
+    fun sanitize(hiddenIds: Set<String>): Set<String> =
+        hiddenIds
+            .mapNotNull { NavTab.ofId(it) }
+            .filterNot { it in PINNED }
+            .map { it.id }
+            .toSet()
 
     /** 某页签当前是否可以显示 */
     fun isVisible(

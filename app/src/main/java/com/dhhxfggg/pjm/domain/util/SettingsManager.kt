@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.dhhxfggg.pjm.data.model.Settings
+import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
 import javax.inject.Inject
@@ -77,13 +78,17 @@ class SettingsManager
                         coverRefresh = preferences[KEY_COVER_REFRESH] ?: "each",
                         // 空串与缺省都按「什么都没收起」处理：split 空串会得到 [""]，
                         // 直接 toSet() 会把一个空 id 塞进去，虽然不影响可见性判定但会污染设置快照。
+                        // 再经 sanitize 收敛：老版本允许隐藏设置页，那些用户带着坏值升级上来后
+                        // 必须在读取时就剔除，否则设置页开关会显示成「已关闭」却又真实可见。
                         hiddenNavTabs =
-                            preferences[KEY_HIDDEN_NAV_TABS]
-                                ?.split(',')
-                                ?.map { it.trim() }
-                                ?.filter { it.isNotEmpty() }
-                                ?.toSet()
-                                .orEmpty(),
+                            NavTabPolicy.sanitize(
+                                preferences[KEY_HIDDEN_NAV_TABS]
+                                    ?.split(',')
+                                    ?.map { it.trim() }
+                                    ?.filter { it.isNotEmpty() }
+                                    ?.toSet()
+                                    .orEmpty(),
+                            ),
                     )
                 }
         }

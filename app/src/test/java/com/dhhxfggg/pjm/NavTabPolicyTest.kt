@@ -46,8 +46,37 @@ class NavTabPolicyTest {
     @Test
     fun order_followsDeclaration() {
         // 过滤不能打乱顺序：底栏顺序必须与 NavTab 声明一致，否则位置会随设置跳变
+        val visible = NavTabPolicy.visibleTabs(setOf(NavTab.DISCOVERY.id))
+        assertEquals(listOf(NavTab.HOME, NavTab.SETTINGS), visible)
+    }
+
+    @Test
+    fun settings_cannotBeHidden() {
+        // 真实事故：设置页被藏掉后，用户再也打不开设置，也就无法把它改回来。
+        // 应用里没有第二条通往设置页的路径（无深链接、无其他页面入口），
+        // 藏掉它等于把用户永久锁在主页。
         val visible = NavTabPolicy.visibleTabs(setOf(NavTab.SETTINGS.id))
-        assertEquals(listOf(NavTab.HOME, NavTab.DISCOVERY), visible)
+        assertTrue("设置页必须永远可见，否则用户无法取消隐藏", NavTab.SETTINGS in visible)
+    }
+
+    @Test
+    fun settings_inPinnedSet() {
+        assertTrue(NavTab.SETTINGS in NavTabPolicy.PINNED)
+        assertTrue(NavTab.HOME in NavTabPolicy.PINNED)
+    }
+
+    @Test
+    fun sanitize_dropsPinnedAndUnknownIds() {
+        // 老版本能把 settings 存进隐藏集合，升级后必须被清掉：
+        // 否则设置页里的开关会显示「已关闭」，而页面其实可见，状态自相矛盾。
+        val cleaned = NavTabPolicy.sanitize(setOf(NavTab.SETTINGS.id, NavTab.HOME.id, "bogus"))
+        assertTrue("设置页不得残留在隐藏集合里", cleaned.isEmpty())
+    }
+
+    @Test
+    fun sanitize_keepsLegitimateHiddenTab() {
+        val cleaned = NavTabPolicy.sanitize(setOf(NavTab.DISCOVERY.id, NavTab.SETTINGS.id))
+        assertEquals(setOf(NavTab.DISCOVERY.id), cleaned)
     }
 
     @Test
