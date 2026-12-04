@@ -219,7 +219,9 @@ object ApkExporter {
             name = displayName,
             size = target.length(),
             category = CabinetManager.CAT_OTHERS,
-            lastModified = importedAt,
+            // lastModified 只有一个含义：磁盘上这个文件的真实 mtime。
+            // 写导入时间会让「重建索引」把这一列改写成真实 mtime，缓存键随之漂移。
+            lastModified = target.lastModified(),
             isImage = false,
             extension = "apk",
             contentHash = null,

@@ -47,7 +47,29 @@ object AppNoticeBus {
         val tone: Tone = Tone.Info,
         val durationMs: Long = 3200L,
         val priority: Priority = Priority.Normal,
+        /**
+         * 投递时刻。
+         *
+         * 应用内提示没有过期机制时，后台凌晨投递的「接管受限」会被保留到用户
+         * 第二天打开 App 时原样弹出 —— 内容是过时的（#93）。
+         * 带上投递时刻，界面侧可以丢弃超过 [MAX_NOTICE_AGE_MS] 的提示。
+         */
+        val createdAt: Long = System.currentTimeMillis(),
     )
+
+    /**
+     * 提示的最长有效期：超过这个年龄就不再展示。
+     *
+     * 取 10 分钟：足够覆盖「用户正在用 App 时后台任务投递的提醒」，
+     * 又不会把隔夜的旧消息留到第二天。
+     */
+    const val MAX_NOTICE_AGE_MS = 10 * 60 * 1000L
+
+    /** 这条提示是否已经过期 */
+    fun isExpired(
+        notice: Notice,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = now - notice.createdAt > MAX_NOTICE_AGE_MS
 
     private val _current = MutableStateFlow<Notice?>(null)
 
@@ -75,6 +97,8 @@ object AppNoticeBus {
      */
     fun post(notice: Notice) {
         val now = System.currentTimeMillis()
+        // 过期提示直接丢弃：后台投递的旧消息不该在用户第二天打开 App 时原样弹出（#93）
+        if (isExpired(notice, now)) return
         // 保护窗口内的通用提示直接丢弃：它只是「成功 N 个」这类汇总，
         // 顶掉「密码被自动套用」会让用户彻底错过那条关键信息。
         if (notice.priority == Priority.Normal && now < importantUntilMs) return
@@ -111,6 +135,22 @@ object AppNoticeBus {
             _current.value = null
             visibleUntilMs = 0L
         }
+    }
+
+    /**
+     * 取当前提示；已过期的直接丢弃并返回 null。
+     *
+     * 界面用这个取提示，而不是直接读 [current]：
+     * 过期的后台消息不该在用户打开 App 时原样弹出（#93）。
+     */
+    fun currentOrNull(): Notice? {
+        val notice = _current.value ?: return null
+        if (isExpired(notice)) {
+            _current.value = null
+            visibleUntilMs = 0L
+            return null
+        }
+        return notice
     }
 
     /** 清空（退出界面等场景） */

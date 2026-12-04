@@ -8,6 +8,8 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import kotlinx.coroutines.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -193,12 +195,26 @@ object CabinetManager {
 
     fun notifyResult(result: OperationResult) = CabinetTasks.notifyResult(result)
 
-    /** 检查剩余空间：需覆盖 [requiredSize] 并额外预留 100MB，不足时抛 IOException */
+    /**
+     * 检查剩余空间：需覆盖 [requiredSize] 并额外预留 100MB。
+     *
+     * 空间不足时**抛 IOException**（不返回 PjmResult）：
+     * 这个检查在写盘**之前**做，是一整个文件写入动作的前置条件，
+     * 而写盘路径（digestFileToEntity）本身就把 IOException 收敛成 PjmResult.Failure。
+     * 若这里改成返回 Failure，调用方必须同时处理「返回值」与「抛异常」两条路径，
+     * 很容易只处理一条而漏掉空间不足这个最常见的失败原因（#34）。
+     */
     fun ensureDiskSpace(
         context: Context,
         requiredSize: Long = 0,
     ) {
-        if (context.filesDir.usableSpace < (requiredSize + 100 * 1024 * 1024L)) {
+        val usable = context.filesDir.usableSpace
+        // usableSpace == 0 意味着「平台报不出可用空间」
+        // （部分 ROM 的私有目录、SAF 挂载点、JVM 测试环境都这样），
+        // 不能当成「空间为零」而拒绝一切写入 —— 那会让所有写入路径直接失败。
+        // 宁可放过预检（真写满时仍会 ENOSPC 报错），也不能把应用锁死。
+        if (usable <= 0L) return
+        if (usable < (requiredSize + 100 * 1024 * 1024L)) {
             throw IOException(context.getString(R.string.error_insufficient_storage_extract))
         }
     }
@@ -312,7 +328,12 @@ object CabinetManager {
                         name = displayName,
                         size = targetFile.length(),
                         category = category,
-                        lastModified = importedAt,
+                        // lastModified 只有一个主人：磁盘上这个文件的真实 mtime。
+                        // 入库时间由 importedAt 单独记（下面一行），两列语义不能混：
+                        // 混了之后全量同步路径（写的是真实 mtime）与入库路径写的不是同一个含义，
+                        // 重建索引时该列整体漂移，CacheKeys 派生的缩略图 / 感知指纹缓存键全部作废，
+                        // 孤儿清扫把旧缓存删光，于是每次重建索引都要把全库缩略图与指纹重算一遍。
+                        lastModified = targetFile.lastModified(),
                         isImage = FileUtils.isImageFile(fileName),
                         extension = FileUtils.getFileExtension(fileName),
                         contentHash = null,
@@ -602,11 +623,19 @@ object CabinetManager {
                 val previous = fileDao.getFilesByCategoryOnce(category).associateBy { it.relativePath }
                 val categoryEntities = ArrayList<FileEntity>(files.size)
                 files.forEach { f ->
+                    // 长循环必须有取消点（#38）：全量同步在几万文件的库里要跑很久，
+                    // 没有取消点时用户中途离开（ViewModel 销毁）也停不下来。
+                    currentCoroutineContext().ensureActive()
                     // totalCount 为 0（所有分类都为空）时不做除法，避免进度出现 NaN
                     if (totalCount > 0) onProgress(done.toFloat() / totalCount)
                     done++
                     val relativePath = getRelativePath(context, f)
                     val size = f.length()
+                    // lastModified 只有这一个含义：磁盘上文件的真实 mtime。
+                    // 入库路径（digestFileToEntity）写的也是它，两处必须同义，
+                    // 否则重建索引时该列整体漂移，CacheKeys 派生的缩略图 / 感知指纹
+                    // 缓存键一次性作废，全库缓存都要重算。
+                    // 老版本入库时这一列写的是 importedAt，重建索引正好把它纠正回来。
                     val lastModified = f.lastModified()
                     val old = previous[relativePath]
                     val carriedHash =
@@ -664,10 +693,16 @@ object CabinetManager {
             mutex.withLock {
                 val root = File(context.filesDir, CABINET_ROOT)
                 // 收集所有含 .pjm 的文件（X.pjm 与 X.pjm.N）；非容器由 legacyToCanonicalName 原样返回而被跳过
+                // 遍历失败**不能**当成「没有需要迁移的文件」：
+                // 旧实现 getOrDefault(emptyList()) 会把异常吞掉、返回 0，
+                // 调用方随即写下 migration_done —— 迁移永久不再重试（#35）。
+                // 失败必须上抛，让调用方不写迁移标志，下次启动重试。
                 val containers =
                     runCatching {
                         root.walkTopDown().filter { it.isFile && it.name.contains(".pjm") && !isTransientFile(it) }.toList()
-                    }.getOrDefault(emptyList())
+                    }.getOrElse { failure ->
+                        throw IOException("命名迁移扫描失败：" + failure.javaClass.simpleName, failure)
+                    }
                 if (containers.isEmpty()) return@withLock 0
 
                 var count = 0
@@ -768,10 +803,15 @@ object CabinetManager {
             mutex.withLock {
                 val fromDir = CabinetPaths.getCategoryDir(context, fromCategory)
                 val toDir = CabinetPaths.getCategoryDir(context, toCategory)
+                // 列举失败**不能**当成「没有候选文件」：
+                // 旧实现 .orEmpty() 会把异常吞掉，迁移标志照样置位，
+                // 这次迁移就永久失效了（#36）。失败必须上抛。
                 val candidates =
                     runCatching { fromDir.listFiles()?.filter { it.isFile && !isTransientFile(it) } }
-                        .getOrNull()
-                        .orEmpty()
+                        .getOrElse { failure ->
+                            throw IOException("分类迁移列举失败：" + failure.javaClass.simpleName, failure)
+                        }
+                        ?: throw IOException("分类迁移列举失败：目录不可读")
                 var moved = 0
                 var failed = 0
                 candidates.forEach { file ->

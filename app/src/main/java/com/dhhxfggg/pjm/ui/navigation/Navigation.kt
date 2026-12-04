@@ -17,16 +17,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.dhhxfggg.pjm.domain.util.FrameMonitor
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.FrameMonitor
+import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.BottomNavBar
 import com.dhhxfggg.pjm.ui.screen.AppBackupScreen
+import com.dhhxfggg.pjm.ui.screen.CabinetHeatmapScreen
 import com.dhhxfggg.pjm.ui.screen.DiscoveryScreen
 import com.dhhxfggg.pjm.ui.screen.FileViewerScreen
 import com.dhhxfggg.pjm.ui.screen.MainScreen
 import com.dhhxfggg.pjm.ui.screen.MediaDetailScreen
 import com.dhhxfggg.pjm.ui.screen.SettingsScreen
-import com.dhhxfggg.pjm.ui.screen.CabinetHeatmapScreen
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**
@@ -84,6 +85,12 @@ fun AppNavHost(
     // 建图时生效，所以快捷方式、二次分享需要一条「一次性导航事件」通道。
     pendingRoute: kotlinx.coroutines.flow.StateFlow<String?> =
         remember { kotlinx.coroutines.flow.MutableStateFlow(null) },
+    // 一次性导航事件的「消费」回调（#134）：
+    // 旧实现靠 `(pendingRoute as? MutableStateFlow<String?>)` 强转来清空事件。
+    // 参数声明是只读 StateFlow，调用方传入只读实现时事件永不清空，
+    // 配置变更后 LaunchedEffect 重启会重复跳转到同一页。
+    // 改为显式回调：调用方给什么就调什么，不依赖实现类型。
+    onPendingRouteConsumed: () -> Unit = {},
     // 被用户收起的页签 id（设置页可改）。传空集合 = 全部显示。
     hiddenTabIds: Set<String> = emptySet(),
 ) {
@@ -91,8 +98,7 @@ fun AppNavHost(
     LaunchedEffect(pending) {
         val route = pending ?: return@LaunchedEffect
         navController.navigate(route) { launchSingleTop = true }
-        @Suppress("UNCHECKED_CAST")
-        (pendingRoute as? kotlinx.coroutines.flow.MutableStateFlow<String?>)?.value = null
+        onPendingRouteConsumed()
     }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -216,11 +222,21 @@ fun AppNavHost(
                         },
                     ),
             ) { backStackEntry ->
-                val category = backStackEntry.arguments?.getString("category") ?: CabinetManager.CAT_OTHERS
-                val sizeMin = backStackEntry.arguments?.getString("sizeMin")?.toLongOrNull()
-                val sizeMax = backStackEntry.arguments?.getString("sizeMax")?.toLongOrNull()
+                // 参数缺失/非法时**如实提示并回退**，而不是静默打开一个空页面（#135）：
+                // 深链接或外部 Intent 带坏参数时，用户会看到一个内容为空却看似正常的页面。
+                val rawCategory = backStackEntry.arguments?.getString("category")
+                val category = rawCategory?.takeIf { it.isNotBlank() }
+                if (category == null) {
+                    PjmLogger.w("Navigation", "文件库路由缺少分类参数，回退到「其他」")
+                }
+                val effectiveCategory = category ?: CabinetManager.CAT_OTHERS
+                // 解析复用 SizeFilterRoute（#137）：
+                // 这里原来自己又写了一遍 toLongOrNull，与 SizeFilterRoute 的解析逻辑并存，
+                // 两套规则迟早漂移。改用 SizeFilterRoute 的单值解析。
+                val sizeMin = SizeFilterRoute.parseSizeValue(backStackEntry.arguments?.getString("sizeMin"))
+                val sizeMax = SizeFilterRoute.parseSizeValue(backStackEntry.arguments?.getString("sizeMax"))
                 FileViewerScreen(
-                    category = category,
+                    category = effectiveCategory,
                     sizeMin = sizeMin,
                     sizeMax = sizeMax,
                     // 只有带筛选进来时才显示「清除筛选」，点它回上一个页面

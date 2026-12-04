@@ -87,7 +87,9 @@ fun BottomNavBar(
         remember(navController, currentRoute) {
             { route: String ->
                 if (currentRoute != route) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    // 切页签用 ContextClick（#174）：
+                    // TextHandleMove 是「光标拖动」的触感，语义不对。
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                     navController.navigate(route) {
                         popUpTo(navController.graph.startDestinationId) { saveState = true }
                         launchSingleTop = true

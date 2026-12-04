@@ -106,10 +106,21 @@ object SevenZipUtils {
                     val channel = fis.channel
                     val lowerName = fileName.lowercase()
                     when {
-                        lowerName.endsWith(".7z") ->
+                        lowerName.endsWith(".7z") -> {
+                            // 7z 也要做空间预检（#47）：
+                            // 只有 zip 有 precheckZip（膨胀比 + 空间），
+                            // 一个高压缩比的 7z 可以把 filesDir 写满。
+                            precheckExpansionRatio(appContext, channel.size())
                             extract7z(appContext, channel, localPassword, fileName, onStatus, onProgress, countingEntry)
+                        }
                         lowerName.endsWith(".rar") -> {
-                            processWithTempFile(appContext, uri, fileName) { tempFile ->
+                            // RAR 必须整包落临时文件（junrar 只接受 File），
+                            // 但**临时文件要放在 filesDir 而不是 cacheDir**（#50）：
+                            // cacheDir 与 filesDir 在同一卷上，2GB 的包等于双倍磁盘占用，
+                            // 而 filesDir 是资源柜所在目录、必然有足够空间装下这个包。
+                            processWithTempFile(appContext, uri, fileName, inCabinetDir = true) { tempFile ->
+                                // RAR 同样先按体积做膨胀比预检（#47）
+                                precheckExpansionRatio(appContext, tempFile.length())
                                 extractRar(appContext, tempFile, localPassword, fileName, onStatus, countingEntry)
                             }
                         }
@@ -256,16 +267,47 @@ object SevenZipUtils {
         CabinetManager.ensureDiskSpace(context, declaredTotal)
     }
 
+    /**
+     * 压缩包解压前的**空间预检**（7z / rar）。
+     *
+     * 只有 zip 有 precheckZip（膨胀比 + 空间），7z 与 rar 解压前不做任何检查，
+     * 一个高压缩比的包可以把 filesDir 写满 —— 表现为「系统级故障」（别的应用也写不进去），
+     * 而不是一次干净的失败（#47）。
+     *
+     * 这里做保守估计：按压缩包体积乘以允许的最大膨胀比预留空间。
+     * 拿不到准确展开体积（7z/rar 的条目头要完整解析才能得到）时，
+     * 用这个上限值做保守预留，宁可早一点拒绝也不能把盘写满。
+     */
+    private fun precheckExpansionRatio(
+        context: Context,
+        archiveSize: Long,
+    ) {
+        if (archiveSize <= 0) return
+        val declaredTotal = archiveSize * MAX_EXPANSION_RATIO
+        CabinetManager.ensureDiskSpace(context, declaredTotal)
+    }
+
+    /**
+     * 把压缩包整包落到临时文件后交给 [block] 处理。
+     *
+     * [inCabinetDir] 为 true 时临时文件放在 filesDir（资源柜所在卷）而不是 cacheDir：
+     * 2GB 的 RAR 包在 cacheDir 里等于双倍磁盘占用 ——
+     * 解压产物最终也要写进 filesDir，放在同一卷上才不会出现「解压到一半空间不够」（#50）。
+     */
     private suspend fun processWithTempFile(
         context: Context,
         uri: Uri,
         fileName: String,
+        inCabinetDir: Boolean = false,
         block: suspend (File) -> Unit,
     ) {
         val fileSize = FileUtils.getFileSize(context, uri)
         CabinetManager.ensureDiskSpace(context, fileSize)
 
-        val tempFile = File(context.cacheDir, "ext_idx_${System.nanoTime()}")
+        val tempDir = if (inCabinetDir) context.filesDir else context.cacheDir
+        // 名字里带上「临时文件」标记：万一某个扫描路径把它当成库内文件，
+        // isTransientFile 也会把它排除掉，不会被写进索引。
+        val tempFile = File(tempDir, "ext_idx_${System.nanoTime()}${CryptoUtils.TEMP_FILE_MARKER}")
         try {
             // 拿不到输入流时不能继续对空临时文件解压：
             // 抛 NotAnArchiveException 会被归为 NOT_AN_ARCHIVE，调用方改为按普通文件入库

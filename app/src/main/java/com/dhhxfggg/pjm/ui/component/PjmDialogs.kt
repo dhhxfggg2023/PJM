@@ -4,8 +4,6 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -19,6 +17,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+
+/**
+ * 弹窗正文区的高度上限（#184）。
+ *
+ * 正文区不再自带 verticalScroll —— 调用方普遍会在里面放 LazyColumn，
+ * 同方向嵌套滚动在下一个调用方漏写 heightIn 时会在组合期崩溃。
+ * 改由这里统一限高，调用方可以放心放 LazyColumn。
+ */
+private val CONTENT_MAX_HEIGHT = 420.dp
 
 /**
  * PJM 毛玻璃弹窗容器。
@@ -108,8 +115,20 @@ fun PjmAeroDialog(
                 }
 
                 // fill = false 让内容少于上限时按内容高度收缩，不占满剩余空间
-                Box(modifier = Modifier.weight(1f, fill = false)) {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth()) {
+                // 内容**不再**包 verticalScroll（#184）：
+                // 两个调用方（PjmDeleteConfirmDialog / PjmDuplicateCompareDialog）
+                // 都在内容里放了 LazyColumn —— 同方向嵌套滚动之所以没抛
+                // 「Vertically scrollable component was measured with an infinity maximum height」，
+                // 完全是因为那两个 LazyColumn 各自写了 heightIn(max = 360/420.dp)。
+                // 下一个调用方漏写就会在组合期崩溃。
+                // 现在由对话框统一约束内容高度，调用方可以放心放 LazyColumn。
+                Box(
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = false)
+                            .heightIn(max = CONTENT_MAX_HEIGHT),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         content()
                     }
                 }

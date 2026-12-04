@@ -18,6 +18,7 @@ import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /**
  * 文件类型判定、URI 解析与 MediaStore 操作的工具集。
@@ -63,12 +64,20 @@ object FileUtils {
             "iso",
         )
 
-    private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "ico", "tiff", "svg")
-    private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts", "rmvb")
-    private val AUDIO_EXT = setOf("mp3", "aac", "ogg", "flac", "m4a", "wav", "opus", "amr", "wma", "mid")
+    /** 图片扩展名集合；公开供 UI 侧按同一套族判定图标（#133） */
+    val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "ico", "tiff", "svg")
 
-    /** 应用内可直接查看的纯文本类型，含配置、日志与代码 */
-    private val TEXT_EXT =
+    /** 视频扩展名集合；公开供 UI 侧按同一套族判定图标（#133） */
+    val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts", "rmvb")
+
+    /** 音频扩展名集合；公开供 UI 侧按同一套族判定图标（#133） */
+    val AUDIO_EXT = setOf("mp3", "aac", "ogg", "flac", "m4a", "wav", "opus", "amr", "wma", "mid")
+
+    /**
+     * 应用内可直接查看的纯文本类型，含配置、日志与代码。
+     * 公开供 UI 侧按同一套族判定图标（#133）。
+     */
+    val TEXT_EXT =
         setOf(
             "txt",
             "text",
@@ -133,11 +142,22 @@ object FileUtils {
             override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyyMMdd_HHmmssSSS", Locale.US)
         }
 
-    /** 规范命名分享目录：位于缓存目录，存放与原文件同内容的硬链接或副本，可被系统回收 */
+    /**
+     * 规范命名分享目录：位于缓存目录，存放与原文件同内容的硬链接或副本。
+     *
+     * 回收靠 [cleanupOldNamedFiles] 的 24 小时 TTL，**不能**在「清除缓存」时整目录删掉：
+     * 分享刚发起时外部应用正在读这里的文件，删掉会让对方读到半个文件。
+     */
     private const val NAMED_SHARE_DIR = "pjm_named_share"
+
+    /** 分享副本重名时最多尝试的候选名数量，再不行就用 UUID 兜底 */
+    private const val MAX_NAMED_FILE_ATTEMPTS = 100
 
     /** 硬链接不可用时的复制上限：超过该体积不再复制，直接退回原始文件名，避免分享卡顿 */
     private const val MAX_COPY_FALLBACK_BYTES = 256L * 1024 * 1024
+
+    /** 分享副本的文件名长度上限：多数文件系统单段上限 255 字节，留足余量 */
+    private const val MAX_SHARE_NAME_LENGTH = 120
 
     /** 由扩展名、大小与修改时间拼出的轻量指纹 */
     fun getFileFingerprint(entity: FileEntity): String = "${entity.extension}_${entity.size}_${entity.lastModified}"
@@ -236,23 +256,49 @@ object FileUtils {
         // 磁盘名已是规范名（容器或已规范命名的文件）时直接返回
         if (src.name == displayName) return src
 
+        // 显示名要当**文件名**用，必须先清洗：
+        // normalizedDisplayName 对音频返回的是 ID3 标题原文，一个写成
+        // `../../../databases/x` 的标题会让副本落到 cacheDir 之外（#74）。
+        // 清洗规则与 CabinetPaths.safeFileName 一致：去路径分隔符与控制字符、
+        // 挡掉 `..`，并截到合理长度。
+        val safeName = sanitizeFileNameForShare(displayName)
+
         val dir = File(context.cacheDir, NAMED_SHARE_DIR)
         runCatching { dir.mkdirs() }
         cleanupOldNamedFiles(dir)
 
-        val target = uniqueNamedFile(dir, displayName)
         // 1) 硬链接：零拷贝，与原文件同 inode，删除副本不影响原文件；需要 API 26 及以上
+        //    createLink 本身就是原子的：目标已存在时直接失败，**不会覆盖**已有副本。
+        //    撞名就换下一个候选名，而不是把对方的副本改写掉。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                Files.createLink(target.toPath(), src.toPath())
-                return target
+            for (candidate in namedFileCandidates(dir, safeName)) {
+                val link = runCatching { Files.createLink(candidate.toPath(), src.toPath()) }
+                if (link.isSuccess) return candidate
+                // 候选名已被占用（别的分享用过了）：换下一个，绝不覆盖对方的副本
+                if (candidate.exists()) continue
+                // 硬链接本身不可用（跨文件系统等）：不必再试下一个名字，直接退回复制兜底
+                break
             }
         }
         // 2) 复制兜底：仅限体积适中的文件，避免大文件分享卡顿
+        //    目标名先用 createNewFile 原子占住：占不到就换下一个，
+        //    绝不覆盖别的分享已经生成的副本（否则接收方可能读到别人的内容）。
         if (src.length() <= MAX_COPY_FALLBACK_BYTES) {
-            runCatching {
-                src.copyTo(target)
-                return target
+            val reserved = reserveNamedFile(dir, safeName)
+            if (reserved != null) {
+                // 名字已由本次独占，可以安全写入。
+                // 不能用 File.copyTo(overwrite = true)：它会先删掉目标文件再改名，
+                // 那一删就把名字释放出去了，别的分享可能抢到同名并被我们覆盖。
+                // 直接写进自己占住的那个文件，名字始终属于本次分享。
+                val copied =
+                    runCatching {
+                        src.inputStream().use { input ->
+                            reserved.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
+                if (copied.isSuccess) return reserved
+                // 复制失败：把占位删掉，别留下一个 0 字节的「有效副本」
+                reserved.delete()
             }
         }
         // 3) 两种方式都失败时退回原文件，外部看到的仍是磁盘原名
@@ -260,20 +306,92 @@ object FileUtils {
         return src
     }
 
-    private fun uniqueNamedFile(
-        dir: File,
-        displayName: String,
-    ): File {
-        val candidate = File(dir, displayName)
-        if (!candidate.exists()) return candidate
-        val dot = displayName.lastIndexOf('.')
-        val base = if (dot > 0) displayName.substring(0, dot) else displayName
-        val ext = if (dot > 0) displayName.substring(dot) else ""
-        var n = 2
-        while (File(dir, "${base}_$n$ext").exists()) n++
-        return File(dir, "${base}_$n$ext")
+    /**
+     * 把显示名清洗成可安全用作文件名的形式。
+     *
+     * 显示名来自用户导入时的原始文件名或音频 ID3 标题，**不可信**：
+     * 既可能含 `/` `\\` 与控制字符，也可能就是 `..` 或 `../../databases/x`。
+     * 直接拿它拼路径会让副本落到目标目录之外。
+     *
+     * 规则：
+     * - 去掉路径分隔符与 Windows 非法字符、去掉控制字符；
+     * - 名字整体为 `..`（或 `.`）时替换掉 —— 否则会被当成父目录引用；
+     * - 保留扩展名，只截断主名部分；
+     * - 清洗后为空时退回一个安全的占位名。
+     *
+     * 纯函数，便于单测钉住「越界路径被挡」这条不变量。
+     */
+    internal fun sanitizeFileNameForShare(displayName: String): String {
+        val base = displayName.trim()
+        if (base.isEmpty()) return "file"
+        // 只保留最后一段：路径分隔符之前的内容一律丢掉
+        val leaf = base.substringAfterLast('/').substringAfterLast('\\')
+        // 非法字符与控制字符一律替换（与 CabinetPaths.safeFileName 同一套规则）
+        val cleaned =
+            leaf.replace(Regex("[\\u0000-\\u001f:/\\\\*?\"<>|]"), "_").trim()
+        // 清洗后可能变成 `.` 或 `..`：它们在路径里有特殊含义，必须挡掉
+        if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return "file"
+        // 名字太长时截断主名、保留扩展名：扩展名决定系统怎么识别这个文件
+        if (cleaned.length <= MAX_SHARE_NAME_LENGTH) return cleaned
+        val dot = cleaned.lastIndexOf('.')
+        val stem = if (dot > 0) cleaned.substring(0, dot) else cleaned
+        val ext = if (dot > 0) cleaned.substring(dot) else ""
+        return stem.take((MAX_SHARE_NAME_LENGTH - ext.length).coerceAtLeast(1)) + ext
     }
 
+    /**
+     * 分享副本的候选文件名序列。
+     *
+     * 先按显示名原样，再依次退让成 `_2`、`_3`……
+     * 名字必须以显示名开头，接收方（相册、聊天软件）才认得出这是什么文件；
+     * 后缀只是重名或并发时的退让，不是常态。
+     */
+    private fun namedFileCandidates(
+        dir: File,
+        displayName: String,
+    ): Sequence<File> =
+        sequence {
+            val dot = displayName.lastIndexOf('.')
+            val base = if (dot > 0) displayName.substring(0, dot) else displayName
+            val ext = if (dot > 0) displayName.substring(dot) else ""
+            yield(File(dir, displayName))
+            var n = 2
+            while (n <= MAX_NAMED_FILE_ATTEMPTS) {
+                yield(File(dir, "${base}_$n$ext"))
+                n++
+            }
+            // 前面的名字全被占满时的兜底：UUID 保证一定能落一个独占名字
+            yield(File(dir, "${base}_${UUID.randomUUID()}$ext"))
+        }
+
+    /**
+     * 原子地占一个还没被占用的副本文件名。
+     *
+     * createNewFile 底层是 O_EXCL：同一个名字只有一个调用方能占到，
+     * 占不到说明已经有别人用过了，换下一个候选名即可。
+     * 「先 exists() 再创建」是 check-then-act —— 两次并发分享同名文件会同时拿到
+     * 同一个候选名，后一次就会覆盖前一次的副本，接收方可能读到别人的内容。
+     *
+     * @return 独占的目标文件；候选名全被占死时返回 null
+     */
+    private fun reserveNamedFile(
+        dir: File,
+        displayName: String,
+    ): File? {
+        for (candidate in namedFileCandidates(dir, displayName)) {
+            val created = runCatching { candidate.createNewFile() }.getOrDefault(false)
+            if (created) return candidate
+        }
+        return null
+    }
+
+    /**
+     * 回收超过 24 小时的分享副本。
+     *
+     * 「清除缓存」刻意**不**删这个目录：分享刚发起时外部应用还在读副本，
+     * 删掉会让对方读到半个文件。24 小时的 TTL 既能让副本最终消失，
+     * 又不会打断正在进行的分享。
+     */
     private fun cleanupOldNamedFiles(dir: File) {
         val now = System.currentTimeMillis()
         dir.listFiles()?.forEach { f ->
@@ -410,27 +528,39 @@ object FileUtils {
 
     fun isTextFile(fileName: String): Boolean = getFileExtension(fileName) in TEXT_EXT
 
-    fun isArchiveFile(fileName: String): Boolean = getFileExtension(fileName) in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
+    /** 压缩包扩展名集合：常量而非每次新建（#69）——入库循环里逐文件调用 */
+    private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
+
+    fun isArchiveFile(fileName: String): Boolean = getFileExtension(fileName) in ARCHIVE_EXT
 
     /** 按扩展名归入资源柜分类 */
     fun getCategory(fileName: String): String {
         val ext = getFileExtension(fileName)
+        // 用 CabinetCategories 常量而不是字面量（#68）：
+        // 字面量与常量各写一份，改名时必然漂移。
         return when (ext) {
-            "pjm" -> "pjm"
-            in IMAGE_EXT -> "images"
-            in VIDEO_EXT -> "videos"
-            in AUDIO_EXT -> "audios"
-            in TEXT_EXT -> "texts"
-            else -> "others"
+            "pjm" -> CabinetCategories.CAT_PJM
+            in IMAGE_EXT -> CabinetCategories.CAT_IMAGES
+            in VIDEO_EXT -> CabinetCategories.CAT_VIDEOS
+            in AUDIO_EXT -> CabinetCategories.CAT_AUDIOS
+            in TEXT_EXT -> CabinetCategories.CAT_TEXTS
+            else -> CabinetCategories.CAT_OTHERS
         }
     }
 
-    /** 把字节数格式化为带单位的可读字符串（GB、MB、KB、B） */
+    /**
+     * 把字节数格式化为带单位的可读字符串（GB、MB、KB、B）。
+     *
+     * 单位名与进制必须一致（#70）：旧实现用 1000 进制却标 GB/MB ——
+     * 「1.00 GB」实际是 10^9 字节，与操作系统显示的「1.00 GiB」对不上，
+     * 用户核对剩余空间时会以为差了一截。
+     * 改为 1024 进制并用 GiB/MiB/KiB 标注，语义与系统一致。
+     */
     fun formatFileSize(bytes: Long): String =
         when {
-            bytes >= 1_000_000_000 -> "%.2f GB".format(Locale.US, bytes / 1_000_000_000.0)
-            bytes >= 1_000_000 -> "%.2f MB".format(Locale.US, bytes / 1_000_000.0)
-            bytes >= 1_000 -> "%.2f KB".format(Locale.US, bytes / 1_000.0)
+            bytes >= 1L shl 30 -> "%.2f GiB".format(Locale.US, bytes / 1_073_741_824.0)
+            bytes >= 1L shl 20 -> "%.2f MiB".format(Locale.US, bytes / 1_048_576.0)
+            bytes >= 1L shl 10 -> "%.2f KiB".format(Locale.US, bytes / 1_024.0)
             else -> "$bytes B"
         }
 
@@ -484,7 +614,15 @@ object FileUtils {
         uris.forEach { uri ->
             if (uri.scheme != "content") return@forEach
 
-            if (uri.authority == MediaStore.AUTHORITY || uri.authority?.contains("media") == true) {
+            // 只认真正的 MediaStore（#71）：旧实现用 authority.contains("media")，
+            // 任何名字里带 media 的 provider 都会被当成 MediaStore ——
+            // 比如某个应用的 media 库 provider，拿它的 URI 去请求系统删除框必然失败。
+            // 判据改成「authority 等于 MediaStore 权威名，或以它为前缀」。
+            val authority = uri.authority
+            val isMediaStore =
+                authority == MediaStore.AUTHORITY ||
+                    authority?.startsWith(MediaStore.AUTHORITY + ".") == true
+            if (isMediaStore) {
                 mediaStoreUris.add(uri)
             } else {
                 // 非 MediaStore URI 先反查媒体库索引，拿到可删除的 MediaStore URI
@@ -579,10 +717,16 @@ object FileUtils {
         val isVideo = isVideoFile(fileName)
         if (!isImage && !isVideo) return false
 
+        // MIME 取不到时不能把 null 塞进 ContentValues（#72）：
+        // MediaStore 会直接拒绝这次插入，导出静默失败。
+        // 兜底用对应媒体大类的通配类型 —— 插入能成功，系统再按内容识别。
+        val mimeType =
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                ?: if (isImage) "image/*" else "video/*"
         val contentValues =
             ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension))
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val relativePath = if (isImage) Environment.DIRECTORY_PICTURES + "/PJM" else Environment.DIRECTORY_MOVIES + "/PJM"
                     put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)

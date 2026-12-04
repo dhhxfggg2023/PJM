@@ -2,12 +2,14 @@ package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
 import com.dhhxfggg.pjm.data.db.FileDao
+import com.dhhxfggg.pjm.data.model.FileEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -98,6 +100,8 @@ object IntegritySweeper {
         val problems: List<String>,
         /** 本轮因读取失败（IO 错误 / 文件被占用）而跳过、未做结论的文件数 */
         val skipped: Int = 0,
+        /** 本轮因没有可比指纹（从未建立内容指纹）而未参与比对的文件数 */
+        val noFingerprint: Int = 0,
     )
 
     /**
@@ -147,7 +151,13 @@ object IntegritySweeper {
                     waited += BUSY_POLL_MS
                 }
 
-                val all = fileDao.getAllFiles().first()
+                // 逐分类取，不把全库读进内存（#66）：
+                // 旧实现 getAllFiles().first() 一次读全库实体，数万条时峰值数十 MB。
+                val all = mutableListOf<FileEntity>()
+                CabinetManager.CATEGORIES.forEach { cat ->
+                    currentCoroutineContext().ensureActive()
+                    all.addAll(fileDao.getFilesByCategoryOnce(cat))
+                }
                 if (all.isEmpty()) return@withContext Report(0, 0, 0, 0, false, emptyList())
 
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -167,6 +177,9 @@ object IntegritySweeper {
                 var missing = 0
                 var corrupted = 0
                 var skipped = 0
+                // 无指纹（从未建立内容指纹）的文件单独计数：
+                // 它们一个字节都没比对过，却会被算进「抽查 N 个」里，覆盖率虚高（#64）。
+                var noFingerprint = 0
                 val problems = mutableListOf<String>()
 
                 batch.forEach { entity ->
@@ -190,14 +203,21 @@ object IntegritySweeper {
                                 problems += "${entity.name} ｜ 内容不一致（可能已损坏）"
                             }
                         }
+                    } else {
+                        // 没有可比的指纹（contentHash 为 null 或存的是感知指纹）：
+                        // 本轮没有对它做任何结论，不能计入「已抽查」
+                        noFingerprint++
                     }
                 }
+                // 真正比对过的数量 = 本批 − 丢失 − 无指纹
+                val actuallyChecked = batch.size - missing - noFingerprint
 
                 val wrapped = start + batch.size >= sorted.size
                 val totalBad = prefs.getLong(KEY_TOTAL_BAD, 0L) + missing + corrupted
                 val summary =
-                    "抽查 ${batch.size} 个，丢失 $missing，损坏 $corrupted" +
+                    "抽查 ${batch.size} 个（实际比对 $actuallyChecked），丢失 $missing，损坏 $corrupted" +
                         (if (skipped > 0) "，跳过 $skipped（读取失败）" else "") +
+                        (if (noFingerprint > 0) "，另有 $noFingerprint 个无指纹未比对" else "") +
                         (if (wrapped) "（已完成一整轮，游标归零）" else "")
 
                 // 本函数整体运行在 Dispatchers.IO，apply() 不会落到主线程；
@@ -217,7 +237,7 @@ object IntegritySweeper {
                 )
                 problems.take(20).forEach { PjmLogger.w("IntegritySweeper", "  · $it") }
 
-                Report(batch.size, missing, corrupted, totalBad, wrapped, problems, skipped)
+                Report(batch.size, missing, corrupted, totalBad, wrapped, problems, skipped, noFingerprint)
             }
         }
 

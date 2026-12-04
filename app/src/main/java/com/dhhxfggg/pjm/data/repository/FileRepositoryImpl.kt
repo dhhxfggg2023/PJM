@@ -6,17 +6,17 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.TakeoverJobDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.AudioLabeler
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetNaming
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.IngestionSummary
-import com.dhhxfggg.pjm.domain.util.SettingsManager
-import com.dhhxfggg.pjm.domain.util.CabinetManager
-import com.dhhxfggg.pjm.domain.util.CabinetNaming
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -39,7 +39,6 @@ class FileRepositoryImpl
     constructor(
         @ApplicationContext private val context: Context,
         private val fileDao: FileDao,
-        private val settingsManager: SettingsManager,
         private val takeoverJobDao: TakeoverJobDao,
     ) : FileRepository {
         // 各分类上次随机选中的文件 id：封面刷新时避免连续两次取到同一张
@@ -47,11 +46,14 @@ class FileRepositoryImpl
 
         // 列表流用 conflate 而非 buffer：一次批量删除会触发 N 次 InvalidationTracker 通知，
         // 每份都要完整物化一遍列表；buffer 只移除背压、中间态一份不少，conflate 只保留最新一份。
+        //
+        // 不再接 distinctUntilChanged（#15）：conflate 已经把中间态收敛掉，
+        // 而 distinctUntilChanged 要对整表做 O(n) 逐字段深比较
+        // （几万条 data class，每次列表发射都走一遍）—— 收益为零、代价很大。
         override val allFiles: Flow<List<FileEntity>> =
             fileDao
                 .getAllFiles()
                 .conflate()
-                .distinctUntilChanged()
 
         override val categoryCounts: Flow<Map<String, Int>> =
             fileDao
@@ -70,14 +72,14 @@ class FileRepositoryImpl
                 .map { it ?: 0L }
                 .buffer(8)
 
-        // 分类列表是体积最大的快照，批量变更时同样只保留最新一份
-        override fun getFilesByCategory(category: String): Flow<List<FileEntity>> = fileDao.getFilesByCategory(category).conflate().distinctUntilChanged()
+        // 分类列表是体积最大的快照，批量变更时同样只保留最新一份（#15 同理去掉深比较）
+        override fun getFilesByCategory(category: String): Flow<List<FileEntity>> = fileDao.getFilesByCategory(category).conflate()
 
         override fun getFilesByCategoryAndSizeRange(
             category: String,
             minSize: Long,
             maxSize: Long,
-        ): Flow<List<FileEntity>> = fileDao.getFilesByCategoryAndSizeRange(category, minSize, maxSize).conflate().distinctUntilChanged()
+        ): Flow<List<FileEntity>> = fileDao.getFilesByCategoryAndSizeRange(category, minSize, maxSize).conflate()
 
         override suspend fun deleteFile(entity: FileEntity) {
             CabinetManager.deleteFile(context, entity.relativePath, fileDao)
@@ -124,14 +126,16 @@ class FileRepositoryImpl
             }
             var offset = Random.nextInt(count)
             val lastId = lastRandomFileId[category]
-            if (lastId != null && count > 1) {
-                // 先取随机 offset 对应记录；若恰好是上次那条则顺移一条
-                val candidate = fileDao.getFileByOffset(category, offset)
-                if (candidate != null && candidate.id == lastId) {
-                    offset = (offset + 1) % count
-                }
+            // 同一 offset 只查一次（#18）：
+            // 旧实现先查一次判断「是不是上次那条」，再查一次取结果 ——
+            // 两次查询完全相同，第二次的结果可以直接复用。
+            var picked = fileDao.getFileByOffset(category, offset)
+            if (picked != null && lastId != null && count > 1 && picked.id == lastId) {
+                // 恰好是上次那条：顺移一条
+                offset = (offset + 1) % count
+                picked = fileDao.getFileByOffset(category, offset)
             }
-            val picked = fileDao.getFileByOffset(category, offset) ?: return null
+            picked = picked ?: return null
             lastRandomFileId[category] = picked.id
             return picked
         }
@@ -168,11 +172,15 @@ class FileRepositoryImpl
             val audios = runCatching { fileDao.getFilesByCategoryOnce(CabinetManager.CAT_AUDIOS) }.getOrDefault(emptyList())
             if (audios.isEmpty()) return
             var changed = 0
-            audios.forEach { entity ->
+            // 逐条开文件读标签是重 IO：音频上万条时全程不可中断（#16）。
+            // 每条之前检查一次取消状态，用户中途离开时立刻停手，
+            // 不再把剩下的文件一个个读完。
+            for (entity in audios) {
+                currentCoroutineContext().ensureActive()
                 // 已有可读名就跳过；哈希/UUID/纯数字这类机器名一律按「没有名字」处理
-                if (!FileUtils.isMachineName(entity)) return@forEach
-                val file = runCatching { CabinetManager.getFileFromEntity(context, entity) }.getOrNull() ?: return@forEach
-                if (!file.exists() || file.length() <= 0L) return@forEach
+                if (!FileUtils.isMachineName(entity)) continue
+                val file = runCatching { CabinetManager.getFileFromEntity(context, entity) }.getOrNull() ?: continue
+                if (!file.exists() || file.length() <= 0L) continue
                 val newName =
                     AudioLabeler.resolve(
                         rawName = entity.name,
@@ -181,7 +189,7 @@ class FileRepositoryImpl
                         isMachineName = { FileUtils.isMachineNameText(it) },
                     )
                 // 解析不出标签时 resolve 会原样返回旧名，此时没有可写的更新
-                if (newName == entity.name) return@forEach
+                if (newName == entity.name) continue
                 runCatching { fileDao.updateDisplayName(entity.relativePath, newName) }.onSuccess { changed++ }
             }
         }

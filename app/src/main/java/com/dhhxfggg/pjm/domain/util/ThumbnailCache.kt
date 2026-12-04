@@ -19,6 +19,10 @@ import java.io.FileOutputStream
 object ThumbnailCache {
     private const val DIR_NAME = "thumbnails"
     private const val MAX_WIDTH = 640
+
+    /** 缩略图高度上限：超长图（长截图、拼接图）不能按原高度存，否则一张就几 MB（#84） */
+    private const val MAX_HEIGHT = 1600
+
     private const val JPEG_QUALITY = 72
 
     /** 缩略图目录（公开给后台同步管理器做孤儿清理） */
@@ -223,13 +227,27 @@ object ThumbnailCache {
         }
     }
 
-    /** 按最长边等比缩放 */
+    /**
+     * 等比缩放，且**宽高都要受限**。
+     *
+     * 旧实现只按宽度缩放：一张 640×20000 的超长图（长截图、拼接图）
+     * 宽度已经达标就直接原样返回，高度一点没降 ——
+     * 缩略图文件仍是 20000 像素高，几 MB 一张，列表滚动时解码它直接 OOM（#84）。
+     */
     private fun scaleDown(
         bmp: Bitmap,
         maxWidth: Int,
+        maxHeight: Int = MAX_HEIGHT,
     ): Bitmap {
-        if (bmp.width <= maxWidth) return bmp
-        val ratio = maxWidth.toFloat() / bmp.width
-        return Bitmap.createScaledBitmap(bmp, maxWidth, (bmp.height * ratio).toInt().coerceAtLeast(1), true)
+        if (bmp.width <= maxWidth && bmp.height <= maxHeight) return bmp
+        // 两边都要满足时，取更小的缩放比
+        val ratio =
+            minOf(
+                maxWidth.toFloat() / bmp.width.coerceAtLeast(1),
+                maxHeight.toFloat() / bmp.height.coerceAtLeast(1),
+            ).coerceAtMost(1f)
+        val w = (bmp.width * ratio).toInt().coerceAtLeast(1)
+        val h = (bmp.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bmp, w, h, true)
     }
 }

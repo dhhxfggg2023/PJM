@@ -14,9 +14,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,6 +35,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -109,6 +113,9 @@ private const val CHROME_HIDE_DELAY_MS = 2800L
 
 private const val TAG_READER = "Reader"
 
+/** 音量键翻页开关的存储键（全局设置，不按书区分） */
+private const val PREF_VOLUME_KEY_PAGING = "volume_key_paging"
+
 /**
  * @param file 书文件
  * @param title 库里显示的名字（解析出书名后优先显示书名）
@@ -154,6 +161,23 @@ fun ReaderScreen(
     var showChrome by remember { mutableStateOf(true) }
     var showToc by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    // 音量键翻页：默认开（这是阅读器的主交互）。关闭后按键不再被消费，交回系统调音量（#206）
+    var volumeKeyPaging by remember { mutableStateOf(prefs.getBoolean(PREF_VOLUME_KEY_PAGING, true)) }
+    // 当前是否有选区：非空表示用户正在选字，此时点击不应触发翻页（#205）。
+    //
+    // Compose 1.11 的 Selection / SelectionManager 是 internal，拿不到「当前选区」对象；
+    // 这里用两个公开信号判断：
+    // 1. 长按开始选字（onLongPress）—— 选字手势一定从长按开始；
+    // 2. 选字工具条处于显示状态（TextToolbarStatus.Shown）—— 选区还在。
+    // 两者任一成立就不翻页，否则用户点一下取消选区就会连带跳页、刚选的内容全丢。
+    //
+    // 用 MutableState 而不是 rememberUpdatedState：手势回调里要能写回这个标记。
+    // 读的是状态对象本身，pointerInput(Unit) 的 lambda 虽然不随重组重启，
+    // 但每次读到的是最新值。
+    val selectionActive = remember { mutableStateOf(false) }
+    // 选字工具条：在组合期取一次（CompositionLocal 只能在组合期读），
+    // 之后在手势回调里读它的 status 字段即可
+    val textToolbar = LocalTextToolbar.current
     // 书签按「段落下标」存，不按页码：换字号/换行距后页数会变，页码书签会全部错位
     var bookmarks by remember(file.absolutePath) {
         mutableStateOf(
@@ -462,6 +486,8 @@ fun ReaderScreen(
                             .focusRequester(focusRequester)
                             .focusable()
                             .onPreviewKeyEvent { event ->
+                                // 开关关掉时不消费按键：音量键交回系统调音量（#206）
+                                if (!volumeKeyPaging) return@onPreviewKeyEvent false
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.key) {
                                     Key.VolumeDown -> {
@@ -481,7 +507,17 @@ fun ReaderScreen(
                                     else -> false
                                 }
                             }.pointerInput(Unit) {
-                                detectTapGestures { offset ->
+                                detectTapGestures(
+                                    // 长按 = 开始选字：这时不翻页（#205）
+                                    onLongPress = { selectionActive.value = true },
+                                ) { offset ->
+                                    // 有选区时不翻页：用户想把选区拖到行首/行尾、或点一下取消选区时，
+                                    // 一次点击就跳页会把刚选中的内容一并弄丢（#205）
+                                    if (selectionActive.value || textToolbar.status == TextToolbarStatus.Shown) {
+                                        // 这次点击用来取消选区，不再翻页；标记随之清掉
+                                        selectionActive.value = false
+                                        return@detectTapGestures
+                                    }
                                     when {
                                         offset.x < size.width * 0.3f ->
                                             scope.launch {
@@ -500,22 +536,54 @@ fun ReaderScreen(
                             },
                 ) { index ->
                     val page = pageList.getOrNull(index).orEmpty()
-                    // 包一层 SelectionContainer，长按即可选中文字复制
-                    SelectionContainer {
-                        Column(
-                            modifier =
-                                Modifier
-                                    .fillMaxSize()
-                                    .statusBarsPadding()
-                                    .padding(start = marginDp.dp, end = marginDp.dp, top = 8.dp, bottom = 28.dp),
-                        ) {
-                            page.forEach { paragraph ->
-                                Text(
-                                    text = paragraph,
-                                    style = style,
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                )
+                    // 视口高度与内容高度分别测量：内容比视口高时说明这一页放不下，
+                    // 提示用户可以页内滚动（#204）
+                    var viewportHeight by remember { mutableIntStateOf(0) }
+                    var contentHeight by remember { mutableIntStateOf(0) }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // 包一层 SelectionContainer，长按即可选中文字复制
+                        SelectionContainer {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .statusBarsPadding()
+                                        .padding(start = marginDp.dp, end = marginDp.dp, top = 8.dp, bottom = 28.dp)
+                                        // 视口高度（padding 之内）
+                                        .onSizeChanged { viewportHeight = it.height },
+                            ) {
+                                // 段落可能比整页还高（BookLoader 的切分上限 2000 字远大于一页容量）：
+                                // 不加滚动时超出部分被 pager 裁掉，读者永远看不到这一段的后半截（#204）。
+                                // 这里允许页内上下滑动，保证长段落也能读完。
+                                // 注意滚动层不能用 fillMaxSize：滚动内容的最大高度是无穷，
+                                // fillMaxSize 会把高度压成 0，整页内容直接消失。
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState()),
+                                ) {
+                                    // 内容高度必须量在滚动内容**里面**：
+                                    // 滚动节点自身的高度会被父约束夹到视口高度，量它永远量不出真实内容高度
+                                    Column(modifier = Modifier.fillMaxWidth().onSizeChanged { contentHeight = it.height }) {
+                                        page.forEach { paragraph ->
+                                            Text(
+                                                text = paragraph,
+                                                style = style,
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                        }
+                        if (viewportHeight > 0 && contentHeight > viewportHeight) {
+                            Text(
+                                text = stringResource(R.string.reader_page_scroll_hint),
+                                color = Color(theme.foreground).copy(alpha = 0.55f),
+                                fontSize = 11.sp,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp),
+                            )
                         }
                     }
                 }
@@ -605,6 +673,11 @@ fun ReaderScreen(
             lineSpacing = lineSpacing,
             marginDp = marginDp,
             themeIndex = themeIndex,
+            volumeKeyPaging = volumeKeyPaging,
+            onVolumeKeyPaging = {
+                volumeKeyPaging = it
+                prefs.edit { putBoolean(PREF_VOLUME_KEY_PAGING, it) }
+            },
             onFontSize = {
                 fontSize = it
                 prefs.edit { putFloat("font_size", it) }
@@ -894,10 +967,12 @@ private fun ReaderSettingsSheet(
     lineSpacing: Float,
     marginDp: Int,
     themeIndex: Int,
+    volumeKeyPaging: Boolean,
     onFontSize: (Float) -> Unit,
     onLineSpacing: (Float) -> Unit,
     onMargin: (Int) -> Unit,
     onTheme: (Int) -> Unit,
+    onVolumeKeyPaging: (Boolean) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -949,6 +1024,19 @@ private fun ReaderSettingsSheet(
                         )
                     }
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            // 音量键翻页开关（#206）：默认开；关掉后阅读时仍能调节系统音量
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.reader_volume_key_paging),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = volumeKeyPaging, onCheckedChange = onVolumeKeyPaging)
             }
             Spacer(Modifier.height(4.dp))
             TextButton(onClick = onReset) { Text(stringResource(R.string.reader_reset_layout)) }

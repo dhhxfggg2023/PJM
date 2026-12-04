@@ -51,10 +51,10 @@ import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ShareUtils
-import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
@@ -951,7 +951,14 @@ private fun shareDiscoveryItem(
     item: DiscoveryItem,
     chooserTitle: String,
 ) {
-    val mimeType = if (item is DiscoveryItem.Image) "image/*" else "video/*"
+    // 三种媒体各自对应一个 MIME 大类：音频落进 video/* 时，
+    // 系统分享面板只列视频应用，接收方也按 video/* 过滤 —— 分享音乐基本失败（#214）。
+    val mimeType =
+        when (item) {
+            is DiscoveryItem.Image -> "image/*"
+            is DiscoveryItem.Audio -> "audio/*"
+            is DiscoveryItem.Video -> "video/*"
+        }
     val chooser = ShareUtils.createShareChooser(context, item.file, chooserTitle, mimeType)
     if (chooser == null) {
         AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))

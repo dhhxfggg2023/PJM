@@ -12,9 +12,10 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +169,23 @@ class DiscoveryViewModel
         // 否则切分类时在途的旧批次会作用到新分类（详见 DiscoveryQueue 类注释）。
         private val queue =
             DiscoveryQueue(
-                unviewedPaths = { category -> viewHistoryDao.getUnviewedPathsByCategory(category) },
+                // 只按批取未看路径（#17）：一次把整分类的未看路径读进内存，
+                // 而实际每次只消费几十条。分页上限 500 条/批，
+                // 一次也只读几百条 String 而不是几万条。
+                // 游标按 files.id 往后走（键集分页，不是 OFFSET）：
+                // OFFSET 记的是「当前未看集合里的位置」，用户每看一张集合就变一次，
+                // 位置跟着漂移，会整段跳过没看过的行；键集游标与集合无关，一轮里每行走一次（#D1）。
+                unviewedPage = { category, afterId ->
+                    val rows = viewHistoryDao.getUnviewedPathsByCategoryPaged(category, afterId, UNVIEWED_PAGE_LIMIT)
+                    UnviewedPage(
+                        paths = rows.map { it.relativePath },
+                        cursor = rows.lastOrNull()?.id ?: afterId,
+                    )
+                },
+                // 一轮是否走完看的是「还没看过的条数」，不是「某一页是不是空的」：
+                // 没看过的超过一页时，被 LIMIT 截断的那一页永远不为空，
+                // 用它判定会让大分类永远走不完一轮（#D1）。
+                unviewedCount = { category -> viewHistoryDao.getUnviewedCountByCategory(category) },
                 // 只要判断「分类是不是空的」：用 COUNT 聚合，不要把整分类的路径全读进内存
                 hasAnyPaths = { category -> fileDao.getCountByCategory(category) > 0 },
                 // 整轮看完后清掉本分类的浏览记录，下一轮又是全新一遍
@@ -179,6 +196,18 @@ class DiscoveryViewModel
 
         /** 批次代际：切分类/重新加载会作废在途批次，避免旧分类结果混入新列表 */
         private var loadGeneration = 0
+
+        /*
+         * 本轮里「不可用」的路径黑名单（转给队列，队列在补队时排除它们）。
+         *
+         * 不可播放的文件（磁盘上已不存在 / 时长无效 / 0 字节）在队列的
+         * [DiscoveryQueue.nextBatch] 里就已被记为 served，却永远不会写进浏览历史 ——
+         * 于是「没看过的条数」降不下来，队列一空就要走「补看」那条路，
+         * 补完还是播不了，只能重开一轮。
+         * 表现是「发现页刷不出东西」，后台是反复查询（#154）。
+         *
+         * 这些文件在库里永远不会变成可播放，正确做法是把它们排除在「本轮待看」之外。
+         */
 
         /** 合并连续删除触发的浏览历史孤儿清理（见 [schedulePurgeOrphans]） */
         private var purgeJob: Job? = null
@@ -276,17 +305,22 @@ class DiscoveryViewModel
             canTrim: Boolean,
         ) {
             if (globalIndex < 0 || !canTrim) return
-            _window.update { current ->
-                val newBase = computeWindow(current.items.size, globalIndex, current.baseIndex, WINDOW_KEEP_BEHIND)
-                val dropped = newBase - current.baseIndex
-                if (dropped <= 0) {
-                    current
-                } else {
-                    // 把裁掉的页留作历史，向左回看时可原样装回（同一个 displayId，播放器状态不重建）
-                    current.items.take(dropped).forEach { droppedHistory.addLast(it) }
-                    while (droppedHistory.size > WINDOW_KEEP_HISTORY) droppedHistory.removeFirst()
-                    current.copy(baseIndex = newBase, items = current.items.drop(dropped))
-                }
+            // 副作用必须移出 update {}：update 是 CAS 重试循环，lambda 可能被调用多次。
+            // 而 deleteFile（IO 线程）与 onPageSettled（主线程）确实会并发写同一份 _window，
+            // 一旦重试，droppedHistory 里的条目就会被加/删两次 —— 向左回看出现重复页或直接丢页（#140）。
+            // 这里改成「读 → 算 → 一次性写回」，并把历史队列的改动放在写回之后单独做。
+            val current = _window.value
+            val newBase = computeWindow(current.items.size, globalIndex, current.baseIndex, WINDOW_KEEP_BEHIND)
+            val dropped = newBase - current.baseIndex
+            if (dropped <= 0) return
+            // 把裁掉的页留作历史，向左回看时可原样装回（同一个 displayId，播放器状态不重建）
+            val trimmed = current.items.take(dropped)
+            _window.value = current.copy(baseIndex = newBase, items = current.items.drop(dropped))
+            // 历史队列的增删放在窗口写回之后：即便这里被打断，最坏也只是历史多几条或少几条，
+            // 不会把窗口本身改坏（窗口的 state 才是页面对齐的依据）。
+            synchronized(droppedHistory) {
+                trimmed.forEach { droppedHistory.addLast(it) }
+                while (droppedHistory.size > WINDOW_KEEP_HISTORY) droppedHistory.removeFirst()
             }
         }
 
@@ -295,14 +329,22 @@ class DiscoveryViewModel
          * 历史按全局页序号连续保存；不足 [count] 条时只装回已有的部分。
          */
         fun loadEarlier(count: Int = WINDOW_KEEP_HISTORY) {
-            if (count <= 0 || droppedHistory.isEmpty()) return
-            _window.update { current ->
-                val take = minOf(count, current.baseIndex, droppedHistory.size)
-                if (take <= 0) return@update current
-                val restored = droppedHistory.takeLast(take)
-                repeat(take) { droppedHistory.removeLast() }
-                expandWindowBackward(current, take, restored)
-            }
+            if (count <= 0) return
+            // 与 onPageSettled 同样把副作用移出 update {}（#140）：
+            // 历史队列的取出不能在 CAS 重试里做，否则重试会多取或少取。
+            val restored =
+                synchronized(droppedHistory) {
+                    if (droppedHistory.isEmpty()) return
+                    val current = _window.value
+                    val take = minOf(count, current.baseIndex, droppedHistory.size)
+                    if (take <= 0) return
+                    val items = droppedHistory.takeLast(take)
+                    repeat(take) { droppedHistory.removeLast() }
+                    items
+                }
+            val current = _window.value
+            val next = expandWindowBackward(current, restored.size, restored)
+            if (next !== current) _window.value = next
         }
 
         /**
@@ -316,6 +358,8 @@ class DiscoveryViewModel
             // 换分类 = 换一份列表：窗口起点必须一起归零，否则页号会指到不存在的条目
             _window.value = DiscoveryWindow()
             droppedHistory.clear()
+            // 黑名单按分类有效：换分类后旧分类的坏文件名单不再适用
+            queue.clearUnusable()
             viewModelScope.launch {
                 // 只丢弃已排队的部分；浏览历史与分类无关，故意保留，
                 // 免得切回来时把刚看过的内容重播一遍。
@@ -341,15 +385,26 @@ class DiscoveryViewModel
             var paths = queue.nextBatch(limit, category)
             if (paths.isEmpty()) {
                 // 先判本轮是否真的走完（只有走完了才允许清历史重开）。
-                // 判定与补队复用同一份结果：否则一个空批次最多要查四次全量未浏览路径。
+                // 判定用的是 COUNT（不是某一页），所以大分类也能判定出「走完了」（#D1）。
                 if (queue.isRoundComplete(category)) {
                     if (queue.restartNextRound(category)) {
                         paths = queue.nextBatch(limit, category)
                     }
                 } else {
-                    // 快速划过的页被标记 served 却从未上屏：放开占位让它们重新入队，否则本轮无法收尾
-                    queue.forgetServed()
-                    paths = queue.nextBatch(limit, category)
+                    // 快速划过的页被标记 served 却从未上屏：只放掉「本次会话送出过、
+                    // 但数据库里仍记为没看过」的那些，让它们再上屏一次（#D1）。
+                    // 整批放行会把用户刚看过的内容复活成重复推送，所以只放这一部分。
+                    if (queue.releaseUnviewed(category) > 0) {
+                        paths = queue.nextBatch(limit, category)
+                    }
+                    if (paths.isEmpty()) {
+                        // 本轮没有可补的内容了（用户一直快速划过）：重新洗牌再来一轮，
+                        // 而不是让发现页空着 —— 空白页会被当成「应用坏了」。
+                        // 这一轮看过的内容下一轮还会出现（轮次本身就是「看一遍再来一遍」）。
+                        if (queue.restartNextRound(category)) {
+                            paths = queue.nextBatch(limit, category)
+                        }
+                    }
                 }
             }
             if (paths.isEmpty()) return emptyList()
@@ -366,26 +421,49 @@ class DiscoveryViewModel
             _isLoading.value = true
             viewModelScope.launch {
                 try {
-                    // 音频默认封面：从图片库随机抽一张。只取一次，整轮播放期间不变。
-                    if (mode == DiscoveryMode.AUDIOS && _audioCover.value == null) {
-                        _audioCover.value =
+                    // 音频默认封面：从图片库随机抽一张（#147）。
+                    // 旧实现只在首次取批时抽一次、之后永不刷新：
+                    // 被抽中的那张图之后被删除，音频页就会一直显示加载失败的封面。
+                    // 现在每次进音频模式都重抽 —— 抽到的文件若已不存在就再抽一次。
+                    if (mode == DiscoveryMode.AUDIOS) {
+                        val cover =
                             withContext(Dispatchers.IO) {
                                 repository.getRandomFileByCategory(CabinetManager.CAT_IMAGES)?.relativePath
                             }
+                        val current = _audioCover.value
+                        val stillThere =
+                            current != null &&
+                                withContext(Dispatchers.IO) {
+                                    java.io.File(CabinetPaths.cabinetRoot(getApplication()), current).exists()
+                                }
+                        if (!stillThere) _audioCover.value = cover
                     }
                     val entities: List<FileEntity> = withContext(Dispatchers.IO) { takeBatch(10, mode.value) }
                     // 切分类后旧批次直接丢弃，绝不追加进新模式的列表
                     if (generation != loadGeneration || _discoveryMode.value != mode) return@launch
                     if (entities.isEmpty()) return@launch
 
+                    // 本批里被判为「不可用」的路径（磁盘上已删 / 时长无效 / 0 字节）：
+                    // 它们已被队列记为 served 却永远不会写浏览历史，
+                    // 不记黑名单就会一轮轮被重新抽出来、重新过滤（#154）。
+                    val badPaths = mutableListOf<String>()
                     val newBatch: List<DiscoveryItem> =
                         withContext(Dispatchers.IO) {
                             entities.mapNotNull { entity ->
                                 val file = CabinetManager.getFileFromEntity(application, entity)
-                                if (!file.exists()) return@mapNotNull null
+                                if (!file.exists()) {
+                                    badPaths.add(entity.relativePath)
+                                    return@mapNotNull null
+                                }
                                 val isVideo = entity.category == CabinetManager.CAT_BILI_VIDEOS || entity.category == CabinetManager.CAT_VIDEOS
-                                if (isVideo && !hasValidVideoDuration(file)) return@mapNotNull null
-                                if (entity.category == CabinetManager.CAT_AUDIOS && file.length() <= 0L) return@mapNotNull null
+                                if (isVideo && !hasValidVideoDuration(file)) {
+                                    badPaths.add(entity.relativePath)
+                                    return@mapNotNull null
+                                }
+                                if (entity.category == CabinetManager.CAT_AUDIOS && file.length() <= 0L) {
+                                    badPaths.add(entity.relativePath)
+                                    return@mapNotNull null
+                                }
                                 val id = idGenerator.incrementAndGet()
                                 when (entity.category) {
                                     CabinetManager.CAT_IMAGES -> DiscoveryItem.Image(id, file, entity)
@@ -394,6 +472,14 @@ class DiscoveryViewModel
                                 }
                             }
                         }
+                    // 坏文件登记进队列的黑名单：补队时直接排除，不会再被抽出来（#154）
+                    if (badPaths.isNotEmpty()) queue.markUnusable(badPaths)
+                    // 本批全部落空（全是坏文件）时，把它们从「已送出」占位里放掉，
+                    // 否则队列会认为这一轮已经把它们送完了，却又永远等不到浏览历史，
+                    // 本轮无法收尾（#154）。
+                    if (newBatch.isEmpty() && badPaths.isNotEmpty()) {
+                        queue.forgetServed(badPaths)
+                    }
 
                     _window.update { it.copy(items = it.items + newBatch) }
                 } catch (e: Exception) {
@@ -484,5 +570,8 @@ class DiscoveryViewModel
         private companion object {
             /** 删除动作停止后多久做一次孤儿清理（合并连续删除） */
             const val PURGE_ORPHANS_DELAY_MS = 5_000L
+
+            /** 未看路径的分页大小：一次只读几百条，而不是整分类几万条（#17） */
+            const val UNVIEWED_PAGE_LIMIT = 500
         }
     }

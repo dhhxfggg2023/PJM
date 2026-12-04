@@ -98,9 +98,12 @@ class FileUtilsTest {
     fun formatFileSize_units() {
         assertEquals("0 B", FileUtils.formatFileSize(0))
         assertEquals("999 B", FileUtils.formatFileSize(999))
-        assertEquals("1.00 KB", FileUtils.formatFileSize(1000))
-        assertEquals("1.00 MB", FileUtils.formatFileSize(1_000_000))
-        assertEquals("1.00 GB", FileUtils.formatFileSize(1_000_000_000))
+        // 单位改为 1024 进制并标 GiB/MiB/KiB（#70）：
+        // 旧实现用 1000 进制却标 GB/MB，与系统显示的「GiB」对不上，
+        // 用户核对剩余空间时会以为差了一截。
+        assertEquals("1.00 KiB", FileUtils.formatFileSize(1024))
+        assertEquals("1.00 MiB", FileUtils.formatFileSize(1024L * 1024))
+        assertEquals("1.00 GiB", FileUtils.formatFileSize(1024L * 1024 * 1024))
     }
 
     // ---------- getFileFingerprint ----------

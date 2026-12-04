@@ -28,7 +28,9 @@ internal fun BiliScanResultDialog(
 ) {
     // remember 必须以 items 为 key：重新扫描得到新结果时若不重建，选中集合里仍是
     // 上一批的陈旧对象，既勾不上新项，也可能把已不存在的项带进导入列表。
-    val selectedItems = remember(items) { mutableStateListOf<BiliBridge.BiliCacheItem>().apply { addAll(items) } }
+    //
+    // 默认**不勾选**：扫出几百个缓存视频时，弹窗一打开就「全部导入」是危险的默认状态（#254）。
+    val selectedItems = remember(items) { mutableStateListOf<BiliBridge.BiliCacheItem>() }
     // 勾选判定用路径集合，避免行内对 SnapshotStateList 做线性扫描（全选后列表可达上万项）
     val selectedKeys by remember { derivedStateOf { selectedItems.mapTo(HashSet()) { it.videoM4s.toString() } } }
     PjmAeroDialog(
@@ -85,7 +87,8 @@ internal fun BiliMergedResultDialog(
     onConfirm: (List<BiliBridge.MergedVideoItem>) -> Unit,
 ) {
     // 同上：remember 以 items 为 key，且用稳定 key 标识行，避免选中集合与行状态错位。
-    val selectedItems = remember(items) { mutableStateListOf<BiliBridge.MergedVideoItem>().apply { addAll(items) } }
+    // 默认不勾选：与上面未合并视频弹窗一致，避免「打开即全部导入」（#254）。
+    val selectedItems = remember(items) { mutableStateListOf<BiliBridge.MergedVideoItem>() }
     val selectedKeys by remember { derivedStateOf { selectedItems.mapTo(HashSet()) { it.uri.toString() } } }
     PjmAeroDialog(
         onDismissRequest = onDismiss,

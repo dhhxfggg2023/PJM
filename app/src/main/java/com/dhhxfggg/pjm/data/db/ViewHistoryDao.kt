@@ -6,6 +6,16 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
 
+/**
+ * 「还没看过的路径」这一行的投影：除了路径还要带上 files.id —— 分页游标靠它续查。
+ *
+ * 只是查询结果的投影，不是 Room 实体，不参与建表。
+ */
+data class UnviewedPathRow(
+    val id: Long,
+    val relativePath: String,
+)
+
 /** 浏览历史 DAO，供发现页实现「没看过的优先」。 */
 @Dao
 interface ViewHistoryDao {
@@ -31,6 +41,61 @@ interface ViewHistoryDao {
         """,
     )
     suspend fun getUnviewedPathsByCategory(category: String): List<String>
+
+    /**
+     * 分页取分类内「还没有浏览记录」的路径。
+     *
+     * 发现页每次只消费一小批（几十条），却每次都把整分类的未看路径
+     * 一次性读进内存（#17）：一个分类几万条时就是几万条 String，
+     * 而实际消费掉的只有几十条。
+     *
+     * 分页用**键集游标**（files.id）而不是 OFFSET：「没看过」的集合会随着用户浏览
+     * 不断缩小（看过的行被排除在外），OFFSET 记的是当前集合里的位置，
+     * 集合一变位置就漂移 —— 会整段跳过没看过的行；`id > 游标` 与集合变化无关，
+     * 一轮里每一行只会被走到一次（#D1）。
+     *
+     * @param category 分类
+     * @param afterId 键集游标：只取 files.id 大于它的行（第一页传 0）
+     * @param limit 本批最多取多少条
+     */
+    @Query(
+        """
+        SELECT f.id AS id, f.relativePath AS relativePath FROM files AS f
+        WHERE f.category = :category
+        AND f.id > :afterId
+        AND NOT EXISTS (
+            SELECT 1 FROM view_history AS v WHERE v.relativePath = f.relativePath
+        )
+        ORDER BY f.id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getUnviewedPathsByCategoryPaged(
+        category: String,
+        afterId: Long,
+        limit: Int,
+    ): List<UnviewedPathRow>
+
+    /**
+     * 分类内「还没有浏览记录」的条数。
+     *
+     * 判定「一轮是否走完」必须用 COUNT，不能看「某一页是不是空的」：
+     * 没看过的行超过一页时，被 LIMIT 截断的那一页永远不为空，
+     * 用它判定会让大分类永远走不完一轮、一轮的内容也永远翻不到底（#D1）。
+     *
+     * 用与 [getUnviewedPathsByCategory] 相同的 NOT EXISTS 反连接，
+     * 保证「没看过」只有一处定义。
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM files AS f
+        WHERE f.category = :category
+        AND NOT EXISTS (
+            SELECT 1 FROM view_history AS v WHERE v.relativePath = f.relativePath
+        )
+        """,
+    )
+    suspend fun getUnviewedCountByCategory(category: String): Int
 
     /**
      * 取 [since] 之后浏览过的 relativePath。
@@ -64,9 +129,8 @@ interface ViewHistoryDao {
     )
     suspend fun clearByCategory(category: String)
 
-    /** 分类内总记录数 */
-    @Query("SELECT COUNT(*) FROM files WHERE category = :category")
-    suspend fun getCategoryCount(category: String): Int
+    // 分类内总记录数：与 [FileDao.getCountByCategory] 的查询完全相同（#19），
+    // 直接删除本方法，调用方一律用 FileDao 的版本，避免两处漂移。
 
     /** 已看记录总数，仅供统计与诊断 */
     @Query("SELECT COUNT(*) FROM view_history")

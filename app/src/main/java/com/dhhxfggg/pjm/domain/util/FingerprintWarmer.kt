@@ -3,6 +3,9 @@ package com.dhhxfggg.pjm.domain.util
 import android.content.Context
 import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.data.model.FileEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -34,28 +37,36 @@ object FingerprintWarmer {
         if (images.isEmpty()) return
         val appContext = context.applicationContext
         MainApplication.applicationScope.launch {
-            images.forEach { entity ->
-                if (!inFlight.add(entity.relativePath)) return@forEach
-                try {
-                    semaphore.withPermit {
-                        val cached = ImageFingerprintCache.getFingerprint(appContext, entity)
-                        val complete =
-                            cached != null &&
-                                ImageFingerprintCache.hasGray32(appContext, entity) &&
-                                ImageFingerprintCache.hasVerifySignature(appContext, entity)
-                        if (!complete) {
-                            ImageFingerprintCache.computeBundle(appContext, entity)?.let { bundle ->
-                                ImageFingerprintCache.saveBundle(appContext, entity, bundle)
+            // 必须真的并发，否则 Semaphore(2) 形同虚设（#76）：
+            // 旧实现是 images.forEach { ... semaphore.withPermit { ... } }，
+            // forEach 本身串行 —— 同一时刻只有 1 个任务在跑，信号量的许可数毫无意义。
+            // 改成 async 并发发起、由信号量限流，2 路并行才是设计意图
+            // （入库刚结束时解码大图，占满 IO 线程会让列表滑动卡顿）。
+            images
+                .map { entity ->
+                    async(Dispatchers.IO) {
+                        if (!inFlight.add(entity.relativePath)) return@async
+                        try {
+                            semaphore.withPermit {
+                                val cached = ImageFingerprintCache.getFingerprint(appContext, entity)
+                                val complete =
+                                    cached != null &&
+                                        ImageFingerprintCache.hasGray32(appContext, entity) &&
+                                        ImageFingerprintCache.hasVerifySignature(appContext, entity)
+                                if (!complete) {
+                                    ImageFingerprintCache.computeBundle(appContext, entity)?.let { bundle ->
+                                        ImageFingerprintCache.saveBundle(appContext, entity, bundle)
+                                    }
+                                }
                             }
+                        } catch (e: Throwable) {
+                            // 连 OOM 一并挡住：单张图解码失败不得带走整个后台作用域
+                            PjmLogger.w(TAG, "指纹预热失败: ${entity.relativePath} (${e.javaClass.simpleName})")
+                        } finally {
+                            inFlight.remove(entity.relativePath)
                         }
                     }
-                } catch (e: Throwable) {
-                    // 连 OOM 一并挡住：单张图解码失败不得带走整个后台作用域
-                    PjmLogger.w(TAG, "指纹预热失败: ${entity.relativePath} (${e.javaClass.simpleName})")
-                } finally {
-                    inFlight.remove(entity.relativePath)
-                }
-            }
+                }.awaitAll()
         }
     }
 }

@@ -38,6 +38,18 @@ object ArchivePasswordStore {
     /** 最多记住多少个密码；超出按最久未使用淘汰 */
     internal const val MAX_ENTRIES = 12
 
+    /**
+     * 「读整表 → 改 → 写回」的互斥锁。
+     *
+     * remember / touch / clear 都是无锁的 read-modify-write：
+     * 并发导入（MAX_PARALLEL_TASKS 2~4 路）同时命中并记忆密码时，
+     * 两个线程会读到同一份旧表、各自改完再写回 —— 后写的那份把先写的那份整个覆盖掉，
+     * 表现为「刚记住的密码又没了」（#49）。
+     *
+     * 用对象自身的锁而不是全局锁：只有这个 store 需要串行。
+     */
+    private val lock = Any()
+
     /** 密钥库是否可用；不可用时整个功能停用（见类注释） */
     private val keystoreAvailable: Boolean by lazy {
         runCatching {
@@ -75,9 +87,12 @@ object ArchivePasswordStore {
     ) {
         if (password.isEmpty() || !isEnabled(context)) return
         runCatching {
-            val entries = load(context).filterNot { it.password == password }
-            val updated = (listOf(Entry(password, System.currentTimeMillis())) + entries).take(MAX_ENTRIES)
-            save(context, updated)
+            // 整段加锁：读表与写回之间不能有别的线程插进来（#49）
+            synchronized(lock) {
+                val entries = load(context).filterNot { it.password == password }
+                val updated = (listOf(Entry(password, System.currentTimeMillis())) + entries).take(MAX_ENTRIES)
+                save(context, updated)
+            }
         }.onFailure { PjmLogger.w(TAG, "记住解压密码失败（不影响本次导入）", it) }
     }
 
@@ -101,16 +116,23 @@ object ArchivePasswordStore {
         password: String,
     ) {
         runCatching {
-            val entries = load(context)
-            val hit = entries.firstOrNull { it.password == password } ?: return
-            val updated = listOf(hit.copy(usedAt = System.currentTimeMillis())) + entries.filterNot { it.password == password }
-            save(context, updated)
+            // 与 remember 共用同一把锁：两者的 read-modify-write 不能交叉（#49）
+            synchronized(lock) {
+                val entries = load(context)
+                val hit = entries.firstOrNull { it.password == password } ?: return@synchronized
+                val updated =
+                    listOf(hit.copy(usedAt = System.currentTimeMillis())) + entries.filterNot { it.password == password }
+                save(context, updated)
+            }
         }.onFailure { PjmLogger.w(TAG, "更新密码使用时间失败", it) }
     }
 
     /** 清空全部已保存密码（设置页「清除已保存密码」） */
     fun clear(context: Context) {
-        prefs(context).edit { remove(KEY_PAYLOADS) }
+        // 与 remember/touch 共用锁：清空不能与正在进行的写回交叉（#49）
+        synchronized(lock) {
+            prefs(context).edit { remove(KEY_PAYLOADS) }
+        }
     }
 
     /** 已保存密码条数，供设置页显示 */

@@ -194,12 +194,19 @@ class CabinetMaintenanceController(
         }
     }
 
-    fun checkIntegrity(onResult: (Map<String, List<FileEntity>>) -> Unit) {
+    /**
+     * 执行完整性自检。
+     *
+     * @param onResult 回调结果；**null 表示检查未完成**（任务被占用或读取失败）。
+     *   不能用空 Map 代替：空 Map 在界面上等于「一切正常」，
+     *   而检查崩溃被呈现成「一切正常」是方向性错误（#155）。
+     */
+    fun checkIntegrity(onResult: (Map<String, List<FileEntity>>?) -> Unit) {
         scope.launch {
             // 同一任务防连点，不同任务可并行
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_INTEGRITY)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
-                onResult(emptyMap())
+                onResult(null)
                 return@launch
             }
             try {
@@ -224,7 +231,8 @@ class CabinetMaintenanceController(
                 // 完整性检查要读全库文件哈希，任何 IO 异常都不能变成闪退；
                 // 失败时返回空结果，界面据此显示「没有发现问题」，而不是卡在进度条上。
                 PjmLogger.e("CabinetMaintenance", "完整性检查失败: ${e.javaClass.simpleName}", e as? Exception)
-                onResult(emptyMap())
+                // 崩溃不是「一切正常」：回调 null，让界面明确说「检查未完成」（#155）
+                onResult(null)
             } finally {
                 CabinetManager.endOperation(CabinetManager.TASK_INTEGRITY)
             }

@@ -734,6 +734,8 @@ internal fun BilibiliSettings(
 ) {
     val context = LocalContext.current
     var showPrivilegedAdbDialog by remember { mutableStateOf(false) }
+    // 销毁 SAF 授权的二次确认（不可逆操作必须有确认，见 #223）
+    var showClearAuthConfirm by remember { mutableStateOf(false) }
     // 文案在组合期取好：LocalContext.getString 读出的资源不会跟随语言与配置变化
     // （lint 的 LocalContextResources），下面的回调直接复用这些值。
     val privilegedReadyMsg = stringResource(R.string.toast_privileged_ready_all)
@@ -829,25 +831,22 @@ internal fun BilibiliSettings(
                 title = stringResource(R.string.settings_title_import_unmerged),
                 description = stringResource(R.string.settings_desc_import_unmerged),
                 onClick = onOpenPicker,
-                onLongClick = {
-                    context.contentResolver.persistedUriPermissions.forEach {
-                        try {
-                            context.contentResolver.releasePersistableUriPermission(
-                                it.uri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                            )
-                        } catch (_: Exception) {
-                        }
-                    }
-                    settingsViewModel.updateSetting(Settings.KEY_BILI_ROOT_URI, null)
-                    AppNoticeBus.success(title = authRecordsDestroyedMsg)
-                },
             )
             SettingsButton(
                 icon = Lucide.Clapperboard,
                 title = stringResource(R.string.settings_title_bili_merged_import),
                 description = stringResource(R.string.settings_desc_bili_merged_import),
                 onClick = onOpenMergedPicker,
+            )
+            // 销毁授权是**不可逆**操作：旧实现挂在「导入未合并」这一行的长按上，
+            // 没有二次确认、也没有任何提示，长按误触就会丢掉全部 SAF 授权（#223）。
+            // 现在改成独立按钮 + 明确确认框。
+            SettingsButton(
+                icon = Lucide.Eraser,
+                title = stringResource(R.string.settings_title_clear_bili_auth),
+                description = stringResource(R.string.settings_desc_clear_bili_auth),
+                onClick = { showClearAuthConfirm = true },
+                accent = PresetRose,
             )
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_post_process)) {
@@ -868,6 +867,37 @@ internal fun BilibiliSettings(
     }
 
     // 电脑 adb 启动内置特权服务的命令对话框（命令带设备序列号，避免多设备时发错目标）
+
+    if (showClearAuthConfirm) {
+        PjmAeroDialog(
+            onDismissRequest = { showClearAuthConfirm = false },
+            title = stringResource(R.string.dialog_title_clear_bili_auth),
+            icon = { Icon(Lucide.Eraser, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearAuthConfirm = false
+                        // 真正销毁：释放全部持久化授权并清掉 B 站根目录设置
+                        context.contentResolver.persistedUriPermissions.forEach {
+                            try {
+                                context.contentResolver.releasePersistableUriPermission(
+                                    it.uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                                )
+                            } catch (_: Exception) {
+                            }
+                        }
+                        settingsViewModel.updateSetting(Settings.KEY_BILI_ROOT_URI, null)
+                        AppNoticeBus.success(title = authRecordsDestroyedMsg)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(R.string.action_confirm_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { showClearAuthConfirm = false }) { Text(stringResource(R.string.action_cancel)) } },
+        ) {
+            Text(stringResource(R.string.dialog_msg_clear_bili_auth), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
     if (showPrivilegedAdbDialog) {
         // 先弹窗、再算命令：取设备序列号要走系统调用，不能拖慢弹窗第一帧
         // 空串有两种完全不同的原因：外部存储不可用 vs. 运行在工作资料/其他用户下。

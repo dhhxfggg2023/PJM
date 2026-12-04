@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.ui.screen
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -32,11 +33,11 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmDuplicateCompareDialog
 import com.dhhxfggg.pjm.ui.component.PjmFolderPickerDialog
@@ -222,32 +223,66 @@ fun SettingsScreen(
         biliAuthLauncher.launch(intent)
     }
 
+    // 组合期取好文案：LocalContext.getString 不会跟随语言/配置变化（lint: LocalContextGetResourceValueCall）
+    val bgSetMsg = stringResource(R.string.toast_bg_set)
+    // 背景设置失败也必须让用户知道：否则界面毫无变化，
+    // 用户只会以为「这张图不行」，实际却是复制失败、旧背景还在用
+    val bgSetFailedMsg = stringResource(R.string.error_read_failed)
+
     val bgImagePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            uri?.let {
+            uri?.let { source ->
                 scope.launch(Dispatchers.IO) {
-                    try {
-                        // 背景图文件名带时间戳：每次选择后 URI 都不同，
-                        // AppTheme 的 remember 依赖才会失效、Coil 缓存键才会变，新图才会真正生效。
-                        val bgFile = File(context.filesDir, "custom_background_${System.currentTimeMillis()}.jpg")
-                        context.contentResolver.openInputStream(it)?.use { input ->
-                            bgFile.outputStream().use { output -> input.copyTo(output) }
-                        }
-                        // 清理旧背景文件，避免堆积
-                        context.filesDir
-                            .listFiles()
-                            ?.filter { f -> f.name.startsWith("custom_background_") && f.name != bgFile.name }
-                            ?.forEach { it.delete() }
+                    // 背景图文件名带时间戳：每次选择后 URI 都不同，
+                    // AppTheme 的 remember 依赖才会失效、Coil 缓存键才会变，新图才会真正生效。
+                    val bgFile = File(context.filesDir, "custom_background_${System.currentTimeMillis()}.jpg")
+                    // 顺序必须是「先写新图 → 校验通过 → 落设置 → 最后删旧图」。
+                    // 反过来的话，一旦复制失败，旧图已经被删掉而新图并不存在，
+                    // 设置项还指着那个已被删掉的旧文件，用户的背景直接消失。
+                    val failure = copyBackgroundImage(context, source, bgFile)
+                    if (failure != null) {
+                        // 失败时旧背景与设置一律不动，只提示用户重试
                         withContext(Dispatchers.Main) {
-                            settingsViewModel.updateSetting(Settings.KEY_CUSTOM_BACKGROUND_URI, bgFile.toUri().toString())
-                            AppNoticeBus.success(title = context.getString(R.string.toast_bg_set))
+                            AppNoticeBus.warning(title = bgSetFailedMsg, detail = failure.takeIf { it.isNotBlank() })
                         }
-                    } catch (e: Exception) {
-                        PjmLogger.e("SettingsScreen", "Failed to copy background image", e)
+                        return@launch
                     }
+                    withContext(Dispatchers.Main) {
+                        settingsViewModel.updateSetting(Settings.KEY_CUSTOM_BACKGROUND_URI, bgFile.toUri().toString())
+                        AppNoticeBus.success(title = bgSetMsg)
+                    }
+                    // 旧背景文件的清理不在这里做，而是交给下面的 LaunchedEffect：
+                    // 设置是异步落库的，写失败时设置项仍指着旧文件，
+                    // 这时把旧文件删掉就等于让用户的背景凭空消失。
                 }
             }
         }
+
+    // 旧背景文件的清理放在「设置项真的变成新文件之后」：
+    // 设置是异步落库的，写失败时设置项仍指着旧文件，
+    // 这时删掉旧文件就等于让用户的背景凭空消失（存着的设置指向已删文件）。
+    // 只删比当前背景更早写入的其它文件，避免误删正在写入中的新图。
+    LaunchedEffect(settings.customBackgroundUri) {
+        val bgUri = settings.customBackgroundUri?.let { Uri.parse(it) } ?: return@LaunchedEffect
+        // 只认本应用自己写下的 file:// 路径：解析不出路径就当没有背景，
+        // 绝不能因为路径解析失败就把所有 custom_background_* 当成孤儿删掉
+        if (bgUri.scheme != "file") return@LaunchedEffect
+        val bgPath = bgUri.path ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val current = File(bgPath)
+            val currentModified = current.lastModified()
+            // 当前背景文件不在了：分不清哪个才是「正在用的那张」，一律不删，
+            // 免得把用户刚选好的新图当成旧文件清掉
+            if (currentModified <= 0L) return@withContext
+            val files = context.filesDir.listFiles() ?: return@withContext
+            files.forEach { f ->
+                if (!f.name.startsWith("custom_background_")) return@forEach
+                if (f.name == current.name) return@forEach
+                // 只删比当前背景更早写入的旧文件
+                if (f.lastModified() < currentModified) f.delete()
+            }
+        }
+    }
 
     // 对话框状态
     var integrityResults by remember { mutableStateOf<Map<String, List<FileEntity>>?>(null) }
@@ -399,8 +434,9 @@ fun SettingsScreen(
                                 onCheckIntegrity = {
                                     scope.launch(CabinetManager.PjmDispatchers.IO) {
                                         settingsViewModel.checkIntegrity { results ->
-                                            if (results.isEmpty()) {
-                                                // 空结果只可能来自「任务占用 / 读取失败」，不是「库里没文件」。
+                                            if (results == null) {
+                                                // 检查没跑完（任务占用 / 读取失败）：如实说「未完成」，
+                                                // 绝不呈现成「一切正常」（#155）
                                                 integrityCheckFailed = true
                                                 integrityResults = null
                                             } else {
@@ -422,12 +458,46 @@ fun SettingsScreen(
                                                 clearingCacheMsg,
                                                 taskId = CabinetManager.TASK_CLEAR_CACHE,
                                             )
-                                            // 清除缓存只清临时的 cacheDir，绝不碰 filesDir 下的半永久缓存：
+                                            // 清除缓存只清临时的 cacheDir 内容，绝不碰 filesDir 下的半永久缓存：
                                             //   · thumbnails/（视频、图片缩略图）
                                             //   · pjm_thumbnail_cache/（Coil 磁盘缓存）
                                             //   · image_fingerprints/（感知指纹 .txt 与灰度 .g32）
                                             // 这些数据生成代价高，删掉就要重新解码与计算。
-                                            context.cacheDir.deleteRecursively()
+                                            //
+                                            // 不能 deleteRecursively() 整个 cacheDir：它同时是
+                                            // FileProvider 暴露的目录（file_paths.xml 的 cache-path），
+                                            // 分享中的规范名副本正在被外部应用读取，
+                                            // 整体删除会让对方读到半个文件（#222）。
+                                            // 改为按已知子目录逐个清理，未知文件保留。
+                                            //
+                                            // 但**规范名副本目录（pjm_named_share）不在清理范围内**：
+                                            // 分享刚发起时对方应用正在读这里的文件，
+                                            // 此刻删掉会让对方读到半个文件（#222）。
+                                            // 它的回收交给 FileUtils 里的 24 小时 TTL
+                                            // （cleanupOldNamedFiles）：副本最终会消失，
+                                            // 又不会打断正在进行的分享。
+                                            //
+                                            // 下面删的 reader_pages / pjm_updates 只是本应用自己的中间产物
+                                            // （阅读页图、下载好的安装包），外部应用不会在分享时读它们，
+                                            // 删掉不影响进行中的分享。
+                                            val cacheDir = context.cacheDir
+                                            // 阅读器分页缓存
+                                            File(cacheDir, "reader_pages").deleteRecursively()
+                                            // 更新包
+                                            File(cacheDir, "pjm_updates").deleteRecursively()
+                                            // 临时文件：合并音视频、解压索引、RAR 条目、摘要临时文件
+                                            cacheDir.listFiles()?.forEach { f ->
+                                                val n = f.name
+                                                if (n.startsWith("bili_merge_") ||
+                                                    n.startsWith("bili_v_") ||
+                                                    n.startsWith("bili_a_") ||
+                                                    n.startsWith("ext_idx_") ||
+                                                    n.startsWith("rar_entry_") ||
+                                                    n.startsWith("digest_")
+                                                ) {
+                                                    f.deleteRecursively()
+                                                }
+                                            }
                                             // 磁盘目录删了不代表内存里没有：Coil 的内存缓存还留着旧缩略图，
                                             // 不清掉的话列表看起来「清了缓存还是老样子」。
                                             runCatching {
@@ -978,3 +1048,46 @@ private fun shareRandomPickedFiles(
             AppNoticeBus.warning(title = activity.getString(R.string.toast_share_nothing_available))
         }
 }
+
+/**
+ * 把用户选中的图片复制成新的背景文件。
+ *
+ * 失败时**不动旧背景**：只把这次写出来的半截/空文件删掉，由调用方保留旧背景、
+ * 给出应用内提示。
+ *
+ * 单独校验「文件非空」的原因：openInputStream 返回 null、或复制中途失败时，
+ * 目标文件可能已经存在却只有 0 字节 —— 把它当成成功写进设置，
+ * 用户的背景就变成一张空图。
+ *
+ * @return null 表示新文件已就位、可以作为新背景；
+ *         非 null 表示失败，原因文本可能为空串（失败但没有异常信息）
+ */
+private fun copyBackgroundImage(
+    context: Context,
+    source: Uri,
+    target: File,
+): String? =
+    try {
+        val input = context.contentResolver.openInputStream(source)
+        if (input == null) {
+            PjmLogger.w("SettingsScreen", "背景图读取失败：openInputStream 返回 null")
+            target.delete()
+            ""
+        } else {
+            input.use { stream ->
+                target.outputStream().use { output -> stream.copyTo(output) }
+            }
+            if (target.length() > 0L) {
+                null
+            } else {
+                PjmLogger.w("SettingsScreen", "背景图复制结果为空文件：${target.name}")
+                target.delete()
+                ""
+            }
+        }
+    } catch (e: Exception) {
+        PjmLogger.e("SettingsScreen", "Failed to copy background image", e)
+        // 半截文件留着会被当成有效背景，这里一并清掉
+        target.delete()
+        e.message ?: ""
+    }

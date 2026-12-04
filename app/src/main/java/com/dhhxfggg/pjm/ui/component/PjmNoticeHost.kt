@@ -30,6 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,11 +73,18 @@ fun PjmNoticeHost(
 ) {
     var visible by remember { mutableStateOf(false) }
 
+    // 记住最后一条提示（#176）：
+    // 旧实现把 visible=false 与 `if (notice != null)` 放在同一帧生效，
+    // 卡片被直接移除，exitTransition 永无机会播放（提示条瞬间消失）。
+    // 现在：visible 单独控制显隐，内容用 remember 保留最后一条，
+    // 于是退场动画能真正播完。
+    var lastNotice by remember { mutableStateOf<PjmNotice?>(null) }
     LaunchedEffect(notice?.id) {
         if (notice == null) {
             visible = false
             return@LaunchedEffect
         }
+        lastNotice = notice
         visible = true
         if (notice.durationMs > 0) {
             delay(notice.durationMs)
@@ -87,13 +97,11 @@ fun PjmNoticeHost(
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         AnimatedVisibility(
-            visible = visible && notice != null,
+            visible = visible,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
         ) {
-            if (notice != null) {
-                PjmNoticeCard(notice = notice, onDismiss = onDismiss)
-            }
+            lastNotice?.let { PjmNoticeCard(notice = it, onDismiss = onDismiss) }
         }
     }
 }
@@ -132,7 +140,13 @@ private fun PjmNoticeCard(
                         .padding(vertical = 14.dp),
             )
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.fillMaxWidth()) {
+            // liveRegion（#177）：读屏用户感知不到「本次用保存的密码解开」这类关键提示。
+            // polite 让读屏在提示出现时插播一段。
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     notice.icon?.let {
                         Icon(it, contentDescription = null, tint = accent)

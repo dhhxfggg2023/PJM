@@ -7,6 +7,7 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,6 +26,9 @@ class SettingsManager
         @ApplicationContext private val context: Context,
     ) {
         companion object {
+            /** 日志标签 */
+            private const val TAG = "SettingsManager"
+
             val KEY_THEME = stringPreferencesKey(Settings.KEY_THEME)
             val KEY_DYNAMIC_COLOR = booleanPreferencesKey(Settings.KEY_DYNAMIC_COLOR)
             val KEY_CUSTOM_BACKGROUND_ENABLED = booleanPreferencesKey(Settings.KEY_CUSTOM_BACKGROUND_ENABLED)
@@ -54,43 +58,58 @@ class SettingsManager
             /** 被收起的底部页签 id（逗号分隔，见 NavTab.id） */
             val KEY_HIDDEN_NAV_TABS = stringPreferencesKey(Settings.KEY_HIDDEN_NAV_TABS)
 
-            /** 把 DataStore 里的偏好读成设置快照，未写入的键取默认值 */
+            /**
+             * 把 DataStore 里的偏好读成设置快照，未写入的键取默认值。
+             *
+             * 必须挂 [catch]：DataStore 的 IO 失败（磁盘满、文件损坏）会抛 IOException，
+             * 而设置流是全应用的地基 —— 它一抛，MainActivity 的 collectAsStateWithLifecycle、
+             * 各 ViewModel 的 stateIn 上游全部终止，未捕获异常直接终止进程，应用完全打不开。
+             * 这里把 IOException 降级成「空偏好」（即全部默认值），其余异常照常上抛。
+             */
             fun getSettingsFlow(context: Context): Flow<Settings.AppSettings> =
-                context.dataStore.data.map { preferences ->
-                    Settings.AppSettings(
-                        theme = preferences[KEY_THEME] ?: "system",
-                        isDynamicColorEnabled = preferences[KEY_DYNAMIC_COLOR] ?: true,
-                        isCustomBackgroundEnabled = preferences[KEY_CUSTOM_BACKGROUND_ENABLED] ?: false,
-                        customBackgroundUri = preferences[KEY_CUSTOM_BACKGROUND_URI],
-                        backgroundOpacity = preferences[KEY_BACKGROUND_OPACITY] ?: 1.0f,
-                        globalUiScale = preferences[KEY_GLOBAL_UI_SCALE] ?: 1.0f,
-                        fileViewMode = preferences[KEY_FILE_VIEW_MODE] ?: "grid",
-                        gridSpanCount = preferences[KEY_GRID_SPAN_COUNT] ?: 2,
-                        autoDeleteOriginal = preferences[KEY_AUTO_DELETE_ORIGINAL] ?: false,
-                        isArchiveAutoExtractionEnabled = preferences[KEY_ARCHIVE_AUTO_EXTRACTION] ?: true,
-                        isMigrationDone = preferences[KEY_MIGRATION_DONE] ?: false,
-                        biliRootUri = preferences[KEY_BILI_ROOT_URI],
-                        biliAutoDelete = preferences[KEY_BILI_AUTO_DELETE] ?: false,
-                        biliMergedAutoDelete = preferences[KEY_BILI_MERGED_AUTO_DELETE] ?: false,
-                        predictiveBackEnabled = preferences[KEY_PREDICTIVE_BACK] ?: true,
-                        discoveryDefaultMode = preferences[KEY_DISCOVERY_DEFAULT_MODE] ?: "bili_videos",
-                        coverEnabled = preferences[KEY_COVER_ENABLED] ?: true,
-                        coverRefresh = preferences[KEY_COVER_REFRESH] ?: "each",
-                        // 空串与缺省都按「什么都没收起」处理：split 空串会得到 [""]，
-                        // 直接 toSet() 会把一个空 id 塞进去，虽然不影响可见性判定但会污染设置快照。
-                        // 再经 sanitize 收敛：老版本允许隐藏设置页，那些用户带着坏值升级上来后
-                        // 必须在读取时就剔除，否则设置页开关会显示成「已关闭」却又真实可见。
-                        hiddenNavTabs =
-                            NavTabPolicy.sanitize(
-                                preferences[KEY_HIDDEN_NAV_TABS]
-                                    ?.split(',')
-                                    ?.map { it.trim() }
-                                    ?.filter { it.isNotEmpty() }
-                                    ?.toSet()
-                                    .orEmpty(),
-                            ),
-                    )
-                }
+                context.dataStore.data
+                    .catch { e ->
+                        if (e is IOException) {
+                            PjmLogger.w(TAG, "读取设置失败，回落为默认值", e)
+                            emit(emptyPreferences())
+                        } else {
+                            throw e
+                        }
+                    }.map { preferences ->
+                        Settings.AppSettings(
+                            theme = preferences[KEY_THEME] ?: "system",
+                            isDynamicColorEnabled = preferences[KEY_DYNAMIC_COLOR] ?: true,
+                            isCustomBackgroundEnabled = preferences[KEY_CUSTOM_BACKGROUND_ENABLED] ?: false,
+                            customBackgroundUri = preferences[KEY_CUSTOM_BACKGROUND_URI],
+                            backgroundOpacity = preferences[KEY_BACKGROUND_OPACITY] ?: 1.0f,
+                            globalUiScale = preferences[KEY_GLOBAL_UI_SCALE] ?: 1.0f,
+                            fileViewMode = preferences[KEY_FILE_VIEW_MODE] ?: "grid",
+                            gridSpanCount = preferences[KEY_GRID_SPAN_COUNT] ?: 2,
+                            autoDeleteOriginal = preferences[KEY_AUTO_DELETE_ORIGINAL] ?: false,
+                            isArchiveAutoExtractionEnabled = preferences[KEY_ARCHIVE_AUTO_EXTRACTION] ?: true,
+                            isMigrationDone = preferences[KEY_MIGRATION_DONE] ?: false,
+                            biliRootUri = preferences[KEY_BILI_ROOT_URI],
+                            biliAutoDelete = preferences[KEY_BILI_AUTO_DELETE] ?: false,
+                            biliMergedAutoDelete = preferences[KEY_BILI_MERGED_AUTO_DELETE] ?: false,
+                            predictiveBackEnabled = preferences[KEY_PREDICTIVE_BACK] ?: true,
+                            discoveryDefaultMode = preferences[KEY_DISCOVERY_DEFAULT_MODE] ?: "bili_videos",
+                            coverEnabled = preferences[KEY_COVER_ENABLED] ?: true,
+                            coverRefresh = preferences[KEY_COVER_REFRESH] ?: "each",
+                            // 空串与缺省都按「什么都没收起」处理：split 空串会得到 [""]，
+                            // 直接 toSet() 会把一个空 id 塞进去，虽然不影响可见性判定但会污染设置快照。
+                            // 再经 sanitize 收敛：老版本允许隐藏设置页，那些用户带着坏值升级上来后
+                            // 必须在读取时就剔除，否则设置页开关会显示成「已关闭」却又真实可见。
+                            hiddenNavTabs =
+                                NavTabPolicy.sanitize(
+                                    preferences[KEY_HIDDEN_NAV_TABS]
+                                        ?.split(',')
+                                        ?.map { it.trim() }
+                                        ?.filter { it.isNotEmpty() }
+                                        ?.toSet()
+                                        .orEmpty(),
+                                ),
+                        )
+                    }
         }
 
         val settings: Flow<Settings.AppSettings> = getSettingsFlow(context)

@@ -110,8 +110,16 @@ object CabinetTasks {
         _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
     }
 
-    /** 当前是否有任何操作在进行（缩略图后台同步等据此让位） */
-    val isOperationActive: Boolean get() = _activeTasks.value.any { it.isActive }
+    /**
+     * 当前是否有任何操作在进行（缩略图后台同步等据此让位）。
+     *
+     * 已占位但**还没首次上报进度**的任务也算在进行中（#31）：
+     * 旧实现只看 _activeTasks 里的条目，而任务在 tryBeginOperation 占位后、
+     * 第一次 updateProgress 之前不在列表里 ——
+     * 这个窗口里后台任务以为「没人占用」，抢着跑同一批 IO。
+     */
+    val isOperationActive: Boolean
+        get() = activeTaskIds.isNotEmpty() || _activeTasks.value.any { it.isActive }
 
     /**
      * 更新指定任务的进度，任务不存在时自动创建。
@@ -166,6 +174,10 @@ object CabinetTasks {
         // 不释放会让该 taskId 被永久拦住
         activeTaskIds.remove(taskId)
         autoClearJobs.remove(taskId)?.cancel()
+        // 取消标志也要清（#30）：此前靠下次 tryBeginOperation 兜底，
+        // 但 clearProgress 与 tryBeginOperation 之间若有检查 isTaskCancelled 的逻辑，
+        // 就会看到一个「已取消」的旧任务而误判。
+        clearTaskCancel(taskId)
         _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
     }
 
@@ -180,14 +192,23 @@ object CabinetTasks {
         _refreshSignal.tryEmit(Unit)
     }
 
-    /** 广播缓存清除，并同时清掉常驻的分类列表缓存 */
+    /**
+     * 广播缓存清除，并同时清掉常驻的分类列表缓存。
+     *
+     * 缓存失效动作由上层通过 [onCacheInvalidate] 回调注入（#32）：
+     * domain 层直接调用 data 层��� [CategoryListCache] 是分层倒置 ——
+     * domain 不该知道 data 层有哪个缓存实现。
+     */
     fun notifyCacheCleared() {
         // 必须在这里真正清空分类列表缓存：只发信号而无人调用 invalidate()，
         // 缓存条目会一直占着内存
-        com.dhhxfggg.pjm.data.repository.CategoryListCache
-            .invalidate()
+        onCacheInvalidate?.invoke()
         _cacheClearedSignal.tryEmit(Unit)
     }
+
+    /** 缓存失效回调；由上层（知道具体缓存实现的一方）注入 */
+    @Volatile
+    var onCacheInvalidate: (() -> Unit)? = null
 
     fun notifyResult(result: OperationResult) {
         _operationResults.tryEmit(result)

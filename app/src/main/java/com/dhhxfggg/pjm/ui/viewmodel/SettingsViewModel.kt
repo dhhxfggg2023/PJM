@@ -69,6 +69,22 @@ class SettingsViewModel
     ) : AndroidViewModel(app) {
         private val _isInitialized = MutableStateFlow(value = false)
 
+        /**
+         * 设置的**始终有订阅者**快照（#150）。
+         *
+         * uiState 用的是 WhileSubscribed(5_000)：没有订阅者时 .value 可能还是初始的
+         * SettingsUiState()（全默认值）。后台触发的 B 站扫描/导入若读它，
+         // 就会按默认设置执行，与用户实际配置不一致。
+         * 这份快照用 Eagerly 启动，始终反映真实设置。
+         */
+        private val realSettings: StateFlow<Settings.AppSettings> =
+            settingsManager.settings
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.Eagerly,
+                    initialValue = Settings.AppSettings(),
+                )
+
         // 长任务：独占进度条、跑在 IO 线程池、需要处理取消，与设置项读写不是一个关注点
         private val maintenance: CabinetMaintenanceController by lazy {
             CabinetMaintenanceController(
@@ -90,7 +106,12 @@ class SettingsViewModel
                 app = app,
                 fileDao = fileDao,
                 scope = viewModelScope,
-                settingsProvider = { uiState.value.settings },
+                // 直接读 SettingsManager 的真实值（#150）：
+                // uiState 是 WhileSubscribed(5_000) 的 stateIn，没有订阅者时
+                // .value 可能还是初始的 SettingsUiState()（全默认值）。
+                // 后台触发的 B 站扫描/导入会按默认设置执行，与用户实际配置不一致。
+                // 用 stateIn 单独保一份「始终有订阅者」的快照，读取时无需挂起。
+                settingsProvider = { realSettings.value },
             )
         }
 
@@ -125,7 +146,15 @@ class SettingsViewModel
 
         init {
             viewModelScope.launch {
-                settingsManager.settings.first()
+                // 读取失败不能当成「初始化完成」：设置流已带 .catch（见 SettingsManager），
+                // 这里再兜一层，保证任何异常下 _isInitialized 都会被置位，
+                // 否则界面会永远停在加载态。
+                runCatching { settingsManager.settings.first() }
+                    .onFailure { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        PjmLogger.e(TAG, "读取设置失败", e as? Exception)
+                        _settingsError.value = e.message ?: "设置读取失败"
+                    }
                 _isInitialized.value = true
             }
         }
@@ -148,7 +177,7 @@ class SettingsViewModel
 
         fun performDeleteDuplicates(entities: List<FileEntity>) = maintenance.performDeleteDuplicates(entities)
 
-        fun checkIntegrity(onResult: (Map<String, List<FileEntity>>) -> Unit) = maintenance.checkIntegrity(onResult)
+        fun checkIntegrity(onResult: (Map<String, List<FileEntity>>?) -> Unit) = maintenance.checkIntegrity(onResult)
 
         // ---------------- 门面转发：随机抽取 ----------------
 
@@ -206,6 +235,22 @@ class SettingsViewModel
             _settingsError.value = null
         }
 
+        /**
+         * 报告「这项设置没落库」。
+         *
+         * 覆盖两种情况（#151）：
+         *  - key 不认识（新增设置项时漏写分支）；
+         *  - key 认识但**类型不匹配**（比如给布尔项传了字符串）。
+         *
+         * 旧实现里类型不匹配只会让该分支「什么都不做」：
+         * 界面上表现为「开关点了没反应」，而调用方根本无从判断是哪一类问题。
+         * 现在两者都显式报出来。
+         */
+        private fun reportSettingProblem(key: String) {
+            PjmLogger.e(TAG, "未知设置项或类型不匹配，未落库: $key")
+            _settingsError.value = "未知设置项：$key"
+        }
+
         fun updateSetting(
             key: String,
             value: Any?,
@@ -219,6 +264,8 @@ class SettingsViewModel
                                     SettingsManager.KEY_CUSTOM_BACKGROUND_ENABLED,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_AUTO_DELETE_ORIGINAL ->
                             if (value is Boolean) {
@@ -226,12 +273,16 @@ class SettingsViewModel
                                     SettingsManager.KEY_AUTO_DELETE_ORIGINAL,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_THEME ->
                             if (value == null ||
                                 value is String
                             ) {
                                 settingsManager.updateStringSetting(SettingsManager.KEY_THEME, value as? String)
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_DYNAMIC_COLOR ->
                             if (value is Boolean) {
@@ -239,18 +290,24 @@ class SettingsViewModel
                                     SettingsManager.KEY_DYNAMIC_COLOR,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_CUSTOM_BACKGROUND_URI ->
                             if (value == null ||
                                 value is String
                             ) {
                                 settingsManager.updateStringSetting(SettingsManager.KEY_CUSTOM_BACKGROUND_URI, value as? String)
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_FILE_VIEW_MODE ->
                             if (value == null ||
                                 value is String
                             ) {
                                 settingsManager.updateStringSetting(SettingsManager.KEY_FILE_VIEW_MODE, value as? String)
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_GRID_SPAN_COUNT ->
                             if (value is Int) {
@@ -258,6 +315,8 @@ class SettingsViewModel
                                     SettingsManager.KEY_GRID_SPAN_COUNT,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_ARCHIVE_AUTO_EXTRACTION ->
                             if (value is Boolean) {
@@ -265,6 +324,8 @@ class SettingsViewModel
                                     SettingsManager.KEY_ARCHIVE_AUTO_EXTRACTION,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_BACKGROUND_OPACITY ->
                             if (value is Float) {
@@ -272,6 +333,8 @@ class SettingsViewModel
                                     SettingsManager.KEY_BACKGROUND_OPACITY,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_GLOBAL_UI_SCALE ->
                             if (value is Float) {
@@ -279,12 +342,16 @@ class SettingsViewModel
                                     SettingsManager.KEY_GLOBAL_UI_SCALE,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_BILI_ROOT_URI ->
                             if (value == null ||
                                 value is String
                             ) {
                                 settingsManager.updateStringSetting(SettingsManager.KEY_BILI_ROOT_URI, value as? String)
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_BILI_AUTO_DELETE ->
                             if (value is Boolean) {
@@ -292,6 +359,8 @@ class SettingsViewModel
                                     SettingsManager.KEY_BILI_AUTO_DELETE,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_BILI_MERGED_AUTO_DELETE ->
                             if (value is Boolean) {
@@ -299,10 +368,14 @@ class SettingsViewModel
                                     SettingsManager.KEY_BILI_MERGED_AUTO_DELETE,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_DISCOVERY_DEFAULT_MODE ->
                             if (value == null || value is String) {
                                 settingsManager.updateStringSetting(SettingsManager.KEY_DISCOVERY_DEFAULT_MODE, value as? String)
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_COVER_ENABLED ->
                             if (value is Boolean) {
@@ -310,10 +383,14 @@ class SettingsViewModel
                                     SettingsManager.KEY_COVER_ENABLED,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_COVER_REFRESH ->
                             if (value == null || value is String) {
                                 settingsManager.updateStringSetting(SettingsManager.KEY_COVER_REFRESH, value as? String)
+                            } else {
+                                reportSettingProblem(key)
                             }
                         // 每个分支都必须真正落库：漏掉一个分支时，开关点下去没有任何写入，表现为「关闭失败」
                         Settings.KEY_PREDICTIVE_BACK ->
@@ -322,6 +399,8 @@ class SettingsViewModel
                                     SettingsManager.KEY_PREDICTIVE_BACK,
                                     value,
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
                         Settings.KEY_HIDDEN_NAV_TABS ->
                             if (value is Collection<*>) {
@@ -337,7 +416,10 @@ class SettingsViewModel
                                     SettingsManager.KEY_HIDDEN_NAV_TABS,
                                     ids.joinToString(","),
                                 )
+                            } else {
+                                reportSettingProblem(key)
                             }
+                        else -> reportSettingProblem(key)
                     }
                 }.onFailure { e ->
                     // runCatching 会连 CancellationException 一起抓。

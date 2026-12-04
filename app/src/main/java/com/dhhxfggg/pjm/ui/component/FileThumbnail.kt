@@ -13,10 +13,10 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CacheKeys
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -103,7 +103,9 @@ internal fun FileThumbnail(
                         data(thumbPath)
                     } else {
                         data(file.absolutePath)
-                        diskCacheKey(cacheKey)
+                        // 不再设 diskCacheKey（#195）：
+                        // 上面已经把 diskCachePolicy 设成 DISABLED，
+                        // 这时 diskCacheKey 完全无效 —— 留着会让人以为缩略图进了磁盘缓存。
                         if (FileUtils.isVideoFile(fileEntity.name)) {
                             decoderFactory(VideoFrameDecoder.Factory())
                         }

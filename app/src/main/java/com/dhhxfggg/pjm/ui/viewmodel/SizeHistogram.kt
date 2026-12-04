@@ -64,13 +64,22 @@ fun buildSizeHistogram(
     // 若并进来，点击该档下发的 size >= 0 同样查不到它，又是一处「计数与内容对不上」。
     // 负数单独丢弃不影响 total（total 取的是输入条数），也不会让分档失真。
     val zeroCount = sorted.count { it == 0L }
-    val nonzero = if (zeroCount > 0) sorted.drop(zeroCount) else sorted
+    // 必须用 filter 而不是 drop(zeroCount)：
+    // drop 按**下标**丢掉前 zeroCount 个，而负数比 0 更小、排在更前面。
+    // 库里真有负数 size 时，drop 丢掉的是负数、把 0 留在 nonzero 里，
+    // min 变成 0 → ln(0) = -Infinity → 整张直方图塌成一档。
+    // filter { it > 0 } 同时把负数脏数据排除在外（负数不是任何一档的下界条件能查到的）。
+    val nonzero = sorted.filter { it > 0L }
     val zeroBucket =
         if (zeroCount > 0) SizeBucket(start = 0L, end = 1L, count = zeroCount, isLast = false) else null
 
     if (nonzero.isEmpty()) {
-        // 库里全是 0 字节文件：只有一个真实档
-        return SizeHistogram(total, listOf(zeroBucket!!.copy(isLast = true)))
+        // 全是 0 字节文件：只有一个真实档。
+        // 全是负数（脏数据）时一个档都没有 —— 旧实现在这里对 zeroBucket 强制非空，
+        // 直接抛 NPE（库里出现负数 size 就让整张热力图崩掉）。
+        // total 仍是输入条数：界面上「共 N 个文件」必须是真实条数，不能因为脏数据就少报。
+        if (zeroBucket == null) return SizeHistogram(total, emptyList())
+        return SizeHistogram(total, listOf(zeroBucket.copy(isLast = true)))
     }
 
     fun finish(buckets: List<SizeBucket>): SizeHistogram {

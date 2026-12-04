@@ -54,10 +54,10 @@ import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.FileCard
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
@@ -116,6 +116,8 @@ fun FileViewerScreen(
     val exportFailedMsg = stringResource(R.string.error_export_failed_simple)
     val exportPartialTemplate = stringResource(R.string.status_export_partial)
     val shareFilesMsg = stringResource(R.string.chooser_title_share_files)
+    val indexRebuiltMsg = stringResource(R.string.msg_index_rebuilt)
+    val indexRebuildFailedMsg = stringResource(R.string.msg_index_rebuild_failed)
 
     // 长按卡片重命名（只改库里的显示名）；库里不放「⋮」，那个入口只属于发现页
     var renameTarget by remember { mutableStateOf<FileEntity?>(null) }
@@ -149,6 +151,26 @@ fun FileViewerScreen(
             )
         }
     var selected by rememberSaveable(stateSaver = selectionSaver) { mutableStateOf(emptySet<String>()) }
+    // 选区与当前列表求交集：进程恢复后 selected 里可能留着已被删除或已被筛掉的路径，
+    // 不求交集就会出现「已选 N 个」却拿不出任何文件、删除按钮带着空清单弹确认框（#235）。
+    // 只在列表加载完之后做：加载中列表为空，这时求交会把选区全清掉。
+    LaunchedEffect(flattenedItems, filesStillLoading) {
+        if (filesStillLoading || selected.isEmpty()) return@LaunchedEffect
+        val available =
+            flattenedItems
+                .mapNotNull { (it as? FileListItem.FileItem)?.entity?.relativePath }
+                .toSet()
+        val intersect = selected intersect available
+        if (intersect != selected) selected = intersect
+    }
+    // 索引与磁盘不一致（分类显示不全）时给出提示与重建入口（#234）
+    var indexOutOfSync by remember(category) { mutableStateOf(false) }
+    var rebuildingIndex by remember(category) { mutableStateOf(false) }
+    LaunchedEffect(category) {
+        // 只在不带大小筛选时判断：筛选后的列表条数与磁盘条数本来就不相等
+        if (sizeMin != null || sizeMax != null) return@LaunchedEffect
+        indexOutOfSync = fileViewModel.isIndexOutOfSync(category)
+    }
     // 真正需要实体时（分享/导出/删除/重命名）再按当前列表解析；卡片判定直接用 selected.contains（O(1)）
     val selectedFiles: List<FileEntity> by remember(flattenedItems) {
         derivedStateOf {
@@ -414,6 +436,41 @@ fun FileViewerScreen(
             // 快速滚动条状态（列表/网格各自独立，切换模式不重置位置）
             val listState = rememberLazyListState()
             val gridState = rememberLazyGridState()
+            // 索引与磁盘不一致：说明这个分类显示不全，给一条明确提示与重建入口（#234）
+            if (indexOutOfSync) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.msg_index_out_of_sync),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = !rebuildingIndex,
+                            onClick = {
+                                rebuildingIndex = true
+                                fileViewModel.rebuildIndexFromDisk { ok ->
+                                    rebuildingIndex = false
+                                    if (ok) {
+                                        indexOutOfSync = false
+                                        AppNoticeBus.success(title = indexRebuiltMsg)
+                                    } else {
+                                        AppNoticeBus.warning(title = indexRebuildFailedMsg)
+                                    }
+                                }
+                            },
+                        ) { Text(stringResource(R.string.action_rebuild_index)) }
+                    }
+                }
+            }
             if (flattenedItems.isEmpty()) {
                 if (filesStillLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

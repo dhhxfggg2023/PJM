@@ -46,6 +46,61 @@ data class PcFile(
 )
 
 /**
+ * 快速通道（8789 裸 TCP）的字节级读取器。
+ *
+ * 抽成独立类是为了能单测（#260）：这段逻辑最容易出错，而它原先埋在
+ * `PcLinkClient` 的私有内部类里，测不到。
+ *
+ * 两条硬性约定：
+ *  1. 响应头按**字节**读，不能用 `BufferedReader.readLine()`：
+ *     响应体是按字节声明长度的，中文文件名的 UTF-8 字节数大于字符数，
+ *     按字符读会一直等不够而卡到超时（实测每文件 60 秒）。
+ *  2. body 必须按字节**读满** Content-Length：少读一个字节，
+ *     下个请求就会把残留字节当成自己的响应头，协议立刻错位。
+ */
+internal class FastChannelReader(
+    private val input: java.io.InputStream,
+) {
+    /**
+     * 读一行 ASCII 响应头（每字符对应一字节）。
+     *
+     * @return 去掉结尾 CRLF 的一行；流已结束且没有读到任何字符时返回 null；
+     *   流已结束但读到过部分内容时返回已读到的内容（不丢弃）。
+     */
+    fun readAsciiLine(): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (c == '\r'.code) {
+                // 行尾是 CRLF：吃掉 LF
+                input.read()
+                return sb.toString()
+            }
+            sb.append(c.toChar())
+        }
+    }
+
+    /**
+     * 按字节精确读满 len 字节。
+     *
+     * @return 实际读到的字节数（小于 len 表示对端提前断开）
+     */
+    fun readFully(
+        buffer: ByteArray,
+        len: Int,
+    ): Int {
+        var read = 0
+        while (read < len) {
+            val n = input.read(buffer, read, len - read)
+            if (n <= 0) break
+            read += n
+        }
+        return read
+    }
+}
+
+/**
  * 电脑端 PJM-Link 工具（127.0.0.1:8788，经 adb reverse 打通）的客户端。
  * 手机是驱动方：状态、文件夹清单、逐个文件下载都由这里发起。
  */
@@ -150,42 +205,46 @@ class PcLinkClient(
         val out: java.io.OutputStream,
         val input: java.io.InputStream,
     ) {
-        /**
-         * 读一行 ASCII 响应头（每字符对应一字节）。
-         *
-         * 不能用 BufferedReader.readLine()：响应体是按【字节】声明长度的，
-         * 中文文件名的 UTF-8 字节数大于字符数，按字符读会一直等不够而卡到超时。
-         */
-        fun readAsciiLine(): String? {
-            val sb = StringBuilder()
-            while (true) {
-                val c = input.read()
-                if (c < 0) return if (sb.isEmpty()) null else sb.toString()
-                if (c == '\r'.code) {
-                    input.read()
-                    return sb.toString()
-                }
-                sb.append(c.toChar())
-            }
-        }
+        private val reader = FastChannelReader(input)
+
+        /** 读一行 ASCII 响应头（每字符对应一字节） */
+        fun readAsciiLine(): String? = reader.readAsciiLine()
 
         /** 按字节精确读满 len 字节；返回实际读到的字节数 */
         fun readFully(
             buffer: ByteArray,
             len: Int,
-        ): Int {
-            var read = 0
-            while (read < len) {
-                val n = input.read(buffer, read, len - read)
-                if (n <= 0) break
-                read += n
-            }
-            return read
-        }
+        ): Int = reader.readFully(buffer, len)
     }
 
     @Volatile
     private var fastConn: FastConn? = null
+
+    /**
+     * 快速通道长连接的互斥锁。
+     *
+     * `fastConn ?: openFastConn().also { fastConn = it }` 是无锁的 read-modify-write：
+     * 两个上传并发时会交错写同一个 socket，协议立刻错位
+     * （一个文件的内容插进另一个的响应里），PC 端解析必然失败（#114）。
+     *
+     * 连接**本身**仍然由调用方串行使用（一次 upload 独占一条连接），
+     * 这里只保证「取出/建立/关闭」这三步不会并发改坏引用。
+     */
+    private val fastConnLock = Any()
+
+    /** 取当前连接；没有则建一条并记下（整个过程在锁内） */
+    private fun acquireFastConn(): FastConn? =
+        synchronized(fastConnLock) {
+            fastConn ?: openFastConn().also { fastConn = it }
+        }
+
+    /** 关闭并清空当前连接（整个过程在锁内） */
+    private fun closeFastConn() {
+        synchronized(fastConnLock) {
+            runCatching { fastConn?.socket?.close() }
+            fastConn = null
+        }
+    }
 
     /** 打开快速通道连接；PC 端没有该服务（旧版本）时返回 null，调用方回退到 HTTP */
     private fun openFastConn(): FastConn? =
@@ -200,11 +259,6 @@ class PcLinkClient(
                 socket.getInputStream().buffered(64 * 1024),
             )
         }.getOrNull()
-
-    private fun closeFastConn() {
-        runCatching { fastConn?.socket?.close() }
-        fastConn = null
-    }
 
     /**
      * 发到电脑：优先走 8789 裸 TCP 快速通道，不可用时回退到 8788 的 HttpListener。
@@ -224,7 +278,7 @@ class PcLinkClient(
         isCancelled: () -> Boolean,
         onBytes: (Long) -> Unit,
     ): Boolean {
-        var conn = fastConn ?: openFastConn().also { fastConn = it }
+        var conn = acquireFastConn()
         if (conn != null) {
             try {
                 return uploadFast(conn, category, date, name, uuid, file, index, total, isCancelled, onBytes)
@@ -232,7 +286,7 @@ class PcLinkClient(
                 closeFastConn()
                 if (isCancelled()) throw e
                 // 旧连接可能已被对端关闭（工具重启）：重开一条再试一次
-                conn = openFastConn().also { fastConn = it }
+                conn = acquireFastConn()
                 if (conn != null) {
                     try {
                         return uploadFast(conn, category, date, name, uuid, file, index, total, isCancelled, onBytes)
@@ -380,6 +434,9 @@ class PcLinkClient(
      *
      * [isCancelled] 每写一块检查一次：用户点「停止」时能在当前文件的中途退出，
      * 而不是等整个文件传完 —— 大文件（几个 GB）等一整块就直接等于没法停。
+     *
+     * [expectedSize] 是电脑端清单里报的文件大小：电脑端不回 Content-Length 时，
+     * 靠它判断文件有没有被截断（见下面的完整性校验）。
      */
     fun download(
         category: String,
@@ -388,6 +445,7 @@ class PcLinkClient(
         target: File,
         onBytes: (Long) -> Unit,
         isCancelled: () -> Boolean = { false },
+        expectedSize: Long? = null,
     ) {
         val conn =
             (
@@ -397,8 +455,16 @@ class PcLinkClient(
         conn.connectTimeout = 8000
         conn.readTimeout = 30000
         conn.requestMethod = "GET"
+        // 取回方向同样必须带令牌：与上传、握手一致，电脑端按 X-PJM-Token 校验。
+        // 少了它，取回这一路会被当成未授权（401），而上传却完全正常 ——
+        // 表现就是「只能发不能收」，失败还只是一句没有原因的 HTTP 401。
+        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
         try {
             val code = conn.responseCode
+            // 401 单独说一句：它几乎总是「电脑端与手机的令牌对不上」
+            // （电脑端读到的是上一轮的令牌文件，或还没读到）。
+            // 只报 "HTTP 401" 的话，用户完全不知道该看哪一边。
+            if (code == 401) error("HTTP 401：传输令牌不匹配，请让电脑端重新读取令牌后重试")
             if (code != 200) error("HTTP " + code)
             val total = conn.contentLengthLong
             var read = 0L
@@ -416,7 +482,21 @@ class PcLinkClient(
                     }
                 }
             }
-            if (total > 0 && read != total) error("文件大小不一致：期望 " + total + "，实际 " + read)
+            // 完整性校验：Content-Length 缺失（-1）时**不能**当成「无需校验」。
+            // 旧实现的条件是 `total > 0 && read != total`：电脑端不回长度时整段校验被跳过，
+            // 被截断的文件照样改名进了库 —— 之后既查不出问题，也无法再补全。
+            // 没有长度就没法证明文件完整，只能拒绝：宁可这一次传输失败，
+            // 也不能把半个文件当成完整的存进资源柜。
+            val expected =
+                when {
+                    total >= 0L -> total
+                    // 电脑端清单里的长度作为第二来源：只认正数 —— 0 意味着电脑端
+                    // 根本没报这个字段（而不是「文件是空的」），拿它当期望值会误报。
+                    expectedSize != null && expectedSize > 0L -> expectedSize
+                    else -> null
+                }
+            if (expected == null) error("电脑端没有报告文件长度，无法确认文件是否完整，已放弃保存")
+            if (read != expected) error("文件大小不一致：期望 " + expected + "，实际 " + read)
         } finally {
             conn.disconnect()
         }

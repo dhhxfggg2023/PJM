@@ -28,9 +28,9 @@ import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.SquareCheck
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import kotlinx.coroutines.Dispatchers
@@ -64,8 +64,10 @@ fun PjmDeleteConfirmDialog(
     message: String? = null,
     confirmText: String? = null,
 ) {
-    // 勾选状态：默认全选
-    val selected = remember(candidates) { mutableStateListOf<FileEntity>().apply { addAll(candidates) } }
+    // 勾选状态：默认**不勾选**任何一项。
+    // 旧实现默认全选，弹窗一打开就是「全删」：用户只看一眼标题就点确认，
+    // 整批文件就没了（#179）。不可逆操作必须让用户显式选择要删什么。
+    val selected = remember(candidates) { mutableStateListOf<FileEntity>() }
     val isAllSelected = selected.size == candidates.size && candidates.isNotEmpty()
     // 勾选判定必须 O(1)：列表可达上万项，若对 SnapshotStateList 线性扫描，
     // 每次勾选都会让所有可见行各扫一遍。这里用相对路径集合做缓存。
@@ -170,7 +172,10 @@ fun PjmDeleteConfirmDialog(
  * 单行的磁盘派生信息（在 IO 线程算好后回填给组合层）。
  */
 private data class DeletableRowInfo(
-    val exists: Boolean = true,
+    // 默认 false 而不是 true（#180）：
+    // 首帧还没算出来，默认 true 会先按「文件存在」渲染一帧，
+    // 随后才切到真实状态 —— 用户会看到缩略图闪一下。
+    val exists: Boolean = false,
     val cachedThumb: java.io.File? = null,
     val resolution: String? = null,
 )

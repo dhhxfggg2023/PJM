@@ -11,10 +11,10 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.CategoryListCache
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +93,11 @@ class FileViewerViewModel
         private val repository: FileRepository,
     ) : AndroidViewModel(app) {
         private val _uiState = MutableStateFlow(FileViewerUiState())
+
+        private companion object {
+            /** 显示名长度上限：过长会撑破列表布局，且分享文件名也有长度限制（#144） */
+            const val MAX_DISPLAY_NAME_LENGTH = 120
+        }
 
         /**
          * 文件库的界面状态。
@@ -188,8 +193,14 @@ class FileViewerViewModel
                     emitAll(liveFlow)
                 }
             // initialValue = null 表示「还没查到」，界面据此显示加载态而不是「暂无资源」。
-            // 订阅改为生命周期感知：Eagerly 会让页面不可见时几万行列表仍持续重建。
-            return merged.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+            //
+            // 订阅窗口从 5 秒缩到 1 秒（#145）：
+            // 上游 debounce(200) + WhileSubscribed(5_000) 叠加时，离开页面超过 5 秒再回来，
+            // 整条流重启，列表先回落到 null（加载态）再等 200ms 才有数据 ——
+            // 而数据其实一直在缓存里，用户看到的是「每次回来都闪一下加载圈」。
+            // 带大小区间进入时（无 warmFlow）这个空窗每次都会出现。
+            // 1 秒足以覆盖配置变更/旋转屏幕，又能让回页尽快重新拿到数据。
+            return merged.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), null)
         }
 
         /**
@@ -240,7 +251,15 @@ class FileViewerViewModel
             entity: FileEntity,
             newName: String,
         ) {
-            val trimmed = newName.trim()
+            // 显示名会直接进 UI 与分享文件名，必须清洗（#144）：
+            // 去控制字符、限长、去路径分隔符。
+            val trimmed =
+                newName
+                    .replace(Regex("[\\u0000-\\u001f]"), "")
+                    .replace('/', '_')
+                    .replace('\\', '_')
+                    .trim()
+                    .take(FileViewerViewModel.MAX_DISPLAY_NAME_LENGTH)
             if (trimmed.isBlank() || trimmed == entity.name) return
             viewModelScope.launch {
                 runCatching { repository.updateDisplayName(entity.relativePath, trimmed) }
@@ -271,7 +290,10 @@ class FileViewerViewModel
                     // 顶部横幅：删除进度（独立进度条）
                     CabinetManager.updateProgress(0.3f, app.getString(R.string.status_shredding), taskId = CabinetManager.TASK_DELETE)
                     val absolutePath = CabinetManager.getFileFromEntity(app, entity).absolutePath
+                    // 内存缓存也要清（#143）：批量删除路径清了两级缓存，单删只清 diskCache，
+                    // 于是单删后同一缩略图仍能命中内存缓存，行为不一致。
                     app.imageLoader.diskCache?.remove(absolutePath)
+                    app.imageLoader.memoryCache?.remove(MemoryCache.Key(absolutePath))
                     ThumbnailCache.delete(app, entity)
                     repository.deleteFile(entity)
                     CabinetManager.updateProgress(1f, app.getString(R.string.status_delete_done), taskId = CabinetManager.TASK_DELETE)
@@ -283,6 +305,11 @@ class FileViewerViewModel
                     // viewModelScope 没有全局 CoroutineExceptionHandler：只靠 finally 时，
                     // 删除失败（文件被占用、权限异常）会直接闪退。
                     PjmLogger.e("FileViewerVM", "删除文件失败: ${e.javaClass.simpleName}", e as? Exception)
+                    // 必须让用户看到：批量删除失败时会弹提示，单删却只写日志，
+                    // 于是点单删失败时界面一片安静 —— 文件还在列表里，用户却不知道发生了什么。
+                    withContext(Dispatchers.Main) {
+                        AppNoticeBus.warning(title = app.getString(R.string.toast_delete_failed, 1))
+                    }
                 } finally {
                     CabinetManager.endOperation(CabinetManager.TASK_DELETE)
                 }
@@ -308,13 +335,11 @@ class FileViewerViewModel
                     // 顶部横幅：批量删除进度，使用独立进度条
                     CabinetManager.updateProgress(0.2f, app.getString(R.string.status_shredding), taskId = CabinetManager.TASK_DELETE)
                     val loader = app.imageLoader
-                    val pathsToRemove = mutableSetOf<String>()
                     entities.forEach { entity ->
                         val absolutePath = CabinetManager.getFileFromEntity(app, entity).absolutePath
                         loader.diskCache?.remove(absolutePath)
                         loader.memoryCache?.remove(MemoryCache.Key(absolutePath))
                         ThumbnailCache.delete(app, entity)
-                        pathsToRemove.add(entity.relativePath)
                     }
                     repository.deleteFiles(entities)
                     CabinetManager.updateProgress(1f, app.getString(R.string.status_delete_done), taskId = CabinetManager.TASK_DELETE)
@@ -356,6 +381,73 @@ class FileViewerViewModel
                     PjmLogger.e("FileViewerVM", "提取容器失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
                     CabinetManager.endOperation(CabinetManager.TASK_EXTRACT)
+                }
+            }
+        }
+
+        /**
+         * 索引与磁盘是否对得上。
+         *
+         * 判据是「该分类的 DB 行数」与「该分类目录里实际存在的文件数」：
+         * 两者不等就说明索引缺了文件（磁盘有、库里没有）或残留了已删文件的行，
+         * 分类会一直显示不全，而自动找回只在「计数为 0」时才触发，管不到这里（#234）。
+         *
+         * @return true 表示对不上，界面应提示并提供「以磁盘为准重建索引」的入口
+         */
+        suspend fun isIndexOutOfSync(category: String): Boolean {
+            val dbCount = repository.categoryCounts.first()[category] ?: 0
+            val diskCount =
+                CabinetManager
+                    .getCategoryDir(app, category)
+                    .listFiles()
+                    ?.count { it.isFile && !CabinetManager.isTransientFile(it) }
+                    ?: return false
+            return dbCount != diskCount
+        }
+
+        /**
+         * 以磁盘为准重建索引。
+         *
+         * [syncIfEmpty] 只在「该分类的 DB 计数为 0」时才同步：
+         * 分类不为空、但索引缺了部分文件（磁盘有、库里没有）或残留了已删文件的行时，
+         * 永远不会自动补全，分类就永久处于「显示不全」的状态（#234）。
+         *
+         * 这里提供显式入口：全量扫描磁盘后按分类替换索引行。
+         * 重建会保留未变化文件的 contentHash（见 [CabinetManager.fullSyncDatabase]），
+         * 因此不会因为重建一次就把整个库重新算一遍指纹。
+         *
+         * @param onDone 重建结束回调；true 表示成功
+         */
+        fun rebuildIndexFromDisk(onDone: (Boolean) -> Unit = {}) {
+            viewModelScope.launch(CabinetManager.PjmDispatchers.IO) {
+                // 同一任务防连点，其他任务可并行
+                if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_RECOVER)) {
+                    withContext(Dispatchers.Main) { onDone(false) }
+                    return@launch
+                }
+                try {
+                    CabinetManager.updateProgress(
+                        0f,
+                        app.getString(R.string.status_updating_index),
+                        taskId = CabinetManager.TASK_RECOVER,
+                        isActive = true,
+                    )
+                    repository.syncDatabase()
+                    CabinetManager.updateProgress(
+                        1f,
+                        app.getString(R.string.status_recovery_complete),
+                        taskId = CabinetManager.TASK_RECOVER,
+                        isActive = true,
+                    )
+                    withContext(Dispatchers.Main) { onDone(true) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // 重建失败不能闪退：索引与磁盘暂时不一致，下次再点即可
+                    PjmLogger.e("FileViewerVM", "重建索引失败: " + e.javaClass.simpleName, e as? Exception)
+                    withContext(Dispatchers.Main) { onDone(false) }
+                } finally {
+                    CabinetManager.endOperation(CabinetManager.TASK_RECOVER)
                 }
             }
         }

@@ -2,11 +2,12 @@ package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -33,12 +34,16 @@ fun EnhancedPasswordInput(
 
     val strength = remember(password) { evaluatePasswordStrength(password) }
 
+    // 强度条颜色跟随主题（#187）：
+    // 写死 Color.Red/Yellow/Green 时，深色主题下 Yellow 压浅底基本看不清，
+    // 也不满足对比度要求。改用 Material3 的语义色槽。
+    val scheme = MaterialTheme.colorScheme
     val strengthColor by animateColorAsState(
         targetValue =
             when {
-                strength <= 0.3f -> Color.Red
-                strength <= 0.6f -> Color.Yellow
-                else -> Color.Green
+                strength <= 0.3f -> scheme.error
+                strength <= 0.6f -> scheme.tertiary
+                else -> scheme.primary
             },
         label = "strength_color",
     )
@@ -50,6 +55,14 @@ fun EnhancedPasswordInput(
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.label_enter_password)) },
             singleLine = true,
+            // 必须声明密码输入类型：VisualTransformation 只改**显示**（圆点），
+            // 不改 IME 看到的 inputType。不声明时输入法把这一栏当普通文本域处理，
+            // 会做联想、会把刚输入的内容**学习进个人词库** —— 一个保管密码的应用不能这样。
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
             visualTransformation =
                 if (passwordVisible) {
                     VisualTransformation.None
@@ -116,10 +129,7 @@ fun EnhancedPasswordInput(
 internal fun evaluatePasswordStrength(password: String): Float {
     if (password.isEmpty()) return 0f
     if (password.length < 6) return 0.3f
-    // 够长直接满分
-    if (password.length >= 10) return 1f
-    // 8–9 位：必须真的有「字符类别」多样性才算中偏好。
-    // 这里数的是**类别**（小写 / 大写 / 数字 / 符号），不是去重字符数 ——
+    // 数的是**类别**（小写 / 大写 / 数字 / 符号），不是去重字符数 ——
     // 用 toSet().size 会把 abcdefgh 这种 8 个不同小写字母判成 0.7（绿色「强」），
     // 那等于把弱密码高估，比原来的 bug 更糟。
     val classes =
@@ -129,9 +139,20 @@ internal fun evaluatePasswordStrength(password: String): Float {
             password.any { it.isDigit() },
             password.any { !it.isLetterOrDigit() },
         ).count { it }
+    // 类别多样性必须参与评分（#186）：
+    // 旧实现「长度 ≥ 10 直接满分」，于是 aaaaaaaaaa 被显示成「强」，
+    // classes 分支对 10 位以上的密码根本不参与计算。
+    // 现在：长且多类别才是满分；长但单一类别最多 0.5（中）。
+    // 判定规则（#186）：
+    // - 单一字符类（全是小写/全是数字…）：最多 0.5，永远到不了「强」的门槛 0.6。
+    //   旧实现「长度 ≥ 10 直接满分」，于是 aaaaaaaaaa 被显示成「强」。
+    // - 两类字符：长度 ≥ 10 才给满分（10 位字母数字混合确实够强），
+    //   8–9 位给 0.8（「中偏好」）。
+    // - 三类及以上：直接满分。
     return when {
         classes >= 3 -> 1f
-        classes >= 2 -> 0.8f
+        classes == 2 && password.length >= 10 -> 1f
+        classes == 2 -> 0.8f
         else -> 0.5f
     }
 }

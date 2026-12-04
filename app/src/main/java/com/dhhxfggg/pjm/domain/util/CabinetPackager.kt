@@ -40,6 +40,10 @@ object CabinetPackager {
     ): Result<Int> =
         withContext(CabinetManager.PjmDispatchers.IO) {
             runCatching {
+                // 空输入必须与 packUrisSingle 一样报错（#27）：
+                // 旧实现直接返回 0（生成 0 卷），而 packUrisSingle 抛异常。
+                // 同一非法输入两种行为，调用方无从判断是「成功但没内容」还是「失败」。
+                if (uris.isEmpty()) throw IllegalArgumentException("Empty input")
                 val volumeSize = volumeSizeMb * 1024 * 1024
                 // 只取 (uri, size)：显示名由容器内部按 uri 解析，此处再查会为每个 uri 多跑一次 DISPLAY_NAME
                 val infos = uris.map { it to FileUtils.getFileSize(context, it) }
@@ -98,7 +102,9 @@ object CabinetPackager {
                                 name = volumeFile.name,
                                 size = volumeFile.length(),
                                 category = category,
-                                lastModified = now,
+                                // lastModified 只有一个含义：磁盘上这个文件的真实 mtime。
+                                // 写导入时间会让「重建索引」把这一列改写成真实 mtime，缓存键随之漂移。
+                                lastModified = volumeFile.lastModified(),
                                 isImage = false,
                                 extension = "pjm",
                                 contentHash = null,
@@ -114,7 +120,9 @@ object CabinetPackager {
                             runCatching { CabinetManager.shredFile(file) }
                             runCatching { fileDao.deleteByRelativePath(relativePath) }
                         }
-                        PjmLogger.w(TAG, "分卷导出失败，已回滚 ${created.size} 个已生成分卷")
+                        // 带上异常对象（#28）：失败原因（磁盘满 / 权限）不能丢，
+                        // 只记一句「已回滚」的话根本无从排查
+                        PjmLogger.w(TAG, "分卷导出失败，已回滚 ${created.size} 个已生成分卷", t as? Exception)
                     }
                     throw t
                 }
@@ -163,7 +171,9 @@ object CabinetPackager {
                         name = volumeFile.name,
                         size = volumeFile.length(),
                         category = category,
-                        lastModified = now,
+                        // lastModified 只有一个含义：磁盘上这个文件的真实 mtime。
+                        // 写导入时间会让「重建索引」把这一列改写成真实 mtime，缓存键随之漂移。
+                        lastModified = volumeFile.lastModified(),
                         isImage = false,
                         extension = "pjm",
                         contentHash = null,

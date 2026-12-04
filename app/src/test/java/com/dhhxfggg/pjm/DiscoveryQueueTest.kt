@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.ui.viewmodel.DiscoveryQueue
+import com.dhhxfggg.pjm.ui.viewmodel.UnviewedPage
 import com.dhhxfggg.pjm.ui.viewmodel.computeWindow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,10 +34,16 @@ class DiscoveryQueueTest {
     private companion object {
         const val CABINET_SIZE = 26
         const val LIMIT = 10
+
+        /** 单页条数：与 DiscoveryViewModel 的分页上限一致 */
+        const val PAGE_SIZE = 500
     }
 
     /** 固定 1..size 的路径全集（不随机），保证测试确定性 */
     private fun cabinet(size: Int = CABINET_SIZE): List<String> = (1..size).map { "images/img_$it.jpg" }
+
+    /** 从路径里取回它的「files.id」（测试里下标即 id）：img_123.jpg → 123 */
+    private fun String.pathId(): Int = substringAfterLast('_').substringBefore('.').toInt()
 
     /**
      * 模仿真实调用方（DiscoveryViewModel）与 `view_history` 表：
@@ -49,6 +56,7 @@ class DiscoveryQueueTest {
     private class Harness(
         var paths: List<String>,
         initialHistory: Collection<String> = emptyList(),
+        private val pageSize: Int = PAGE_SIZE,
     ) {
         /** 兼容既有测试用例：单分类时统一用 ALL 这个键 */
         private companion object {
@@ -61,6 +69,9 @@ class DiscoveryQueueTest {
         /** 记录每个 DAO 回调实际收到的分类，供分类隔离回归测试断言 */
         val observedCategories = mutableListOf<String>()
 
+        /** 记录每次分页查询用的游标，供「翻页游标必须往前走」的回归测试断言 */
+        val pageCursors = mutableListOf<Long>()
+
         init {
             histories[ALL] = HashSet(initialHistory)
         }
@@ -72,12 +83,30 @@ class DiscoveryQueueTest {
         /** 暴露底层队列，供分类隔离回归测试直接用显式 category 调用 */
         fun queueForTest(): DiscoveryQueue = queue
 
+        /**
+         * 模拟「按页取未看路径」的 DAO 回调。
+         *
+         * 路径的下标即它的 files.id（1 起），所以「键集游标」就是下标：
+         * 只取 id 大于游标的行，翻到空页才算走到头。
+         * 与真实 DAO 一样：已经被看过的行根本不会出现在结果里。
+         */
         private val queue =
             DiscoveryQueue(
-                unviewedPaths = { category ->
+                unviewedPage = { category, afterId ->
                     observedCategories += category
-                    paths.filter { it !in histories.getOrPut(category) { HashSet() } }
+                    pageCursors += afterId
+                    val unviewed =
+                        paths.withIndex().filter { (index, path) ->
+                            index + 1 > afterId && path !in histories.getOrPut(category) { HashSet() }
+                        }
+                    val page = unviewed.take(pageSize)
+                    UnviewedPage(
+                        paths = page.map { it.value },
+                        cursor = page.lastOrNull()?.let { it.index + 1L } ?: afterId,
+                    )
                 },
+                // 「没看过的条数」：走完一轮的判定只看它，不看某一页是不是空的（#D1）
+                unviewedCount = { category -> paths.count { it !in histories.getOrPut(category) { HashSet() } } },
                 hasAnyPaths = { _ -> paths.isNotEmpty() },
                 onRoundRestart = { category -> histories[category]?.clear() },
             ).also { it.seedServed(persistedHistory) }
@@ -95,12 +124,26 @@ class DiscoveryQueueTest {
         ): Pair<Int, List<String>> {
             val epochBefore = queue.roundRestarts
             var out = queue.nextBatch(limit, ALL)
-            if (out.isEmpty() && queue.isRoundComplete(ALL)) {
-                val restarted = queue.restartNextRound(ALL)
-                if (restarted) out = queue.nextBatch(limit, ALL)
-                if (restarted) {
-                    settleServed(out, settleAll)
-                    return queue.roundRestarts to out
+            if (out.isEmpty()) {
+                if (queue.isRoundComplete(ALL)) {
+                    val restarted = queue.restartNextRound(ALL)
+                    if (restarted) out = queue.nextBatch(limit, ALL)
+                    if (restarted) {
+                        settleServed(out, settleAll)
+                        return queue.roundRestarts to out
+                    }
+                } else {
+                    // 快速划过的内容：只放行「送出过但没看过」的那些（#D1）
+                    if (queue.releaseUnviewed(ALL) > 0) out = queue.nextBatch(limit, ALL)
+                    if (out.isEmpty()) {
+                        // 补看机会也用完了：这一轮到此为止，重开一轮（与 ViewModel 同构）
+                        val restarted = queue.restartNextRound(ALL)
+                        if (restarted) {
+                            out = queue.nextBatch(limit, ALL)
+                            settleServed(out, settleAll)
+                            return queue.roundRestarts to out
+                        }
+                    }
                 }
             }
             settleServed(out, settleAll)
@@ -151,7 +194,7 @@ class DiscoveryQueueTest {
          * 模拟 ViewModel 因导航重建/进程被杀：`view_history` 保留，
          * 进程内状态（本次会话交出过什么、已排队内容）全部丢失。
          */
-        fun recreate() = Harness(paths, persistedHistory)
+        fun recreate() = Harness(paths, persistedHistory, pageSize)
     }
 
     /** 按「轮」把批次分组（轮次归属在取批时确定） */
@@ -417,6 +460,120 @@ class DiscoveryQueueTest {
                 "所有 DAO 回调里出现的分类都必须是调用方显式传入的值",
                 h.observedCategories.all { it == "images" },
             )
+        }
+
+    // ---------- 分页推进（#D1：大分类必须能翻过第一页，也必须能走完一轮） ----------
+
+    /**
+     * **回归测试（#D1）：发现页必须能翻过第一页。**
+     *
+     * 旧实现每次都查「第一页」（OFFSET 恒为 0），分类里超过一页时，
+     * 用户永远只看得到最前面那几百条 —— 后面的内容再也翻不到。
+     *
+     * 这里用 1500 条的库 + 500 条一页模拟：跑完之后必须出现「第一页之外」的内容。
+     */
+    @Test
+    fun feedAdvancesBeyondTheFirstPage() =
+        runBlockingTest {
+            val total = 1500
+            val h = Harness(cabinet(total), pageSize = 500)
+            val seen = mutableListOf<String>()
+            var guard = 0
+            while (seen.size < total) {
+                val (_, batch) = h.takeBatch(limit = 50)
+                if (batch.isEmpty()) break
+                seen.addAll(batch)
+                check(++guard < 200) { "疑似死循环" }
+            }
+
+            assertEquals("1500 条应全部被覆盖", total, seen.size)
+            assertEquals("一轮内不得重复", total, seen.toSet().size)
+            val beyondFirstPage = seen.filter { it.pathId() > 500 }
+            assertTrue("必须翻到第一页之外（id > 500）", beyondFirstPage.isNotEmpty())
+        }
+
+    /**
+     * **回归测试（#D1）：超过一页的分类也必须能走完一轮。**
+     *
+     * 旧实现用「某一页是不是空的」判定一轮走没走完：没看过的超过一页时，
+     * 被 LIMIT 截断的那一页永远不为空 —— 一轮永远走不完，
+     * 「看完自动重来」也就永远不会发生。
+     *
+     * 现在判定看的是 COUNT，所以这里必须能观察到轮次推进。
+     */
+    @Test
+    fun roundCompletesForCategoryLargerThanOnePage() =
+        runBlockingTest {
+            val total = 1500
+            val h = Harness(cabinet(total), pageSize = 500)
+            val rounds = roundsUpTo(h, batches = 40, limit = 50)
+
+            assertTrue("大分类必须能走完一轮（轮次必须推进）", rounds.size >= 2)
+            assertEquals("第一轮应恰好覆盖全库一次", total, rounds.first().size)
+            assertEquals("第一轮内不得重复", total, rounds.first().toSet().size)
+        }
+
+    /**
+     * **回归测试（#D1）：分页游标必须往后走。**
+     *
+     * 旧实现的 OFFSET 恒为 0，翻多少批都只查第一页。
+     */
+    @Test
+    fun pagingCursorMovesForward() =
+        runBlockingTest {
+            val h = Harness(cabinet(1500), pageSize = 500)
+            repeat(20) { h.takeBatch(limit = 50) }
+
+            assertTrue("分页游标必须往后走", h.pageCursors.any { it > 0 })
+            assertTrue("必须查询到第二页之后", h.pageCursors.max() >= 500)
+        }
+
+    /**
+     * **回归测试（#D1）：待消费队列的内存必须有界。**
+     *
+     * 整页取出是为了少读数据库，不是为了把整页都堆在内存里：
+     * 一次只该有一个页的量（几百条），而不是整分类几万条（#17）。
+     */
+    @Test
+    fun pendingQueueStaysBoundedByOnePage() =
+        runBlockingTest {
+            val h = Harness(cabinet(1500), pageSize = 500)
+            repeat(20) { h.takeBatch(limit = 50) }
+
+            val pending = h.pendingCount()
+            assertTrue("待消费队列不应超过一页：$pending", pending <= 500)
+        }
+
+    /**
+     * **回归测试（#D1）：被放开的「快速划过」内容不该被反复重播。**
+     *
+     * 旧实现放开占位时清空**整个**已送出集合，于是同一批行被无限次重新送出，
+     * 发现页看起来像卡住了。
+     *
+     * 现在只放行「送出过但没看过」的那些，而且每轮只放一次：
+     * 放行后它们能再上屏一次，这一轮随后就能走完。
+     */
+    @Test
+    fun fastSwipedItemsAreReleasedOnceAndRoundCanStillFinish() =
+        runBlockingTest {
+            val h = Harness(cabinet(6))
+            // 取一批但一条都不翻（用户快速划过）
+            val (firstEpoch, first) = h.takeBatch(limit = 10, settleAll = false)
+            assertEquals("应取到全库 6 条", 6, first.size)
+
+            // 队列已空、本轮没走完（一条都没被看过）→ 走「补看」这条路
+            val (secondEpoch, second) = h.takeBatch(limit = 10)
+            assertEquals("补看不应重开一轮", firstEpoch, secondEpoch)
+            assertEquals("没看过的内容应当再上屏一次", first.toSet(), second.toSet())
+
+            // 这一轮补完后必须能走完（轮次推进）
+            var guard = 0
+            while (true) {
+                val (epoch, _) = h.takeBatch(limit = 10)
+                if (epoch != secondEpoch) break
+                check(++guard < 20) { "疑似死循环" }
+            }
+            assertTrue("补看之后本轮应当可以走完", h.queueForTest().roundRestarts > 0)
         }
 
     // ---------- 浏览队列窗口裁剪（computeWindow，纯函数） ----------

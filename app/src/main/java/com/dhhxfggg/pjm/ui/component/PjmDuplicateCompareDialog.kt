@@ -23,9 +23,9 @@ import coil3.request.crossfade
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.DuplicateGroup
 import com.dhhxfggg.pjm.domain.util.FileUtils
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -64,9 +64,21 @@ fun PjmDuplicateCompareDialog(
             }
         }
     val allMembers = remember(groups) { groups.flatMap { it.members } }
-    val isAllSelected = selected.size == allMembers.size && allMembers.isNotEmpty()
+    // 「全选」只作用于**推荐删除项**（每组留一个原件）。
+    // 旧实现把全部成员都塞进 selected：点一次「全选 → 确认」等于把每一组的
+    // 所有副本连原件一起删掉，重复清理变成了整组抹除（#169）。
+    val recommendedMembers =
+        remember(groups) {
+            groups.flatMap { g ->
+                g.recommendedDelete.mapNotNull { path ->
+                    g.members.firstOrNull { it.relativePath == path }
+                }
+            }
+        }
     // 勾选判定用相对路径集合做到 O(1)：全选后列表可达上万项，线性扫描会拖垮滚动。
     val selectedPaths by remember { derivedStateOf { selected.mapTo(HashSet()) { it.relativePath } } }
+    val isAllSelected =
+        recommendedMembers.isNotEmpty() && recommendedMembers.all { it.relativePath in selectedPaths }
 
     PjmAeroDialog(
         onDismissRequest = onDismiss,
@@ -100,8 +112,12 @@ fun PjmDuplicateCompareDialog(
                     if (isAllSelected) {
                         selected.clear()
                     } else {
+                        // 只选**推荐删除**的成员（#169）：
+                        // 旧实现选中 allMembers（含每组推荐保留的那一个），
+                        // 用户点「全选 → 确认」等于把每一组的所有副本（含原件）一起删掉，
+                        // 重复文件清理变成「整组抹除」。
                         selected.clear()
-                        selected.addAll(allMembers)
+                        selected.addAll(recommendedMembers)
                     }
                 }) {
                     Text(if (isAllSelected) stringResource(R.string.action_deselect_all) else stringResource(R.string.action_select_all))
@@ -208,7 +224,8 @@ private fun GroupHeader(
  * 单张对比卡的磁盘派生信息（在 IO 线程算好后回填给组合层）。
  */
 private data class CompareCardInfo(
-    val exists: Boolean = true,
+    // 默认 false 而不是 true（#180）：首帧还没算出来，默认 true 会先按「文件存在」渲染一帧
+    val exists: Boolean = false,
     val resolution: String? = null,
 )
 

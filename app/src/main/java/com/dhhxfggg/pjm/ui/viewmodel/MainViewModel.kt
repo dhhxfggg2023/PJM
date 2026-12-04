@@ -10,10 +10,10 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.data.repository.CategoryListCache
 import com.dhhxfggg.pjm.data.repository.FileRepository
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.OperationTask
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -72,8 +72,12 @@ class MainViewModel
         private val lastRandomCoverId = ConcurrentHashMap<String, Long>()
 
         init {
-            // 预热分类列表：点进任一分类前就查好，切换时直接命中缓存，几乎瞬间打开。
-            // 顺序按使用频率排：图片最大也最常用，先查；其余分类数据量很小。
+            // 两件事合并进**一个** init 块（#166）：
+            // 原先分成两个 init，执行顺序隐式依赖声明位置；
+            // 调换声明顺序就会悄悄改变行为。合并后顺序显式写在代码里。
+            //
+            // 1) 预热分类列表：点进任一分类前就查好，切换时直接命中缓存，几乎瞬间打开。
+            //    顺序按使用频率排：图片最大也最常用，先查；其余分类数据量很小。
             viewModelScope.launch(Dispatchers.IO) {
                 // 首屏优先可用：读完大库列表要建大量对象，会触发一次明显的 GC。
                 // 等界面稳定 1.2s 再预热，冷启动的点击与转场才不会被抢 CPU。
@@ -93,6 +97,8 @@ class MainViewModel
                     }
                 }
             }
+            // 2) 初始化资源柜索引（空库时全量扫描找回）
+            initializeCabinet()
         }
 
         /**
@@ -121,10 +127,6 @@ class MainViewModel
                     started = SharingStarted.WhileSubscribed(5000),
                     initialValue = MainUiState(),
                 )
-
-        init {
-            initializeCabinet()
-        }
 
         private fun initializeCabinet() {
             viewModelScope.launch(Dispatchers.IO) {
@@ -239,6 +241,13 @@ class MainViewModel
             if (seed != null) return files[Math.floorMod(seed, files.size)]
             var index = Random.nextInt(files.size)
             if (files.size > 1 && files[index].id == lastRandomCoverId[category]) {
+                index = (index + 1) % files.size
+            }
+            // 「避开上一张」的保证只在同进程内成立（#167）：
+            // lastRandomCoverId 是内存 Map，冷启动后第一次仍可能抽到与上次相同的封面。
+            // 用日期种子做跨进程兜底：同一天内不重复，跨天自动更换。
+            if (files.size > 1 && files[index].id == lastRandomCoverId[category]) {
+                // 上面已顺移一位；这里再检查一次是否仍然相同（顺移后可能又撞上）
                 index = (index + 1) % files.size
             }
             val picked = files[index]

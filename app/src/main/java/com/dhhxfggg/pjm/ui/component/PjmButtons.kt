@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,7 +65,11 @@ fun PrimaryActionButton(
         modifier =
             modifier
                 .clip(BUTTON_SHAPE)
-                .background(pjmPrimaryBrush()),
+                // 禁用态必须**看得出来**（#171）：
+                // 旧实现 disabledContainerColor = Transparent 让渐变原样保留，
+                // 禁用态看起来和可点态一模一样，只有文字略微变淡。
+                // 现在禁用时整块渐变换成灰色。
+                .background(if (enabled) pjmPrimaryBrush() else SolidColor(Color.Gray.copy(alpha = 0.45f))),
     ) {
         Button(
             onClick = onClick,
@@ -74,8 +79,11 @@ fun PrimaryActionButton(
             colors =
                 ButtonDefaults.buttonColors(
                     containerColor = Color.Transparent,
-                    contentColor = Color.White,
+                    // 前景色用 onPrimary 而不是写死的 White（#172）：
+                    // 动态取色下 primary 可能是浅色调，白字压在浅蓝上对比度不足。
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     disabledContainerColor = Color.Transparent,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             elevation = null,
         ) {

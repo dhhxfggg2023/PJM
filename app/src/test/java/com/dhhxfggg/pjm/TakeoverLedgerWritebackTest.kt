@@ -45,7 +45,7 @@ class TakeoverLedgerWritebackTest {
     fun deleteFailed_becomesImported() =
         runBlocking {
             val dao = db.takeoverJobDao()
-            dao.upsert(TakeoverJobEntity(uri = "file:///storage/a.jpg", status = TakeoverStatus.DELETE_FAILED))
+            dao.register(TakeoverJobEntity(uri = "file:///storage/a.jpg", status = TakeoverStatus.DELETE_FAILED))
             dao.updateStatusByUris(
                 uris = listOf("file:///storage/a.jpg"),
                 fromStatus = TakeoverStatus.DELETE_FAILED,
@@ -59,7 +59,7 @@ class TakeoverLedgerWritebackTest {
         runBlocking {
             // 只删原文件不能让「入库失败」看起来像成功：那会掩盖真正的导入问题
             val dao = db.takeoverJobDao()
-            dao.upsert(TakeoverJobEntity(uri = "file:///storage/b.jpg", status = TakeoverStatus.IMPORT_FAILED))
+            dao.register(TakeoverJobEntity(uri = "file:///storage/b.jpg", status = TakeoverStatus.IMPORT_FAILED))
             dao.updateStatusByUris(
                 uris = listOf("file:///storage/b.jpg"),
                 fromStatus = TakeoverStatus.DELETE_FAILED,
@@ -72,7 +72,7 @@ class TakeoverLedgerWritebackTest {
     fun unknownKey_affectsNothing() =
         runBlocking {
             val dao = db.takeoverJobDao()
-            dao.upsert(TakeoverJobEntity(uri = "file:///storage/c.jpg", status = TakeoverStatus.DELETE_FAILED))
+            dao.register(TakeoverJobEntity(uri = "file:///storage/c.jpg", status = TakeoverStatus.DELETE_FAILED))
             dao.updateStatusByUris(
                 uris = listOf("file:///storage/other.jpg"),
                 fromStatus = TakeoverStatus.DELETE_FAILED,

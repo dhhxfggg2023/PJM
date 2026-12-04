@@ -17,5 +17,14 @@ import androidx.room.PrimaryKey
 data class ManagedAppEntity(
     @PrimaryKey val packageName: String,
     val displayName: String,
-    val addedAt: Long = System.currentTimeMillis(),
-)
+    // 默认值放在主构造里时，copy() 会**静默刷新**这个时间戳（#22）：
+    // 任何一次 copy(displayName = ...) 都会把「加入时间」改成当前时刻，
+    // 列表排序随之错乱（先加的排到后面）。
+    // 改成次构造 + 显式默认值：copy() 不会重跑次构造，原值原样保留。
+    val addedAt: Long,
+) {
+    constructor(
+        packageName: String,
+        displayName: String,
+    ) : this(packageName, displayName, System.currentTimeMillis())
+}

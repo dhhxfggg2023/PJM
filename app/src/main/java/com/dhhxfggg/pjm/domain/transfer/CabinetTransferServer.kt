@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.transfer
 
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import java.io.BufferedOutputStream
 import java.io.File
@@ -46,6 +47,89 @@ class CabinetTransferServer(
 ) {
     private var serverSocket: ServerSocket? = null
 
+    /**
+     * accept 线程。
+     *
+     * 单独持有是为了 stop() 能 join 它：它阻塞在 accept() 上，
+     * 只有关掉 socket 才会醒。join 之后反复开关服务不会把线程越堆越多。
+     */
+    @Volatile
+    private var acceptThread: Thread? = null
+
+    /**
+     * 清单与派生索引的一次性快照。
+     *
+     * 原来每次 /file 请求都要 filesProvider().firstOrNull { it.relativePath == path }
+     * 全表扫一遍：四万条实体时每个下载请求都要扫四万次，PC 端连下几个文件就很慢。
+     * 清单变化不频繁（只有入库/删除才变），所以把「清单 + 派生索引」整体缓存起来，
+     * 清单换了就整体重建 —— 查找变成 O(1)。
+     */
+    private class FileSnapshot(
+        /** 全量清单，保持与 [filesProvider] 一致的顺序 */
+        val list: List<FileEntity>,
+        /** 相对路径 → 实体：/file 请求按路径直查，不再全表扫 */
+        val byPath: Map<String, FileEntity>,
+        /** 分类 → 该分类的实体（保持原顺序）：索引页按分类筛选时不必扫全库 */
+        val byCategory: Map<String, List<FileEntity>>,
+    )
+
+    /**
+     * 当前快照。
+     *
+     * 判空用**实例比较**：调用方（ViewModel）刷新清单时整体替换成新的 List 实例，
+     * 实例一变就说明清单换了 —— 用实例比较才能既不漏更新、也不在每次请求时重建索引。
+     */
+    @Volatile
+    private var snapshot: FileSnapshot? = null
+
+    /** 重建索引的锁：多个请求线程可能同时发现清单变了，只让一个真去重建 */
+    private val snapshotLock = Any()
+
+    /** 取当前快照；清单被整体替换时重建索引 */
+    private fun currentSnapshot(): FileSnapshot {
+        val list = filesProvider()
+        val current = snapshot
+        if (current != null && current.list === list) return current
+        // 清单变了要重建索引。同步一下：多个请求线程可能同时看到「变了」，
+        // 不同步就是各建一份全库哈希表，白白多花几倍内存与 CPU。
+        // 锁只在「清单真的变了」时才被争用，稳态下完全不进这里。
+        return synchronized(snapshotLock) {
+            val again = snapshot
+            if (again != null && again.list === list) return@synchronized again
+            val byPath = HashMap<String, FileEntity>(list.size.coerceAtLeast(16))
+            val byCategory = HashMap<String, MutableList<FileEntity>>()
+            list.forEach { entity ->
+                byPath[entity.relativePath] = entity
+                byCategory.getOrPut(entity.category) { ArrayList() }.add(entity)
+            }
+            val fresh = FileSnapshot(list, byPath, byCategory)
+            snapshot = fresh
+            fresh
+        }
+    }
+
+    /**
+     * 清单刷新后把索引作废，下次请求时重建。
+     *
+     * **刻意不在这里重建**：调用方（ViewModel）多半在主线程上刷新清单，
+     * 四万条实体的哈希表在那儿建会卡掉一帧。作废即可 ——
+     * 重建发生在下一个请求线程上，PC 端感知不到任何延迟。
+     */
+    fun refreshIndex() {
+        snapshot = null
+    }
+
+    /**
+     * 按分类取候选实体；分类为空时是全库。
+     *
+     * 分类在快照里已经分好组，这里直接取那一组，不再逐条比较分类字符串。
+     */
+    private fun candidates(category: String): List<FileEntity> {
+        val snap = currentSnapshot()
+        if (category.isEmpty()) return snap.list
+        return snap.byCategory[category] ?: emptyList()
+    }
+
     @Volatile
     private var pool = newPool()
     private val connectionId = AtomicInteger(0)
@@ -59,6 +143,15 @@ class CabinetTransferServer(
 
         /** 索引页每页条数：限制首屏 DOM 规模，四万条的库也不至于一次渲染两万行。 */
         const val PAGE_SIZE = 200
+
+        /**
+         * `/api/files` 单次响应的条数上限。
+         *
+         * 旧实现默认不限（limit=0），一次请求就把全库元数据拼进**单个字符串**再写出，
+         * 四万条可达数 MB —— PC 端一次误点就可能触发一次大内存分配（#110）。
+         * 客户端可以带 limit 分批拉取，超过本上限的值也会被截到这里。
+         */
+        const val MAX_FILES_PER_RESPONSE = 2000
     }
 
     private fun newPool() =
@@ -82,19 +175,30 @@ class CabinetTransferServer(
     var lastTransferError: String? = null
         private set
 
+    /**
+     * 启动失败的原因（给界面直接显示的一句话）。
+     *
+     * 与 [lastTransferError] 分开：后者记的是技术原因（例如队列拒绝时的英文异常消息），
+     * 这里的每一句都自成一体，可以原样显示给用户，不必再由界面拼接。
+     */
+    @Volatile
+    var lastStartError: String? = null
+        private set
+
     val port: Int
         get() = serverSocket?.localPort ?: preferredPort
 
     fun start(): Boolean {
         if (isRunning) return true
         lastTransferError = null
+        lastStartError = null
         // 先建新池再关旧池：volatile 让 accept 循环看到的是完整的新池，
         // 不会在 stop/start 并发时拿到一个已关闭的旧池而直接退出。
         val previous = pool
         val replacement = if (previous.isShutdown) newPool() else previous
         pool = replacement
         if (previous !== replacement) runCatching { previous.shutdownNow() }
-        val socket =
+        val bind =
             runCatching {
                 // 只绑回环：PC 端通过 adb forward 接 127.0.0.1:8787，
                 // 同一 Wi-Fi/局域网的任何人都连不上这台手机。
@@ -103,36 +207,77 @@ class CabinetTransferServer(
                 // 而电脑连到无人监听的端口。占用时直接失败，由 UI 提示用户处理。
                 val loopback = java.net.InetAddress.getByName("127.0.0.1")
                 ServerSocket(preferredPort, 50, loopback)
-            }.getOrNull() ?: return false
+            }
+        val socket = bind.getOrNull()
+        if (socket == null) {
+            // 绑定失败必须留下真实原因：原来是 `?: return false`，
+            // lastTransferError 始终是 null，UI 只能显示「端口被占用」这一句固定文案。
+            // 而实际还可能是权限不足、回环地址不可用等 —— 用户照着「端口被占用」
+            // 去排查永远找不到症结。错误原文（含 BindException 的端口号）留给 UI 显示。
+            val cause = bind.exceptionOrNull()
+            val reason =
+                cause?.message?.takeIf { it.isNotBlank() }
+                    ?: cause?.javaClass?.simpleName
+                    ?: "unknown"
+            lastTransferError = reason
+            lastStartError = describeBindFailure(cause, reason)
+            PjmLogger.w("Transfer", "服务启动失败: " + reason, cause)
+            return false
+        }
         serverSocket = socket
         isRunning = true
-        Thread({
-            while (isRunning) {
-                val client = runCatching { socket.accept() }.getOrNull() ?: break
-                val executor = pool
-                if (executor.isShutdown) break
-                // soTimeout 必须在入队前设置：排队中的 socket 不会进入 handle，也就设不到超时
-                runCatching { client.soTimeout = 15000 }
-                val queued =
-                    runCatching {
-                        executor.execute {
-                            runCatching { handle(client) }.onFailure { PjmLogger.w("Transfer", "request failed", it) }
+        val accept =
+            Thread({
+                while (isRunning) {
+                    val client = runCatching { socket.accept() }.getOrNull() ?: break
+                    val executor = pool
+                    if (executor.isShutdown) break
+                    // soTimeout 必须在入队前设置：排队中的 socket 不会进入 handle，也就设不到超时
+                    runCatching { client.soTimeout = 15000 }
+                    val queued =
+                        runCatching {
+                            executor.execute {
+                                runCatching { handle(client) }.onFailure { PjmLogger.w("Transfer", "request failed", it) }
+                            }
                         }
+                    if (queued.isFailure) {
+                        // 队列饱和时连接必须关闭，否则 fd 会一直挂着；日志与状态同时留痕，
+                        // UI 才能告诉用户「传输服务忙」而不是一直显示假的运行中。
+                        val reason =
+                            (queued.exceptionOrNull() as? RejectedExecutionException)?.message
+                                ?: queued.exceptionOrNull()?.message
+                                ?: "worker queue rejected"
+                        lastTransferError = reason
+                        PjmLogger.w("Transfer", "connection rejected: $reason")
+                        runCatching { client.close() }
                     }
-                if (queued.isFailure) {
-                    // 队列饱和时连接必须关闭，否则 fd 会一直挂着；日志与状态同时留痕，
-                    // UI 才能告诉用户「传输服务忙」而不是一直显示假的运行中。
-                    val reason =
-                        (queued.exceptionOrNull() as? RejectedExecutionException)?.message
-                            ?: queued.exceptionOrNull()?.message
-                            ?: "worker queue rejected"
-                    lastTransferError = reason
-                    PjmLogger.w("Transfer", "connection rejected: $reason")
-                    runCatching { client.close() }
                 }
-            }
-        }, "pjm-transfer-accept").start()
+            }, "pjm-transfer-accept")
+        // 必须是守护线程：stop() 之后 accept 可能还没从 accept() 里醒过来，
+        // 非守护线程会一直挂在 JVM 上，进程迟迟退不出（单测里更明显：整个 Gradle 任务不结束）。
+        accept.isDaemon = true
+        acceptThread = accept
+        accept.start()
         return true
+    }
+
+    /**
+     * 把绑定异常翻译成一句用户能看懂的话。
+     *
+     * 端口被占用是最常见的原因，但绑定失败还可能是权限不足、回环地址不可用等等；
+     * 一律说成「端口被占用」会让用户照着错误的方向排查，永远找不到症结。
+     */
+    private fun describeBindFailure(
+        cause: Throwable?,
+        reason: String,
+    ): String {
+        // preferredPort 为 0 表示「随机端口」（单测用），此时没有端口号可言。
+        val port = preferredPort
+        return if (cause is java.net.BindException && port > 0) {
+            "服务启动失败：端口 " + port + " 已被占用（" + reason + "）"
+        } else {
+            "服务启动失败：" + reason
+        }
     }
 
     fun stop() {
@@ -141,6 +286,11 @@ class CabinetTransferServer(
         serverSocket = null
         // 不关池会一直挂着 8 个线程：反复开关服务会把线程越堆越多
         runCatching { pool.shutdownNow() }
+        // accept 线程也要 join：它阻塞在 accept() 上，只有关掉 socket 才会醒。
+        // 不 join 的话 stop() 返回时它还活着，反复开关服务同样会越堆越多。
+        val accept = acceptThread
+        acceptThread = null
+        runCatching { accept?.join(500L) }
     }
 
     private fun handle(socket: Socket) {
@@ -190,7 +340,7 @@ class CabinetTransferServer(
         // auth=1 告诉新客户端「必须带令牌」；老客户端忽略该字段（随后会收到 401）。
         val authRequired = authTokenProvider() != null
         val json =
-            "{\"app\":\"pjm\",\"files\":" + filesProvider().size +
+            "{\"app\":\"pjm\",\"files\":" + currentSnapshot().list.size +
                 ",\"port\":" + port + ",\"auth\":" + (if (authRequired) 1 else 0) + "}"
         writeText(out, 200, "application/json; charset=utf-8", json)
     }
@@ -203,20 +353,27 @@ class CabinetTransferServer(
         val category = query["category"].orEmpty()
         val fromMs = query["from"]?.toLongOrNull() ?: 0L
         val toMs = query["to"]?.toLongOrNull() ?: 0L
-        // 可选 limit：PC 端可以分批拉，默认 0 = 不限制（已发布客户端不带这个参数，行为不变）
-        val limit = query["limit"]?.toIntOrNull()?.takeIf { it > 0 } ?: 0
+        // 可选 limit：PC 端可以分批拉。
+        // 服务端必须有上限：旧实现默认 0 = 不限制，一次请求就把全库元数据
+        // 拼进**单个字符串**再写出，4 万条可达数 MB —— PC 端一次误点就可能
+        // 触发一次大内存分配（#110）。未指定时用默认分页上限，
+        // 指定值超过上限时也按上限截断（客户端可以分批继续拉）。
+        val limit =
+            query["limit"]?.toIntOrNull()?.takeIf { it > 0 }?.coerceAtMost(MAX_FILES_PER_RESPONSE)
+                ?: MAX_FILES_PER_RESPONSE
         // 同一实体在一次请求里只算一次显示名（normalizedDisplayName 是字符串处理，4 万条时不值得重复跑）
         val nameCache = HashMap<String, String>()
         val json = java.lang.StringBuilder()
         json.append('[')
         var first = true
         var emitted = 0
-        for (entity in filesProvider()) {
-            if (limit > 0 && emitted >= limit) break
+        // 按分类命中时只遍历该分类：全库四万条时逐条比较分类字符串是白费力气
+        val scoped = candidates(category)
+        for (entity in scoped) {
+            if (emitted >= limit) break
             val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
             val keep =
-                (category.isEmpty() || entity.category == category) &&
-                    (fromMs <= 0L || stamp >= fromMs) &&
+                (fromMs <= 0L || stamp >= fromMs) &&
                     (toMs <= 0L || stamp <= toMs)
             if (keep) {
                 if (!first) json.append(',')
@@ -266,13 +423,12 @@ class CabinetTransferServer(
         val fromMs = parseDate(from)
         // 结束日期表示「当天全天」，比较时必须包含 24 点之前的时间戳。
         val toMs = parseDate(to)?.let { it + 86_399_999L }
-        val all = filesProvider()
+        // 按分类命中时只遍历该分类，不再对全库逐条比较分类字符串
         val filtered =
-            all.filter { entity ->
+            candidates(category).filter { entity ->
                 // 与 /api/files 用同一个时间口径（入库时间），否则页面和 PC 端拿到的集合不一致
                 val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
-                (category.isEmpty() || entity.category == category) &&
-                    (fromMs == null || stamp >= fromMs) &&
+                (fromMs == null || stamp >= fromMs) &&
                     (toMs == null || stamp <= toMs)
             }
         val totalBytes = filtered.sumOf { it.size }
@@ -362,7 +518,7 @@ class CabinetTransferServer(
             writeText(out, 400, "text/plain; charset=utf-8", "bad path")
             return
         }
-        val entity = filesProvider().firstOrNull { it.relativePath == relativePath }
+        val entity = currentSnapshot().byPath[relativePath]
         if (entity == null) {
             writeText(out, 404, "text/plain; charset=utf-8", "not found")
             return
@@ -581,11 +737,6 @@ class CabinetTransferServer(
         return runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(raw)?.time }.getOrNull()
     }
 
-    private fun formatSize(bytes: Long): String =
-        when {
-            bytes >= 1_000_000_000L -> String.format(Locale.US, "%.2f GB", bytes / 1_000_000_000.0)
-            bytes >= 1_000_000L -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
-            bytes >= 1_000L -> String.format(Locale.US, "%.0f KB", bytes / 1_000.0)
-            else -> bytes.toString() + " B"
-        }
+    /** 体积格式化：直接复用 [FileUtils.formatFileSize]（#112），不维护第二份实现 */
+    private fun formatSize(bytes: Long): String = FileUtils.formatFileSize(bytes)
 }

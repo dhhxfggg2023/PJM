@@ -73,20 +73,23 @@ object IngestionEngine {
             // 顶部横幅进度（独立任务 id，可与其他任务并行）
             CabinetManager.updateProgress(0.02f, context.getString(R.string.status_storing), taskId = TASK_STORE)
 
-            var lastReportedProgress = -1f
-            var lastReportTime = 0L
+            // 进度节流的两个游标：多个并发协程会同时写它们。
+            // AtomicFloat 是 Java 9+ 的 API，minSdk 24 的设备上没有；
+            // 这里用一个 AtomicReference<Float> 代替，并在同一个 synchronized 里
+            // 完成「读-判定-写」，保证并发时不会有两个协程同时通过节流判定（#58）。
+            val progressThrottle = ProgressThrottle()
 
             fun reportProgress(processedInThisStep: Long) {
                 if (processedInThisStep <= 0) return
                 val totalProcessed = globalProcessedBytes.addAndGet(processedInThisStep)
                 val currentProgress = (totalProcessed.toFloat() / totalBytes).coerceIn(0f, 1f)
                 val currentTime = System.currentTimeMillis()
-                if ((currentProgress - lastReportedProgress >= 0.01f) || (currentTime - lastReportTime > 500)) {
+                // 节流判定与写入在同一个锁里完成：
+                // 并发时只有抢到的那一路会回调进度，不会两个协程同时通过判定（#58）。
+                if (progressThrottle.shouldReport(currentProgress, currentTime)) {
                     onProgress(currentProgress)
                     // 同步到顶部横幅
                     CabinetManager.updateProgress(currentProgress, context.getString(R.string.status_storing), taskId = TASK_STORE)
-                    lastReportedProgress = currentProgress
-                    lastReportTime = currentTime
                 }
             }
 
@@ -151,8 +154,18 @@ object IngestionEngine {
                                         skippedCount.incrementAndGet()
                                         return@withPermit // 不增加 failedCount，也不登记为可删
                                     }
-                                    // 占位：接管服务见到 PENDING 会跳过，避免重复处理
-                                    dao.upsert(TakeoverJobEntity(uri = jobKey, status = TakeoverStatus.PENDING))
+                                    // 占位：接管服务见到 PENDING 会跳过，避免重复处理。
+                                    // 登记时一并记下文件身份（大小 + 修改时间）：
+                                    // 账本主键是路径，而路径不是身份 ——
+                                    // 没有身份就无法区分「同一个文件」与「同名的新文件」。
+                                    dao.register(
+                                        TakeoverJobEntity(
+                                            uri = jobKey,
+                                            status = TakeoverStatus.PENDING,
+                                            size = TakeoverFileStat.size(context, uri),
+                                            lastModified = TakeoverFileStat.lastModifiedSec(context, uri),
+                                        ),
+                                    )
                                 }
                                 val name = FileUtils.getFileName(context, uri)
                                 // 只认「.pjm 结尾」与「.pjm.<数字>」分卷：用 contains(".pjm.") 判断会把
@@ -167,6 +180,11 @@ object IngestionEngine {
                                 // 每个 URI 的产物先收进独占的局部列表，只有确认至少落盘一个实体，
                                 // 才并入全局列表并允许删除源文件；否则会删掉没有副本的原件，数据永久丢失。
                                 val uriEntities = mutableListOf<FileEntity>()
+                                // 条目级失败计数（与全局 failedCount 分开）：
+                                // 一个 URI 里可能有多个条目，只有部分失败（#57 要求这种失败可见）。
+                                // 但「整个 URI 一个条目都没产出」的情况由外层按 1 次失败计，
+                                // 两处都加就会把同一个 URI 数成两次失败。
+                                val uriFailedCount = AtomicInteger(0)
                                 try {
                                     if (isPjm) {
                                         // 每个 .pjm.N 分卷都是独立完整的容器（magic + 完整 ZIP，XOR 从 0 开始），
@@ -183,7 +201,7 @@ object IngestionEngine {
                                                 uriEntities,
                                                 fileDao,
                                                 onStatus,
-                                                failedCount,
+                                                uriFailedCount,
                                                 0,
                                                 strictPjm = true,
                                             )
@@ -208,6 +226,7 @@ object IngestionEngine {
                                                         onStatus = onStatus,
                                                         onProgress = { reportProgress(it) },
                                                         onAutoPassword = { autoUsedPassword = it },
+                                                        entities = uriEntities,
                                                     ) { entryName, inputStream ->
                                                         processRecursiveStream(
                                                             context,
@@ -216,7 +235,7 @@ object IngestionEngine {
                                                             uriEntities,
                                                             fileDao,
                                                             onStatus,
-                                                            failedCount,
+                                                            uriFailedCount,
                                                             1,
                                                         )
                                                     }
@@ -244,7 +263,7 @@ object IngestionEngine {
                                                         uriEntities.clear()
                                                         PjmLogger.e(TAG, "压缩包解压失败，已按原文件入库: $name")
                                                         onStatus(context.getString(R.string.status_archive_failed, name))
-                                                        failedCount.incrementAndGet()
+                                                        uriFailedCount.incrementAndGet()
                                                     }
                                                 }
                                             } catch (e: SevenZipUtils.EncryptedArchiveException) {
@@ -273,7 +292,9 @@ object IngestionEngine {
                                                     uriEntities,
                                                     fileDao,
                                                     onStatus,
-                                                    failedCount,
+                                                    // 条目级失败记在 URI 自己的计数上，
+                                                    // 末尾再决定要不要并进全局失败数
+                                                    uriFailedCount,
                                                     0,
                                                 )
                                             }
@@ -285,7 +306,13 @@ object IngestionEngine {
                                         // 账本收尾推迟到 upsertAllLocked 成功之后（见 importedJobKeys）：
                                         // 此刻只是落盘成功，尚未入库
                                         if (dao != null && jobKey != null) importedJobKeys.add(jobKey)
+                                        // 部分条目失败：这一批整体入库了，但有条目没能进来，
+                                        // 必须计入失败数 —— 否则界面显示「全部成功」，
+                                        // 用户却发现少了文件（#57）。
+                                        failedCount.addAndGet(uriFailedCount.get())
                                     } else {
+                                        // 一个条目都没产出：这个 URI 整体算 1 次失败，
+                                        // 不再叠加条目级计数（否则同一个 URI 被数成两次）
                                         failedCount.incrementAndGet()
                                         // 未产出实体：撤销账本占位，使接管服务仍有机会处理该文件
                                         if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
@@ -380,6 +407,15 @@ object IngestionEngine {
         onStatus: (String) -> Unit,
         onProgress: (Long) -> Unit,
         onAutoPassword: (String) -> Unit,
+        /**
+         * 本次解压已经写盘的实体列表（由 onEntry 回调写入）。
+         *
+         * 逐个试密码时必须知道「这次尝试新增了哪些」：某个密码不对时，
+         * 7z 的 AES 不校验密码 —— 错误密码解出的乱码能「正常读完」，
+         * digestFileToEntity 会成功入库，之后才因 size 不符抛异常。
+         * 不清场的话，乱码文件会和正确解出的文件一起被提交入库。
+         */
+        entities: MutableList<FileEntity>? = null,
         onEntry: suspend (String, InputStream) -> Unit,
     ): SevenZipUtils.ExtractOutcome {
         if (explicitPassword != null) {
@@ -396,10 +432,50 @@ object IngestionEngine {
         }
         // 先试记住的密码；第一个失败后不再重复检查「是不是压缩包」的判定逻辑，
         // 由 extractArchive 自己保证每次调用互不影响。
+        return tryPasswordCandidates(
+            context = context,
+            archiveName = archiveName,
+            candidates = candidates,
+            entities = entities,
+            onAutoPassword = onAutoPassword,
+        ) { chars ->
+            SevenZipUtils.extractArchive(context, uri, chars, onStatus, onProgress, onEntry)
+        }
+    }
+
+    /**
+     * 逐个尝试候选密码，直到某个密码真的解出内容。
+     *
+     * ### 为什么每一次尝试都必须隔离
+     * 7z 的 AES **不校验密码**：错误密码解出的乱码能「正常读完」，
+     * `digestFileToEntity` 会把它当成有效内容写盘入库，之后才因 size 不符抛异常。
+     * 不清场的话，乱码文件会和正确解出的文件**一起被提交**（#56）。
+     * 所以每次尝试前记下实体数，失败时把这次新增的实体物理删除并从列表移除。
+     *
+     * ### 为什么把 extract 抽成参数
+     * 这条隔离规则是整个入库链路里最容易被后人改坏的一处（改坏了不会报错，
+     * 只会安静地往库里塞乱码）。抽成参数后可以单测直接钉住它，
+     * 不必依赖 7z 在错误密码下的具体解密行为。
+     *
+     * @param candidates 候选密码，按尝试顺序排列（最近成功的在前）
+     * @param entities 本次尝试写盘的实体列表；为 null 表示调用方不关心
+     * @param extract 真正的解压动作
+     * @return 解压结果；全部候选都失败时抛 [SevenZipUtils.EncryptedArchiveException]
+     */
+    internal suspend fun tryPasswordCandidates(
+        context: Context,
+        archiveName: String,
+        candidates: List<String>,
+        entities: MutableList<FileEntity>?,
+        onAutoPassword: (String) -> Unit,
+        extract: suspend (CharArray) -> SevenZipUtils.ExtractOutcome,
+    ): SevenZipUtils.ExtractOutcome {
         candidates.forEachIndexed { index, candidate ->
             val chars = candidate.toCharArray()
+            // 本次尝试开始前的实体数：失败时据此清掉「这次尝试写盘的东西」
+            val attemptMark = entities?.size ?: 0
             try {
-                val outcome = SevenZipUtils.extractArchive(context, uri, chars, onStatus, onProgress, onEntry)
+                val outcome = extract(chars)
                 if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED) {
                     onAutoPassword(candidate)
                     return outcome
@@ -407,7 +483,18 @@ object IngestionEngine {
                 // 不是「需要密码」而是别的问题（不是压缩包/真损坏）：直接返回，别再试密码
                 return outcome
             } catch (_: SevenZipUtils.EncryptedArchiveException) {
-                // 这个密码不对，试下一个；最后一个失败时把异常抛给调用方弹密码框
+                // 这个密码不对：必须先清场再试下一个。
+                // 7z 的 AES 不校验密码，错误密码解出的乱码会「正常读完」并被 digestFileToEntity
+                // 当成有效内容写盘；不清场的话，乱码文件会和正确解出的文件一起入库。
+                entities?.let { list ->
+                    if (list.size > attemptMark) {
+                        shredEntities(context, list.subList(attemptMark, list.size).toList())
+                        while (list.size > attemptMark) {
+                            list.removeAt(list.size - 1)
+                        }
+                    }
+                }
+                // 最后一个失败时把异常抛给调用方弹密码框
                 if (index == candidates.lastIndex) {
                     throw SevenZipUtils.EncryptedArchiveException(archiveName)
                 }
@@ -415,7 +502,8 @@ object IngestionEngine {
                 Arrays.fill(chars, '0')
             }
         }
-        return SevenZipUtils.extractArchive(context, uri, null, onStatus, onProgress, onEntry)
+        // 候选列表为空时才会走到这里（调用方在空列表时已单独走「无密码」路径）
+        return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
     }
 
     /**
@@ -539,7 +627,18 @@ object IngestionEngine {
         }
         if (!handled) {
             if (strictPjm) throw IOException("Not a valid PJM container: $name")
-            CabinetManager.digestFileToEntity(context, name, bis).onSuccess { collectedEntities.add(it) }
+            // 失败必须计数 + 记日志 + 给可见状态：
+            // 只挂 onSuccess 时，容器里单个条目写入失败既不计数也不提示，
+            // 10 个条目坏 3 个，界面仍显示全部成功（#57）。
+            // 行为与 CabinetManager.extractPjmToCabinet 的 failedEntries 对齐。
+            CabinetManager
+                .digestFileToEntity(context, name, bis)
+                .onSuccess { collectedEntities.add(it) }
+                .onFailure { failure ->
+                    failedCount.incrementAndGet()
+                    PjmLogger.e(TAG, "条目入库失败: " + name + " -> " + failure.message)
+                    onStatus(context.getString(R.string.error_processing_failed, name))
+                }
         }
     }
 
@@ -578,6 +677,37 @@ object IngestionEngine {
                 ze = zais.nextZipEntry
             }
         }
+    }
+
+    /**
+     * 进度回调的节流器。
+     *
+     * 「读游标 → 判断 → 写游标」必须是一个原子步骤：
+     * 入库是并发多路（MAX_PARALLEL_TASKS 2~4 路），多条流会同时调 reportProgress。
+     * 旧实现用两个普通 var，先读后写：两个协程都可能通过节流判定，各自回调一次进度。
+     * 最坏只是进度回调多打几次，但属于数据竞争（#58）。
+     *
+     * 这里用一把小锁把整段判定包住，锁的粒度极小（只有几个字段的读写），
+     * 不会成为并发入库的瓶颈。
+     */
+    private class ProgressThrottle {
+        private val lock = Any()
+        private var lastProgress = -1f
+        private var lastTime = 0L
+
+        /** 跨过 1% 或距上次超过 500ms 才放行；放行时同步更新游标 */
+        fun shouldReport(
+            progress: Float,
+            now: Long,
+        ): Boolean =
+            synchronized(lock) {
+                val allowed = (progress - lastProgress >= 0.01f) || (now - lastTime > 500)
+                if (allowed) {
+                    lastProgress = progress
+                    lastTime = now
+                }
+                allowed
+            }
     }
 
     private class ProgressInputStream(

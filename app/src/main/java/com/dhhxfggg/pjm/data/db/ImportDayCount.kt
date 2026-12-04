@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.data.db
 
+import androidx.room.ColumnInfo
+
 /**
  * 入库热力图的单日聚合结果。
  *
@@ -9,6 +11,6 @@ package com.dhhxfggg.pjm.data.db
  * @param count 当天入库的文件数
  */
 data class ImportDayCount(
-    @androidx.room.ColumnInfo(name = "epochDay") val epochDay: Int,
+    @ColumnInfo(name = "epochDay") val epochDay: Int,
     val count: Int,
 )

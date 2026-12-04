@@ -6,6 +6,9 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -192,27 +195,36 @@ class ThumbnailSyncManager
             val batchByPath = missing.associateBy { it.relativePath }
             val batch = batchPaths.mapNotNull { batchByPath[it] }
             var generated = 0
-            batch.forEach { entity ->
-                if (CabinetManager.isOperationActive) return true
-                decodeSemaphore.withPermit {
-                    withContext(Dispatchers.IO) {
-                        try {
-                            if (ThumbnailCache.generateVideoThumbnail(context, entity) != null) {
-                                generated++
-                                // 这个视频能出缩略图，把它从失败计数里清掉
-                                failedAttempts.remove(entity.relativePath)
-                            } else {
-                                // 解码失败（0 字节、编码不支持、分片流）的视频永远生成不出缩略图；
-                                // 记次数，超过阈值后本轮跳过，避免每轮都白解一遍。
-                                val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
-                                failedAttempts[entity.relativePath] = attempts
+            // 必须真的并发，否则 decodeSemaphore(3) 形同虚设（#82）：
+            // 旧实现是 batch.forEach { ... decodeSemaphore.withPermit { ... } }，
+            // forEach 本身串行 —— 同一时刻只有 1 个解码在跑，信号量的许可数毫无意义。
+            // 改成 async 并发发起、由信号量限流。
+            coroutineScope {
+                batch
+                    .map { entity ->
+                        async {
+                            if (CabinetManager.isOperationActive) return@async
+                            decodeSemaphore.withPermit {
+                                withContext(Dispatchers.IO) {
+                                    try {
+                                        if (ThumbnailCache.generateVideoThumbnail(context, entity) != null) {
+                                            generated++
+                                            // 这个视频能出缩略图，把它从失败计数里清掉
+                                            failedAttempts.remove(entity.relativePath)
+                                        } else {
+                                            // 解码失败（0 字节、编码不支持、分片流）的视频永远生成不出缩略图；
+                                            // 记次数，超过阈值后本轮跳过，避免每轮都白解一遍。
+                                            val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
+                                            failedAttempts[entity.relativePath] = attempts
+                                        }
+                                    } catch (_: Exception) {
+                                        val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
+                                        failedAttempts[entity.relativePath] = attempts
+                                    }
+                                }
                             }
-                        } catch (_: Exception) {
-                            val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
-                            failedAttempts[entity.relativePath] = attempts
                         }
-                    }
-                }
+                    }.awaitAll()
             }
             // 本轮真的产出了缩略图 → 重置退避；一个都没产出说明卡在坏文件上
             if (generated > 0) idleRounds = 0

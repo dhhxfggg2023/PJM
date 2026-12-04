@@ -605,10 +605,13 @@ private fun loadDirEntries(
     }
 
     if (currentRawDir.absolutePath.endsWith("Android/data")) {
+        // 这一层是「包名 → 该应用的数据目录」，不是普通目录列表。
+        // File(appDir).isDirectory 在 API 30+ 且没有特权时恒为 false（系统拦住了 stat），
+        // 而点击处理的第一行就是 `if (!isDirectory) return@FolderItem`：
+        // 于是进不去目录、也走不到「按应用授权」——整层是死条目。
+        // 这一层一律按目录对待：能不能读由点进去之后的 SAF/特权分支决定。
         return installedApps.map { (name, pkg, appInfo) ->
-            val appDir = File(currentRawDir, pkg)
-            val isDir = appDir.isDirectory
-            DirEntry(name, appDir, appInfo, isDir, if (isDir) null else appDir.length())
+            DirEntry(name, File(currentRawDir, pkg), appInfo, isDirectory = true, fileSize = null)
         }
     }
 

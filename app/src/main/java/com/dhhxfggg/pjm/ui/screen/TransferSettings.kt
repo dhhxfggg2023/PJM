@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.File
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MonitorSmartphone
+import com.composables.icons.lucide.ShieldAlert
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.util.FileUtils
@@ -48,6 +51,8 @@ import com.dhhxfggg.pjm.ui.viewmodel.TransferViewModel
 internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewModel()) {
     val state by transferViewModel.state.collectAsStateWithLifecycle()
     var mode by remember { mutableIntStateOf(0) } // 0 = 发到电脑，1 = 从电脑取回
+    // Android 10 及以下开启传输服务前的风险确认（令牌文件在共享存储里，见 #153）
+    var showLegacyTokenWarning by remember { mutableStateOf(false) }
     Column(
         modifier =
             Modifier
@@ -95,7 +100,18 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 title = stringResource(R.string.transfer_start_service),
                 description = stringResource(R.string.transfer_start_service_desc),
                 checked = state.serverRunning,
-                onCheckedChange = { transferViewModel.toggleServer() },
+                onCheckedChange = { enabled ->
+                    // Android 10 及以下：令牌文件写在共享存储里，同机任何持有存储权限的应用
+                    // 都能读到并连上回环服务把整个资源柜拖走（#153）。
+                    // 这个版本上没有既能让 PC 读到令牌、又不暴露给其它应用的通道
+                    // （adb shell 读不了 release 包的私有目录），因此改为**显式告知**：
+                    // 用户确认后才允许开启服务。
+                    if (enabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        showLegacyTokenWarning = true
+                    } else {
+                        transferViewModel.toggleServer()
+                    }
+                },
             )
         }
 
@@ -145,6 +161,25 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
 
         // 末尾补出底栏高度（和设置页其它子页一致，见 SettingsBottomSpacer）
         SettingsBottomSpacer()
+    }
+    if (showLegacyTokenWarning) {
+        PjmAeroDialog(
+            onDismissRequest = { showLegacyTokenWarning = false },
+            title = stringResource(R.string.transfer_legacy_token_title),
+            icon = { Icon(Lucide.ShieldAlert, null, tint = MaterialTheme.colorScheme.error) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLegacyTokenWarning = false
+                        transferViewModel.toggleServer()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(R.string.action_continue_anyway)) }
+            },
+            dismissButton = { TextButton(onClick = { showLegacyTokenWarning = false }) { Text(stringResource(R.string.action_cancel)) } },
+        ) {
+            Text(stringResource(R.string.transfer_legacy_token_msg), style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
