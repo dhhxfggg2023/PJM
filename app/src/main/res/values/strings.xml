@@ -20,7 +20,7 @@
     <string name="action_close">关闭</string>
     <string name="action_shred_now">立即粉碎</string>
     <string name="action_grant_now">立即授权</string>
-    <string name="action_skip_permission">暂不授予，仅使用本地保险库</string>
+    <string name="action_skip_permission">暂不授予，仅使用本地资源柜</string>
     <string name="action_open_settings">前往系统设置确认权限</string>
     <string name="action_dismiss">知道了</string>
     <string name="action_repair_now">立即修复</string>
@@ -109,8 +109,8 @@
     <string name="cat_texts_display">文本</string>
     <string name="cat_audios_display">音频库</string>
     <string name="cat_others_display">其他</string>
-    <string name="empty_vault_msg">还没有文件</string>
-    <string name="empty_vault_hint">把文件「分享」到 PJM 即可自动入库</string>
+    <string name="empty_cabinet_msg">还没有文件</string>
+    <string name="empty_cabinet_hint">把文件「分享」到 PJM 即可自动入库</string>
     <string name="discovery_empty_title">这里还没有内容</string>
     <string name="discovery_empty_hint">把图片或视频分享到 PJM，这里就会出现</string>
     <string name="toast_integrity_sweep_found">完整性抽查发现 %1$d 个文件异常，详见「导出日志」</string>
@@ -161,7 +161,7 @@
     <string name="dialog_msg_bili_merged_found_count">发现 %1$d 个视频文件（含子文件夹），请选择：</string>
 
     <!-- Settings -->
-    <string name="setting_category_automation_vault">自动化与存放</string>
+    <string name="setting_category_automation_cabinet">自动化与存放</string>
     <string name="setting_auto_delete_original">存放后自动清理原图</string>
     <string name="setting_auto_delete_original_desc">进入保险箱，原件即消失（需系统授权）</string>
     <string name="action_store_and_classify">📥 存放并自动分类</string>
@@ -245,7 +245,7 @@
 
     <!-- UI Labels -->
     <string name="main_title">PJM 资源柜</string>
-    <string name="label_vault_usage">保险库占用详情</string>
+    <string name="label_cabinet_usage">资源柜占用详情</string>
     <string name="label_category_count">共 %1$d 个项目</string>
     <string name="label_file_size">大小: %1$s</string>
     <string name="label_selected_count">已选中 %1$d 项</string>
@@ -579,7 +579,7 @@
     <string name="discovery_default_cat_hint">进入发现页时先打开哪一个（之后手动切换的不会被覆盖）</string>
     <string name="discovery_random_rules">随机规则</string>
     <string name="discovery_random_rules_hint">每个分类都是全库随机、一轮内不重复，看完一轮自动重新开始；视频/音频播完自动切到下一条。</string>
-    <string name="settings_cat_vault_cover">库封面</string>
+    <string name="settings_cat_cabinet_cover">库封面</string>
     <string name="settings_title_random_cover">显示随机封面</string>
     <string name="settings_desc_random_cover">首页每个分类用随机一张图当封面；关掉只显示分类图标</string>
     <string name="settings_label_cover_refresh">更换频率</string>

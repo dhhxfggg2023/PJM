@@ -7,8 +7,8 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.VaultManager
-import com.dhhxfggg.pjm.domain.util.VaultNaming
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetNaming
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -56,13 +56,13 @@ class RandomPickController(
     ) {
         scope.launch {
             // 同一任务（打包）防连点，不同任务可并发
-            if (!VaultManager.tryBeginOperation(VaultManager.TASK_ENCRYPT)) {
+            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_ENCRYPT)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 onDone(false)
                 return@launch
             }
             try {
-                VaultManager.updateProgress(0.05f, app.getString(R.string.status_random_pick), taskId = VaultManager.TASK_ENCRYPT)
+                CabinetManager.updateProgress(0.05f, app.getString(R.string.status_random_pick), taskId = CabinetManager.TASK_ENCRYPT)
                 // 从图片库随机取 count 张，不足时取全部
                 val entities = pickRandomImages(count.coerceIn(1, MAX_RANDOM_PICK))
                 if (entities.isEmpty()) {
@@ -73,7 +73,7 @@ class RandomPickController(
                 // 实体 → 库内文件 → Uri，任一步失败即跳过该条
                 val images =
                     entities.mapNotNull { entity ->
-                        val f = VaultManager.getFileFromEntity(app, entity)
+                        val f = CabinetManager.getFileFromEntity(app, entity)
                         if (f.exists()) Uri.fromFile(f) else null
                     }
                 if (images.isEmpty()) {
@@ -81,37 +81,37 @@ class RandomPickController(
                     onDone(false)
                     return@launch
                 }
-                VaultManager.updateProgress(0.1f, app.getString(R.string.status_encrypting), taskId = VaultManager.TASK_ENCRYPT)
-                val timeStamp = VaultNaming.readableTimestamp()
+                CabinetManager.updateProgress(0.1f, app.getString(R.string.status_encrypting), taskId = CabinetManager.TASK_ENCRYPT)
+                val timeStamp = CabinetNaming.readableTimestamp()
                 // 抽取数量有限，不需要分卷，直接生成单个 .pjm 容器
                 val result =
-                    VaultManager.packUrisSingle(
+                    CabinetManager.packUrisSingle(
                         context = app,
                         uris = images,
-                        category = VaultManager.CAT_PJM,
+                        category = CabinetManager.CAT_PJM,
                         baseName = "Random_$timeStamp",
                         fileDao = fileDao,
                         onProgress = { p ->
-                            VaultManager.updateProgress(
+                            CabinetManager.updateProgress(
                                 0.1f + 0.85f * p,
                                 app.getString(R.string.status_encrypting),
-                                taskId = VaultManager.TASK_ENCRYPT,
+                                taskId = CabinetManager.TASK_ENCRYPT,
                             )
                         },
                     )
                 if (result.isSuccess) {
-                    VaultManager.updateProgress(
+                    CabinetManager.updateProgress(
                         1f,
                         app.getString(R.string.toast_random_pick_done, images.size),
-                        taskId = VaultManager.TASK_ENCRYPT,
+                        taskId = CabinetManager.TASK_ENCRYPT,
                     )
                     AppNoticeBus.success(title = app.getString(R.string.toast_random_pick_done, images.size))
                     onDone(true)
                 } else {
-                    VaultManager.updateProgress(
+                    CabinetManager.updateProgress(
                         0f,
                         app.getString(R.string.error_export_failed_simple),
-                        taskId = VaultManager.TASK_ENCRYPT,
+                        taskId = CabinetManager.TASK_ENCRYPT,
                         isError = true,
                     )
                     onDone(false)
@@ -126,8 +126,8 @@ class RandomPickController(
                 onDone(false)
             } finally {
                 // 取消或异常路径同样要释放占位，否则 TASK_ENCRYPT 会永久卡死
-                VaultManager.clearProgress(VaultManager.TASK_ENCRYPT)
-                VaultManager.endOperation(VaultManager.TASK_ENCRYPT)
+                CabinetManager.clearProgress(CabinetManager.TASK_ENCRYPT)
+                CabinetManager.endOperation(CabinetManager.TASK_ENCRYPT)
             }
         }
     }
@@ -156,7 +156,7 @@ class RandomPickController(
             }
             val files =
                 entities.mapNotNull { entity ->
-                    VaultManager.getFileFromEntity(app, entity).takeIf { it.exists() }
+                    CabinetManager.getFileFromEntity(app, entity).takeIf { it.exists() }
                 }
             if (files.isEmpty()) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_random_pick_empty))
@@ -175,7 +175,7 @@ class RandomPickController(
      * offset 因并发删改落空（返回 null）时跳过该条，返回实际取到的数量。
      */
     private suspend fun pickRandomImages(count: Int): List<com.dhhxfggg.pjm.data.model.FileEntity> {
-        val total = fileDao.getCountByCategory(VaultManager.CAT_IMAGES)
+        val total = fileDao.getCountByCategory(CabinetManager.CAT_IMAGES)
         if (total <= 0) return emptyList()
         val wanted = count.coerceAtMost(total)
         // 稀疏 Fisher–Yates：只维护 wanted 个选中 offset，空间是 O(wanted) 而非 O(total)。
@@ -192,7 +192,7 @@ class RandomPickController(
             picked[i] = a
         }
         val offsets = (0 until wanted).map { j -> picked[j] ?: j }
-        return offsets.mapNotNull { offset -> fileDao.getFileByOffset(VaultManager.CAT_IMAGES, offset) }
+        return offsets.mapNotNull { offset -> fileDao.getFileByOffset(CabinetManager.CAT_IMAGES, offset) }
     }
 
     companion object {

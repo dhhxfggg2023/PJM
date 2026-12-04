@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
      */
     private var pendingSystemDeleteForTakeover: List<Uri>? = null
 
-    // 权限门：Android 11+ 的「所有文件访问」允许用户跳过（保险库本身不需要它）
+    // 权限门：Android 11+ 的「所有文件访问」允许用户跳过（资源柜本身不需要它）
     private var permissionBypassed by mutableStateOf(false)
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
 
@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
             val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
             val settings = uiState.settings
             // 多任务进度模型 —— 并行的后台任务各自独立进度条
-            val activeTasks by VaultManager.activeTasks.collectAsStateWithLifecycle()
+            val activeTasks by CabinetManager.activeTasks.collectAsStateWithLifecycle()
             // 同一时间只显示一条进度：多个任务叠三根进度条既挤又互相遮挡
             val activeList = activeTasks.filter { it.isActive }
             val opTasks = activeList.take(1)
@@ -291,7 +291,7 @@ class MainActivity : ComponentActivity() {
                                             message = task.message,
                                             isIndeterminate = task.isIndeterminate,
                                             stages = task.stages,
-                                            onCancel = { VaultManager.requestCancelTask(task.taskId) },
+                                            onCancel = { CabinetManager.requestCancelTask(task.taskId) },
                                         )
                                     }
                                 }
@@ -379,7 +379,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         PermissionScreen(
                             onOpenSettings = { PermissionManager.openPermissionSettings(this@MainActivity) },
-                            // Android 11+ 只把「所有文件访问」当作可选能力：本地保险库本身不需要它。
+                            // Android 11+ 只把「所有文件访问」当作可选能力：本地资源柜本身不需要它。
                             // Android 10 及以下是运行时权限，由 requestMissingPermissions() 直接弹系统框。
                             onSkip =
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -785,7 +785,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getStringExtra("shortcutId") ==
             "cabinet"
         ) {
-            initialRoute.value = Screen.FileViewer.createRoute(VaultManager.CAT_OTHERS)
+            initialRoute.value = Screen.FileViewer.createRoute(CabinetManager.CAT_OTHERS)
             return
         }
         val uris =
@@ -807,7 +807,7 @@ class MainActivity : ComponentActivity() {
         //
         // 所有判定合并到【一次】handleStore 调用。
         // 原实现先按文件名送走一批 pjm，再异步按魔数送走第二批 —— 同一次分享可能触发
-        // 两次 VaultService.startStore，而第二个会被同 taskId 的防连点直接忽略：
+        // 两次 CabinetService.startStore，而第二个会被同 taskId 的防连点直接忽略：
         // 第二批文件静默不入库，用户毫无感知。
         lifecycleScope.launch {
             val (allPjm, rest) =

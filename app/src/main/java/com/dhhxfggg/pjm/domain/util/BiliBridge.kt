@@ -49,7 +49,7 @@ object BiliBridge {
         rootUri: Uri,
         onProgress: (String) -> Unit = {},
     ): List<BiliCacheItem> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             val traceId = PjmLogger.generateTraceId()
             val finalResults = mutableListOf<BiliCacheItem>()
 
@@ -298,7 +298,7 @@ object BiliBridge {
         context: Context,
         items: List<MergedVideoItem>,
     ): Boolean =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             if (items.isEmpty()) return@withContext false
             val paths = items.mapNotNull { it.shizukuPath ?: (it.uri.path?.takeIf { p -> p.startsWith("/") }) }
             if (paths.isEmpty() || paths.any { !isInsideBiliDownload(it.substringBeforeLast('/')) }) return@withContext false
@@ -469,7 +469,7 @@ object BiliBridge {
         rootUri: Uri,
         onProgress: (String) -> Unit = {},
     ): List<MergedVideoItem> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             val results = mutableListOf<MergedVideoItem>()
             try {
                 // 特权服务可用时，用 shell 身份扫描（拿到真实路径，删除可靠）。

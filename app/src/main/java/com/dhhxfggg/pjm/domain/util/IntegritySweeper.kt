@@ -73,14 +73,14 @@ object IntegritySweeper {
      * - fp: 前缀：视频感知指纹，与 MD5 不可比
      * - 视频文件：历史数据可能写入无前缀的感知指纹，一律不按 MD5 比对
      *
-     * 规则只在此处定义，`VaultScanner.checkIntegrity` 复用同一判定，避免两处漂移。
+     * 规则只在此处定义，`CabinetScanner.checkIntegrity` 复用同一判定，避免两处漂移。
      */
     fun isHashComparable(
         contentHash: String?,
         fileName: String,
     ): Boolean {
         if (contentHash == null) return false
-        if (contentHash.startsWith(VaultScanner.VIDEO_FP_PREFIX)) return false
+        if (contentHash.startsWith(CabinetScanner.VIDEO_FP_PREFIX)) return false
         return !FileUtils.isVideoFile(fileName)
     }
 
@@ -142,7 +142,7 @@ object IntegritySweeper {
             withContext(Dispatchers.IO) {
                 // 让位用户操作：抽查不紧急，不与导入、删除抢 IO；等待上限见 [MAX_BUSY_WAIT_MS]
                 var waited = 0L
-                while (VaultManager.isOperationActive && waited < MAX_BUSY_WAIT_MS) {
+                while (CabinetManager.isOperationActive && waited < MAX_BUSY_WAIT_MS) {
                     delay(BUSY_POLL_MS)
                     waited += BUSY_POLL_MS
                 }
@@ -170,14 +170,14 @@ object IntegritySweeper {
                 val problems = mutableListOf<String>()
 
                 batch.forEach { entity ->
-                    val file = VaultManager.getFileFromEntity(context, entity)
+                    val file = CabinetManager.getFileFromEntity(context, entity)
                     if (!file.exists()) {
                         missing++
                         problems += "${entity.name} ｜ 文件已丢失"
                         return@forEach
                     }
                     if (isHashComparable(entity.contentHash, entity.name)) {
-                        val actual = VaultScanner.calculateHash(file)
+                        val actual = CabinetScanner.calculateHash(file)
                         when {
                             // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
                             // 直接与已存哈希比较恒为不相等，会把健康文件误报为已损坏

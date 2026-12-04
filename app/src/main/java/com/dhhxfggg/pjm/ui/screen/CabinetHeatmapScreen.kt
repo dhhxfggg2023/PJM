@@ -60,21 +60,21 @@ import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.FileUtils
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.viewmodel.SizeBucket
 import com.dhhxfggg.pjm.ui.viewmodel.SizeHistogram
-import com.dhhxfggg.pjm.ui.viewmodel.VaultHeatmapViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.CabinetHeatmapViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.formatEpochDay
 
 /**
  * 入库热力图（按天网格着色）+ 各分类的单个文件大小分布。
  *
- * 入口：首页「保险库占用」卡片长按；单击仍是刷新封面的小彩蛋。
+ * 入口：首页「资源柜占用」卡片长按；单击仍是刷新封面的小彩蛋。
  * 整块格子用一张 Canvas 画完 —— 53×7=371 个格子若各建一个 Composable，
  * 进页面那一刻就会掉帧。
  */
 @Composable
-fun VaultHeatmapScreen(
+fun CabinetHeatmapScreen(
     onBack: () -> Unit,
     bottomPadding: Dp = 0.dp,
     /**
@@ -85,7 +85,7 @@ fun VaultHeatmapScreen(
      * 路由由 Navigation 统一接线，这里只暴露回调；默认空实现 = 点击无反应。
      */
     onOpenSizeFilter: (category: String, sizeMin: Long, sizeMax: Long) -> Unit = { _, _, _ -> },
-    viewModel: VaultHeatmapViewModel = hiltViewModel(),
+    viewModel: CabinetHeatmapViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var selectedDay by remember { mutableStateOf<Long?>(null) }
@@ -408,13 +408,13 @@ private fun bandOf(
 
 private val SIZE_CATEGORIES =
     listOf(
-        VaultManager.CAT_IMAGES to R.string.cat_short_images,
-        VaultManager.CAT_VIDEOS to R.string.cat_short_videos,
-        VaultManager.CAT_BILI_VIDEOS to R.string.cat_short_bili_videos,
-        VaultManager.CAT_AUDIOS to R.string.cat_short_audios,
-        VaultManager.CAT_TEXTS to R.string.cat_short_texts,
-        VaultManager.CAT_OTHERS to R.string.cat_short_others,
-        VaultManager.CAT_PJM to R.string.cat_short_pjm,
+        CabinetManager.CAT_IMAGES to R.string.cat_short_images,
+        CabinetManager.CAT_VIDEOS to R.string.cat_short_videos,
+        CabinetManager.CAT_BILI_VIDEOS to R.string.cat_short_bili_videos,
+        CabinetManager.CAT_AUDIOS to R.string.cat_short_audios,
+        CabinetManager.CAT_TEXTS to R.string.cat_short_texts,
+        CabinetManager.CAT_OTHERS to R.string.cat_short_others,
+        CabinetManager.CAT_PJM to R.string.cat_short_pjm,
     )
 
 /**

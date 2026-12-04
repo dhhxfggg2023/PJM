@@ -5,14 +5,14 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import java.io.File
 
 /**
- * 保险库在应用私有目录中的路径布局。
+ * 资源柜在应用私有目录中的路径布局。
  *
  * 布局为 `filesDir/pjm_vault/<category>/<UUID>.<ext>`；relativePath 是相对 `pjm_vault`
  * 的路径（如 `pjm/xxx.pjm.1`），数据库索引只存这个相对路径。
  */
-object VaultPaths {
-    /** 保险库根目录名（相对 filesDir） */
-    const val VAULT_ROOT = "pjm_vault"
+object CabinetPaths {
+    /** 资源柜根目录名（相对 filesDir） */
+    const val CABINET_ROOT = "pjm_vault"
 
     /**
      * 已确认存在的目录路径集合。目录只会被清空文件、不会被删除，因此进程内只需
@@ -27,32 +27,32 @@ object VaultPaths {
         return dir
     }
 
-    /** vault 根目录（filesDir/pjm_vault），首次使用时创建 */
-    fun vaultRoot(context: Context): File = ensureDir(File(context.filesDir, VAULT_ROOT))
+    /** cabinet 根目录（filesDir/pjm_vault），首次使用时创建 */
+    fun cabinetRoot(context: Context): File = ensureDir(File(context.filesDir, CABINET_ROOT))
 
     /** 分类目录（filesDir/pjm_vault/<category>），首次使用时创建 */
     fun getCategoryDir(
         context: Context,
         category: String,
-    ): File = ensureDir(File(context.filesDir, "$VAULT_ROOT/$category"))
+    ): File = ensureDir(File(context.filesDir, "$CABINET_ROOT/$category"))
 
     /** 由实体定位磁盘文件（相对 pjm_vault 拼接） */
     fun getFileFromEntity(
         context: Context,
         entity: FileEntity,
-    ): File = File(vaultRoot(context), entity.relativePath)
+    ): File = File(cabinetRoot(context), entity.relativePath)
 
     /** 由相对路径定位磁盘文件 */
     fun getFileByRelativePath(
         context: Context,
         relativePath: String,
-    ): File = File(vaultRoot(context), relativePath)
+    ): File = File(cabinetRoot(context), relativePath)
 
     /** 磁盘文件 → 相对 pjm_vault 的路径（供数据库索引） */
     fun getRelativePath(
         context: Context,
         file: File,
-    ): String = file.absolutePath.removePrefix(vaultRoot(context).absolutePath).trimStart(File.separatorChar)
+    ): String = file.absolutePath.removePrefix(cabinetRoot(context).absolutePath).trimStart(File.separatorChar)
 
     /**
      * 生成入库目标路径。
@@ -62,7 +62,7 @@ object VaultPaths {
      *
      * @param importedAt 入库时间；命名与 entity.importedAt 必须用同一个时间戳
      */
-    fun getNextVaultPath(
+    fun getNextCabinetPath(
         context: Context,
         category: String,
         originalName: String,
@@ -76,12 +76,12 @@ object VaultPaths {
         val extension = safeName.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 32 }.orEmpty()
         val suffix = if (extension.isEmpty()) "" else "." + extension
         val base =
-            if (category == VaultCategories.CAT_IMAGES) {
+            if (category == CabinetCategories.CAT_IMAGES) {
                 // 保留到毫秒（take(18) = yyyyMMdd_HHmmssSSS）：只截到秒时，同一秒内入库的两张图
                 // 会生成完全相同的「时间部分」，而物理名只靠末尾 16 位 UUID 区分 ——
                 // 全量同步按磁盘名重建索引、导出/分享按显示名落盘时，
                 // 同秒入库的图片于是得到同名文件，互相覆盖。
-                "PJM_" + VaultNaming.formatReadable(importedAt)
+                "PJM_" + CabinetNaming.formatReadable(importedAt)
             } else {
                 if (extension.isEmpty()) safeName else safeName.dropLast(extension.length + 1).ifBlank { "file" }
             }

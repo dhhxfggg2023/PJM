@@ -149,13 +149,13 @@ object ImageFingerprintCache {
         context: Context,
         entity: FileEntity,
     ): PerceptualData? {
-        val file = VaultManager.getFileFromEntity(context, entity)
+        val file = CabinetManager.getFileFromEntity(context, entity)
         if (!file.exists() || !FileUtils.isImageFile(entity.name)) return null
         return try {
             val decoded = decodeSampledWithBounds(file, FP_WIDTH) ?: return null
             val bmp = decoded.first
             try {
-                val dHash = VaultManager.dHash64(bmp)
+                val dHash = CabinetManager.dHash64(bmp)
                 val gray32 = buildSquareGray(bmp, 32) ?: return null
                 val verifySig = buildWidthGray(bmp, VERIFY_SIG_WIDTH) ?: return null
                 PerceptualData(
@@ -342,12 +342,12 @@ object ImageFingerprintCache {
         context: Context,
         entity: FileEntity,
     ): ImageFingerprint? {
-        val file = VaultManager.getFileFromEntity(context, entity)
+        val file = CabinetManager.getFileFromEntity(context, entity)
         if (!file.exists() || !FileUtils.isImageFile(entity.name)) return null
         return try {
             val decoded = decodeSampledWithBounds(file, FP_WIDTH) ?: return null
             try {
-                val dHash = VaultManager.dHash64(decoded.first)
+                val dHash = CabinetManager.dHash64(decoded.first)
                 ImageFingerprint(dHash, decoded.second.first, decoded.second.second)
             } finally {
                 // 显式回收解码后的 Bitmap，降低批量处理时的 GC 压力
@@ -441,8 +441,8 @@ object ImageFingerprintCache {
         e1: FileEntity,
         e2: FileEntity,
     ): Boolean {
-        val f1 = VaultManager.getFileFromEntity(context, e1)
-        val f2 = VaultManager.getFileFromEntity(context, e2)
+        val f1 = CabinetManager.getFileFromEntity(context, e1)
+        val f2 = CabinetManager.getFileFromEntity(context, e2)
         if (!f1.exists() || !f2.exists()) return false
 
         val b1 = readBounds(f1) ?: return false
@@ -598,7 +598,7 @@ object ImageFingerprintCache {
         entity: FileEntity,
     ): ByteArray? {
         getGray32(context, entity)?.let { return it }
-        val file = VaultManager.getFileFromEntity(context, entity)
+        val file = CabinetManager.getFileFromEntity(context, entity)
         if (!file.exists()) return null
         return try {
             val decoded = decodeSampledWithBounds(file, 64)?.first ?: return null

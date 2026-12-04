@@ -43,14 +43,14 @@ class RandomOffsetSamplingTest {
     }
 
     @Test
-    fun sampleNeverExceedsVaultSize() {
+    fun sampleNeverExceedsCabinetSize() {
         val out = sample(3, 50, Random(1))
         assertEquals(3, out.size)
         assertEquals(setOf(0, 1, 2), out.toSet())
     }
 
     @Test
-    fun emptyVaultYieldsNoOffsets() {
+    fun emptyCabinetYieldsNoOffsets() {
         assertTrue(sample(0, 10, Random(1)).isEmpty())
     }
 }

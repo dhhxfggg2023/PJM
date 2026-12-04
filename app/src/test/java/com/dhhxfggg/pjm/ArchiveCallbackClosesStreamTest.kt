@@ -20,7 +20,7 @@ import java.util.zip.ZipOutputStream
  *
  * 回归目标（我在加 CRC 校验时引入的严重回归）：
  * 为了校验 CRC，onEntry 返回后要把剩余字节读干再比对。但消费方
- * （VaultManager.digestFileToEntity）会在 finally 里关闭传入流，
+ * （CabinetManager.digestFileToEntity）会在 finally 里关闭传入流，
  * 于是 drain 读到的是已关闭的流，抛 IOException("Stream closed")，
  * 整个压缩包被判定 FAILED —— zip 自动解包 100% 失效，且每个包都记一次失败。
  *
@@ -51,7 +51,7 @@ class ArchiveCallbackClosesStreamTest {
         val outcome =
             runBlocking {
                 SevenZipUtils.extractArchive(context, Uri.fromFile(f)) { _, input ->
-                    // 模拟 VaultManager.digestFileToEntity：读完后在 finally 里关闭传入流
+                    // 模拟 CabinetManager.digestFileToEntity：读完后在 finally 里关闭传入流
                     input.readBytes()
                     input.close()
                 }

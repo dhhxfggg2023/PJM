@@ -6,8 +6,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.domain.util.CryptoUtils
-import com.dhhxfggg.pjm.domain.util.VaultManager
-import com.dhhxfggg.pjm.domain.util.VaultPackager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetPackager
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -127,10 +127,10 @@ class CryptoRoundTripTest {
 
         val volumes =
             runBlocking {
-                VaultPackager.packUrisWithSplitting(
+                CabinetPackager.packUrisWithSplitting(
                     context = context,
                     uris = files.map { Uri.fromFile(it) },
-                    category = VaultManager.CAT_PJM,
+                    category = CabinetManager.CAT_PJM,
                     baseName = "TestPack",
                     fileDao = db.fileDao(),
                     onProgress = {},
@@ -142,9 +142,9 @@ class CryptoRoundTripTest {
         assertTrue("Expected multiple volumes, got $volumeCount", volumeCount >= 2)
 
         // 每个分卷独立解密，验证内容
-        val vaultDir = VaultManager.getCategoryDir(context, VaultManager.CAT_PJM)
+        val cabinetDir = CabinetManager.getCategoryDir(context, CabinetManager.CAT_PJM)
         val volumeFiles =
-            vaultDir
+            cabinetDir
                 .listFiles()
                 ?.filter { it.name.startsWith("TestPack.pjm.") }
                 ?.sortedBy { it.name.substringAfterLast('.').toInt() }

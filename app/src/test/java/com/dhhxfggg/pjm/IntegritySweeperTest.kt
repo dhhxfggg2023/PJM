@@ -7,8 +7,8 @@ import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.IntegritySweeper
-import com.dhhxfggg.pjm.domain.util.VaultManager
-import com.dhhxfggg.pjm.domain.util.VaultScanner
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetScanner
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,16 +55,16 @@ class IntegritySweeperTest {
         db.close()
     }
 
-    /** 往保险库目录写一个文件并登记到数据库，返回登记后的实体 */
+    /** 往资源柜目录写一个文件并登记到数据库，返回登记后的实体 */
     private fun putFile(
         name: String,
         content: ByteArray,
         category: String = "images",
         contentHashOverride: String? = null,
     ): FileEntity {
-        val dir = VaultManager.getCategoryDir(context, category).apply { mkdirs() }
+        val dir = CabinetManager.getCategoryDir(context, category).apply { mkdirs() }
         val f = File(dir, name).apply { writeBytes(content) }
-        val hash = contentHashOverride ?: VaultScanner.calculateHash(f)
+        val hash = contentHashOverride ?: CabinetScanner.calculateHash(f)
         return FileEntity(
             relativePath = "$category/$name",
             name = name,
@@ -91,10 +91,10 @@ class IntegritySweeperTest {
         assertFalse(IntegritySweeper.isHashComparable("d41d8cd98f00b204e9800998ecf8427e", "a.mp4"))
     }
 
-    /** 抽查复用 VaultScanner 的前缀常量 —— 抄字面量会漂移，这里把它钉住 */
+    /** 抽查复用 CabinetScanner 的前缀常量 —— 抄字面量会漂移，这里把它钉住 */
     @Test
     fun videoFingerprintPrefix_isSharedWithScanner() {
-        assertEquals("fp:", VaultScanner.VIDEO_FP_PREFIX)
+        assertEquals("fp:", CabinetScanner.VIDEO_FP_PREFIX)
     }
 
     // ---------- 检出能力 ----------
@@ -108,7 +108,7 @@ class IntegritySweeperTest {
             fileDao.upsertAll(listOf(good, bad, video))
 
             // 只破坏 bad.jpg 的内容（大小不变，避免被 size 变化掩盖）
-            val badFile = VaultManager.getFileFromEntity(context, bad)
+            val badFile = CabinetManager.getFileFromEntity(context, bad)
             badFile.writeBytes(ByteArray(2048) { 0x7F })
 
             val report = IntegritySweeper.sweep(context, fileDao)
@@ -125,7 +125,7 @@ class IntegritySweeperTest {
         runBlocking {
             val gone = putFile("gone.jpg", ByteArray(1024) { it.toByte() })
             fileDao.upsertAll(listOf(gone))
-            VaultManager.getFileFromEntity(context, gone).delete()
+            CabinetManager.getFileFromEntity(context, gone).delete()
 
             val report = IntegritySweeper.sweep(context, fileDao)
 
@@ -193,7 +193,7 @@ class IntegritySweeperTest {
         }
 
     @Test
-    fun sweep_emptyVaultIsHarmless() =
+    fun sweep_emptyCabinetIsHarmless() =
         runBlocking {
             val report = IntegritySweeper.sweep(context, fileDao)
             assertEquals(0, report.checked)
@@ -210,7 +210,7 @@ class IntegritySweeperTest {
     @Test
     fun sweep_readFailureIsSkippedNotCorrupted() =
         runBlocking {
-            val dir = VaultManager.getCategoryDir(context, "images").apply { mkdirs() }
+            val dir = CabinetManager.getCategoryDir(context, "images").apply { mkdirs() }
             val blocked = File(dir, "blocked.jpg").apply { mkdirs() }
             val entity =
                 FileEntity(
@@ -233,11 +233,11 @@ class IntegritySweeperTest {
             assertTrue("不应出现「已损坏」问题", report.problems.none { it.contains("损坏") })
         }
 
-    /** 同一规则也适用于手动「检查完整性」（VaultScanner.checkIntegrity）。 */
+    /** 同一规则也适用于手动「检查完整性」（CabinetScanner.checkIntegrity）。 */
     @Test
     fun manualIntegrityCheck_readFailureIsNotCorrupted() =
         runBlocking {
-            val dir = VaultManager.getCategoryDir(context, "images").apply { mkdirs() }
+            val dir = CabinetManager.getCategoryDir(context, "images").apply { mkdirs() }
             val blocked = File(dir, "blocked.jpg").apply { mkdirs() }
             val entity =
                 FileEntity(
@@ -252,7 +252,7 @@ class IntegritySweeperTest {
                 )
             fileDao.upsertAll(listOf(entity))
 
-            val result = VaultScanner.checkIntegrity(context, fileDao) {}
+            val result = CabinetScanner.checkIntegrity(context, fileDao) {}
 
             assertTrue("手动检查不得把读失败判为损坏", result["corrupted"].isNullOrEmpty())
             assertTrue("文件存在，不应判为丢失", result["missing"].isNullOrEmpty())

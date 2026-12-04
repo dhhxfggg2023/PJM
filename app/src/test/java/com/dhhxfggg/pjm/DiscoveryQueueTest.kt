@@ -31,12 +31,12 @@ import org.junit.Test
  */
 class DiscoveryQueueTest {
     private companion object {
-        const val VAULT_SIZE = 26
+        const val CABINET_SIZE = 26
         const val LIMIT = 10
     }
 
     /** 固定 1..size 的路径全集（不随机），保证测试确定性 */
-    private fun vault(size: Int = VAULT_SIZE): List<String> = (1..size).map { "images/img_$it.jpg" }
+    private fun cabinet(size: Int = CABINET_SIZE): List<String> = (1..size).map { "images/img_$it.jpg" }
 
     /**
      * 模仿真实调用方（DiscoveryViewModel）与 `view_history` 表：
@@ -176,10 +176,10 @@ class DiscoveryQueueTest {
      * 这条断言在旧实现（v1.9.3 起）下会在第 4 批（26 条库、limit=10）就失败。
      */
     @Test
-    fun noPathRepeatsBeforeWholeVaultIsServed() =
+    fun noPathRepeatsBeforeWholeCabinetIsServed() =
         runBlockingTest {
-            val h = Harness(vault())
-            val rounds = roundsUpTo(h, batches = 2 * VAULT_SIZE)
+            val h = Harness(cabinet())
+            val rounds = roundsUpTo(h, batches = 2 * CABINET_SIZE)
 
             for ((index, served) in rounds.withIndex()) {
                 assertEquals(
@@ -189,30 +189,30 @@ class DiscoveryQueueTest {
                 )
             }
             assertTrue("应至少走完一轮", rounds.size >= 2)
-            assertEquals("所有路径都应来自同一个库", VAULT_SIZE, vault().size)
+            assertEquals("所有路径都应来自同一个库", CABINET_SIZE, cabinet().size)
         }
 
     /** 整库走完一遍时：每一批各不重复，且全集恰好被覆盖一次 */
     @Test
     fun oneFullRoundCoversEveryPathExactlyOnce() =
         runBlockingTest {
-            val h = Harness(vault())
-            val rounds = roundsUpTo(h, batches = VAULT_SIZE)
+            val h = Harness(cabinet())
+            val rounds = roundsUpTo(h, batches = CABINET_SIZE)
 
             val first = rounds.first()
-            assertEquals("一轮应恰好覆盖全库一次", VAULT_SIZE, first.size)
-            assertEquals("一轮内不得重复", VAULT_SIZE, first.toSet().size)
-            assertEquals("不应漏掉任何路径", vault().toSet(), first.toSet())
+            assertEquals("一轮应恰好覆盖全库一次", CABINET_SIZE, first.size)
+            assertEquals("一轮内不得重复", CABINET_SIZE, first.toSet().size)
+            assertEquals("不应漏掉任何路径", cabinet().toSet(), first.toSet())
         }
 
     /** 只有整轮真的走完，才允许重置并开始新一轮 */
     @Test
     fun roundRestartsOnlyAfterEveryPathWasServed() =
         runBlockingTest {
-            val h = Harness(vault())
-            val rounds = roundsUpTo(h, batches = VAULT_SIZE + 1)
+            val h = Harness(cabinet())
+            val rounds = roundsUpTo(h, batches = CABINET_SIZE + 1)
 
-            assertEquals("重开新一轮前必须已播完全库", VAULT_SIZE, rounds.first().size)
+            assertEquals("重开新一轮前必须已播完全库", CABINET_SIZE, rounds.first().size)
             assertNotEquals("应确实进入了新一轮", 0, (h.takeBatch().first))
             assertTrue("新一轮应继续产出内容", rounds.getOrNull(1)?.isNotEmpty() == true)
         }
@@ -228,7 +228,7 @@ class DiscoveryQueueTest {
     @Test
     fun progressSurvivesViewmodelRecreation() =
         runBlockingTest {
-            val all = vault()
+            val all = cabinet()
 
             var h = Harness(all)
             val firstSeg = mutableListOf<String>()
@@ -264,7 +264,7 @@ class DiscoveryQueueTest {
     @Test
     fun roundAutomaticallyRestartsAfterFullCoverage() =
         runBlockingTest {
-            val h = Harness(vault(6))
+            val h = Harness(cabinet(6))
             val (firstEpoch, first) = h.takeBatch(limit = 10)
             assertEquals("一轮应取完全库", 6, first.size)
             assertEquals("首轮应为第 0 轮", 0, firstEpoch)
@@ -285,7 +285,7 @@ class DiscoveryQueueTest {
     @Test
     fun quittingAfterOneItemDoesNotConsumeTheRestOfTheBatch() =
         runBlockingTest {
-            val all = vault()
+            val all = cabinet()
             var h = Harness(all)
 
             // 取一批 10 张，但只翻到第 1 张就退出
@@ -315,7 +315,7 @@ class DiscoveryQueueTest {
 
     /** 库里的文件被删光时不应产出内容，也不应死循环 */
     @Test
-    fun emptyVaultYieldsNothing() =
+    fun emptyCabinetYieldsNothing() =
         runBlockingTest {
             val h = Harness(emptyList())
             assertEquals(emptyList<String>(), h.batch())
@@ -324,9 +324,9 @@ class DiscoveryQueueTest {
 
     /** 批次大于库容量：一次取完，且不重复 */
     @Test
-    fun limitLargerThanVaultYieldsVaultOnce() =
+    fun limitLargerThanCabinetYieldsCabinetOnce() =
         runBlockingTest {
-            val h = Harness(vault(5))
+            val h = Harness(cabinet(5))
             val first = h.batch(limit = 50)
             assertEquals("应一次取完全库", 5, first.size)
             assertEquals("不应重复", 5, first.toSet().size)
@@ -334,9 +334,9 @@ class DiscoveryQueueTest {
 
     /** 库小于一批时，不足量返回而不是凑数重复 */
     @Test
-    fun batchIsShortWhenVaultIsExhausted() =
+    fun batchIsShortWhenCabinetIsExhausted() =
         runBlockingTest {
-            val h = Harness(vault(3))
+            val h = Harness(cabinet(3))
             val first = h.batch(limit = 10)
             assertEquals(3, first.size)
         }
@@ -345,7 +345,7 @@ class DiscoveryQueueTest {
     @Test
     fun pathsAddedMidRoundJoinWithoutDuplicating() =
         runBlockingTest {
-            val h = Harness(vault(6))
+            val h = Harness(cabinet(6))
             val seen = mutableListOf<String>()
             val (epoch, first) = h.takeBatch(limit = 3) // 送出 3 条，库内还剩 3 条
             seen.addAll(first)
@@ -373,7 +373,7 @@ class DiscoveryQueueTest {
     @Test
     fun modeSwitchKeepsHistory() =
         runBlockingTest {
-            val h = Harness(vault(8))
+            val h = Harness(cabinet(8))
             val first = h.batch(limit = 3)
             assertEquals(3, first.size)
 
@@ -395,7 +395,7 @@ class DiscoveryQueueTest {
     @Test
     fun daoCallbacksAlwaysUseTheCategoryPassedByCaller() =
         runBlockingTest {
-            val h = Harness(vault(4))
+            val h = Harness(cabinet(4))
             val all = h.persistedHistory
             all.addAll(listOf("images/img_1.jpg", "images/img_2.jpg"))
 

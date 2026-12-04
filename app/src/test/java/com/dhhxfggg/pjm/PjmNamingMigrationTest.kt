@@ -8,7 +8,7 @@ import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -47,12 +47,12 @@ class PjmNamingMigrationTest {
     private lateinit var context: Context
     private lateinit var dao: FileDao
     private lateinit var db: AppDatabase
-    private lateinit var vaultRoot: File
+    private lateinit var cabinetRoot: File
 
     // 旧式毫秒时间戳样本（具体可读值随测试时区换算）
     private val legacyMillis = 1767225600000L
 
-    // 与 VaultNaming.formatReadable 保持同一格式（yyyyMMdd_HHmmssSSS，毫秒精度），
+    // 与 CabinetNaming.formatReadable 保持同一格式（yyyyMMdd_HHmmssSSS，毫秒精度），
     // 这里独立写一份而不是直接调用生产代码，避免测试变成同义反复。
     private val legacyTs: String
         get() = SimpleDateFormat("yyyyMMdd_HHmmssSSS", Locale.ROOT).format(Date(legacyMillis))
@@ -66,31 +66,31 @@ class PjmNamingMigrationTest {
                 .allowMainThreadQueries()
                 .build()
         dao = db.fileDao()
-        vaultRoot = File(context.filesDir, "pjm_vault")
+        cabinetRoot = File(context.filesDir, "pjm_vault")
         // 仅清理 Robolectric 临时 filesDir，不涉及真机数据
-        vaultRoot.deleteRecursively()
+        cabinetRoot.deleteRecursively()
         PjmLogger.init(context)
     }
 
     @After
     fun tearDown() {
         db.close()
-        vaultRoot.deleteRecursively()
+        cabinetRoot.deleteRecursively()
     }
 
-    /** 遍历 vault 下所有文件（朴素 listFiles 递归，避免 walkTopDown 在沙箱环境的不确定性） */
+    /** 遍历 cabinet 下所有文件（朴素 listFiles 递归，避免 walkTopDown 在沙箱环境的不确定性） */
     private fun allFiles(): List<File> {
         fun walk(dir: File): List<File> = dir.listFiles()?.flatMap { if (it.isDirectory) walk(it) else listOf(it) } ?: emptyList()
-        return walk(vaultRoot)
+        return walk(cabinetRoot)
     }
 
     /** 在指定分类目录下建一个文件并写入内容，返回文件 */
-    private fun createVaultFile(
+    private fun createCabinetFile(
         category: String,
         name: String,
         content: String = "pjm-data",
     ): File {
-        val dir = VaultManager.getCategoryDir(context, category).apply { mkdirs() }
+        val dir = CabinetManager.getCategoryDir(context, category).apply { mkdirs() }
         val f = File(dir, name)
         f.writeText(content)
         return f
@@ -103,7 +103,7 @@ class PjmNamingMigrationTest {
     ) {
         dao.upsert(
             FileEntity(
-                relativePath = VaultManager.getRelativePath(context, f),
+                relativePath = CabinetManager.getRelativePath(context, f),
                 name = f.name,
                 size = f.length(),
                 category = category,
@@ -117,25 +117,25 @@ class PjmNamingMigrationTest {
 
     private fun runMigration(): Int =
         runBlocking {
-            VaultManager.migrateLegacyPjmNaming(context, dao)
+            CabinetManager.migrateLegacyPjmNaming(context, dao)
         }
 
-    private fun categoryOf(f: File): String = f.parentFile?.name ?: VaultManager.CAT_PJM
+    private fun categoryOf(f: File): String = f.parentFile?.name ?: CabinetManager.CAT_PJM
 
     // ---------- 1. 主流程：毫秒命名 + 缺后缀单卷，全部规范化且索引同步 ----------
     @Test
     fun legacyMillisAndNoVolumeSuffix_areNormalized_withIndexInSync() =
         runBlocking {
             // 旧式毫秒多卷
-            val vol1 = createVaultFile(VaultManager.CAT_PJM, "Export_$legacyMillis.pjm.1")
-            val vol2 = createVaultFile(VaultManager.CAT_PJM, "Export_$legacyMillis.pjm.2")
+            val vol1 = createCabinetFile(CabinetManager.CAT_PJM, "Export_$legacyMillis.pjm.1")
+            val vol2 = createCabinetFile(CabinetManager.CAT_PJM, "Export_$legacyMillis.pjm.2")
             // 可读时间但缺 .1 后缀的单卷
-            val single = createVaultFile(VaultManager.CAT_PJM, "Random_20260715_183000.pjm")
+            val single = createCabinetFile(CabinetManager.CAT_PJM, "Random_20260715_183000.pjm")
             // 已是规范命名（不应改动）
-            val canonical = createVaultFile(VaultManager.CAT_PJM, "Pack_20260715_183000.pjm.1")
+            val canonical = createCabinetFile(CabinetManager.CAT_PJM, "Pack_20260715_183000.pjm.1")
             // 非 pjm 普通文件（不应改动）
-            val photo = createVaultFile(VaultManager.CAT_IMAGES, "photo.jpg", "jpg-bytes")
-            val doc = createVaultFile(VaultManager.CAT_OTHERS, "notes.txt", "hello")
+            val photo = createCabinetFile(CabinetManager.CAT_IMAGES, "photo.jpg", "jpg-bytes")
+            val doc = createCabinetFile(CabinetManager.CAT_OTHERS, "notes.txt", "hello")
 
             listOf(vol1, vol2, single, canonical, photo, doc).forEach { index(it, categoryOf(it)) }
             val totalBefore = allFiles().size
@@ -158,18 +158,18 @@ class PjmNamingMigrationTest {
             // 磁盘层面：改名正确，内容保留
             val finalNames = allFiles().map { it.name }.toSet()
             expected.forEach { assertTrue("缺少文件 $it", finalNames.contains(it)) }
-            val renamedVol1 = File(vaultRoot, "pjm/Export_$legacyTs.pjm.1")
+            val renamedVol1 = File(cabinetRoot, "pjm/Export_$legacyTs.pjm.1")
             assertTrue("改名后的分卷 1 必须存在", renamedVol1.exists())
             assertEquals("内容应保留", "pjm-data", renamedVol1.readText())
 
             // 数据库层面：新路径可查、旧路径不可查、其余字段保留
-            val newEnt = dao.findByRelativePath(VaultManager.getRelativePath(context, renamedVol1))!!
+            val newEnt = dao.findByRelativePath(CabinetManager.getRelativePath(context, renamedVol1))!!
             assertEquals("Export_$legacyTs.pjm.1", newEnt.name)
             assertEquals("fake-hash", newEnt.contentHash) // 字段保留
             assertNull("旧路径记录应已删除", dao.findByRelativePath("pjm/Export_$legacyMillis.pjm.1"))
             // 普通文件索引仍在
-            assertNotNull("photo.jpg 索引不得丢失", dao.findByRelativePath(VaultManager.getRelativePath(context, photo)))
-            assertNotNull("notes.txt 索引不得丢失", dao.findByRelativePath(VaultManager.getRelativePath(context, doc)))
+            assertNotNull("photo.jpg 索引不得丢失", dao.findByRelativePath(CabinetManager.getRelativePath(context, photo)))
+            assertNotNull("notes.txt 索引不得丢失", dao.findByRelativePath(CabinetManager.getRelativePath(context, doc)))
             // 规范命名文件未被改动
             assertEquals("Pack_20260715_183000.pjm.1", canonical.name)
             assertTrue(canonical.exists())
@@ -184,11 +184,11 @@ class PjmNamingMigrationTest {
     fun targetAlreadyExists_isSkipped_withoutOverwrite() =
         runBlocking {
             // 已有一个规范命名文件（假设用户/历史已存在该目标）
-            val target = createVaultFile(VaultManager.CAT_PJM, "Export_$legacyTs.pjm.1", "keep-me")
+            val target = createCabinetFile(CabinetManager.CAT_PJM, "Export_$legacyTs.pjm.1", "keep-me")
             // 旧毫秒同名 baseName 的待迁移文件，其规范目标正是上面那个
-            val legacy = createVaultFile(VaultManager.CAT_PJM, "Export_$legacyMillis.pjm.1", "legacy-body")
-            index(target, VaultManager.CAT_PJM)
-            index(legacy, VaultManager.CAT_PJM)
+            val legacy = createCabinetFile(CabinetManager.CAT_PJM, "Export_$legacyMillis.pjm.1", "legacy-body")
+            index(target, CabinetManager.CAT_PJM)
+            index(legacy, CabinetManager.CAT_PJM)
 
             val migrated = runMigration()
 
@@ -199,7 +199,7 @@ class PjmNamingMigrationTest {
             // 数据库仍与磁盘一致（旧文件记录仍在旧路径）
             assertNotNull(
                 "被跳过的文件索引应保持旧路径",
-                dao.findByRelativePath(VaultManager.getRelativePath(context, legacy)),
+                dao.findByRelativePath(CabinetManager.getRelativePath(context, legacy)),
             )
         }
 
@@ -216,12 +216,12 @@ class PjmNamingMigrationTest {
             prefixes.forEachIndexed { pi, pre ->
                 timestamps.forEachIndexed { ti, ts ->
                     val suffix = suffixes[(pi + ti) % suffixes.size]
-                    samples.add(createVaultFile(VaultManager.CAT_PJM, "${pre}_$ts$suffix", "content-$pi-$ti"))
+                    samples.add(createCabinetFile(CabinetManager.CAT_PJM, "${pre}_$ts$suffix", "content-$pi-$ti"))
                 }
             }
             // 混入普通文件
-            samples.add(createVaultFile(VaultManager.CAT_VIDEOS, "clip.mp4", "vid"))
-            samples.add(createVaultFile(VaultManager.CAT_AUDIOS, "song.mp3", "aud"))
+            samples.add(createCabinetFile(CabinetManager.CAT_VIDEOS, "clip.mp4", "vid"))
+            samples.add(createCabinetFile(CabinetManager.CAT_AUDIOS, "song.mp3", "aud"))
             samples.forEach { index(it, categoryOf(it)) }
             val totalBefore = allFiles().size
 
@@ -237,12 +237,12 @@ class PjmNamingMigrationTest {
 
             // 每个物理文件都必须在数据库有对应记录
             allFiles().forEach { f ->
-                val rel = VaultManager.getRelativePath(context, f)
+                val rel = CabinetManager.getRelativePath(context, f)
                 assertTrue("物理文件 $rel 必须在数据库中有索引", rel in allPaths)
             }
             // 每条数据库记录都必须有对应物理文件（无孤儿索引）
             allPaths.forEach { rel ->
-                assertTrue("数据库记录 $rel 必须有对应物理文件", File(vaultRoot, rel).exists())
+                assertTrue("数据库记录 $rel 必须有对应物理文件", File(cabinetRoot, rel).exists())
             }
             // 不再残留旧式毫秒命名
             val remainingLegacy = allFiles().count { Regex("_(\\d{13})\\.pjm").containsMatchIn(it.name) }

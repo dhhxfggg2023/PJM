@@ -3,7 +3,7 @@ package com.dhhxfggg.pjm.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.data.db.FileDao
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,13 +47,13 @@ data class HeatmapUiState(
 )
 
 /**
- * 首页「保险库占用」长按进入的入库热力图。
+ * 首页「资源柜占用」长按进入的入库热力图。
  *
  * 数据来自 files.importedDay（写入时预计算的本地时区入库日），
  * 聚合与最近日期查询都能沿索引完成，不再对每行求日期表达式。
  */
 @HiltViewModel
-class VaultHeatmapViewModel
+class CabinetHeatmapViewModel
     @Inject
     constructor(
         private val fileDao: FileDao,
@@ -97,13 +97,13 @@ class VaultHeatmapViewModel
                 // 不抽样 —— 抽样会让「共 N 个文件」与各档计数都变成样本数，不再反映真实数据。
                 val sizeCategories =
                     listOf(
-                        VaultManager.CAT_IMAGES,
-                        VaultManager.CAT_VIDEOS,
-                        VaultManager.CAT_BILI_VIDEOS,
-                        VaultManager.CAT_AUDIOS,
-                        VaultManager.CAT_TEXTS,
-                        VaultManager.CAT_OTHERS,
-                        VaultManager.CAT_PJM,
+                        CabinetManager.CAT_IMAGES,
+                        CabinetManager.CAT_VIDEOS,
+                        CabinetManager.CAT_BILI_VIDEOS,
+                        CabinetManager.CAT_AUDIOS,
+                        CabinetManager.CAT_TEXTS,
+                        CabinetManager.CAT_OTHERS,
+                        CabinetManager.CAT_PJM,
                     )
                 val sizeHistograms =
                     sizeCategories.associateWith { category ->

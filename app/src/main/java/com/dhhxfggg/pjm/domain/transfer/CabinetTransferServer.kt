@@ -33,8 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * 令牌只防「同机其它应用误连/顺手抓一把」：回环地址不按 UID 隔离，能读应用外部私有目录的进程
  * 同样能读到令牌文件，因此本服务仍只适用于「通过 adb 隧道、设备上无可信疑虑」的场景，不是加密通道。
  */
-class VaultTransferServer(
-    private val vaultRoot: File,
+class CabinetTransferServer(
+    private val cabinetRoot: File,
     private val filesProvider: () -> List<FileEntity>,
     private val displayName: (FileEntity) -> String,
     private val preferredPort: Int = 8787,
@@ -367,9 +367,9 @@ class VaultTransferServer(
             writeText(out, 404, "text/plain; charset=utf-8", "not found")
             return
         }
-        val file = File(vaultRoot, entity.relativePath)
-        // 绝对路径会绕过 vaultRoot 前缀；canonicalPath 同时挡住符号链接逃逸。
-        val rootCanonical = vaultRoot.canonicalPath
+        val file = File(cabinetRoot, entity.relativePath)
+        // 绝对路径会绕过 cabinetRoot 前缀；canonicalPath 同时挡住符号链接逃逸。
+        val rootCanonical = cabinetRoot.canonicalPath
         val fileCanonical = file.canonicalPath
         if (
             !fileCanonical.startsWith(rootCanonical + File.separator) &&

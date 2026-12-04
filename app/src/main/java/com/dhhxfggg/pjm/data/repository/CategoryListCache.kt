@@ -1,7 +1,7 @@
 package com.dhhxfggg.pjm.data.repository
 
 import com.dhhxfggg.pjm.data.model.FileEntity
-import com.dhhxfggg.pjm.domain.util.VaultTasks
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -29,7 +29,7 @@ object CategoryListCache {
         val entry = cache[category] ?: return null
         // 命中过期条目时一并移除：只返回 null 不移除，会让每分类的整份列表被静态持有到进程结束
         val stale =
-            entry.version != VaultTasks.currentDataVersion() ||
+            entry.version != CabinetTasks.currentDataVersion() ||
                 System.currentTimeMillis() - entry.at > TTL_MS
         if (stale) {
             cache.remove(category, entry)
@@ -46,7 +46,7 @@ object CategoryListCache {
         // 写入时顺带清理全部分类的过期条目：过期条目若只在被 get 命中时移除，
         // 预热后再没人打开的分类会一直把整份列表留在内存里；分类数只有个位数，扫描代价可忽略
         sweep()
-        cache[category] = Entry(System.currentTimeMillis(), VaultTasks.currentDataVersion(), files)
+        cache[category] = Entry(System.currentTimeMillis(), CabinetTasks.currentDataVersion(), files)
     }
 
     /**
@@ -56,7 +56,7 @@ object CategoryListCache {
      */
     private fun sweep() {
         val now = System.currentTimeMillis()
-        val version = VaultTasks.currentDataVersion()
+        val version = CabinetTasks.currentDataVersion()
         for ((key, entry) in cache) {
             if (entry.version != version || now - entry.at > TTL_MS) {
                 cache.remove(key, entry)

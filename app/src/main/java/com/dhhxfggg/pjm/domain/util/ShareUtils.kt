@@ -183,7 +183,7 @@ object ShareUtils {
     /**
      * 为一批文件构造分享 Intent：超过安全上限时先打包成单个 .pjm 容器再分享。
      *
-     * 打包由调用方提供的 [pack] 回调完成（真正实现在 VaultPackager，涉及数据库与 IO）；
+     * 打包由调用方提供的 [pack] 回调完成（真正实现在 CabinetPackager，涉及数据库与 IO）；
      * 打包失败时回退到原文件列表并如实返回，让调用方提示用户，绝不静默少发。
      *
      * @return chooser 与「是否已改为打包分享」标记

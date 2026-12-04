@@ -27,7 +27,7 @@ import com.dhhxfggg.pjm.domain.util.IntegritySweeper
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.domain.util.ThumbnailSyncManager
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -160,7 +160,7 @@ class MainApplication :
         // 不阻塞主线程），总跨度约 10 秒；最重的完整性抽查排在最后。
         //
         // 冷启动后清理浏览历史中已不存在文件的孤儿记录（避免历史表膨胀）
-        applicationScope.launch(VaultManager.PjmDispatchers.Database) {
+        applicationScope.launch(CabinetManager.PjmDispatchers.Database) {
             if (isUnitTest) return@launch
             delay(800)
             runCatching {
@@ -173,10 +173,10 @@ class MainApplication :
 
         // 冷启动清理：进程被强杀时残留的容器临时文件（`*.tmp_*`）。
         // 放在命名迁移之前 —— 否则迁移扫描会先看到这些半成品。
-        applicationScope.launch(VaultManager.PjmDispatchers.IO) {
+        applicationScope.launch(CabinetManager.PjmDispatchers.IO) {
             if (isUnitTest) return@launch
             delay(2000)
-            runCatching { VaultManager.cleanupStaleTempFiles(this@MainApplication) }
+            runCatching { CabinetManager.cleanupStaleTempFiles(this@MainApplication) }
                 .onFailure { e -> PjmLogger.w("MainApplication", "容器临时文件清理跳过: ${e.message}") }
         }
 
@@ -184,7 +184,7 @@ class MainApplication :
         // 每 24 小时抽查一批（500 个）文件的哈希，轮流推进、后台静默，
         // **只读 + 只报告，绝不改动任何文件**（详见 IntegritySweeper）。
         // 只有发现问题时才提示，且提示只说明数量与去处，不弹窗打断。
-        applicationScope.launch(VaultManager.PjmDispatchers.IO) {
+        applicationScope.launch(CabinetManager.PjmDispatchers.IO) {
             if (isUnitTest) return@launch
             delay(8000)
             runCatching {
@@ -201,7 +201,7 @@ class MainApplication :
 
         // 一次性分类迁移：把「其他」里能当文本读的（txt/md/日志/代码）挪到新的「文本」分类。
         // 只改数据库标签，不动磁盘文件 —— FileEntity.relativePath 才是定位依据。
-        applicationScope.launch(VaultManager.PjmDispatchers.Database) {
+        applicationScope.launch(CabinetManager.PjmDispatchers.Database) {
             if (isUnitTest) return@launch
             delay(3200)
             runCatching {
@@ -213,11 +213,11 @@ class MainApplication :
                 // 只改数据库标签时，用户一旦点「重建索引」，被迁移的文件会静默回到「其他」，
                 // 而迁移标志已置位、不会再跑第二次 —— 迁移等于永久失效。
                 val moved =
-                    VaultManager.migrateCategoryOnDisk(
+                    CabinetManager.migrateCategoryOnDisk(
                         context = this@MainApplication,
                         fileDao = dao,
-                        fromCategory = VaultManager.CAT_OTHERS,
-                        toCategory = VaultManager.CAT_TEXTS,
+                        fromCategory = CabinetManager.CAT_OTHERS,
+                        toCategory = CabinetManager.CAT_TEXTS,
                         shouldMove = { name -> FileUtils.isTextFile(name) },
                     )
                 // 只有真正搬完才置位标志：抛异常时走 onFailure，下次启动继续重试剩余文件
@@ -230,14 +230,14 @@ class MainApplication :
         // `前缀_yyyyMMdd_HHmmss.pjm.N`（如旧式 Export_<毫秒>.pjm.1、X.pjm 单卷缺数字）
         // 使用版本化标志（v2），保证在旧迁移已置位的情况下本次也会执行一次；
         // 迁移幂等、失败不写标志，下次启动自动重试，且不会阻塞启动。
-        applicationScope.launch(VaultManager.PjmDispatchers.Database) {
+        applicationScope.launch(CabinetManager.PjmDispatchers.Database) {
             if (isUnitTest) return@launch
             delay(4800)
             runCatching {
                 val entry = EntryPointAccessors.fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
                 val settingsManager = entry.settingsManager()
                 if (!settingsManager.isPjmNamingMigrationDone()) {
-                    val migratedCount = VaultManager.migrateLegacyPjmNaming(this@MainApplication, entry.fileDao())
+                    val migratedCount = CabinetManager.migrateLegacyPjmNaming(this@MainApplication, entry.fileDao())
                     if (migratedCount > 0) {
                         PjmLogger.i("MainApplication", "PJM 命名迁移完成：$migratedCount 个旧命名文件已统一")
                     }
@@ -249,7 +249,7 @@ class MainApplication :
         // 一次性清理：应用内数据库备份功能已移除（用户确认不再需要备份），
         // 删掉历史遗留的 pjm_db_backup_*.db（每个都是整库副本，占空间且永不更新），
         // 顺手清掉只为该功能存在的 pjm_backup_prefs。目录空了连目录一起删。
-        applicationScope.launch(VaultManager.PjmDispatchers.IO) {
+        applicationScope.launch(CabinetManager.PjmDispatchers.IO) {
             if (isUnitTest) return@launch
             delay(10000)
             runCatching {

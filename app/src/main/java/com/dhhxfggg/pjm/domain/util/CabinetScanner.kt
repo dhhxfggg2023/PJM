@@ -17,12 +17,12 @@ import java.security.MessageDigest
 import kotlin.math.abs
 
 /**
- * 保险库健康扫描：完整性检查、精确查重、图片感知查重与内容指纹。
+ * 资源柜健康扫描：完整性检查、精确查重、图片感知查重与内容指纹。
  *
- * 只通过 [VaultManager] 门面取调度器、缓冲池、取消标志与路径，避免对象间循环初始化。
+ * 只通过 [CabinetManager] 门面取调度器、缓冲池、取消标志与路径，避免对象间循环初始化。
  */
-object VaultScanner {
-    private const val TAG = "VaultScanner"
+object CabinetScanner {
+    private const val TAG = "CabinetScanner"
 
     /** MD5 转小写十六进制的查表；逐字节 String.format 较慢，结果等价 */
     private val HEX = "0123456789abcdef".toCharArray()
@@ -81,7 +81,7 @@ object VaultScanner {
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
     ): Map<String, List<FileEntity>> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             val all = fileDao.getAllFiles().first()
             val missing = mutableListOf<FileEntity>()
             val corrupted = mutableListOf<FileEntity>()
@@ -102,7 +102,7 @@ object VaultScanner {
                     lastProgress = progress
                     lastReportAt = nowMs
                 }
-                val f = VaultManager.getFileFromEntity(context, e)
+                val f = CabinetManager.getFileFromEntity(context, e)
                 val hash = e.contentHash
                 // 只对「确定是 MD5」的记录做字节级校验：
                 // - null：尚未计算，无从比对，跳过而不误报损坏
@@ -134,7 +134,7 @@ object VaultScanner {
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
     ): List<DuplicateGroup> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             // 用可变副本就地回写算出的 hash，避免末尾再全库读取一次：
             // 数万行时两遍全库读取纯属浪费，且两次读取之间还可能出现
             // 「刚写入又被并发替换覆盖」的窗口
@@ -152,9 +152,9 @@ object VaultScanner {
             // 攒够一批再落库：逐条写入会让数万文件产生同等数量的事务与写锁
             val pendingHashes = ArrayList<FileEntity>()
             suspects.forEachIndexed { i, entity ->
-                if (VaultManager.isTaskCancelled(VaultManager.TASK_DUPLICATES)) throw CancellationException("精确查重已取消")
+                if (CabinetManager.isTaskCancelled(CabinetManager.TASK_DUPLICATES)) throw CancellationException("精确查重已取消")
                 onProgress(i.toFloat() / suspects.size)
-                val file = VaultManager.getFileFromEntity(context, entity)
+                val file = CabinetManager.getFileFromEntity(context, entity)
                 // 视频使用内容级感知指纹（时长与分辨率、关键帧 dHash）：重封装会让字节级 MD5 不同，
                 // 内容相同的视频用 MD5 永远查不出。
                 // 指纹必须带 [VIDEO_FP_PREFIX] 前缀与 MD5 区分，否则完整性检查会拿 MD5 与指纹串比对，
@@ -178,7 +178,7 @@ object VaultScanner {
                 // 同时更新内存副本，供下方分组直接使用，省掉第二次全库读取。
                 //
                 // 回写哈希时必须把「磁盘事实」一并落库（size / lastModified）：
-                // 入库路径写的 lastModified 是 importedAt（VaultManager），而磁盘 mtime 是
+                // 入库路径写的 lastModified 是 importedAt（CabinetManager），而磁盘 mtime 是
                 // 临时文件落盘的时间，两者恒差几毫秒。只回写哈希时，下一次查重的复用条件
                 // 永远不成立 —— 于是每轮都把全部嫌疑文件重读一遍算 MD5，
                 // 修掉「误删」的代价变成「每次查重都全量重算」，只能等用户手动重建索引才好。
@@ -269,7 +269,7 @@ object VaultScanner {
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
     ): List<DuplicateGroup> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             val all = fileDao.getAllFiles().first()
             val images = all.filter { FileUtils.isImageFile(it.name) }
             if (images.size < 2) return@withContext emptyList()
@@ -289,14 +289,14 @@ object VaultScanner {
             val fps = mutableListOf<Fp>()
             var processedTotal = 0
             for (batch in images.chunked(128)) {
-                if (VaultManager.isTaskCancelled(VaultManager.TASK_DUPLICATES)) throw CancellationException("指纹计算已取消")
+                if (CabinetManager.isTaskCancelled(CabinetManager.TASK_DUPLICATES)) throw CancellationException("指纹计算已取消")
                 fps +=
                     coroutineScope {
                         batch
                             .map { e ->
                                 // 解码统一走 Decode（3 路）而非 IO 池：大图解码内存密集，
                                 // 混在 IO 池会同时打满 CPU 与堆，并挤占删除、导入等用户操作
-                                async(VaultManager.PjmDispatchers.Decode) {
+                                async(CabinetManager.PjmDispatchers.Decode) {
                                     val cachedFp = ImageFingerprintCache.getFingerprint(context, e)
                                     // 三项缓存只做存在性探测，不读内容：全库读一遍会产生上百 MB 的无效 IO，
                                     // 内容留到候选对验证阶段按需读取
@@ -415,7 +415,7 @@ object VaultScanner {
             onProgress(0.6f)
             DHashIndex(hashes).forEachCandidatePair(
                 onImage = { i ->
-                    if (VaultManager.isTaskCancelled(VaultManager.TASK_DUPLICATES)) {
+                    if (CabinetManager.isTaskCancelled(CabinetManager.TASK_DUPLICATES)) {
                         throw CancellationException("图片感知查重已取消")
                     }
                     if (i % 1024 == 0) onProgress(0.6f + 0.2f * i.toFloat() / n)
@@ -480,7 +480,7 @@ object VaultScanner {
      */
     fun calculateHash(input: InputStream): String? {
         val digest = MessageDigest.getInstance("MD5")
-        val buf = VaultManager.acquireBuffer()
+        val buf = CabinetManager.acquireBuffer()
         return try {
             var r: Int
             while (input.read(buf).also { r = it } != -1) digest.update(buf, 0, r)
@@ -494,7 +494,7 @@ object VaultScanner {
         } catch (_: Exception) {
             null
         } finally {
-            VaultManager.releaseBuffer(buf)
+            CabinetManager.releaseBuffer(buf)
         }
     }
 

@@ -54,14 +54,14 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ShareUtils
-import com.dhhxfggg.pjm.domain.util.VaultPaths
+import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.VideoControlBar
 import com.dhhxfggg.pjm.ui.component.VideoSurface
-import com.dhhxfggg.pjm.ui.component.ZoomableVaultImage
+import com.dhhxfggg.pjm.ui.component.ZoomableCabinetImage
 import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
 import com.dhhxfggg.pjm.ui.component.rememberAudioInfo
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
@@ -74,7 +74,7 @@ import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.launch
 
 /**
- * 发现页：从保险库里随机推送媒体条目（图片、视频、B站视频、音频）。
+ * 发现页：从资源柜里随机推送媒体条目（图片、视频、B站视频、音频）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -435,7 +435,7 @@ fun DiscoveryAudioRenderer(
     val context = LocalContext.current
     val iconPack = rememberIconPack()
     // 没有内嵌封面时用一张随机图片当封面（尺寸交给 Coil 采样，不会整张原图进内存）
-    val fallbackCover = fallbackCoverPath?.let { remember(it) { VaultPaths.getFileByRelativePath(context, it) } }
+    val fallbackCover = fallbackCoverPath?.let { remember(it) { CabinetPaths.getFileByRelativePath(context, it) } }
     var exoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     val info = rememberAudioInfo(item.file)
     val isAppVisible = rememberIsAppVisible()
@@ -670,7 +670,7 @@ fun DiscoveryImageRenderer(
     onLongPress: () -> Unit,
 ) {
     // 和库内查看器共用同一个缩放组件：边界由组件统一算，放大后不会把图拖出屏幕
-    ZoomableVaultImage(
+    ZoomableCabinetImage(
         file = item.file,
         onZoomedChange = onLockChange,
         onLongPress = onLongPress,

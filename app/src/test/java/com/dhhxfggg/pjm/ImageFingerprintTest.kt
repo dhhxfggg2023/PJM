@@ -6,7 +6,7 @@ import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.ImageFingerprintCache
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,7 +41,7 @@ class ImageFingerprintTest {
             relativePath = "test/$name",
             name = name,
             size = 0L,
-            category = VaultManager.CAT_IMAGES,
+            category = CabinetManager.CAT_IMAGES,
             lastModified = System.currentTimeMillis(),
             isImage = true,
             extension = "jpg",
@@ -54,7 +54,7 @@ class ImageFingerprintTest {
         useJpeg: Boolean = false,
         quality: Int = 85,
     ) {
-        // 与 VaultManager.getFileFromEntity 的解析一致：filesDir/pjm_vault/<relativePath>
+        // 与 CabinetManager.getFileFromEntity 的解析一致：filesDir/pjm_vault/<relativePath>
         val dir = File(File(context.filesDir, "pjm_vault"), "test").apply { mkdirs() }
         val f = File(dir, entity.name)
         FileOutputStream(f).use { fos ->

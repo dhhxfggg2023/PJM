@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 /**
- * 入库引擎：把分享或接管的 URI 内容写入保险库并建立索引。
+ * 入库引擎：把分享或接管的 URI 内容写入资源柜并建立索引。
  *
  * 容器、压缩包与普通文件统一走 [processRecursiveStream] 递归识别；
  * 每个 URI 的产物先进独占列表，确认落盘成功后才并入批次，避免删除没有副本的源文件。
@@ -39,7 +39,7 @@ object IngestionEngine {
 
     /** 入库任务进度 id */
     private const val TASK_STORE = "store"
-    private val IO_BUFFER_SIZE = VaultManager.ADAPTIVE_BUFFER_SIZE
+    private val IO_BUFFER_SIZE = CabinetManager.ADAPTIVE_BUFFER_SIZE
 
     /**
      * mark 上限。`openPjmContent` 最多预读 5 字节（magic 与版本字节），
@@ -49,7 +49,7 @@ object IngestionEngine {
 
     private const val MAX_RECURSION_DEPTH = 10
 
-    private val jobSemaphore = Semaphore(VaultManager.MAX_PARALLEL_TASKS)
+    private val jobSemaphore = Semaphore(CabinetManager.MAX_PARALLEL_TASKS)
 
     suspend fun store(
         context: Context,
@@ -62,7 +62,7 @@ object IngestionEngine {
         /** 分享入库时传入，与接管服务共用去重账本；接管路径已自行登记，此处不传 */
         takeoverJobDao: TakeoverJobDao? = null,
     ): IngestionSummary =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             val totalBytes = uris.sumOf { FileUtils.getFileSize(context, it) }.coerceAtLeast(1L)
             val globalProcessedBytes = AtomicLong(0L)
             val failedCount = AtomicInteger(0)
@@ -71,7 +71,7 @@ object IngestionEngine {
             val isAutoExtractEnabled = settings.isArchiveAutoExtractionEnabled
 
             // 顶部横幅进度（独立任务 id，可与其他任务并行）
-            VaultManager.updateProgress(0.02f, context.getString(R.string.status_storing), taskId = TASK_STORE)
+            CabinetManager.updateProgress(0.02f, context.getString(R.string.status_storing), taskId = TASK_STORE)
 
             var lastReportedProgress = -1f
             var lastReportTime = 0L
@@ -84,7 +84,7 @@ object IngestionEngine {
                 if ((currentProgress - lastReportedProgress >= 0.01f) || (currentTime - lastReportTime > 500)) {
                     onProgress(currentProgress)
                     // 同步到顶部横幅
-                    VaultManager.updateProgress(currentProgress, context.getString(R.string.status_storing), taskId = TASK_STORE)
+                    CabinetManager.updateProgress(currentProgress, context.getString(R.string.status_storing), taskId = TASK_STORE)
                     lastReportedProgress = currentProgress
                     lastReportTime = currentTime
                 }
@@ -123,7 +123,7 @@ object IngestionEngine {
                     uris.forEach { uri ->
                         launch {
                             jobSemaphore.withPermit {
-                                if (VaultManager.isTaskCancelled(TASK_STORE)) {
+                                if (CabinetManager.isTaskCancelled(TASK_STORE)) {
                                     throw CancellationException("入库已取消")
                                 }
                                 if (!processedUris.add(uri)) {
@@ -227,7 +227,7 @@ object IngestionEngine {
                                                             // 用户没有主动输密码，是软件用记住的密码解开的：
                                                             // 必须明确告知，否则用户会以为这个包本来就没加密。
                                                             ArchivePasswordStore.touch(context, pwd)
-                                                            VaultManager.notifyResult(
+                                                            CabinetManager.notifyResult(
                                                                 OperationResult.AutoPasswordUsed(name, pwd.length),
                                                             )
                                                         }
@@ -255,7 +255,7 @@ object IngestionEngine {
                                                 // IngestionSkipPolicy.shouldSkip(PENDING) 静默跳过 ——
                                                 // 表现就是弹了密码框、输了密码却什么都没导入。
                                                 if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
-                                                VaultManager.notifyResult(OperationResult.PasswordRequired(e.fileName, listOf(uri)))
+                                                CabinetManager.notifyResult(OperationResult.PasswordRequired(e.fileName, listOf(uri)))
                                                 return@withPermit
                                             } catch (e: Exception) {
                                                 shredEntities(context, uriEntities)
@@ -351,9 +351,9 @@ object IngestionEngine {
                     onStatus(context.getString(R.string.status_all_tasks_complete))
                     onProgress(1f)
                     // 顶部横幅完成提示
-                    VaultManager.updateProgress(1f, context.getString(R.string.status_all_tasks_complete), taskId = TASK_STORE)
+                    CabinetManager.updateProgress(1f, context.getString(R.string.status_all_tasks_complete), taskId = TASK_STORE)
                 }
-                VaultManager.triggerRefresh()
+                CabinetManager.triggerRefresh()
             }
             IngestionSummary(
                 imported = importedCount,
@@ -464,14 +464,14 @@ object IngestionEngine {
     /**
      * 回滚一批已写盘但尚未入库的实体：物理删除对应文件。
      *
-     * 用于压缩包解压失败或不是有效压缩包时清理半成品，避免残缺内容留在保险库。
+     * 用于压缩包解压失败或不是有效压缩包时清理半成品，避免残缺内容留在资源柜。
      */
     private fun shredEntities(
         context: Context,
         entities: List<FileEntity>,
     ) {
         entities.forEach { entity ->
-            runCatching { VaultManager.shredFile(VaultManager.getFileFromEntity(context, entity)) }
+            runCatching { CabinetManager.shredFile(CabinetManager.getFileFromEntity(context, entity)) }
         }
     }
 
@@ -539,7 +539,7 @@ object IngestionEngine {
         }
         if (!handled) {
             if (strictPjm) throw IOException("Not a valid PJM container: $name")
-            VaultManager.digestFileToEntity(context, name, bis).onSuccess { collectedEntities.add(it) }
+            CabinetManager.digestFileToEntity(context, name, bis).onSuccess { collectedEntities.add(it) }
         }
     }
 
@@ -559,7 +559,7 @@ object IngestionEngine {
                 if (!ze.isDirectory) {
                     // 条目声明了大小时先按它检查空间：写出量不会超过声明值，
                     // 提前拒绝比写到一半 ENOSPC 更安全，后者可能已把磁盘占满
-                    if (ze.size > 0) VaultManager.ensureDiskSpace(context, ze.size)
+                    if (ze.size > 0) CabinetManager.ensureDiskSpace(context, ze.size)
                     val wrapper =
                         object : FilterInputStream(zais) {
                             override fun close() {}

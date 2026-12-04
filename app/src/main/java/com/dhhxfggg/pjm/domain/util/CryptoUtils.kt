@@ -91,7 +91,7 @@ object CryptoUtils {
      */
     internal const val TEMP_FILE_MARKER = ".tmp_"
 
-    private val BUFFER_SIZE get() = VaultManager.ADAPTIVE_BUFFER_SIZE
+    private val BUFFER_SIZE get() = CabinetManager.ADAPTIVE_BUFFER_SIZE
     private val XOR_KEY = "dhhxfggg_is_the_best_pjm_key_fixed".toByteArray(StandardCharsets.UTF_8)
 
     /** 历史 mask 模式的掩码（= keyLen - 1）；不是取模，只在 [KeyStreamMode.LEGACY_MASK] 下使用 */
@@ -198,12 +198,12 @@ object CryptoUtils {
         isCancelled: () -> Boolean = { false },
         onProgress: (Float) -> Unit = {},
     ): Result<Unit> =
-        withContext(VaultManager.PjmDispatchers.Crypto) {
+        withContext(CabinetManager.PjmDispatchers.Crypto) {
             // 不能用 runCatching：它会把 CancellationException 一并吞成 Result.failure，
             // 破坏结构化并发。取消异常必须原样上抛。
             try {
                 val totalSize = inputUris.sumOf { FileUtils.getFileSize(context, it) }.coerceAtLeast(1L)
-                VaultManager.ensureDiskSpace(context, totalSize)
+                CabinetManager.ensureDiskSpace(context, totalSize)
 
                 val finalFile = File(outputPath)
                 val tmpFile = File("$outputPath$TEMP_FILE_MARKER${System.currentTimeMillis()}")
@@ -269,7 +269,7 @@ object CryptoUtils {
                         ZipArchiveOutputStream(BufferedOutputStream(xorWrapper as OutputStream, BUFFER_SIZE)).use { zos ->
                             zos.setUseZip64(Zip64Mode.AsNeeded)
                             zos.encoding = "UTF-8"
-                            val buffer = VaultManager.acquireBuffer()
+                            val buffer = CabinetManager.acquireBuffer()
                             var processedBytes = 0L
                             // 进度按 1% 步进上报，每个文件最多 100 次：
                             // 按块回调会让 GB 级文件产生上千次 StateFlow 更新与界面重组
@@ -307,7 +307,7 @@ object CryptoUtils {
                                 if (lastReported < 1f) onProgress(1f)
                             } finally {
                                 // 缓冲里是待写盘的用户明文，归池前显式擦除
-                                VaultManager.releaseBuffer(buffer, secure = true)
+                                CabinetManager.releaseBuffer(buffer, secure = true)
                             }
                         }
                         // fsync 必须放在 ZIP 输出流关闭之后：close 会把中央目录从缓冲中冲出
@@ -321,7 +321,7 @@ object CryptoUtils {
                     // 新的又只剩临时文件，两边全丢且不可恢复。
                     // 同分区 rename 本身即原子覆盖，失败时才退化为「删旧再改名」。
                     if (!tmpFile.renameTo(finalFile)) {
-                        if (finalFile.exists() && !VaultManager.shredFile(finalFile)) {
+                        if (finalFile.exists() && !CabinetManager.shredFile(finalFile)) {
                             throw IOException("Failed to finalize file: cannot replace existing container")
                         }
                         if (!tmpFile.renameTo(finalFile)) {
@@ -330,7 +330,7 @@ object CryptoUtils {
                     }
                     PjmLogger.i(TAG, "Successfully encrypted ${inputUris.size} files to $outputPath")
                 } catch (e: Exception) {
-                    VaultManager.shredFile(tmpFile)
+                    CabinetManager.shredFile(tmpFile)
                     PjmLogger.e(TAG, "Encryption failed for $outputPath", e)
                     throw e
                 }
@@ -414,7 +414,7 @@ object CryptoUtils {
         context: Context,
         uris: List<Uri>,
         onEntry: suspend (String, InputStream) -> Unit,
-    ) = withContext(VaultManager.PjmDispatchers.Crypto) {
+    ) = withContext(CabinetManager.PjmDispatchers.Crypto) {
         for (uri in uris) {
             try {
                 context.contentResolver.openInputStream(uri)?.use { fis ->

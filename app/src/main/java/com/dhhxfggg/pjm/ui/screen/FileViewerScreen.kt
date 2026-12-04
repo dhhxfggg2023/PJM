@@ -57,7 +57,7 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.FileCard
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
@@ -78,7 +78,7 @@ import java.io.File
 /**
  * 单个分类下的文件库页面：浏览、多选批处理与视图切换。
  *
- * 本页没有搜索功能：保险库内文件统一以 UUID 命名，按文件名搜索没有意义；
+ * 本页没有搜索功能：资源柜内文件统一以 UUID 命名，按文件名搜索没有意义；
  * 需要按名字查找请使用 `PjmFileBrowser`（浏览外部目录时文件名才可读）。
  *
  * @param category 分类键（如 images、videos）
@@ -213,12 +213,12 @@ fun FileViewerScreen(
 
     val categoryDisplayName =
         when (category) {
-            VaultManager.CAT_PJM -> stringResource(R.string.cat_pjm_display)
-            VaultManager.CAT_BILI_VIDEOS -> stringResource(R.string.mode_bili_videos)
-            VaultManager.CAT_IMAGES -> stringResource(R.string.cat_images_display)
-            VaultManager.CAT_VIDEOS -> stringResource(R.string.cat_videos_display)
-            VaultManager.CAT_TEXTS -> stringResource(R.string.cat_texts_display)
-            VaultManager.CAT_AUDIOS -> stringResource(R.string.cat_audios_display)
+            CabinetManager.CAT_PJM -> stringResource(R.string.cat_pjm_display)
+            CabinetManager.CAT_BILI_VIDEOS -> stringResource(R.string.mode_bili_videos)
+            CabinetManager.CAT_IMAGES -> stringResource(R.string.cat_images_display)
+            CabinetManager.CAT_VIDEOS -> stringResource(R.string.cat_videos_display)
+            CabinetManager.CAT_TEXTS -> stringResource(R.string.cat_texts_display)
+            CabinetManager.CAT_AUDIOS -> stringResource(R.string.cat_audios_display)
             else -> stringResource(R.string.cat_others_display)
         }
 
@@ -329,10 +329,10 @@ fun FileViewerScreen(
                         )
                         Spacer(Modifier.width(6.dp))
 
-                        if ((category == VaultManager.CAT_IMAGES) ||
-                            (category == VaultManager.CAT_VIDEOS) ||
-                            (category == VaultManager.CAT_AUDIOS) ||
-                            (category == VaultManager.CAT_BILI_VIDEOS)
+                        if ((category == CabinetManager.CAT_IMAGES) ||
+                            (category == CabinetManager.CAT_VIDEOS) ||
+                            (category == CabinetManager.CAT_AUDIOS) ||
+                            (category == CabinetManager.CAT_BILI_VIDEOS)
                         ) {
                             PjmIconButton(
                                 icon = Lucide.Download,
@@ -669,7 +669,7 @@ fun FileViewerScreen(
                 if (entity.extension == "pjm") {
                     Button(onClick = {
                         fileForDetails = null
-                        fileViewModel.extractPjmToVault(entity)
+                        fileViewModel.extractPjmToCabinet(entity)
                     }) { Text(stringResource(R.string.action_extract_now)) }
                 } else {
                     Button(onClick = {

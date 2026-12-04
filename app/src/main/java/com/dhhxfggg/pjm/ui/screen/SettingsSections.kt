@@ -495,7 +495,7 @@ internal fun AppearanceSettings(
             )
         }
         // 「库封面」：首页分类卡片上使用的随机封面图
-        SettingsCategory(title = stringResource(R.string.settings_cat_vault_cover)) {
+        SettingsCategory(title = stringResource(R.string.settings_cat_cabinet_cover)) {
             SettingsSwitch(
                 icon = Lucide.Image,
                 title = stringResource(R.string.settings_title_random_cover),

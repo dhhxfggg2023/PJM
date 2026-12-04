@@ -15,7 +15,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.OperationResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import java.util.concurrent.ConcurrentHashMap
@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Foreground Service responsible for long-running vault operations such as file ingestion
+ * Foreground Service responsible for long-running cabinet operations such as file ingestion
  * and batch encryption.
  *
  * This service is compliant with Android 15 (API 35) standards, including:
@@ -35,7 +35,7 @@ import kotlin.time.Duration.Companion.seconds
  * @author PJM Industrial Standards 2026
  */
 @AndroidEntryPoint
-class VaultService : Service() {
+class CabinetService : Service() {
     @Inject
     lateinit var repository: FileRepository
 
@@ -88,7 +88,7 @@ class VaultService : Service() {
         const val EXTRA_PASSWORD = "extra_password"
 
         /**
-         * Starts the vault storage process.
+         * Starts the cabinet storage process.
          */
         fun startStore(
             context: Context,
@@ -96,7 +96,7 @@ class VaultService : Service() {
             password: String? = null,
         ) {
             val intent =
-                Intent(context, VaultService::class.java).apply {
+                Intent(context, CabinetService::class.java).apply {
                     action = ACTION_STORE
                     putParcelableArrayListExtra(EXTRA_URIS, ArrayList(uris))
                     putExtra(EXTRA_PASSWORD, password)
@@ -109,14 +109,14 @@ class VaultService : Service() {
         }
 
         /**
-         * Starts the vault encryption/packing process.
+         * Starts the cabinet encryption/packing process.
          */
         fun startEncrypt(
             context: Context,
             uris: List<Uri>,
         ) {
             val intent =
-                Intent(context, VaultService::class.java).apply {
+                Intent(context, CabinetService::class.java).apply {
                     action = ACTION_ENCRYPT
                     putParcelableArrayListExtra(EXTRA_URIS, ArrayList(uris))
                 }
@@ -162,10 +162,10 @@ class VaultService : Service() {
             startForeground(NOTIFICATION_ID, foregroundNotification)
         }
 
-        if (!VaultManager.tryBeginOperation(taskId)) {
-            PjmLogger.w("VaultService", "Operation already in progress, taskId=" + taskId)
+        if (!CabinetManager.tryBeginOperation(taskId)) {
+            PjmLogger.w("CabinetService", "Operation already in progress, taskId=" + taskId)
             // 同 taskId 的第二次触发不再静默丢弃 —— 明确告知用户。
-            VaultManager.notifyResult(
+            CabinetManager.notifyResult(
                 OperationResult.Error(action, getString(R.string.toast_operation_in_progress)),
             )
             if (jobs.isEmpty()) {
@@ -188,8 +188,8 @@ class VaultService : Service() {
                                     onProgress = { updateNotification(null, (it * 100).toInt(), taskId = taskId) },
                                     onUnsupported = { _, _ -> },
                                 )
-                            if (!VaultManager.isTaskCancelled(taskId)) {
-                                VaultManager.notifyResult(
+                            if (!CabinetManager.isTaskCancelled(taskId)) {
+                                CabinetManager.notifyResult(
                                     OperationResult.Success(
                                         action = ACTION_STORE,
                                         // 只上报以普通文件入库的源 uri（用于“是否删除原件”询问）；
@@ -205,17 +205,17 @@ class VaultService : Service() {
                             }
                         }
                         ACTION_ENCRYPT -> {
-                            VaultManager.updateProgress(0f, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
+                            CabinetManager.updateProgress(0f, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
                             val volumes =
                                 repository
                                     .packAndEncrypt(uris) { progress ->
                                         // 通知栏也走资源：写死英文时中文系统上仍是英文
                                         updateNotification(getString(R.string.status_encrypting), (progress * 100).toInt(), taskId = taskId)
-                                        VaultManager.updateProgress(progress, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
+                                        CabinetManager.updateProgress(progress, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
                                     }.getOrThrow()
-                            if (!VaultManager.isTaskCancelled(taskId)) {
-                                VaultManager.updateProgress(1f, getString(R.string.status_encrypt_success), taskId = TASK_ENCRYPT)
-                                VaultManager.notifyResult(
+                            if (!CabinetManager.isTaskCancelled(taskId)) {
+                                CabinetManager.updateProgress(1f, getString(R.string.status_encrypt_success), taskId = TASK_ENCRYPT)
+                                CabinetManager.notifyResult(
                                     OperationResult.Success(
                                         action = ACTION_ENCRYPT,
                                         uris = uris,
@@ -227,20 +227,20 @@ class VaultService : Service() {
                     }
                     delay(500.milliseconds) // Brief delay to ensure UI consistency
                 } catch (e: CancellationException) {
-                    PjmLogger.i("VaultService", "Task cancelled: " + taskId)
+                    PjmLogger.i("CabinetService", "Task cancelled: " + taskId)
                 } catch (e: Exception) {
-                    PjmLogger.e("VaultService", "Task failed", e)
+                    PjmLogger.e("CabinetService", "Task failed", e)
                     // 文案走资源：中文系统上不再混排英文（异常无 message 时退回通用「读取失败」）
                     val reason = e.message?.takeIf { it.isNotBlank() }
                     val errorText =
                         reason?.let { getString(R.string.error_processing_failed, it) }
                             ?: getString(R.string.error_read_failed)
-                    VaultManager.updateProgress(0f, errorText, taskId = taskId, isError = true)
-                    VaultManager.notifyResult(OperationResult.Error(action, errorText))
+                    CabinetManager.updateProgress(0f, errorText, taskId = taskId, isError = true)
+                    CabinetManager.notifyResult(OperationResult.Error(action, errorText))
                     delay(2.seconds)
                 } finally {
-                    VaultManager.clearProgress(taskId)
-                    VaultManager.endOperation(taskId)
+                    CabinetManager.clearProgress(taskId)
+                    CabinetManager.endOperation(taskId)
                     // 移除 job / 判空 / 停服必须回到主线程串行执行，
                     // 与 onStartCommand 里的 jobs[taskId] = job 互斥；否则旧任务在
                     // 判空之后才 stopSelf()，会把主线程刚启动的并发任务一起杀掉。
@@ -270,12 +270,12 @@ class VaultService : Service() {
         startId: Int,
         fgsType: Int,
     ) {
-        PjmLogger.w("VaultService", "Foreground service timed out for type " + fgsType)
+        PjmLogger.w("CabinetService", "Foreground service timed out for type " + fgsType)
         // 超时同样必须释放所有任务槽位，否则 taskId 永久停在 isActive=true，
         // 之后同类型任务全被防连点拦下，只能重启应用。
         jobs.keys.toList().forEach { id ->
-            VaultManager.updateProgress(0f, "Operation timed out", taskId = id, isError = true)
-            VaultManager.endOperation(id)
+            CabinetManager.updateProgress(0f, "Operation timed out", taskId = id, isError = true)
+            CabinetManager.endOperation(id)
         }
         jobs.values.forEach { it.cancel() }
         jobs.clear()
@@ -304,19 +304,19 @@ class VaultService : Service() {
 
         // Always update the internal state for smooth UI progress bars
         if (progress >= 0) {
-            VaultManager.updateProgress(progress / 100f, status ?: currentTaskMessage(taskId), taskId = taskId)
+            CabinetManager.updateProgress(progress / 100f, status ?: currentTaskMessage(taskId), taskId = taskId)
         } else if (status != null) {
-            VaultManager.updateProgress(currentTaskProgress(taskId), status, taskId = taskId)
+            CabinetManager.updateProgress(currentTaskProgress(taskId), status, taskId = taskId)
         }
     }
 
     private fun currentTaskMessage(taskId: String): String =
-        VaultManager.activeTasks.value
+        CabinetManager.activeTasks.value
             .firstOrNull { it.taskId == taskId }
             ?.message ?: ""
 
     private fun currentTaskProgress(taskId: String): Float =
-        VaultManager.activeTasks.value
+        CabinetManager.activeTasks.value
             .firstOrNull { it.taskId == taskId }
             ?.progress ?: 0f
 
@@ -349,7 +349,7 @@ class VaultService : Service() {
                 NotificationChannel(
                     CHANNEL_ID,
                     // 渠道名/描述也走资源（中文系统上原来直接显示英文）。
-                    // 描述先留空：现有 strings 里没有语义合适的 key，已列入报告待补 vault_channel_desc。
+                    // 描述先留空：现有 strings 里没有语义合适的 key，已列入报告待补 cabinet_channel_desc。
                     getString(R.string.main_title),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {

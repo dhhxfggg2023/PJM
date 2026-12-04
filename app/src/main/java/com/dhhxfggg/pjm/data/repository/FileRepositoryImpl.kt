@@ -10,8 +10,8 @@ import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.IngestionSummary
 import com.dhhxfggg.pjm.domain.util.SettingsManager
-import com.dhhxfggg.pjm.domain.util.VaultManager
-import com.dhhxfggg.pjm.domain.util.VaultNaming
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetNaming
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -25,10 +25,10 @@ import javax.inject.Singleton
 import kotlin.random.Random
 
 /**
- * [FileRepository] 的实现：在 Room 索引与保险库磁盘文件之间做协调。
+ * [FileRepository] 的实现：在 Room 索引与资源柜磁盘文件之间做协调。
  *
  * ### 数据流
- * 1. 初始化：[initialize] 启动时经 [VaultManager] 做一次全盘扫描，对齐磁盘与数据库。
+ * 1. 初始化：[initialize] 启动时经 [CabinetManager] 做一次全盘扫描，对齐磁盘与数据库。
  * 2. 入库：[storeFiles] 与 [packAndEncrypt] 交给 [IngestionEngine] 完成搬运与加密，再写入 [FileDao]。
  * 3. 响应式更新：界面一律经 [Flow]（如 [allFiles]）读取，数据库是唯一数据来源。
  * 4. 背压：批量操作会连续触发多次失效通知，列表流按用途分别用 conflate 或 buffer 收敛。
@@ -80,20 +80,20 @@ class FileRepositoryImpl
         ): Flow<List<FileEntity>> = fileDao.getFilesByCategoryAndSizeRange(category, minSize, maxSize).conflate().distinctUntilChanged()
 
         override suspend fun deleteFile(entity: FileEntity) {
-            VaultManager.deleteFile(context, entity.relativePath, fileDao)
+            CabinetManager.deleteFile(context, entity.relativePath, fileDao)
         }
 
         override suspend fun deleteFiles(entities: List<FileEntity>) {
             val paths = entities.map { it.relativePath }
-            VaultManager.deleteFiles(context, paths, fileDao)
+            CabinetManager.deleteFiles(context, paths, fileDao)
         }
 
         override suspend fun initialize(onProgress: (Float) -> Unit) {
-            VaultManager.fullSyncDatabase(context, fileDao, onProgress)
+            CabinetManager.fullSyncDatabase(context, fileDao, onProgress)
         }
 
         override suspend fun syncDatabase() {
-            VaultManager.fullSyncDatabase(context, fileDao)
+            CabinetManager.fullSyncDatabase(context, fileDao)
         }
 
         override suspend fun totalFileCount(): Long = fileDao.getTotalFileCount()
@@ -165,13 +165,13 @@ class FileRepositoryImpl
          * 磁盘文件从不重命名，只改数据库里的显示名。
          */
         override suspend fun backfillAudioNames() {
-            val audios = runCatching { fileDao.getFilesByCategoryOnce(VaultManager.CAT_AUDIOS) }.getOrDefault(emptyList())
+            val audios = runCatching { fileDao.getFilesByCategoryOnce(CabinetManager.CAT_AUDIOS) }.getOrDefault(emptyList())
             if (audios.isEmpty()) return
             var changed = 0
             audios.forEach { entity ->
                 // 已有可读名就跳过；哈希/UUID/纯数字这类机器名一律按「没有名字」处理
                 if (!FileUtils.isMachineName(entity)) return@forEach
-                val file = runCatching { VaultManager.getFileFromEntity(context, entity) }.getOrNull() ?: return@forEach
+                val file = runCatching { CabinetManager.getFileFromEntity(context, entity) }.getOrNull() ?: return@forEach
                 if (!file.exists() || file.length() <= 0L) return@forEach
                 val newName =
                     AudioLabeler.resolve(
@@ -233,8 +233,8 @@ class FileRepositoryImpl
             onProgress: (Float) -> Unit,
         ): Result<Int> {
             // 时间戳精确到毫秒：同一秒内两次打包不会生成同名容器而互相覆盖
-            val baseName = "Pack_" + VaultNaming.readableTimestamp()
-            return VaultManager.packUrisWithSplitting(
+            val baseName = "Pack_" + CabinetNaming.readableTimestamp()
+            return CabinetManager.packUrisWithSplitting(
                 context = context,
                 uris = uris,
                 category = "pjm",
@@ -244,16 +244,16 @@ class FileRepositoryImpl
             )
         }
 
-        override suspend fun getNextVaultPath(
+        override suspend fun getNextCabinetPath(
             category: String,
             originalName: String,
-        ): File = VaultManager.getNextVaultPath(context, category, originalName)
+        ): File = CabinetManager.getNextCabinetPath(context, category, originalName)
 
-        override suspend fun extractPjmToVault(entity: FileEntity) {
-            VaultManager.extractPjmToVault(context, entity, fileDao)
+        override suspend fun extractPjmToCabinet(entity: FileEntity) {
+            CabinetManager.extractPjmToCabinet(context, entity, fileDao)
         }
 
         override suspend fun getFileByPath(relativePath: String): FileEntity? = fileDao.findByRelativePath(relativePath)
 
-        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = VaultManager.checkIntegrity(context, fileDao, onProgress)
+        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = CabinetManager.checkIntegrity(context, fileDao, onProgress)
     }

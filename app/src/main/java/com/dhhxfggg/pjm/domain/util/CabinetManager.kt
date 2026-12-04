@@ -62,14 +62,14 @@ data class IngestionSummary(
 )
 
 /**
- * 保险库门面：对外保留统一入口，纯逻辑下沉到 [VaultPaths]、[VaultNaming]、[VaultTasks] 等对象。
+ * 资源柜门面：对外保留统一入口，纯逻辑下沉到 [CabinetPaths]、[CabinetNaming]、[CabinetTasks] 等对象。
  *
  * 磁盘搬运与索引写入集中在这里，调用方只依赖本对象的公开方法。
  */
 
-object VaultManager {
-    private const val TAG = "VaultManager"
-    private const val VAULT_ROOT = VaultPaths.VAULT_ROOT
+object CabinetManager {
+    private const val TAG = "CabinetManager"
+    private const val CABINET_ROOT = CabinetPaths.CABINET_ROOT
 
     /** 临时文件清理时间窗：只清理 1 小时前的残留，避免误删正在写入的容器 */
     private const val STALE_TEMP_MIN_AGE_MS = 60L * 60 * 1000
@@ -132,48 +132,48 @@ object VaultManager {
         synchronized(byteArrayPool) { if (byteArrayPool.size < 16) byteArrayPool.add(buffer) }
     }
 
-    // 分类常量转发到 VaultCategories：门面签名不变，取值统一在那里维护
-    const val CAT_PJM = VaultCategories.CAT_PJM
-    const val CAT_BILI_VIDEOS = VaultCategories.CAT_BILI_VIDEOS
-    const val CAT_IMAGES = VaultCategories.CAT_IMAGES
-    const val CAT_VIDEOS = VaultCategories.CAT_VIDEOS
-    const val CAT_AUDIOS = VaultCategories.CAT_AUDIOS
-    const val CAT_TEXTS = VaultCategories.CAT_TEXTS
-    const val CAT_OTHERS = VaultCategories.CAT_OTHERS
-    val CATEGORIES = VaultCategories.CATEGORIES
+    // 分类常量转发到 CabinetCategories：门面签名不变，取值统一在那里维护
+    const val CAT_PJM = CabinetCategories.CAT_PJM
+    const val CAT_BILI_VIDEOS = CabinetCategories.CAT_BILI_VIDEOS
+    const val CAT_IMAGES = CabinetCategories.CAT_IMAGES
+    const val CAT_VIDEOS = CabinetCategories.CAT_VIDEOS
+    const val CAT_AUDIOS = CabinetCategories.CAT_AUDIOS
+    const val CAT_TEXTS = CabinetCategories.CAT_TEXTS
+    const val CAT_OTHERS = CabinetCategories.CAT_OTHERS
+    val CATEGORIES = CabinetCategories.CATEGORIES
 
-    // ===== 并发进度与全局信号：转发到 VaultTasks，外部调用点不变 =====
-    const val TASK_DEFAULT = VaultTasks.TASK_DEFAULT
-    const val TASK_DELETE = VaultTasks.TASK_DELETE
-    const val TASK_DUPLICATES = VaultTasks.TASK_DUPLICATES
-    const val TASK_SYNC = VaultTasks.TASK_SYNC
-    const val TASK_STORE = VaultTasks.TASK_STORE
-    const val TASK_ENCRYPT = VaultTasks.TASK_ENCRYPT
-    const val TASK_EXTRACT = VaultTasks.TASK_EXTRACT
-    const val TASK_BILI_SCAN = VaultTasks.TASK_BILI_SCAN
-    const val TASK_BILI_SCAN_MERGED = VaultTasks.TASK_BILI_SCAN_MERGED
-    const val TASK_BILI_IMPORT = VaultTasks.TASK_BILI_IMPORT
-    const val TASK_BILI_IMPORT_MERGED = VaultTasks.TASK_BILI_IMPORT_MERGED
-    const val TASK_INTEGRITY = VaultTasks.TASK_INTEGRITY
-    const val TASK_CLEAR_CACHE = VaultTasks.TASK_CLEAR_CACHE
-    const val TASK_CLEAR_LOGS = VaultTasks.TASK_CLEAR_LOGS
-    const val TASK_RESET = VaultTasks.TASK_RESET
-    const val TASK_RECOVER = VaultTasks.TASK_RECOVER
-    const val TASK_INIT = VaultTasks.TASK_INIT
+    // ===== 并发进度与全局信号：转发到 CabinetTasks，外部调用点不变 =====
+    const val TASK_DEFAULT = CabinetTasks.TASK_DEFAULT
+    const val TASK_DELETE = CabinetTasks.TASK_DELETE
+    const val TASK_DUPLICATES = CabinetTasks.TASK_DUPLICATES
+    const val TASK_SYNC = CabinetTasks.TASK_SYNC
+    const val TASK_STORE = CabinetTasks.TASK_STORE
+    const val TASK_ENCRYPT = CabinetTasks.TASK_ENCRYPT
+    const val TASK_EXTRACT = CabinetTasks.TASK_EXTRACT
+    const val TASK_BILI_SCAN = CabinetTasks.TASK_BILI_SCAN
+    const val TASK_BILI_SCAN_MERGED = CabinetTasks.TASK_BILI_SCAN_MERGED
+    const val TASK_BILI_IMPORT = CabinetTasks.TASK_BILI_IMPORT
+    const val TASK_BILI_IMPORT_MERGED = CabinetTasks.TASK_BILI_IMPORT_MERGED
+    const val TASK_INTEGRITY = CabinetTasks.TASK_INTEGRITY
+    const val TASK_CLEAR_CACHE = CabinetTasks.TASK_CLEAR_CACHE
+    const val TASK_CLEAR_LOGS = CabinetTasks.TASK_CLEAR_LOGS
+    const val TASK_RESET = CabinetTasks.TASK_RESET
+    const val TASK_RECOVER = CabinetTasks.TASK_RECOVER
+    const val TASK_INIT = CabinetTasks.TASK_INIT
 
-    val operationResults = VaultTasks.operationResults
-    val refreshSignal = VaultTasks.refreshSignal
-    val cacheClearedSignal = VaultTasks.cacheClearedSignal
-    val activeTasks = VaultTasks.activeTasks
-    val isOperationActive: Boolean get() = VaultTasks.isOperationActive
+    val operationResults = CabinetTasks.operationResults
+    val refreshSignal = CabinetTasks.refreshSignal
+    val cacheClearedSignal = CabinetTasks.cacheClearedSignal
+    val activeTasks = CabinetTasks.activeTasks
+    val isOperationActive: Boolean get() = CabinetTasks.isOperationActive
 
-    fun requestCancelTask(taskId: String) = VaultTasks.requestCancelTask(taskId)
+    fun requestCancelTask(taskId: String) = CabinetTasks.requestCancelTask(taskId)
 
-    fun isTaskCancelled(taskId: String): Boolean = VaultTasks.isTaskCancelled(taskId)
+    fun isTaskCancelled(taskId: String): Boolean = CabinetTasks.isTaskCancelled(taskId)
 
-    fun tryBeginOperation(taskId: String = "default"): Boolean = VaultTasks.tryBeginOperation(taskId)
+    fun tryBeginOperation(taskId: String = "default"): Boolean = CabinetTasks.tryBeginOperation(taskId)
 
-    fun endOperation(taskId: String = "default") = VaultTasks.endOperation(taskId)
+    fun endOperation(taskId: String = "default") = CabinetTasks.endOperation(taskId)
 
     fun updateProgress(
         progress: Float,
@@ -183,15 +183,15 @@ object VaultManager {
         isError: Boolean = false,
         isIndeterminate: Boolean = false,
         stages: List<Float>? = null,
-    ) = VaultTasks.updateProgress(progress, message, taskId, isActive, isError, isIndeterminate, stages)
+    ) = CabinetTasks.updateProgress(progress, message, taskId, isActive, isError, isIndeterminate, stages)
 
-    fun clearProgress(taskId: String = "default") = VaultTasks.clearProgress(taskId)
+    fun clearProgress(taskId: String = "default") = CabinetTasks.clearProgress(taskId)
 
-    fun triggerRefresh() = VaultTasks.triggerRefresh()
+    fun triggerRefresh() = CabinetTasks.triggerRefresh()
 
-    fun notifyCacheCleared() = VaultTasks.notifyCacheCleared()
+    fun notifyCacheCleared() = CabinetTasks.notifyCacheCleared()
 
-    fun notifyResult(result: OperationResult) = VaultTasks.notifyResult(result)
+    fun notifyResult(result: OperationResult) = CabinetTasks.notifyResult(result)
 
     /** 检查剩余空间：需覆盖 [requiredSize] 并额外预留 100MB，不足时抛 IOException */
     fun ensureDiskSpace(
@@ -204,7 +204,7 @@ object VaultManager {
     }
 
     /**
-     * 把输入流写入保险库并生成索引实体。
+     * 把输入流写入资源柜并生成索引实体。
      *
      * 先写 cacheDir 下的临时文件再 rename，失败路径会清理临时文件与已落盘的半截目标，
      * 保证磁盘上不出现「不在数据库里的孤儿文件」。
@@ -220,7 +220,7 @@ object VaultManager {
             val category = overrideCategory ?: FileUtils.getCategory(fileName)
             // 命名与入库时间共用同一个时间戳，图片的物理名与显示名都由它派生
             val importedAt = System.currentTimeMillis()
-            val targetFile = getNextVaultPath(context, category, fileName, importedAt)
+            val targetFile = getNextCabinetPath(context, category, fileName, importedAt)
             val tempFile = File(context.cacheDir, "digest_${UUID.randomUUID()}.tmp")
             // 已知大小必须先查空间：入库直接写盘，超大分享文件或恶意 .pjm 条目会把 filesDir 写满
             if (expectedSize > 0) ensureDiskSpace(context, expectedSize)
@@ -288,14 +288,14 @@ object VaultManager {
                     tempFile.delete()
                 }
 
-                // 不要调用 MediaScannerConnection.scanFile：保险库在应用私有目录，媒体库不会收录，
+                // 不要调用 MediaScannerConnection.scanFile：资源柜在应用私有目录，媒体库不会收录，
                 // 每次回调都是 uri=null，每个文件白付一次跨进程扫描
 
                 // 音频入库即按标签标题命名：等到首次打开播放器才显示正确名字，
                 // 列表里就一直是「一串数字.mp3」，用户根本认不出是哪个文件。
                 // 标签读不出来时 AudioLabeler 会原样返回文件名。
                 val displayName =
-                    if (category == VaultCategories.CAT_AUDIOS) {
+                    if (category == CabinetCategories.CAT_AUDIOS) {
                         AudioLabeler.resolve(
                             rawName = fileName,
                             title = AudioLabeler.readTitle(targetFile),
@@ -323,7 +323,7 @@ object VaultManager {
                 )
             } catch (e: Exception) {
                 tempFile.delete()
-                // 回退复制中途失败时半截 targetFile 会留在保险库，下次全量同步会把它当正常文件索引，
+                // 回退复制中途失败时半截 targetFile 会留在资源柜，下次全量同步会把它当正常文件索引，
                 // 形成占空间、可被分享的幽灵条目
                 runCatching { if (targetFile.exists()) shredFile(targetFile) }
                 PjmResult.Failure("Ingest failed", exception = e)
@@ -337,17 +337,17 @@ object VaultManager {
     fun getCategoryDir(
         context: Context,
         category: String,
-    ): File = VaultPaths.getCategoryDir(context, category)
+    ): File = CabinetPaths.getCategoryDir(context, category)
 
     fun getFileFromEntity(
         context: Context,
         entity: FileEntity,
-    ): File = VaultPaths.getFileFromEntity(context, entity)
+    ): File = CabinetPaths.getFileFromEntity(context, entity)
 
     fun getRelativePath(
         context: Context,
         file: File,
-    ): String = VaultPaths.getRelativePath(context, file)
+    ): String = CabinetPaths.getRelativePath(context, file)
 
     /** 判断是否为容器写入过程中的临时文件：不索引、不参与迁移 */
     internal fun isTransientFile(file: File): Boolean = file.name.contains(CryptoUtils.TEMP_FILE_MARKER)
@@ -377,7 +377,7 @@ object VaultManager {
                 }
             }
             // 特权文件服务与 Shizuku 会把解密后的音视频复制到 getExternalFilesDir/tmp 供 shell 读取，
-            // 这些副本不在保险库内，也没有其他清理路径。同样套用时间窗：
+            // 这些副本不在资源柜内，也没有其他清理路径。同样套用时间窗：
             // 它们可能正被播放或导出任务读取，过新的不动。
             context.getExternalFilesDir(null)?.let { ext ->
                 File(ext, "tmp").listFiles()?.forEach { f ->
@@ -390,14 +390,14 @@ object VaultManager {
             removed
         }
 
-    fun getNextVaultPath(
+    fun getNextCabinetPath(
         context: Context,
         category: String,
         originalName: String,
         importedAt: Long = System.currentTimeMillis(),
-    ): File = VaultPaths.getNextVaultPath(context, category, originalName, importedAt)
+    ): File = CabinetPaths.getNextCabinetPath(context, category, originalName, importedAt)
 
-    suspend fun extractPjmToVault(
+    suspend fun extractPjmToCabinet(
         context: Context,
         entity: FileEntity,
         fileDao: FileDao,
@@ -423,7 +423,7 @@ object VaultManager {
                     }.onSuccess {
                         fileDao.upsertLocked(it)
                         count++
-                        VaultManager.updateProgress(
+                        CabinetManager.updateProgress(
                             0.1f + 0.8f * (count / 100f).coerceAtMost(1f),
                             context.getString(R.string.status_extracting, entity.name),
                             taskId = TASK_EXTRACT,
@@ -450,7 +450,7 @@ object VaultManager {
         }
         delay(1500)
         clearProgress(TASK_EXTRACT)
-        VaultManager.triggerRefresh()
+        CabinetManager.triggerRefresh()
     }
 
     suspend fun deleteFile(
@@ -461,7 +461,7 @@ object VaultManager {
         mutex.withLock {
             // 顺序固定为「先删物理文件，成功后再删缓存与索引」：
             // 先删数据库行时，物理删除失败的明文会永久留在 pjm_vault，且不再被任何界面或扫描看到
-            val target = File(File(context.filesDir, VAULT_ROOT), relativePath)
+            val target = File(File(context.filesDir, CABINET_ROOT), relativePath)
             if (!shredFile(target)) {
                 notifyDeleteFailure(context, 1)
                 return@withLock
@@ -490,7 +490,7 @@ object VaultManager {
     ) = withContext(PjmDispatchers.IO) {
         if (relativePaths.isEmpty()) return@withContext
         mutex.withLock {
-            val root = File(context.filesDir, VAULT_ROOT)
+            val root = File(context.filesDir, CABINET_ROOT)
             val failedPaths = mutableListOf<String>()
             relativePaths.forEach { relPath ->
                 // 同 deleteFile：物理删除失败的文件保留索引与缓存，
@@ -662,7 +662,7 @@ object VaultManager {
     ): Int =
         withContext(PjmDispatchers.IO) {
             mutex.withLock {
-                val root = File(context.filesDir, VAULT_ROOT)
+                val root = File(context.filesDir, CABINET_ROOT)
                 // 收集所有含 .pjm 的文件（X.pjm 与 X.pjm.N）；非容器由 legacyToCanonicalName 原样返回而被跳过
                 val containers =
                     runCatching {
@@ -766,8 +766,8 @@ object VaultManager {
     ): Int =
         withContext(PjmDispatchers.IO) {
             mutex.withLock {
-                val fromDir = VaultPaths.getCategoryDir(context, fromCategory)
-                val toDir = VaultPaths.getCategoryDir(context, toCategory)
+                val fromDir = CabinetPaths.getCategoryDir(context, fromCategory)
+                val toDir = CabinetPaths.getCategoryDir(context, toCategory)
                 val candidates =
                     runCatching { fromDir.listFiles()?.filter { it.isFile && !isTransientFile(it) } }
                         .getOrNull()
@@ -785,8 +785,8 @@ object VaultManager {
                         PjmLogger.w(TAG, "分类迁移跳过（目标已存在）: ${file.name} -> $toCategory")
                         return@forEach
                     }
-                    val oldRel = VaultPaths.getRelativePath(context, file)
-                    val newRel = VaultPaths.getRelativePath(context, target)
+                    val oldRel = CabinetPaths.getRelativePath(context, file)
+                    val newRel = CabinetPaths.getRelativePath(context, target)
                     if (!runCatching { file.renameTo(target) }.getOrDefault(false)) {
                         failed++
                         PjmLogger.w(TAG, "分类迁移失败（改名失败）: ${file.name} -> $toCategory")
@@ -828,35 +828,35 @@ object VaultManager {
         }
 
     /**
-     * 旧式容器名转换为规范名，委托 [VaultNaming.legacyToCanonicalName]。
+     * 旧式容器名转换为规范名，委托 [CabinetNaming.legacyToCanonicalName]。
      *
      * @return 规范名；已是规范名时返回原名；非 PJM 容器返回 null
      */
-    private fun legacyToCanonicalName(name: String): String? = VaultNaming.legacyToCanonicalName(name)
+    private fun legacyToCanonicalName(name: String): String? = CabinetNaming.legacyToCanonicalName(name)
 
-    // ===== 健康扫描（完整性、查重、指纹）：转发到 VaultScanner =====
+    // ===== 健康扫描（完整性、查重、指纹）：转发到 CabinetScanner =====
     suspend fun checkIntegrity(
         context: Context,
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
-    ): Map<String, List<FileEntity>> = VaultScanner.checkIntegrity(context, fileDao, onProgress)
+    ): Map<String, List<FileEntity>> = CabinetScanner.checkIntegrity(context, fileDao, onProgress)
 
     suspend fun findDuplicateFiles(
         context: Context,
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
-    ): List<DuplicateGroup> = VaultScanner.findDuplicateFiles(context, fileDao, onProgress)
+    ): List<DuplicateGroup> = CabinetScanner.findDuplicateFiles(context, fileDao, onProgress)
 
     /**
      * 图片感知查重：找出内容相同但分辨率不同的图片，例如原图与聊天软件缩略图。
      *
-     * 实现位于 [VaultScanner.findSimilarImages]。
+     * 实现位于 [CabinetScanner.findSimilarImages]。
      */
     suspend fun findSimilarImages(
         context: Context,
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
-    ): List<DuplicateGroup> = VaultScanner.findSimilarImages(context, fileDao, onProgress)
+    ): List<DuplicateGroup> = CabinetScanner.findSimilarImages(context, fileDao, onProgress)
 
     suspend fun packUrisWithSplitting(
         context: Context,
@@ -865,7 +865,7 @@ object VaultManager {
         baseName: String,
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
-    ): Result<Int> = VaultPackager.packUrisWithSplitting(context, uris, category, baseName, fileDao, onProgress)
+    ): Result<Int> = CabinetPackager.packUrisWithSplitting(context, uris, category, baseName, fileDao, onProgress)
 
     suspend fun packUrisSingle(
         context: Context,
@@ -874,16 +874,16 @@ object VaultManager {
         baseName: String,
         fileDao: FileDao,
         onProgress: (Float) -> Unit = {},
-    ): Result<File> = VaultPackager.packUrisSingle(context, uris, category, baseName, fileDao, onProgress)
+    ): Result<File> = CabinetPackager.packUrisSingle(context, uris, category, baseName, fileDao, onProgress)
 
-    fun calculateHash(file: File): String? = VaultScanner.calculateHash(file)
+    fun calculateHash(file: File): String? = CabinetScanner.calculateHash(file)
 
-    fun calculateHash(input: InputStream): String? = VaultScanner.calculateHash(input)
+    fun calculateHash(input: InputStream): String? = CabinetScanner.calculateHash(input)
 
-    fun calculateVideoFingerprint(file: File): String? = VaultScanner.calculateVideoFingerprint(file)
+    fun calculateVideoFingerprint(file: File): String? = CabinetScanner.calculateVideoFingerprint(file)
 
     /** 64 位 dHash：缩放到 9x8 灰度后逐像素比较生成感知哈希，图片与视频指纹共用 */
-    internal fun dHash64(bitmap: Bitmap): String = VaultScanner.dHash64(bitmap)
+    internal fun dHash64(bitmap: Bitmap): String = CabinetScanner.dHash64(bitmap)
 
     private fun InputStream.copyTo(os: OutputStream) {
         val buf = acquireBuffer()
@@ -930,6 +930,6 @@ data class DuplicateGroup(
  * 带全局写锁的 upsert 扩展：与全量同步的按分类替换串行，
  * 避免「删分类到插入」之间的窗口把刚入库的行删掉。
  */
-internal suspend fun FileDao.upsertLocked(entity: FileEntity) = VaultManager.withDbWriteLock { upsert(entity) }
+internal suspend fun FileDao.upsertLocked(entity: FileEntity) = CabinetManager.withDbWriteLock { upsert(entity) }
 
-internal suspend fun FileDao.upsertAllLocked(entities: List<FileEntity>) = VaultManager.withDbWriteLock { upsertAll(entities) }
+internal suspend fun FileDao.upsertAllLocked(entities: List<FileEntity>) = CabinetManager.withDbWriteLock { upsertAll(entities) }

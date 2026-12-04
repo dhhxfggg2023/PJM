@@ -6,7 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.domain.service.VaultService
+import com.dhhxfggg.pjm.domain.service.CabinetService
 import com.dhhxfggg.pjm.domain.util.*
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,7 +28,7 @@ data class CryptoUiState(
 /**
  * 加解密入口：分发入库、打包加密等操作，并把结果转成事件或提示。
  *
- * 真正的执行在 [VaultService]，这里只订阅 [VaultManager.operationResults] 做反馈。
+ * 真正的执行在 [CabinetService]，这里只订阅 [CabinetManager.operationResults] 做反馈。
  */
 @HiltViewModel
 class CryptoViewModel
@@ -106,11 +106,11 @@ class CryptoViewModel
 
         private fun observeOperationResults() {
             viewModelScope.launch {
-                VaultManager.operationResults.collect { result ->
+                CabinetManager.operationResults.collect { result ->
                     when (result) {
                         is OperationResult.Success -> {
                             when (result.action) {
-                                VaultService.ACTION_STORE -> {
+                                CabinetService.ACTION_STORE -> {
                                     // 入库结果的汇总提示：失败数非零时用长提示并列出跳过与失败
                                     // 走应用内提示而不是系统 Toast：系统 Toast 的字体与圆角
                                     // 不受主题控制，和整体界面风格不一致。
@@ -136,12 +136,12 @@ class CryptoViewModel
                                             ),
                                         )
                                     }
-                                    // 只有确实入库成功才询问「是否删除原件」，护栏还另有两道（VaultService 与 IngestionEngine）
+                                    // 只有确实入库成功才询问「是否删除原件」，护栏还另有两道（CabinetService 与 IngestionEngine）
                                     if (result.imported > 0 && result.uris.isNotEmpty()) {
                                         _events.send(CryptoEvent.RequestDeletePermission(result.uris))
                                     }
                                 }
-                                VaultService.ACTION_ENCRYPT -> {
+                                CabinetService.ACTION_ENCRYPT -> {
                                     AppNoticeBus.success(
                                         title = app.getString(R.string.toast_encrypt_volumes, result.volumes),
                                     )
@@ -188,7 +188,7 @@ class CryptoViewModel
         }
 
         /**
-         * 把文件加密并移入保险库。
+         * 把文件加密并移入资源柜。
          *
          * @param uris 待入库的文件 Uri
          * @param password 加密密码；为 null 表示等待服务端索要密码
@@ -198,7 +198,7 @@ class CryptoViewModel
             password: String? = null,
         ) {
             pendingUris = uris
-            VaultService.startStore(app, uris, password)
+            CabinetService.startStore(app, uris, password)
         }
 
         /**
@@ -212,7 +212,7 @@ class CryptoViewModel
             // 混合批次里 B 被反复解压，而且失败的那个会一直卡住后面的文件。
             val entry = passwordQueue.takeForRetry() ?: return
             pendingUris = listOf(entry.uri)
-            VaultService.startStore(app, listOf(entry.uri), password)
+            CabinetService.startStore(app, listOf(entry.uri), password)
             // 还有别的文件在等密码：接着提示下一个，用户不必再手动分享一次
             val next = passwordQueue.peek()
             if (next != null) {
@@ -236,6 +236,6 @@ class CryptoViewModel
          * @param uris 待打包的文件 Uri
          */
         fun handlePackAndEncrypt(uris: List<Uri>) {
-            VaultService.startEncrypt(app, uris)
+            CabinetService.startEncrypt(app, uris)
         }
     }

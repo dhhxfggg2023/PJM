@@ -32,7 +32,7 @@
 -dontwarn org.objectweb.asm.**
 
 # [PJM Core Utils]
-# 核心修复：旧规则把整个核心包（CryptoUtils/VaultManager/IngestionEngine…）全量 keep，
+# 核心修复：旧规则把整个核心包（CryptoUtils/CabinetManager/IngestionEngine…）全量 keep，
 # 与 isMinifyEnabled=true 直接矛盾：应用自身最大的一块既不混淆也不裁剪，
 # 固定 XOR 密钥的 CryptoUtils 类名/成员名还被完整保留，主动降低了逆向成本。
 # 只有 JNI 入口（native 方法名 + 调用它的类）必须保留；其余交给 R8 正常处理。

@@ -10,7 +10,7 @@ import java.util.Locale
  * 规范形式为 `前缀_yyyyMMdd_HHmmss.pjm.N`，时间戳可读，分卷号 N 从 1 起。
  * [legacyToCanonicalName] 负责把旧版命名（13 位毫秒时间戳、缺省数字后缀）迁到该形式。
  */
-object VaultNaming {
+object CabinetNaming {
     /** 旧版命名中的 13 位毫秒时间戳片段（如 Export_1767225600000） */
     private val LEGACY_MILLIS_NAME = Regex("^(.*)_(\\d{13})$")
 

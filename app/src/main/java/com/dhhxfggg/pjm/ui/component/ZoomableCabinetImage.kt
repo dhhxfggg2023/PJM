@@ -35,7 +35,7 @@ import java.io.File
  * @param onLongPress 长按时回调（发现页用来做触感反馈）
  */
 @Composable
-fun ZoomableVaultImage(
+fun ZoomableCabinetImage(
     file: File,
     modifier: Modifier = Modifier,
     onZoomedChange: (Boolean) -> Unit = {},

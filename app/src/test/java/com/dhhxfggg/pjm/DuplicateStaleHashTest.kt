@@ -6,9 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
-import com.dhhxfggg.pjm.domain.util.VaultCategories
-import com.dhhxfggg.pjm.domain.util.VaultManager
-import com.dhhxfggg.pjm.domain.util.VaultScanner
+import com.dhhxfggg.pjm.domain.util.CabinetCategories
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetScanner
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -29,7 +29,7 @@ import java.io.File
  * 只要索引里存过哈希就**永远不重算**，完全不校验磁盘文件是否已变。
  * 场景：文件在磁盘上被替换（迁移恢复、外部工具写入、全量同步未覆盖），
  * 索引仍是旧 MD5。此时查重会把两个内容完全不同的文件分进同一组，
- * 而 [VaultScanner.DuplicateGroup.recommendedDelete] 默认勾选除最大文件外的全部成员 ——
+ * 而 [CabinetScanner.DuplicateGroup.recommendedDelete] 默认勾选除最大文件外的全部成员 ——
  * 用户在「清理重复」里点一次确认，就删掉了本不重复的文件。
  *
  * 修复后：只有「大小 + 修改时间都与索引一致」才复用旧哈希，
@@ -55,17 +55,17 @@ class DuplicateStaleHashTest {
     }
 
     /**
-     * 写一个文件到保险库并登记，[contentHashOverride] 用来模拟「索引里是过期哈希」。
+     * 写一个文件到资源柜并登记，[contentHashOverride] 用来模拟「索引里是过期哈希」。
      * 返回登记后的实体。
      */
     private fun putFile(
         name: String,
         content: ByteArray,
-        category: String = VaultCategories.CAT_TEXTS,
+        category: String = CabinetCategories.CAT_TEXTS,
         contentHashOverride: String? = null,
         lastModifiedOverride: Long? = null,
     ): FileEntity {
-        val dir = VaultManager.getCategoryDir(context, category).apply { mkdirs() }
+        val dir = CabinetManager.getCategoryDir(context, category).apply { mkdirs() }
         val f = File(dir, name).apply { writeBytes(content) }
         val size = f.length()
         val lastModified = lastModifiedOverride ?: f.lastModified()
@@ -77,7 +77,7 @@ class DuplicateStaleHashTest {
             lastModified = lastModified,
             isImage = false,
             extension = name.substringAfterLast('.', ""),
-            contentHash = contentHashOverride ?: VaultScanner.calculateHash(f),
+            contentHash = contentHashOverride ?: CabinetScanner.calculateHash(f),
             importedAt = lastModified,
             importedDay = 0,
         )
@@ -96,7 +96,7 @@ class DuplicateStaleHashTest {
             val b = putFile("b.txt", bBytes, contentHashOverride = a.contentHash, lastModifiedOverride = a.lastModified)
             fileDao.upsertAll(listOf(a, b))
 
-            val groups = VaultScanner.findDuplicateFiles(context, fileDao) {}
+            val groups = CabinetScanner.findDuplicateFiles(context, fileDao) {}
 
             assertTrue(
                 "内容不同的两个文件绝不能因为索引里的过期哈希被判成重复。" +
@@ -114,7 +114,7 @@ class DuplicateStaleHashTest {
             val b = putFile("dup2.txt", bytes)
             fileDao.upsertAll(listOf(a, b))
 
-            val groups = VaultScanner.findDuplicateFiles(context, fileDao) {}
+            val groups = CabinetScanner.findDuplicateFiles(context, fileDao) {}
             assertEquals("内容真正相同的两个文件必须仍被识别为重复", 1, groups.size)
             assertEquals(2, groups.first().members.size)
         }
@@ -134,10 +134,10 @@ class DuplicateStaleHashTest {
             val partner = putFile("partner.txt", "ZZZZZZZZZ".toByteArray())
             fileDao.upsertAll(listOf(a, partner))
 
-            VaultScanner.findDuplicateFiles(context, fileDao) {}
+            CabinetScanner.findDuplicateFiles(context, fileDao) {}
 
             val after = fileDao.findByRelativePath(a.relativePath)!!
-            val diskFile = File(VaultManager.getCategoryDir(context, VaultCategories.CAT_TEXTS), "keep.txt")
+            val diskFile = File(CabinetManager.getCategoryDir(context, CabinetCategories.CAT_TEXTS), "keep.txt")
             assertEquals(
                 "回写哈希时必须把磁盘 size 一并落库，否则下一轮复用条件永远不成立",
                 diskFile.length(),
@@ -152,7 +152,7 @@ class DuplicateStaleHashTest {
             assertEquals(
                 "磁盘事实对齐后，复用判定应成立",
                 after.contentHash,
-                VaultScanner.reusableContentHash(after, diskFile.length(), diskFile.lastModified(), requirePerceptual = false),
+                CabinetScanner.reusableContentHash(after, diskFile.length(), diskFile.lastModified(), requirePerceptual = false),
             )
         }
 }

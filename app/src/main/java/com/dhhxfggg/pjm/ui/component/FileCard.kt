@@ -34,7 +34,7 @@ import com.dhhxfggg.pjm.ui.theme.fileIconForExtension
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**
- * 保险库中的单个文件卡片。
+ * 资源柜中的单个文件卡片。
  *
  * 相册网格（imageOnly）不套 [Card]/[Surface]：Material 卡片每一格都要额外画一层阴影
  * 与圆角裁剪，快速滑动时一屏十几格同时绘制会明显掉帧。网格里只保留

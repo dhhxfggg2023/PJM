@@ -6,7 +6,7 @@
 <resources>
     <string name="app_backup_title">Back up installed apps</string>
     <string name="app_backup_settings_title">Back up installed apps</string>
-    <string name="app_backup_settings_desc">Extract an app\'s package into the Others category of your vault</string>
+    <string name="app_backup_settings_desc">Extract an app\'s package into the Others category of your cabinet</string>
 
     <string name="app_backup_search_hint">Search by app name or package</string>
     <string name="app_backup_loading">Reading installed apps…</string>

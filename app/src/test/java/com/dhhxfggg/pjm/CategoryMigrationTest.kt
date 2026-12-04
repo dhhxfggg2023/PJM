@@ -5,8 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.db.FileDao
-import com.dhhxfggg.pjm.domain.util.VaultCategories
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetCategories
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -53,9 +53,9 @@ class CategoryMigrationTest {
         name: String,
         content: String = "hello",
     ): File {
-        val dir = VaultManager.getCategoryDir(context, category).apply { mkdirs() }
+        val dir = CabinetManager.getCategoryDir(context, category).apply { mkdirs() }
         val f = File(dir, name).apply { writeBytes(content.toByteArray()) }
-        val rel = VaultManager.getRelativePath(context, f)
+        val rel = CabinetManager.getRelativePath(context, f)
         runBlocking {
             fileDao.upsert(
                 com.dhhxfggg.pjm.data.model
@@ -79,22 +79,22 @@ class CategoryMigrationTest {
     @Test
     fun migrationMovesFilesOnDiskSoFullSyncKeepsNewCategory() =
         runBlocking {
-            val txt = putFile(VaultCategories.CAT_OTHERS, "note.txt")
-            val img = putFile(VaultCategories.CAT_OTHERS, "photo.jpg")
+            val txt = putFile(CabinetCategories.CAT_OTHERS, "note.txt")
+            val img = putFile(CabinetCategories.CAT_OTHERS, "photo.jpg")
 
             val moved =
-                VaultManager.migrateCategoryOnDisk(
+                CabinetManager.migrateCategoryOnDisk(
                     context = context,
                     fileDao = fileDao,
-                    fromCategory = VaultCategories.CAT_OTHERS,
-                    toCategory = VaultCategories.CAT_TEXTS,
+                    fromCategory = CabinetCategories.CAT_OTHERS,
+                    toCategory = CabinetCategories.CAT_TEXTS,
                     shouldMove = { name -> name.endsWith(".txt") },
                 )
 
             assertEquals("应只迁移文本文件", 1, moved)
 
-            val textsDir = VaultManager.getCategoryDir(context, VaultCategories.CAT_TEXTS)
-            val othersDir = VaultManager.getCategoryDir(context, VaultCategories.CAT_OTHERS)
+            val textsDir = CabinetManager.getCategoryDir(context, CabinetCategories.CAT_TEXTS)
+            val othersDir = CabinetManager.getCategoryDir(context, CabinetCategories.CAT_OTHERS)
 
             assertTrue(
                 "迁移后文件必须真的位于 texts 目录：全量同步按目录决定 category，" +
@@ -105,10 +105,10 @@ class CategoryMigrationTest {
             assertTrue("非目标类型的文件必须原地不动", File(othersDir, img.name).isFile)
 
             // 索引必须跟着走，且 category 已更新 —— 这正是全量同步重建时会读到的值
-            val migrated = fileDao.findByRelativePath(VaultManager.getRelativePath(context, File(textsDir, txt.name)))
+            val migrated = fileDao.findByRelativePath(CabinetManager.getRelativePath(context, File(textsDir, txt.name)))
             assertEquals(
                 "索引的 relativePath 必须指向新位置，且 category 已更新",
-                VaultCategories.CAT_TEXTS,
+                CabinetCategories.CAT_TEXTS,
                 migrated?.category,
             )
         }
@@ -116,21 +116,21 @@ class CategoryMigrationTest {
     @Test
     fun migrationIsIdempotentWhenRunTwice() =
         runBlocking {
-            putFile(VaultCategories.CAT_OTHERS, "note.txt")
+            putFile(CabinetCategories.CAT_OTHERS, "note.txt")
             val first =
-                VaultManager.migrateCategoryOnDisk(
+                CabinetManager.migrateCategoryOnDisk(
                     context = context,
                     fileDao = fileDao,
-                    fromCategory = VaultCategories.CAT_OTHERS,
-                    toCategory = VaultCategories.CAT_TEXTS,
+                    fromCategory = CabinetCategories.CAT_OTHERS,
+                    toCategory = CabinetCategories.CAT_TEXTS,
                     shouldMove = { it.endsWith(".txt") },
                 )
             val second =
-                VaultManager.migrateCategoryOnDisk(
+                CabinetManager.migrateCategoryOnDisk(
                     context = context,
                     fileDao = fileDao,
-                    fromCategory = VaultCategories.CAT_OTHERS,
-                    toCategory = VaultCategories.CAT_TEXTS,
+                    fromCategory = CabinetCategories.CAT_OTHERS,
+                    toCategory = CabinetCategories.CAT_TEXTS,
                     shouldMove = { it.endsWith(".txt") },
                 )
             assertEquals(1, first)

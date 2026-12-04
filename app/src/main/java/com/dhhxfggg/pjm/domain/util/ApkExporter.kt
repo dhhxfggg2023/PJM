@@ -14,7 +14,7 @@ import java.io.FileOutputStream
 import kotlin.coroutines.coroutineContext
 
 /**
- * 「备份已安装应用」：把安装包复制进保险库的「其他」分类。
+ * 「备份已安装应用」：把安装包复制进资源柜的「其他」分类。
  *
  * 直接流式复制 `ApplicationInfo.sourceDir`：Android 没有公开 API 交出已安装应用的 APK，
  * 能拿到的只有这个只读文件。该方式快且不依赖 root 或 Shizuku，但备份不含应用私有数据，
@@ -74,7 +74,7 @@ object ApkExporter {
         fileDao: FileDao,
         onProgress: (index: Int, total: Int, label: String, appLoadedBytes: Long, appTotalBytes: Long) -> Unit = { _, _, _, _, _ -> },
     ): BackupOutcome =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             val results = ArrayList<AppBackupResult>(packageNames.size)
             packageNames.forEachIndexed { index, packageName ->
                 coroutineContext.ensureActive()
@@ -121,14 +121,14 @@ object ApkExporter {
         var loadedBytes = 0L
         var lastEmit = 0L
 
-        val target = VaultManager.getNextVaultPath(context, VaultManager.CAT_OTHERS, fileName, importedAt)
+        val target = CabinetManager.getNextCabinetPath(context, CabinetManager.CAT_OTHERS, fileName, importedAt)
         // 数据库写入是否已提交：Room 的挂起写操作可能在提交之后才抛出 CancellationException，
         // 此时文件已是合法入库产物，再 shred 会留下「有行、无文件」的幽灵条目
         var committed = false
         try {
             // 空间必须在写入前检查：写到一半才失败会留下不进库、还要回收的半截 APK，
             // 用户只会看到一个没有原因的失败
-            VaultManager.ensureDiskSpace(context, totalBytes)
+            CabinetManager.ensureDiskSpace(context, totalBytes)
             copyWithProgress(source, target) { delta ->
                 loadedBytes += delta
                 val now = System.currentTimeMillis()
@@ -143,16 +143,16 @@ object ApkExporter {
             onBytes(label, loadedBytes, totalBytes)
             return AppBackupResult(packageName = packageName, label = label, entities = listOf(entity))
         } catch (cancel: CancellationException) {
-            // 取消时必须删除半截文件：否则它会以孤儿文件形态留在保险库目录，既占空间，
+            // 取消时必须删除半截文件：否则它会以孤儿文件形态留在资源柜目录，既占空间，
             // 又会在下次全量同步时被当成正常文件索引。
             // 若 DB 已提交（取消信号晚于提交到达），文件是合法产物，不得删除。
             if (decideCancellationCleanup(committed, target.exists()) == BackupCleanupDecision.SHRED_TARGET) {
-                runCatching { VaultManager.shredFile(target) }
+                runCatching { CabinetManager.shredFile(target) }
             }
             throw cancel
         } catch (e: Exception) {
             if (decideFailureCleanup(target.exists()) == BackupCleanupDecision.SHRED_TARGET) {
-                runCatching { VaultManager.shredFile(target) }
+                runCatching { CabinetManager.shredFile(target) }
             }
             PjmLogger.e(TAG, "备份 $packageName 失败", e)
             return AppBackupResult(
@@ -168,7 +168,7 @@ object ApkExporter {
      * 流式复制并回调进度。
      *
      * 先写 `<目标名>.tmp_<时间戳>` 再 rename：进程在写入中被杀时，目录里留下的是带临时标记的文件，
-     * [VaultManager.isTransientFile] 能识别并清理，而不会留下看似完整、实际截断的 APK。
+     * [CabinetManager.isTransientFile] 能识别并清理，而不会留下看似完整、实际截断的 APK。
      */
     private suspend fun copyWithProgress(
         source: File,
@@ -213,12 +213,12 @@ object ApkExporter {
         importedAt: Long,
     ): FileEntity =
         FileEntity(
-            relativePath = VaultManager.getRelativePath(context, target),
+            relativePath = CabinetManager.getRelativePath(context, target),
             // name 存清洗后的真实文件名，列表、分享与导出都展示它；
             // 物理名上的 UUID 尾缀由 FileUtils.normalizedDisplayName 剥除
             name = displayName,
             size = target.length(),
-            category = VaultManager.CAT_OTHERS,
+            category = CabinetManager.CAT_OTHERS,
             lastModified = importedAt,
             isImage = false,
             extension = "apk",

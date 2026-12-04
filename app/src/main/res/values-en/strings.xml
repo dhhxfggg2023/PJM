@@ -20,7 +20,7 @@
     <string name="action_close">Close</string>
     <string name="action_shred_now">Shred now</string>
     <string name="action_grant_now">Grant now</string>
-    <string name="action_skip_permission">Continue with local vault only</string>
+    <string name="action_skip_permission">Continue with local cabinet only</string>
     <string name="action_open_settings">Go to settings</string>
     <string name="action_dismiss">Dismiss</string>
     <string name="action_repair_now">Repair now</string>
@@ -32,7 +32,7 @@
     <string name="shortcut_encrypt">Obfuscate</string>
     <string name="shortcut_encrypt_long">Start obfuscating files immediately</string>
     <string name="shortcut_cabinet">View cabinet</string>
-    <string name="shortcut_cabinet_long">Open vault to view restored files</string>
+    <string name="shortcut_cabinet_long">Open cabinet to view restored files</string>
 
     <!-- Status & Progress -->
     <string name="status_ready">Ready</string>
@@ -84,7 +84,7 @@
     <string name="error_decrypt_failed">Decryption failed: %1$s</string>
     <string name="error_open_file_failed">Unable to open file: %1$s</string>
     <string name="error_delete_failed">Deletion failed: %1$s</string>
-    <string name="toast_batch_delete_failed">Delete failed. Files are still intact and kept in the vault; please retry</string>
+    <string name="toast_batch_delete_failed">Delete failed. Files are still intact and kept in the cabinet; please retry</string>
     <string name="error_export_failed">Export failed: %1$s</string>
     <string name="error_read_failed">Read failed</string>
     <string name="error_processing_failed">Processing failed: %1$s</string>
@@ -99,12 +99,12 @@
     <string name="selected_count">%1$d items selected</string>
     <string name="share_to_pjm">Share to PJM</string>
     <string name="cat_pjm_display">PJM Obfuscated Packages</string>
-    <string name="cat_images_display">Image vault</string>
-    <string name="cat_videos_display">Video vault</string>
-    <string name="cat_audios_display">Audio vault</string>
+    <string name="cat_images_display">Image cabinet</string>
+    <string name="cat_videos_display">Video cabinet</string>
+    <string name="cat_audios_display">Audio cabinet</string>
     <string name="cat_others_display">Others</string>
-    <string name="empty_vault_msg">No obfuscated items yet</string>
-    <string name="empty_vault_hint">Share files to PJM and they will be imported automatically</string>
+    <string name="empty_cabinet_msg">No obfuscated items yet</string>
+    <string name="empty_cabinet_hint">Share files to PJM and they will be imported automatically</string>
     <string name="discovery_empty_title">Nothing here yet</string>
     <string name="discovery_empty_hint">Share photos or videos to PJM and they will show up here</string>
     <string name="toast_integrity_sweep_found">Integrity sweep found %1$d abnormal file(s). See exported logs for details.</string>
@@ -155,9 +155,9 @@
     <string name="dialog_msg_bili_merged_found_count">Found %1$d video files (incl. subfolders), please select:</string>
 
     <!-- Settings -->
-    <string name="setting_category_automation_vault">Automation &amp; Storage</string>
+    <string name="setting_category_automation_cabinet">Automation &amp; Storage</string>
     <string name="setting_auto_delete_original">Auto-delete originals</string>
-    <string name="setting_auto_delete_original_desc">Originals vanish once moved to vault (Needs permission)</string>
+    <string name="setting_auto_delete_original_desc">Originals vanish once moved to cabinet (Needs permission)</string>
     <string name="action_store_and_classify">📥 Store &amp; Classify</string>
     <string name="settings_title">Personalization &amp; Assets</string>
     <string name="settings_cat_appearance">Personalization</string>
@@ -184,26 +184,26 @@
     <string name="settings_title_auto_extract">Auto-extract archives</string>
     <string name="settings_desc_auto_extract">Auto-extract and classify ZIP/7z/RAR upon ingestion</string>
     <string name="settings_title_random_share">Random photo share</string>
-    <string name="settings_desc_random_share">Randomly pick photos from the PJM image vault — obfuscate into PJM, or send the originals directly</string>
+    <string name="settings_desc_random_share">Randomly pick photos from the PJM image cabinet — obfuscate into PJM, or send the originals directly</string>
     <string name="dialog_title_random_share">Random photo surprise</string>
-    <string name="dialog_msg_random_share">Randomly pick photos from the PJM image category: either obfuscate them into the PJM vault to share later, or hand the original images straight to the system share sheet.</string>
+    <string name="dialog_msg_random_share">Randomly pick photos from the PJM image category: either obfuscate them into the PJM cabinet to share later, or hand the original images straight to the system share sheet.</string>
     <string name="label_random_count">Pick count</string>
     <string name="label_random_mode">Share as</string>
     <string name="mode_random_package">Pack as PJM</string>
     <string name="mode_random_direct">Send originals</string>
-    <string name="hint_random_package">Stored in the PJM vault; share later from the PJM category</string>
+    <string name="hint_random_package">Stored in the PJM cabinet; share later from the PJM category</string>
     <string name="hint_random_direct">Opens the system share sheet with the original photos</string>
-    <string name="toast_random_share_skipped">%1$d photos are no longer in the vault and were skipped</string>
+    <string name="toast_random_share_skipped">%1$d photos are no longer in the cabinet and were skipped</string>
     <string name="action_start_random">Start pick</string>
-    <string name="status_random_pick">Picking random photos from the vault…</string>
-    <string name="toast_random_pick_empty">No photos available in the PJM image vault</string>
-    <string name="toast_random_pick_done">%1$d photos obfuscated into PJM vault</string>
+    <string name="status_random_pick">Picking random photos from the cabinet…</string>
+    <string name="toast_random_pick_empty">No photos available in the PJM image cabinet</string>
+    <string name="toast_random_pick_done">%1$d photos obfuscated into PJM cabinet</string>
     <string name="settings_title_bili_import">Bilibili Video Import</string>
-    <string name="settings_desc_bili_import">Merge Bili cache fragments and import to vault</string>
+    <string name="settings_desc_bili_import">Merge Bili cache fragments and import to cabinet</string>
     <string name="settings_title_bili_merged_import">Import merged videos</string>
     <string name="settings_desc_bili_merged_import">Pick a folder to store merged video files (incl. subfolders) into Bili Videos category</string>
     <string name="setting_bili_merged_auto_delete">Delete source after importing merged videos</string>
-    <string name="setting_bili_merged_auto_delete_desc">Physically delete source video files after storing to vault</string>
+    <string name="setting_bili_merged_auto_delete_desc">Physically delete source video files after storing to cabinet</string>
     <string name="settings_title_bili_auto_delete">Delete source files after import</string>
     <string name="settings_desc_bili_auto_delete">Physically delete the original cache/source files after Bilibili videos are imported</string>
     <string name="toast_operation_in_progress">Operation in progress, please wait</string>
@@ -214,7 +214,7 @@
     <string name="shizuku_desc_ready">Shizuku ready. Bili cache accessible</string>
     <string name="settings_title_clean_duplicates">Clean duplicate items</string>
     <string name="settings_desc_clean_duplicates">Remove identical copies via fingerprinting</string>
-    <string name="settings_title_integrity_check">Vault integrity check</string>
+    <string name="settings_title_integrity_check">Cabinet integrity check</string>
     <string name="settings_desc_integrity_check">Verify file existence and fingerprints</string>
     <string name="settings_cat_system">System &amp; Maintenance</string>
     <string name="settings_title_clear_cache_all">Clear Cache &amp; Temp Files</string>
@@ -224,12 +224,12 @@
     <string name="settings_title_factory_reset">Factory reset</string>
     <string name="toast_custom_font_applied">Font applied. Restart recommended for best effect.</string>
     <string name="toast_font_load_failed">Font load failed</string>
-    <string name="toast_no_duplicates">No duplicates found in vault</string>
+    <string name="toast_no_duplicates">No duplicates found in cabinet</string>
     <string name="toast_bili_merged_empty">No video files found in selected directory</string>
 
     <!-- UI Labels -->
-    <string name="main_title">PJM Vault</string>
-    <string name="label_vault_usage">Vault storage usage</string>
+    <string name="main_title">PJM Cabinet</string>
+    <string name="label_cabinet_usage">Cabinet storage usage</string>
     <string name="label_category_count">%1$d items</string>
     <string name="label_file_size">Size: %1$s</string>
     <string name="label_selected_count">%1$d items selected</string>
@@ -396,11 +396,11 @@
     <string name="toast_share_partial_failed">%1$d file(s) could not be shared and were skipped</string>
 
     <!-- Deletion -->
-    <string name="toast_delete_failed">%1$d file(s) could not be deleted and were kept in the vault</string>
+    <string name="toast_delete_failed">%1$d file(s) could not be deleted and were kept in the cabinet</string>
 
     <!-- Archive extraction -->
     <string name="status_archive_failed">Extraction failed, stored as a plain file instead: %1$s</string>
-    <!-- App takeover (MediaStore watcher: newly saved files are obfuscated into the vault, then the original is deleted) -->
+    <!-- App takeover (MediaStore watcher: newly saved files are obfuscated into the cabinet, then the original is deleted) -->
     <string name="settings_cat_app_takeover">App takeover</string>
     <string name="settings_title_app_takeover">Take over saved media</string>
     <string name="settings_desc_app_takeover_summary">%1$d app(s) taken over</string>
@@ -408,13 +408,13 @@
     <string name="takeover_section_intro">How it works</string>
     <string name="takeover_section_apps">Taken-over apps</string>
     <string name="takeover_section_failures">Needs your attention</string>
-    <string name="takeover_explanation">New files these apps save to your gallery/downloads are moved into PJM (the app\'s private storage): saved into the vault first, then the original on the phone is deleted. Only files saved after you add an app are handled; existing gallery content is left alone. If deleting an original fails, a notification lets you retry.</string>
+    <string name="takeover_explanation">New files these apps save to your gallery/downloads are moved into PJM (the app\'s private storage): saved into the cabinet first, then the original on the phone is deleted. Only files saved after you add an app are handled; existing gallery content is left alone. If deleting an original fails, a notification lets you retry.</string>
     <string name="takeover_requires_android10">App takeover requires Android 10 or newer (the system must record which app wrote each file).</string>
     <string name="takeover_empty_hint">No apps taken over yet. Once added, images, videos and files these apps save are stored in PJM and removed from the gallery/downloads folder.</string>
     <string name="takeover_add_app">Add app</string>
     <string name="takeover_add_app_desc">Lists only apps you installed, never system apps</string>
     <string name="takeover_remove_app">Stop taking over</string>
-    <string name="takeover_failure_delete_count">%1$d file(s) are safely in the vault, but the originals could not be deleted (tap the failure notification to retry).</string>
+    <string name="takeover_failure_delete_count">%1$d file(s) are safely in the cabinet, but the originals could not be deleted (tap the failure notification to retry).</string>
     <string name="takeover_failure_import_count">%1$d import(s) failed: the originals are still in the gallery, nothing was lost.</string>
     <string name="takeover_clear_failures">Clear failure records</string>
     <string name="takeover_picker_title">Choose apps to take over</string>
@@ -425,17 +425,17 @@
     <string name="takeover_channel_service">App takeover (running)</string>
     <string name="takeover_channel_service_desc">Persistent notice for the takeover service, silent</string>
     <string name="takeover_channel_failure">Takeover failures</string>
-    <string name="takeover_channel_failure_desc">Alerts when a file is in the vault but its original cannot be deleted</string>
+    <string name="takeover_channel_failure_desc">Alerts when a file is in the cabinet but its original cannot be deleted</string>
     <string name="takeover_service_title">PJM app takeover</string>
     <string name="takeover_service_text">Taking over %1$d app(s); newly saved files are stored in PJM</string>
     <string name="takeover_service_text_idle">Waiting for apps to take over</string>
     <string name="takeover_failure_title">Could not delete originals</string>
-    <string name="takeover_failure_text">%1$d file(s) are in the vault, but the originals are still in the gallery</string>
+    <string name="takeover_failure_text">%1$d file(s) are in the cabinet, but the originals are still in the gallery</string>
     <string name="takeover_query_failed_title">App takeover is paused</string>
     <string name="takeover_query_failed_text">Could not read the gallery index, so takeover is paused (nothing is skipped; it resumes from the last position).</string>
     <string name="takeover_permission_restricted_title">App takeover is limited</string>
     <string name="takeover_permission_restricted_text">Missing all-files access, so newly saved files may not be readable</string>
-    <string name="takeover_permission_restricted_bigtext">Takeover is running, but without all-files access and without a privileged service the system refuses to read new files from the gallery. Tap this notification to grant access; files already in the vault are unaffected.</string>
+    <string name="takeover_permission_restricted_bigtext">Takeover is running, but without all-files access and without a privileged service the system refuses to read new files from the gallery. Tap this notification to grant access; files already in the cabinet are unaffected.</string>
     <string name="takeover_service_text_restricted">Takeover is limited: %1$d app(s) pending, open PJM to grant all-files access</string>
     <string name="takeover_failure_bigtext">The files are safely stored in PJM. Tap this notification to retry deleting the originals, or delete them from your gallery manually.</string>
     <string name="action_open_with_system">Open with a system app</string>
@@ -573,8 +573,8 @@
     <string name="discovery_default_cat">Default category</string>
     <string name="discovery_default_cat_hint">Which category Discover opens with (later manual switches are kept)</string>
     <string name="discovery_random_rules">Random rules</string>
-    <string name="discovery_random_rules_hint">Each category shuffles the whole vault without repeats within a round, then starts over; videos and audio advance automatically when they finish.</string>
-    <string name="settings_cat_vault_cover">Vault covers</string>
+    <string name="discovery_random_rules_hint">Each category shuffles the whole cabinet without repeats within a round, then starts over; videos and audio advance automatically when they finish.</string>
+    <string name="settings_cat_cabinet_cover">Cabinet covers</string>
     <string name="settings_title_random_cover">Show random covers</string>
     <string name="settings_desc_random_cover">Use a random image as the cover of each category on the home screen; turn off to show icons only</string>
     <string name="settings_label_cover_refresh">Change frequency</string>
@@ -643,7 +643,7 @@
     <string name="reader_next_chapter">Next chapter</string>
     <string name="reader_no_chapters">No chapters detected in this book — use the progress bar to read.</string>
     <string name="action_save">Save</string>
-    <string name="rename_dialog_hint">Only the display name in the vault changes; the file on disk keeps its name</string>
+    <string name="rename_dialog_hint">Only the display name in the cabinet changes; the file on disk keeps its name</string>
     <string name="status_export_partial">Exported %1$d/%2$d; the rest failed</string>
     <!-- Accessibility content descriptions: read by TalkBack, never rendered -->
     <string name="cd_switch_to_grid">Switch to grid view</string>

@@ -10,10 +10,10 @@ import java.io.File
 /**
  * 容器打包与分卷导出。
  *
- * 依赖 [VaultPaths] 的路径工具与 [VaultManager] 的任务信号，不直接持有磁盘布局知识。
+ * 依赖 [CabinetPaths] 的路径工具与 [CabinetManager] 的任务信号，不直接持有磁盘布局知识。
  */
-object VaultPackager {
-    private const val TAG = "VaultPackager"
+object CabinetPackager {
+    private const val TAG = "CabinetPackager"
 
     /**
      * 单卷体积上限（MB），固定为 1GB。
@@ -38,7 +38,7 @@ object VaultPackager {
         onProgress: (Float) -> Unit,
         volumeSizeMb: Long = VOLUME_SIZE_MB,
     ): Result<Int> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             runCatching {
                 val volumeSize = volumeSizeMb * 1024 * 1024
                 // 只取 (uri, size)：显示名由容器内部按 uri 解析，此处再查会为每个 uri 多跑一次 DISPLAY_NAME
@@ -67,8 +67,8 @@ object VaultPackager {
                 try {
                     groups.forEachIndexed { idx, group ->
                         // 每个分卷都是独立完整的容器（magic + 完整 ZIP，XOR 从 0 开始），可单独解密
-                        val volumeFile = File(VaultPaths.getCategoryDir(context, category), "$baseName.pjm.${idx + 1}")
-                        val relativePath = VaultPaths.getRelativePath(context, volumeFile)
+                        val volumeFile = File(CabinetPaths.getCategoryDir(context, category), "$baseName.pjm.${idx + 1}")
+                        val relativePath = CabinetPaths.getRelativePath(context, volumeFile)
                         // 先登记再写入：中途异常时也能把这个半截文件删掉
                         created.add(volumeFile to relativePath)
                         val groupSize = group.sumOf { it.second }.coerceAtLeast(1L)
@@ -80,7 +80,7 @@ object VaultPackager {
                                 context = context,
                                 inputUris = group.map { it.first },
                                 outputPath = volumeFile.absolutePath,
-                                isCancelled = { VaultManager.isTaskCancelled(VaultManager.TASK_ENCRYPT) },
+                                isCancelled = { CabinetManager.isTaskCancelled(CabinetManager.TASK_ENCRYPT) },
                             ) { p ->
                                 onProgress(((processed + p * groupSize) / totalSize).coerceIn(0f, 1f))
                             }.getOrThrow()
@@ -111,14 +111,14 @@ object VaultPackager {
                 } catch (t: Throwable) {
                     if (created.isNotEmpty()) {
                         created.forEach { (file, relativePath) ->
-                            runCatching { VaultManager.shredFile(file) }
+                            runCatching { CabinetManager.shredFile(file) }
                             runCatching { fileDao.deleteByRelativePath(relativePath) }
                         }
                         PjmLogger.w(TAG, "分卷导出失败，已回滚 ${created.size} 个已生成分卷")
                     }
                     throw t
                 }
-                VaultManager.triggerRefresh()
+                CabinetManager.triggerRefresh()
                 groups.size
             }
         }
@@ -138,10 +138,10 @@ object VaultPackager {
         fileDao: FileDao,
         onProgress: (Float) -> Unit = {},
     ): Result<File> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             runCatching {
                 if (uris.isEmpty()) throw Exception("Empty input")
-                val volumeFile = File(VaultPaths.getCategoryDir(context, category), "$baseName.pjm.1")
+                val volumeFile = File(CabinetPaths.getCategoryDir(context, category), "$baseName.pjm.1")
                 // 同 packUrisWithSplitting：失败必须上抛，否则会在容器不存在时留下幽灵索引
                 CryptoUtils
                     .encryptUris(
@@ -159,7 +159,7 @@ object VaultPackager {
                 val now = System.currentTimeMillis()
                 fileDao.upsertLocked(
                     FileEntity(
-                        relativePath = VaultPaths.getRelativePath(context, volumeFile),
+                        relativePath = CabinetPaths.getRelativePath(context, volumeFile),
                         name = volumeFile.name,
                         size = volumeFile.length(),
                         category = category,
@@ -171,7 +171,7 @@ object VaultPackager {
                         importedDay = FileEntity.importedDayOf(now, now),
                     ),
                 )
-                VaultManager.triggerRefresh()
+                CabinetManager.triggerRefresh()
                 volumeFile
             }
         }

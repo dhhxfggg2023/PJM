@@ -30,7 +30,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import kotlinx.coroutines.Dispatchers
@@ -192,7 +192,7 @@ private fun DeletableFileRow(
     val rowInfo by produceState(initialValue = DeletableRowInfo(), entity.relativePath) {
         value =
             withContext(Dispatchers.IO) {
-                val file = VaultManager.getFileFromEntity(context, entity)
+                val file = CabinetManager.getFileFromEntity(context, entity)
                 val exists = file.exists()
                 val thumb =
                     if (FileUtils.isVideoFile(entity.name)) {
@@ -215,7 +215,7 @@ private fun DeletableFileRow(
                 DeletableRowInfo(exists = exists, cachedThumb = thumb, resolution = resolution)
             }
     }
-    val file = remember(entity.relativePath) { VaultManager.getFileFromEntity(context, entity) }
+    val file = remember(entity.relativePath) { CabinetManager.getFileFromEntity(context, entity) }
     val cachedThumb = rowInfo.cachedThumb
     val resolution = rowInfo.resolution
     val fileExists = rowInfo.exists

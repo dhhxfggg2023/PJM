@@ -14,7 +14,7 @@ import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -370,7 +370,7 @@ class DiscoveryViewModel
                     if (mode == DiscoveryMode.AUDIOS && _audioCover.value == null) {
                         _audioCover.value =
                             withContext(Dispatchers.IO) {
-                                repository.getRandomFileByCategory(VaultManager.CAT_IMAGES)?.relativePath
+                                repository.getRandomFileByCategory(CabinetManager.CAT_IMAGES)?.relativePath
                             }
                     }
                     val entities: List<FileEntity> = withContext(Dispatchers.IO) { takeBatch(10, mode.value) }
@@ -381,15 +381,15 @@ class DiscoveryViewModel
                     val newBatch: List<DiscoveryItem> =
                         withContext(Dispatchers.IO) {
                             entities.mapNotNull { entity ->
-                                val file = VaultManager.getFileFromEntity(application, entity)
+                                val file = CabinetManager.getFileFromEntity(application, entity)
                                 if (!file.exists()) return@mapNotNull null
-                                val isVideo = entity.category == VaultManager.CAT_BILI_VIDEOS || entity.category == VaultManager.CAT_VIDEOS
+                                val isVideo = entity.category == CabinetManager.CAT_BILI_VIDEOS || entity.category == CabinetManager.CAT_VIDEOS
                                 if (isVideo && !hasValidVideoDuration(file)) return@mapNotNull null
-                                if (entity.category == VaultManager.CAT_AUDIOS && file.length() <= 0L) return@mapNotNull null
+                                if (entity.category == CabinetManager.CAT_AUDIOS && file.length() <= 0L) return@mapNotNull null
                                 val id = idGenerator.incrementAndGet()
                                 when (entity.category) {
-                                    VaultManager.CAT_IMAGES -> DiscoveryItem.Image(id, file, entity)
-                                    VaultManager.CAT_AUDIOS -> DiscoveryItem.Audio(id, file, entity)
+                                    CabinetManager.CAT_IMAGES -> DiscoveryItem.Image(id, file, entity)
+                                    CabinetManager.CAT_AUDIOS -> DiscoveryItem.Audio(id, file, entity)
                                     else -> DiscoveryItem.Video(id, file, entity)
                                 }
                             }
@@ -433,7 +433,7 @@ class DiscoveryViewModel
         fun deleteFile(entity: FileEntity) {
             viewModelScope.launch(Dispatchers.IO) {
                 // 同一任务（删除）防连点；查重、扫描等可并行
-                if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
+                if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_DELETE)) {
                     withContext(Dispatchers.Main) {
                         AppNoticeBus.warning(title = application.getString(R.string.toast_operation_in_progress))
                     }
@@ -441,8 +441,8 @@ class DiscoveryViewModel
                 }
                 try {
                     // 顶部横幅：删除进度提示（独立进度条，与其他任务并行显示）
-                    VaultManager.updateProgress(0.3f, application.getString(R.string.status_shredding), taskId = VaultManager.TASK_DELETE)
-                    VaultManager.deleteFile(application, entity.relativePath, fileDao)
+                    CabinetManager.updateProgress(0.3f, application.getString(R.string.status_shredding), taskId = CabinetManager.TASK_DELETE)
+                    CabinetManager.deleteFile(application, entity.relativePath, fileDao)
                     _window.update { current ->
                         val remaining = current.items.filter { it.entity.relativePath != entity.relativePath }
                         // 删空了就回到初始窗口，别让 baseIndex 停在一个空列表上
@@ -451,15 +451,15 @@ class DiscoveryViewModel
                     // 历史记录随之清理，避免「已看过」里残留已删除的路径。
                     // purgeOrphans 是两表全扫：连续删多个文件时合并成一次延时清理（见 schedulePurgeOrphans）
                     schedulePurgeOrphans()
-                    VaultManager.updateProgress(1f, application.getString(R.string.status_delete_done), taskId = VaultManager.TASK_DELETE)
+                    CabinetManager.updateProgress(1f, application.getString(R.string.status_delete_done), taskId = CabinetManager.TASK_DELETE)
                     delay(1000)
-                    VaultManager.clearProgress(VaultManager.TASK_DELETE)
+                    CabinetManager.clearProgress(CabinetManager.TASK_DELETE)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     PjmLogger.e("DiscoveryVM", "删除文件失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
-                    VaultManager.endOperation(VaultManager.TASK_DELETE)
+                    CabinetManager.endOperation(CabinetManager.TASK_DELETE)
                 }
             }
         }

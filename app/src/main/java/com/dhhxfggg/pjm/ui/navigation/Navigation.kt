@@ -18,7 +18,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.dhhxfggg.pjm.domain.util.FrameMonitor
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.BottomNavBar
 import com.dhhxfggg.pjm.ui.screen.AppBackupScreen
 import com.dhhxfggg.pjm.ui.screen.DiscoveryScreen
@@ -26,7 +26,7 @@ import com.dhhxfggg.pjm.ui.screen.FileViewerScreen
 import com.dhhxfggg.pjm.ui.screen.MainScreen
 import com.dhhxfggg.pjm.ui.screen.MediaDetailScreen
 import com.dhhxfggg.pjm.ui.screen.SettingsScreen
-import com.dhhxfggg.pjm.ui.screen.VaultHeatmapScreen
+import com.dhhxfggg.pjm.ui.screen.CabinetHeatmapScreen
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**
@@ -62,10 +62,10 @@ sealed class Screen(
         fun createRoute(relativePath: String) = "media_detail/${android.net.Uri.encode(relativePath)}"
     }
 
-    /** 入库热力图（首页保险库占用卡片长按进入） */
-    object VaultHeatmap : Screen("vault_heatmap")
+    /** 入库热力图（首页资源柜占用卡片长按进入） */
+    object CabinetHeatmap : Screen("vault_heatmap")
 
-    /** 备份已安装应用：把 APK 提取进保险库「其他」分类 */
+    /** 备份已安装应用：把 APK 提取进资源柜「其他」分类 */
     object AppBackup : Screen("app_backup")
 }
 
@@ -163,12 +163,12 @@ fun AppNavHost(
                     onNavigateToCategory = { category ->
                         navController.navigate(Screen.FileViewer.createRoute(category))
                     },
-                    onOpenHeatmap = { navController.navigate(Screen.VaultHeatmap.route) },
+                    onOpenHeatmap = { navController.navigate(Screen.CabinetHeatmap.route) },
                 )
             }
-            composable(Screen.VaultHeatmap.route) {
+            composable(Screen.CabinetHeatmap.route) {
                 // 点大小分布里的某一档 → 打开「文件库」并只显示该区间（视图与功能完全复用）
-                VaultHeatmapScreen(
+                CabinetHeatmapScreen(
                     onBack = { navController.popBackStack() },
                     bottomPadding = innerPadding.calculateBottomPadding(),
                     onOpenSizeFilter = { category, minSize, maxSize ->
@@ -216,7 +216,7 @@ fun AppNavHost(
                         },
                     ),
             ) { backStackEntry ->
-                val category = backStackEntry.arguments?.getString("category") ?: VaultManager.CAT_OTHERS
+                val category = backStackEntry.arguments?.getString("category") ?: CabinetManager.CAT_OTHERS
                 val sizeMin = backStackEntry.arguments?.getString("sizeMin")?.toLongOrNull()
                 val sizeMax = backStackEntry.arguments?.getString("sizeMax")?.toLongOrNull()
                 FileViewerScreen(

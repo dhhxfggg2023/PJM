@@ -13,7 +13,7 @@ import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.OperationTask
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +34,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * @property categoryCounts 各分类的文件数
  * @property categorySizes 各分类的占用字节数
  * @property categoryCovers 各分类的代表封面
- * @property totalVaultSize 保险库总占用
+ * @property totalCabinetSize 资源柜总占用
  * @property activeTasks 当前并行的后台任务进度，多任务可同时显示
  */
 @Immutable
@@ -42,13 +42,13 @@ data class MainUiState(
     val categoryCounts: Map<String, Int> = emptyMap(),
     val categorySizes: Map<String, Long> = emptyMap(),
     val categoryCovers: Map<String, FileEntity?> = emptyMap(),
-    val totalVaultSize: Long = 0L,
+    val totalCabinetSize: Long = 0L,
     val activeTasks: List<OperationTask> = emptyList(),
     val settings: Settings.AppSettings = Settings.AppSettings(),
 )
 
 /**
- * 主界面状态：保险库总览与全局操作。
+ * 主界面状态：资源柜总览与全局操作。
  */
 @HiltViewModel
 class MainViewModel
@@ -81,12 +81,12 @@ class MainViewModel
                 // 音频显示名：库里仍是磁盘 UUID 的，用标签标题替换（只改库内显示名，磁盘不动）
                 maybeBackfillAudioNames()
                 listOf(
-                    VaultManager.CAT_IMAGES,
-                    VaultManager.CAT_VIDEOS,
-                    VaultManager.CAT_BILI_VIDEOS,
-                    VaultManager.CAT_TEXTS,
-                    VaultManager.CAT_AUDIOS,
-                    VaultManager.CAT_OTHERS,
+                    CabinetManager.CAT_IMAGES,
+                    CabinetManager.CAT_VIDEOS,
+                    CabinetManager.CAT_BILI_VIDEOS,
+                    CabinetManager.CAT_TEXTS,
+                    CabinetManager.CAT_AUDIOS,
+                    CabinetManager.CAT_OTHERS,
                 ).forEach { category ->
                     runCatching {
                         CategoryListCache.put(category, repository.getFilesByCategory(category).first())
@@ -104,14 +104,14 @@ class MainViewModel
                 repository.categorySizes,
                 _categoryCovers,
                 repository.totalSize,
-                VaultManager.activeTasks,
+                CabinetManager.activeTasks,
                 settingsManager.settings,
             ) { args: Array<Any> ->
                 MainUiState(
                     categoryCounts = args[0] as Map<String, Int>,
                     categorySizes = args[1] as Map<String, Long>,
                     categoryCovers = args[2] as Map<String, FileEntity?>,
-                    totalVaultSize = args[3] as Long,
+                    totalCabinetSize = args[3] as Long,
                     activeTasks = args[4] as List<OperationTask>,
                     settings = args[5] as Settings.AppSettings,
                 )
@@ -123,30 +123,30 @@ class MainViewModel
                 )
 
         init {
-            initializeVault()
+            initializeCabinet()
         }
 
-        private fun initializeVault() {
+        private fun initializeCabinet() {
             viewModelScope.launch(Dispatchers.IO) {
                 // 只查一行 COUNT 判断空库：allFiles.first() 会把四万多条实体全读进内存，
                 // 每次冷启动都白白分配一次，还要额外触发 GC。
                 if (repository.totalFileCount() == 0L) {
                     // 启动找回使用独立任务 id，与其他任务并发时互不干扰
-                    val hasLock = VaultManager.tryBeginOperation(VaultManager.TASK_INIT)
+                    val hasLock = CabinetManager.tryBeginOperation(CabinetManager.TASK_INIT)
                     try {
                         repository.initialize { progress ->
                             if (hasLock) {
-                                VaultManager.updateProgress(
+                                CabinetManager.updateProgress(
                                     progress,
                                     app.getString(R.string.status_recovering_files),
-                                    taskId = VaultManager.TASK_INIT,
+                                    taskId = CabinetManager.TASK_INIT,
                                 )
                             }
                         }
                         if (hasLock) {
-                            VaultManager.updateProgress(1.0f, app.getString(R.string.status_sync_complete), taskId = VaultManager.TASK_INIT)
+                            CabinetManager.updateProgress(1.0f, app.getString(R.string.status_sync_complete), taskId = CabinetManager.TASK_INIT)
                             delay(800.milliseconds)
-                            VaultManager.clearProgress(VaultManager.TASK_INIT)
+                            CabinetManager.clearProgress(CabinetManager.TASK_INIT)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -156,7 +156,7 @@ class MainViewModel
                         // 首启重建索引要读几万个文件，IO 异常与 OOM 都真实存在。
                         PjmLogger.e("MainViewModel", "初始化索引失败: ${e.javaClass.simpleName}", e as? Exception)
                     } finally {
-                        if (hasLock) VaultManager.endOperation(VaultManager.TASK_INIT)
+                        if (hasLock) CabinetManager.endOperation(CabinetManager.TASK_INIT)
                     }
                 }
                 refreshCovers()
@@ -196,17 +196,17 @@ class MainViewModel
                         null
                     }
                 val covers = mutableMapOf<String, FileEntity?>()
-                VaultManager.CATEGORIES.forEach { category ->
+                CabinetManager.CATEGORIES.forEach { category ->
                     // 图片与视频可以直接作封面；文本、音频、PJM 容器、其他没有缩略图，
                     // 从图片库随机抽一张来借，首页才不会是一排灰色图标。
                     val source =
-                        if (category == VaultManager.CAT_IMAGES ||
-                            category == VaultManager.CAT_VIDEOS ||
-                            category == VaultManager.CAT_BILI_VIDEOS
+                        if (category == CabinetManager.CAT_IMAGES ||
+                            category == CabinetManager.CAT_VIDEOS ||
+                            category == CabinetManager.CAT_BILI_VIDEOS
                         ) {
                             category
                         } else {
-                            VaultManager.CAT_IMAGES
+                            CabinetManager.CAT_IMAGES
                         }
                     // 借图的分类（文本、音频、容器、其他）底层都查「图片」库，
                     // 直接用同一个 daySeed 会让借来的封面全是同一张；

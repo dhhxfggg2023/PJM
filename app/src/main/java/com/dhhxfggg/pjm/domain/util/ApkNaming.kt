@@ -3,7 +3,7 @@ package com.dhhxfggg.pjm.domain.util
 /**
  * 备份已安装应用的命名规则，纯 Kotlin、无 Android 依赖，可直接单测。
  *
- * 应用名会直接变成保险库里的物理文件名，须做非法字符清洗与长度截断。
+ * 应用名会直接变成资源柜里的物理文件名，须做非法字符清洗与长度截断。
  * 规则抽成纯函数才能用 JVM 单测覆盖，写进带 Context 的导出器就只能靠仪器化测试。
  */
 object ApkNaming {

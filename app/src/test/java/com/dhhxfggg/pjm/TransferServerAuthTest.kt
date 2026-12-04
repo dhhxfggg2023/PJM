@@ -1,7 +1,7 @@
 package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.data.model.FileEntity
-import com.dhhxfggg.pjm.domain.transfer.VaultTransferServer
+import com.dhhxfggg.pjm.domain.transfer.CabinetTransferServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,8 +32,8 @@ class TransferServerAuthTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private lateinit var vaultRoot: File
-    private lateinit var server: VaultTransferServer
+    private lateinit var cabinetRoot: File
+    private lateinit var server: CabinetTransferServer
 
     private val token = "0123456789abcdef0123456789abcdef"
     private val entity =
@@ -51,14 +51,14 @@ class TransferServerAuthTest {
 
     @Before
     fun setUp() {
-        vaultRoot = tmp.newFolder("vault")
-        File(vaultRoot, entity.relativePath).apply {
+        cabinetRoot = tmp.newFolder("cabinet")
+        File(cabinetRoot, entity.relativePath).apply {
             parentFile?.mkdirs()
             writeBytes(byteArrayOf(1, 2, 3))
         }
         server =
-            VaultTransferServer(
-                vaultRoot = vaultRoot,
+            CabinetTransferServer(
+                cabinetRoot = cabinetRoot,
                 filesProvider = { listOf(entity) },
                 displayName = { it.name },
                 preferredPort = 0,
@@ -131,8 +131,8 @@ class TransferServerAuthTest {
     fun noTokenProvider_keepsLegacyOpenBehaviour() {
         // authTokenProvider 返回 null 表示不鉴权（单测/旧行为）
         val open =
-            VaultTransferServer(
-                vaultRoot = vaultRoot,
+            CabinetTransferServer(
+                cabinetRoot = cabinetRoot,
                 filesProvider = { listOf(entity) },
                 displayName = { it.name },
                 preferredPort = 0,

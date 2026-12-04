@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
  * 入库失败的回归测试。
  *
  * 旧实现无条件把源 URI 加进 deletableOriginals：当 openInputStream 返回 null
- * （content provider 打不开）时，保险库没有任何副本，源文件却会被删除 —— 数据永久丢失。
+ * （content provider 打不开）时，资源柜没有任何副本，源文件却会被删除 —— 数据永久丢失。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

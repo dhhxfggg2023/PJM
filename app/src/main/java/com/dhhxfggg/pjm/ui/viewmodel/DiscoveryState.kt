@@ -2,7 +2,7 @@ package com.dhhxfggg.pjm.ui.viewmodel
 
 import androidx.compose.runtime.Immutable
 import com.dhhxfggg.pjm.data.model.FileEntity
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import java.io.File
 
 /**
@@ -39,10 +39,10 @@ sealed class DiscoveryItem {
 enum class DiscoveryMode(
     val value: String,
 ) {
-    BILI_VIDEOS(VaultManager.CAT_BILI_VIDEOS),
-    IMAGES(VaultManager.CAT_IMAGES),
-    VIDEOS(VaultManager.CAT_VIDEOS),
-    AUDIOS(VaultManager.CAT_AUDIOS),
+    BILI_VIDEOS(CabinetManager.CAT_BILI_VIDEOS),
+    IMAGES(CabinetManager.CAT_IMAGES),
+    VIDEOS(CabinetManager.CAT_VIDEOS),
+    AUDIOS(CabinetManager.CAT_AUDIOS),
 }
 
 /**

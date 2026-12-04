@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - 任务可请求取消：进度卡住时由界面中断
  * - 另提供全局刷新、缓存清除、操作结果三类信号
  */
-object VaultTasks {
+object CabinetTasks {
     // 任务 id：不同 id 可并行且进度条独立，同 id 用于防连点
     const val TASK_DEFAULT = "default"
     const val TASK_DELETE = "delete"

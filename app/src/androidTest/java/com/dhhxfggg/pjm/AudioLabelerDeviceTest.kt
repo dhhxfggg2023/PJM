@@ -61,7 +61,7 @@ class AudioLabelerDeviceTest {
     }
 
     @Test
-    fun tagTitleIsReadableFromVaultStyleFile() {
+    fun tagTitleIsReadableFromCabinetStyleFile() {
         val file = taggedMp3("晴天")
         assertEquals("晴天", AudioLabeler.readTitle(file))
         file.delete()

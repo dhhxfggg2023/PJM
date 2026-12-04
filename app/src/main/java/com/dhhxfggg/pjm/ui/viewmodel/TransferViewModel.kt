@@ -9,13 +9,13 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.transfer.PcLinkClient
 import com.dhhxfggg.pjm.domain.transfer.PcTask
-import com.dhhxfggg.pjm.domain.transfer.VaultTransferServer
+import com.dhhxfggg.pjm.domain.transfer.CabinetTransferServer
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CryptoUtils
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.VaultManager
-import com.dhhxfggg.pjm.domain.util.VaultPaths
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.domain.util.upsertLocked
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -122,8 +122,8 @@ class TransferViewModel
         private var transferToken: String? = null
 
         private val server =
-            VaultTransferServer(
-                vaultRoot = VaultPaths.vaultRoot(context),
+            CabinetTransferServer(
+                cabinetRoot = CabinetPaths.cabinetRoot(context),
                 filesProvider = { files },
                 displayName = { FileUtils.normalizedDisplayName(it) },
                 authTokenProvider = { transferToken },
@@ -229,7 +229,7 @@ class TransferViewModel
 
         /** 重新读一遍库内清单：服务启动后新入库/删除的文件，PC 端与网页必须能看到 */
         private suspend fun loadAllFiles(): List<FileEntity> =
-            VaultManager.CATEGORIES.flatMap { category ->
+            CabinetManager.CATEGORIES.flatMap { category ->
                 runCatching { fileDao.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
             }
 
@@ -354,7 +354,7 @@ class TransferViewModel
                 val fmt = PcLinkClient.DATE_FORMAT
                 val all =
                     withContext(Dispatchers.IO) {
-                        VaultManager.CATEGORIES.flatMap { category ->
+                        CabinetManager.CATEGORIES.flatMap { category ->
                             runCatching { fileDao.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
                         }
                     }
@@ -370,7 +370,7 @@ class TransferViewModel
                 val existsOnDisk =
                     withContext(Dispatchers.IO) {
                         chosen.associateWith { entity ->
-                            val file = File(VaultPaths.vaultRoot(context), entity.relativePath)
+                            val file = File(CabinetPaths.cabinetRoot(context), entity.relativePath)
                             file.exists() && file.isFile && file.length() == entity.size
                         }
                     }
@@ -411,7 +411,7 @@ class TransferViewModel
                     // 身份以库里文件的 uuid 为准：改名、改入库时间都不影响「是不是同一个文件」
                     val uuid = entity.relativePath.substringAfterLast('/').substringBeforeLast('.')
                     val base = bytes
-                    val file = File(VaultPaths.vaultRoot(context), entity.relativePath)
+                    val file = File(CabinetPaths.cabinetRoot(context), entity.relativePath)
                     if (existsOnDisk[entity] != true) {
                         failed++
                         done++
@@ -557,7 +557,7 @@ class TransferViewModel
                     // 每个分类只查一次库并建成本地集合：图片分类有数万条，若每个文件都单独查一次
                     // 「库里有没有」，整体是 O(文件数 × 库内条数)，取回会卡死。
                     // 集合在导入过程中同步 add，同一次取回里重复出现的文件也不会下两次。
-                    val knownInVault =
+                    val knownInCabinet =
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 fileDao
@@ -567,7 +567,7 @@ class TransferViewModel
                         }
                     for (item in list) {
                         if (importCancel) break
-                        if (!knownInVault.add(item.name to item.size)) {
+                        if (!knownInCabinet.add(item.name to item.size)) {
                             done++
                             _state.value = _state.value.copy(importDone = done)
                             continue
@@ -585,7 +585,7 @@ class TransferViewModel
                             done++
                             // 下载失败要把刚占位的键撤回来：否则同一次导入里后续出现的同名同大小文件
                             // 会被误判成「已在库」而跳过，而这批文件其实一个都没落盘。
-                            knownInVault.remove(item.name to item.size)
+                            knownInCabinet.remove(item.name to item.size)
                             // 用户主动停止不算失败：不弹红字，只在结尾给一句「已停止」
                             if (!importCancel) {
                                 failed++
@@ -607,7 +607,7 @@ class TransferViewModel
                         _state.value = _state.value.copy(importDone = done, importBytes = bytes, importSpeed = shownSpeed, importAvgSpeed = importAvg)
                     }
                 }
-                VaultManager.triggerRefresh()
+                CabinetManager.triggerRefresh()
                 val cancelled = importCancel
                 _state.value =
                     _state.value.copy(
@@ -654,12 +654,12 @@ class TransferViewModel
             onBytes: (Long) -> Unit,
             isCancelled: () -> Boolean,
         ) {
-            val root = VaultPaths.vaultRoot(context)
+            val root = CabinetPaths.cabinetRoot(context)
             val dir = File(root, category).apply { mkdirs() }
             val ext = FileUtils.getFileExtension(name)
             val uuid = UUID.randomUUID().toString()
             // 临时名必须带 CryptoUtils.TEMP_FILE_MARKER：下载中途被杀时残留的文件会留在分类目录里，
-            // 而全量同步/命名迁移只靠 VaultManager.isTransientFile（判本标记）过滤，
+            // 而全量同步/命名迁移只靠 CabinetManager.isTransientFile（判本标记）过滤，
             // 用 ".part" 这种自定义后缀等于把半截文件直接暴露成正式资产。
             val part = File(dir, uuid + CryptoUtils.TEMP_FILE_MARKER + System.currentTimeMillis())
             val final = File(dir, if (ext.isEmpty()) uuid else uuid + "." + ext)
@@ -681,7 +681,7 @@ class TransferViewModel
             }
             if (!part.renameTo(final)) {
                 part.delete()
-                error(context.getString(R.string.transfer_write_vault_failed))
+                error(context.getString(R.string.transfer_write_cabinet_failed))
             }
             // 取回的文件沿用电脑上日期目录的日期，不记成「今天入库」：
             // 否则从电脑搬回几十 GB 老文件，热力图会在同一天堆出假峰值，历史分布被压平 ——

@@ -6,7 +6,7 @@
 <resources>
     <string name="app_backup_title">备份已安装应用</string>
     <string name="app_backup_settings_title">备份已安装应用</string>
-    <string name="app_backup_settings_desc">把应用的安装包提取进保险库「其他」分类</string>
+    <string name="app_backup_settings_desc">把应用的安装包提取进资源柜「其他」分类</string>
 
     <string name="app_backup_search_hint">搜索应用名或包名</string>
     <string name="app_backup_loading">正在读取已安装应用…</string>

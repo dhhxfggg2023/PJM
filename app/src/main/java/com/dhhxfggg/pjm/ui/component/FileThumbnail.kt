@@ -16,7 +16,7 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CacheKeys
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,9 +59,9 @@ internal fun FileThumbnail(
     val context = LocalContext.current
     val file =
         remember(fileEntity.relativePath) {
-            VaultManager.getFileFromEntity(context, fileEntity)
+            CabinetManager.getFileFromEntity(context, fileEntity)
         }
-    // 不在组合期 stat 文件：保险库目录里几万个文件，FUSE 上一次 stat 可能要几毫秒，
+    // 不在组合期 stat 文件：资源柜目录里几万个文件，FUSE 上一次 stat 可能要几毫秒，
     // 滚动时每个新项都做一次会拖慢主线程。文件缺失时 Coil 走 error 分支，
     // 露出卡片底色即可。
 

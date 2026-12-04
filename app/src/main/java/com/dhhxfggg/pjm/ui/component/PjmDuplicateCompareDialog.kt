@@ -25,7 +25,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.DuplicateGroup
 import com.dhhxfggg.pjm.domain.util.FileUtils
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -225,7 +225,7 @@ private fun CompareImageCard(
     onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
-    val file = remember(entity.relativePath) { VaultManager.getFileFromEntity(context, entity) }
+    val file = remember(entity.relativePath) { CabinetManager.getFileFromEntity(context, entity) }
     // `file.exists()`（stat）与读图片头都是磁盘操作，写在组合体里会让每张卡片
     // 进入组合时都在主线程做一次 IO，因此改为在 IO 线程算一次后回填。
     val cardInfo by produceState(initialValue = CompareCardInfo(), entity.relativePath) {

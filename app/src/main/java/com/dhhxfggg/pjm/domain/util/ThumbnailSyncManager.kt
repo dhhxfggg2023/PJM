@@ -20,10 +20,10 @@ import javax.inject.Singleton
  * 后台补齐缩略图。
  *
  * 1. 启动后自动生成缺失的视频缩略图并落盘，已有缓存不重复生成。
- * 2. 仅在 [VaultManager.isOperationActive] 为 false 时运行，让位于导入、删除、扫描等用户操作，
+ * 2. 仅在 [CabinetManager.isOperationActive] 为 false 时运行，让位于导入、删除、扫描等用户操作，
  *    被抢占时等下一轮。
  * 3. 每轮对齐：库内缺缩略图的生成，磁盘上源文件已删或不在库中的孤儿缩略图清理。
- * 4. 库变化（[VaultManager.refreshSignal]）后带防抖重新调度。
+ * 4. 库变化（[CabinetManager.refreshSignal]）后带防抖重新调度。
  */
 @Singleton
 class ThumbnailSyncManager
@@ -59,7 +59,7 @@ class ThumbnailSyncManager
         init {
             // 库变化后重新调度；refreshSignal 高频触发时由防抖合并
             MainApplication.applicationScope.launch {
-                VaultManager.refreshSignal.collect {
+                CabinetManager.refreshSignal.collect {
                     scheduleSync(initialDelayMs = 2500)
                 }
             }
@@ -91,9 +91,9 @@ class ThumbnailSyncManager
         private suspend fun runSyncLoop(initialDelayMs: Long) {
             delay(initialDelayMs)
             // 有其他任务进行中时等待让位，不抢占进度提示
-            while (currentCoroutineContext().isActive && VaultManager.isOperationActive) delay(10_000)
+            while (currentCoroutineContext().isActive && CabinetManager.isOperationActive) delay(10_000)
             while (currentCoroutineContext().isActive) {
-                if (VaultManager.isOperationActive) {
+                if (CabinetManager.isOperationActive) {
                     delay(10_000)
                     continue
                 }
@@ -119,14 +119,14 @@ class ThumbnailSyncManager
          * @return true 表示仍有未生成项，需要下一轮继续；false 表示已对齐
          */
         private suspend fun syncOnce(): Boolean {
-            if (VaultManager.isOperationActive) return false
+            if (CabinetManager.isOperationActive) return false
 
             // 缩略图只对视频有意义：图片由 Coil 直接解码并走它自己的磁盘缓存，
             // ThumbnailCache 生成的图片缩略图没有读取方。逐条 stat 全库与生成图片缩略图都是纯 IO 浪费。
             val videos =
                 try {
-                    fileDao.getFilesByCategoryOnce(VaultManager.CAT_VIDEOS) +
-                        fileDao.getFilesByCategoryOnce(VaultManager.CAT_BILI_VIDEOS)
+                    fileDao.getFilesByCategoryOnce(CabinetManager.CAT_VIDEOS) +
+                        fileDao.getFilesByCategoryOnce(CabinetManager.CAT_BILI_VIDEOS)
                 } catch (_: Exception) {
                     return false
                 }
@@ -152,7 +152,7 @@ class ThumbnailSyncManager
             if (now - lastFingerprintSweepAt > FINGERPRINT_SWEEP_INTERVAL_MS) {
                 lastFingerprintSweepAt = now
                 try {
-                    val images = fileDao.getFilesByCategoryOnce(VaultManager.CAT_IMAGES)
+                    val images = fileDao.getFilesByCategoryOnce(CabinetManager.CAT_IMAGES)
                     // 图片集合为空时也必须执行清扫：否则分类被清空或整体改类后，指纹目录再不会被扫到，
                     // .g32/.g64 会永久泄漏（数万张图可达上百 MB）。空集合意味着白名单为空，应清空目录。
                     val validNames = HashSet<String>(images.size * 2)
@@ -193,7 +193,7 @@ class ThumbnailSyncManager
             val batch = batchPaths.mapNotNull { batchByPath[it] }
             var generated = 0
             batch.forEach { entity ->
-                if (VaultManager.isOperationActive) return true
+                if (CabinetManager.isOperationActive) return true
                 decodeSemaphore.withPermit {
                     withContext(Dispatchers.IO) {
                         try {

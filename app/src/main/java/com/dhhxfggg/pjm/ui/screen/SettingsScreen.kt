@@ -36,7 +36,7 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmDuplicateCompareDialog
 import com.dhhxfggg.pjm.ui.component.PjmFolderPickerDialog
@@ -397,7 +397,7 @@ fun SettingsScreen(
                                     }
                                 },
                                 onCheckIntegrity = {
-                                    scope.launch(VaultManager.PjmDispatchers.IO) {
+                                    scope.launch(CabinetManager.PjmDispatchers.IO) {
                                         settingsViewModel.checkIntegrity { results ->
                                             if (results.isEmpty()) {
                                                 // 空结果只可能来自「任务占用 / 读取失败」，不是「库里没文件」。
@@ -412,15 +412,15 @@ fun SettingsScreen(
                                 },
                                 onExportLogs = { exportPjmLogs(context, shareLogsTitle, exportFailedMsg) },
                                 onClearCache = {
-                                    scope.launch(VaultManager.PjmDispatchers.IO) {
+                                    scope.launch(CabinetManager.PjmDispatchers.IO) {
                                         // 同一任务防连点，不同任务可并发
-                                        if (!VaultManager.tryBeginOperation(VaultManager.TASK_CLEAR_CACHE)) return@launch
+                                        if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_CACHE)) return@launch
                                         try {
                                             // 顶部横幅：与其它功能一致的完成提示
-                                            VaultManager.updateProgress(
+                                            CabinetManager.updateProgress(
                                                 0.5f,
                                                 clearingCacheMsg,
-                                                taskId = VaultManager.TASK_CLEAR_CACHE,
+                                                taskId = CabinetManager.TASK_CLEAR_CACHE,
                                             )
                                             // 清除缓存只清临时的 cacheDir，绝不碰 filesDir 下的半永久缓存：
                                             //   · thumbnails/（视频、图片缩略图）
@@ -435,43 +435,43 @@ fun SettingsScreen(
                                                 loader.memoryCache?.clear()
                                                 loader.diskCache?.clear()
                                             }
-                                            VaultManager.updateProgress(1f, systemCleanedMsg, taskId = VaultManager.TASK_CLEAR_CACHE)
+                                            CabinetManager.updateProgress(1f, systemCleanedMsg, taskId = CabinetManager.TASK_CLEAR_CACHE)
                                             withContext(Dispatchers.Main) {
                                                 AppNoticeBus.success(title = systemCleanedMsg)
                                                 maintenanceRefresh++
                                             }
                                             delay(1200)
-                                            VaultManager.clearProgress(VaultManager.TASK_CLEAR_CACHE)
+                                            CabinetManager.clearProgress(CabinetManager.TASK_CLEAR_CACHE)
                                         } finally {
-                                            VaultManager.endOperation(VaultManager.TASK_CLEAR_CACHE)
+                                            CabinetManager.endOperation(CabinetManager.TASK_CLEAR_CACHE)
                                         }
                                     }
                                 },
                                 onClearLogs = {
-                                    scope.launch(VaultManager.PjmDispatchers.IO) {
+                                    scope.launch(CabinetManager.PjmDispatchers.IO) {
                                         // 同一任务防连点，不同任务可并发
-                                        if (!VaultManager.tryBeginOperation(VaultManager.TASK_CLEAR_LOGS)) return@launch
+                                        if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_LOGS)) return@launch
                                         try {
                                             // 清除日志（与清除缓存分离）
-                                            VaultManager.updateProgress(
+                                            CabinetManager.updateProgress(
                                                 0.5f,
                                                 clearingLogsMsg,
-                                                taskId = VaultManager.TASK_CLEAR_LOGS,
+                                                taskId = CabinetManager.TASK_CLEAR_LOGS,
                                             )
                                             PjmLogger.clear()
-                                            VaultManager.updateProgress(
+                                            CabinetManager.updateProgress(
                                                 1f,
                                                 logsClearedMsg,
-                                                taskId = VaultManager.TASK_CLEAR_LOGS,
+                                                taskId = CabinetManager.TASK_CLEAR_LOGS,
                                             )
                                             withContext(Dispatchers.Main) {
                                                 AppNoticeBus.success(title = logsClearedMsg)
                                                 maintenanceRefresh++
                                             }
                                             delay(1200)
-                                            VaultManager.clearProgress(VaultManager.TASK_CLEAR_LOGS)
+                                            CabinetManager.clearProgress(CabinetManager.TASK_CLEAR_LOGS)
                                         } finally {
-                                            VaultManager.endOperation(VaultManager.TASK_CLEAR_LOGS)
+                                            CabinetManager.endOperation(CabinetManager.TASK_CLEAR_LOGS)
                                         }
                                     }
                                 },
@@ -555,14 +555,14 @@ fun SettingsScreen(
                     onClick = {
                         showFactoryResetConfirm = false
                         // 顶部横幅：与其它功能一致的完成提示
-                        scope.launch(VaultManager.PjmDispatchers.IO) {
+                        scope.launch(CabinetManager.PjmDispatchers.IO) {
                             // 同一任务防连点，不同任务可并发
-                            if (!VaultManager.tryBeginOperation(VaultManager.TASK_RESET)) return@launch
+                            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_RESET)) return@launch
                             try {
-                                VaultManager.updateProgress(
+                                CabinetManager.updateProgress(
                                     0.5f,
                                     resettingMsg,
-                                    taskId = VaultManager.TASK_RESET,
+                                    taskId = CabinetManager.TASK_RESET,
                                 )
                                 // 用回调拿真实成败：resetAllSettings 内部是另一个协程，
                                 // 直接顺序执行会在它还没跑完时就报「完成」，失败时更会
@@ -571,18 +571,18 @@ fun SettingsScreen(
                                 settingsViewModel.resetAllSettings { ok -> succeeded.complete(ok) }
                                 val ok = succeeded.await()
                                 if (ok) {
-                                    VaultManager.updateProgress(
+                                    CabinetManager.updateProgress(
                                         1f,
                                         resetDoneMsg,
-                                        taskId = VaultManager.TASK_RESET,
+                                        taskId = CabinetManager.TASK_RESET,
                                     )
                                     delay(1200)
-                                    VaultManager.clearProgress(VaultManager.TASK_RESET)
+                                    CabinetManager.clearProgress(CabinetManager.TASK_RESET)
                                 } else {
-                                    VaultManager.clearProgress(VaultManager.TASK_RESET)
+                                    CabinetManager.clearProgress(CabinetManager.TASK_RESET)
                                 }
                             } finally {
-                                VaultManager.endOperation(VaultManager.TASK_RESET)
+                                CabinetManager.endOperation(CabinetManager.TASK_RESET)
                             }
                         }
                     },

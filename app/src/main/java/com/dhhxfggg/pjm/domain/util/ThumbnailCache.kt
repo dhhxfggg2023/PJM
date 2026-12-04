@@ -59,7 +59,7 @@ object ThumbnailCache {
         context: Context,
         entity: FileEntity,
     ): File? {
-        val source = VaultManager.getFileFromEntity(context, entity)
+        val source = CabinetManager.getFileFromEntity(context, entity)
         if (!source.exists() || !FileUtils.isVideoFile(entity.name)) return null
 
         val output = thumbFile(context, entity)
@@ -105,7 +105,7 @@ object ThumbnailCache {
         context: Context,
         entity: FileEntity,
     ): File? {
-        val source = VaultManager.getFileFromEntity(context, entity)
+        val source = CabinetManager.getFileFromEntity(context, entity)
         if (!source.exists() || !FileUtils.isImageFile(entity.name)) return null
 
         val output = thumbFile(context, entity)

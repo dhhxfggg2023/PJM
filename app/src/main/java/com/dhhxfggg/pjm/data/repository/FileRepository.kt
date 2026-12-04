@@ -10,7 +10,7 @@ import java.io.File
  * 库内文件的读写出口：视图模型与后台任务都经由它与数据层交互。
  *
  * 读侧以 [Flow] 暴露列表与聚合值，写侧是挂起函数；具体落盘与加密由
- * 实现类委托给 domain/util 中的 VaultManager 与 IngestionEngine。
+ * 实现类委托给 domain/util 中的 CabinetManager 与 IngestionEngine。
  */
 interface FileRepository {
     val allFiles: Flow<List<FileEntity>>
@@ -77,7 +77,7 @@ interface FileRepository {
     suspend fun getLatestFileByCategory(category: String): FileEntity?
 
     /**
-     * 入库：把 [uris] 指向的文件搬进保险库并按需加密。
+     * 入库：把 [uris] 指向的文件搬进资源柜并按需加密。
      *
      * 返回值汇总成功、重复、失败与不支持的数量；失败与不支持分别通过
      * [onUnsupported] 与 [onStatus] 回传给界面。
@@ -95,12 +95,12 @@ interface FileRepository {
         onProgress: (Float) -> Unit,
     ): Result<Int>
 
-    suspend fun getNextVaultPath(
+    suspend fun getNextCabinetPath(
         category: String,
         originalName: String,
     ): File
 
-    suspend fun extractPjmToVault(entity: FileEntity)
+    suspend fun extractPjmToCabinet(entity: FileEntity)
 
     suspend fun getFileByPath(relativePath: String): FileEntity?
 

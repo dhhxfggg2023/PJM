@@ -54,7 +54,7 @@ class BiliSettingsController(
     fun scanBiliCache(rootUri: Uri) {
         scope.launch {
             // 同一任务防连点，不同任务可并行
-            if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_SCAN)) {
+            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_BILI_SCAN)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
@@ -62,15 +62,15 @@ class BiliSettingsController(
                 _isScanningBili.value = true
                 val statusSearching = app.getString(R.string.status_searching_bili_cache)
                 // 扫描遍历时长不确定，用无限循环进度条（isIndeterminate），
-                VaultManager.updateProgress(0f, statusSearching, taskId = VaultManager.TASK_BILI_SCAN, isActive = true, isIndeterminate = true)
+                CabinetManager.updateProgress(0f, statusSearching, taskId = CabinetManager.TASK_BILI_SCAN, isActive = true, isIndeterminate = true)
 
                 val items =
                     try {
                         BiliBridge.scan(app, rootUri) { status ->
-                            VaultManager.updateProgress(
+                            CabinetManager.updateProgress(
                                 0f,
                                 status,
-                                taskId = VaultManager.TASK_BILI_SCAN,
+                                taskId = CabinetManager.TASK_BILI_SCAN,
                                 isActive = true,
                                 isIndeterminate = true,
                             )
@@ -86,10 +86,10 @@ class BiliSettingsController(
 
                 _biliItems.value = if (items.isNotEmpty()) items else null
                 _isScanningBili.value = false
-                VaultManager.updateProgress(
+                CabinetManager.updateProgress(
                     1f,
                     if (items.isNotEmpty()) app.getString(R.string.status_all_tasks_complete) else statusSearching,
-                    taskId = VaultManager.TASK_BILI_SCAN,
+                    taskId = CabinetManager.TASK_BILI_SCAN,
                 )
                 // 保留原有完成态延迟（让 100% 在 UI 上可见），释放统一交给 finally
                 delay(800)
@@ -104,8 +104,8 @@ class BiliSettingsController(
                 // 扫描标志同样在 finally 复位：只在成功路径复位时，BiliBridge.scan 抛异常会让
                 // 「正在扫描」一直显示，按钮再也点不动。
                 _isScanningBili.value = false
-                VaultManager.clearProgress(VaultManager.TASK_BILI_SCAN)
-                VaultManager.endOperation(VaultManager.TASK_BILI_SCAN)
+                CabinetManager.clearProgress(CabinetManager.TASK_BILI_SCAN)
+                CabinetManager.endOperation(CabinetManager.TASK_BILI_SCAN)
             }
         }
     }
@@ -116,22 +116,22 @@ class BiliSettingsController(
 
     fun scanBiliMerged(rootUri: Uri) {
         scope.launch {
-            if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_SCAN_MERGED)) {
+            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_BILI_SCAN_MERGED)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
             try {
                 _isScanningBiliMerged.value = true
-                VaultManager.updateProgress(
+                CabinetManager.updateProgress(
                     0f,
                     app.getString(R.string.status_searching_bili_merged),
-                    taskId = VaultManager.TASK_BILI_SCAN_MERGED,
+                    taskId = CabinetManager.TASK_BILI_SCAN_MERGED,
                 )
 
                 val items =
                     try {
                         BiliBridge.scanMergedVideos(app, rootUri) { status ->
-                            VaultManager.updateProgress(0f, status, taskId = VaultManager.TASK_BILI_SCAN_MERGED)
+                            CabinetManager.updateProgress(0f, status, taskId = CabinetManager.TASK_BILI_SCAN_MERGED)
                         }
                     } catch (e: Exception) {
                         PjmLogger.e("BiliController", "Bili merged scan failed", e)
@@ -148,8 +148,8 @@ class BiliSettingsController(
                 // finally 里同时清进度条目与扫描标志：只 endOperation 时，取消或异常会留下
                 // 残余进度条目；扫描标志若只在成功路径复位，异常后按钮会永久禁用。
                 _isScanningBiliMerged.value = false
-                VaultManager.clearProgress(VaultManager.TASK_BILI_SCAN_MERGED)
-                VaultManager.endOperation(VaultManager.TASK_BILI_SCAN_MERGED)
+                CabinetManager.clearProgress(CabinetManager.TASK_BILI_SCAN_MERGED)
+                CabinetManager.endOperation(CabinetManager.TASK_BILI_SCAN_MERGED)
             }
         }
     }
@@ -161,13 +161,13 @@ class BiliSettingsController(
     fun importBiliMergedVideos(items: List<BiliBridge.MergedVideoItem>) {
         _biliMergedVideos.value = null
         scope.launch {
-            if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_IMPORT_MERGED)) {
+            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_BILI_IMPORT_MERGED)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 _biliMergedVideos.value = items
                 return@launch
             }
             try {
-                withContext(VaultManager.PjmDispatchers.IO) {
+                withContext(CabinetManager.PjmDispatchers.IO) {
                     val total = items.size
                     val mergedAutoDelete = settingsProvider().biliMergedAutoDelete
 
@@ -182,10 +182,10 @@ class BiliSettingsController(
 
                     items.forEachIndexed { index, item ->
                         val progress = (index + 1).toFloat() / total
-                        VaultManager.updateProgress(
+                        CabinetManager.updateProgress(
                             progress,
                             app.getString(R.string.status_processing_bili_batch, index + 1, total, item.name),
-                            taskId = VaultManager.TASK_BILI_IMPORT_MERGED,
+                            taskId = CabinetManager.TASK_BILI_IMPORT_MERGED,
                         )
 
                         val input =
@@ -195,13 +195,13 @@ class BiliSettingsController(
                                 null
                             }
                         if (input != null) {
-                            VaultManager
+                            CabinetManager
                                 .digestFileToEntity(
                                     context = app,
                                     fileName = item.name,
                                     inputStream = input,
                                     expectedSize = FileUtils.getFileSize(app, item.uri),
-                                    overrideCategory = VaultManager.CAT_BILI_VIDEOS,
+                                    overrideCategory = CabinetManager.CAT_BILI_VIDEOS,
                                 ).onSuccess { entity ->
                                     fileDao.upsertLocked(entity)
                                     ThumbnailCache.generateVideoThumbnail(app, entity)
@@ -223,11 +223,11 @@ class BiliSettingsController(
                 // cleanupEmptyBiliDirs 虽是 suspend，内部并没有切线程：它会做 Shizuku IPC 并递归
                 // 遍历 Android/data/<pkg>/download。写在 withContext(IO) 之外就会跑在主线程，
                 // 批量导入完成后卡 UI 甚至 ANR。
-                withContext(VaultManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
-                VaultManager.updateProgress(
+                withContext(CabinetManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
+                CabinetManager.updateProgress(
                     1f,
                     app.getString(R.string.status_all_tasks_complete),
-                    taskId = VaultManager.TASK_BILI_IMPORT_MERGED,
+                    taskId = CabinetManager.TASK_BILI_IMPORT_MERGED,
                 )
                 delay(1000.milliseconds)
             } catch (e: CancellationException) {
@@ -235,10 +235,10 @@ class BiliSettingsController(
             } catch (e: Throwable) {
                 PjmLogger.e("BiliController", "导入合并视频失败: ${e.javaClass.simpleName}", e as? Exception)
             } finally {
-                VaultManager.clearProgress(VaultManager.TASK_BILI_IMPORT_MERGED)
-                VaultManager.endOperation(VaultManager.TASK_BILI_IMPORT_MERGED)
+                CabinetManager.clearProgress(CabinetManager.TASK_BILI_IMPORT_MERGED)
+                CabinetManager.endOperation(CabinetManager.TASK_BILI_IMPORT_MERGED)
             }
-            VaultManager.triggerRefresh()
+            CabinetManager.triggerRefresh()
         }
     }
 
@@ -344,22 +344,22 @@ class BiliSettingsController(
     fun importBiliItems(items: List<BiliBridge.BiliCacheItem>) {
         _biliItems.value = null
         scope.launch {
-            if (!VaultManager.tryBeginOperation(VaultManager.TASK_BILI_IMPORT)) {
+            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_BILI_IMPORT)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 _biliItems.value = items
                 return@launch
             }
             try {
-                withContext(VaultManager.PjmDispatchers.IO) {
+                withContext(CabinetManager.PjmDispatchers.IO) {
                     val total = items.size
                     val biliAutoDelete = settingsProvider().biliAutoDelete
 
                     items.forEachIndexed { index, item ->
                         val progress = (index + 1).toFloat() / total
-                        VaultManager.updateProgress(
+                        CabinetManager.updateProgress(
                             progress,
                             app.getString(R.string.status_processing_bili_batch, index + 1, total, item.title),
-                            taskId = VaultManager.TASK_BILI_IMPORT,
+                            taskId = CabinetManager.TASK_BILI_IMPORT,
                         )
 
                         val tempMp4 = File(app.cacheDir, "bili_merge_${System.nanoTime()}.mp4")
@@ -368,13 +368,13 @@ class BiliSettingsController(
                             .merge(app, item, tempMp4)
                             .onSuccess {
                                 if (tempMp4.exists() && tempMp4.length() > 0) {
-                                    VaultManager
+                                    CabinetManager
                                         .digestFileToEntity(
                                             context = app,
                                             fileName = "${item.title}.mp4",
                                             inputStream = tempMp4.inputStream(),
                                             expectedSize = tempMp4.length(),
-                                            overrideCategory = VaultManager.CAT_BILI_VIDEOS,
+                                            overrideCategory = CabinetManager.CAT_BILI_VIDEOS,
                                         ).onSuccess { entity ->
                                             fileDao.upsertLocked(entity)
                                             ThumbnailCache.generateVideoThumbnail(app, entity)
@@ -422,18 +422,18 @@ class BiliSettingsController(
                     }
                 }
                 // 同 TASK_BILI_IMPORT_MERGED：这行会做 Shizuku IPC 与递归遍历，必须放在 IO 上。
-                withContext(VaultManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
-                VaultManager.updateProgress(1f, app.getString(R.string.status_all_tasks_complete), taskId = VaultManager.TASK_BILI_IMPORT)
+                withContext(CabinetManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
+                CabinetManager.updateProgress(1f, app.getString(R.string.status_all_tasks_complete), taskId = CabinetManager.TASK_BILI_IMPORT)
                 delay(1000.milliseconds)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 PjmLogger.e("BiliController", "导入缓存视频失败: ${e.javaClass.simpleName}", e as? Exception)
             } finally {
-                VaultManager.clearProgress(VaultManager.TASK_BILI_IMPORT)
-                VaultManager.endOperation(VaultManager.TASK_BILI_IMPORT)
+                CabinetManager.clearProgress(CabinetManager.TASK_BILI_IMPORT)
+                CabinetManager.endOperation(CabinetManager.TASK_BILI_IMPORT)
             }
-            VaultManager.triggerRefresh()
+            CabinetManager.triggerRefresh()
         }
     }
 

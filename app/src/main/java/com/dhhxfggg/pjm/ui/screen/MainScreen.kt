@@ -46,7 +46,7 @@ import com.dhhxfggg.pjm.ui.viewmodel.MainViewModel
 import java.io.File
 
 /**
- * 应用主入口：展示保险库总览与各分类入口。
+ * 应用主入口：展示资源柜总览与各分类入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,7 +87,7 @@ fun MainScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             StorageUsageModule(
-                totalSize = uiState.totalVaultSize,
+                totalSize = uiState.totalCabinetSize,
                 categorySizes = uiState.categorySizes,
                 glassColor = glassColor,
                 glassBorderColor = glassBorderColor,
@@ -98,24 +98,24 @@ fun MainScreen(
                 },
                 onRefresh = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    VaultManager.triggerRefresh()
+                    CabinetManager.triggerRefresh()
                     mainViewModel.refreshCovers()
                 },
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            VaultManager.CATEGORIES.forEach { category ->
+            CabinetManager.CATEGORIES.forEach { category ->
                 val categoryInfo = getCategoryInfo(category, iconPack)
                 val (displayName, icon, color) = categoryInfo
 
                 val count = uiState.categoryCounts[category] ?: 0
                 val coverFile =
                     remember(uiState.categoryCovers[category]) {
-                        uiState.categoryCovers[category]?.let { VaultManager.getFileFromEntity(context, it) }
+                        uiState.categoryCovers[category]?.let { CabinetManager.getFileFromEntity(context, it) }
                     }
 
-                VaultCategoryCard(
+                CabinetCategoryCard(
                     name = displayName,
                     icon = icon,
                     count = count,
@@ -142,14 +142,14 @@ fun getCategoryInfo(
 ): Triple<String, ImageVector, Color> {
     val primaryColor = MaterialTheme.colorScheme.primary
     return when (category) {
-        VaultManager.CAT_PJM -> Triple(stringResource(R.string.cat_pjm_display), iconPack.catPjm, primaryColor)
-        VaultManager.CAT_BILI_VIDEOS -> Triple(stringResource(R.string.mode_bili_videos), iconPack.catBiliVideos, PresetBiliPink)
-        VaultManager.CAT_IMAGES -> Triple(stringResource(R.string.cat_images_display), iconPack.catImages, PresetForest)
-        VaultManager.CAT_VIDEOS -> Triple(stringResource(R.string.cat_videos_display), iconPack.catVideos, PresetAmber)
+        CabinetManager.CAT_PJM -> Triple(stringResource(R.string.cat_pjm_display), iconPack.catPjm, primaryColor)
+        CabinetManager.CAT_BILI_VIDEOS -> Triple(stringResource(R.string.mode_bili_videos), iconPack.catBiliVideos, PresetBiliPink)
+        CabinetManager.CAT_IMAGES -> Triple(stringResource(R.string.cat_images_display), iconPack.catImages, PresetForest)
+        CabinetManager.CAT_VIDEOS -> Triple(stringResource(R.string.cat_videos_display), iconPack.catVideos, PresetAmber)
         // 音频库用淡紫而不是 PresetRose(#FF6B9C)：后者与 B站视频的 PresetBiliPink(#FB7299)
         // 几乎同色，两张分类卡并排时会像重复的分类。这样六个分类颜色才能完全区分。
-        VaultManager.CAT_AUDIOS -> Triple(stringResource(R.string.cat_audios_display), iconPack.catAudios, PresetLavender)
-        VaultManager.CAT_TEXTS -> Triple(stringResource(R.string.cat_texts_display), iconPack.catTexts, PresetRose)
+        CabinetManager.CAT_AUDIOS -> Triple(stringResource(R.string.cat_audios_display), iconPack.catAudios, PresetLavender)
+        CabinetManager.CAT_TEXTS -> Triple(stringResource(R.string.cat_texts_display), iconPack.catTexts, PresetRose)
         else -> Triple(stringResource(R.string.cat_others_display), iconPack.catOthers, PresetDustyBlue)
     }
 }
@@ -179,7 +179,7 @@ fun StorageUsageModule(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Lucide.HardDrive, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.label_vault_usage), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.label_cabinet_usage), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(FileUtils.formatFileSize(totalSize), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
             }
@@ -195,7 +195,7 @@ fun StorageUsageModule(
                         .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.1f)),
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    VaultManager.CATEGORIES.forEach { category ->
+                    CabinetManager.CATEGORIES.forEach { category ->
                         val size = categorySizes[category] ?: 0L
                         if (size > 0 && totalSize > 0) {
                             val weight = size.toFloat() / totalSize
@@ -232,7 +232,7 @@ fun StorageUsageModule(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                VaultManager.CATEGORIES.forEach { category ->
+                CabinetManager.CATEGORIES.forEach { category ->
                     val size = categorySizes[category] ?: 0L
                     if (size > 0) {
                         val categoryInfo = getCategoryInfo(category, iconPack)
@@ -277,7 +277,7 @@ private fun FlowRow(
  * 三者共同给出「可点击 → 进入分类」的引导，避免变成一块静态色块。
  */
 @Composable
-fun VaultCategoryCard(
+fun CabinetCategoryCard(
     name: String,
     icon: ImageVector,
     count: Int,

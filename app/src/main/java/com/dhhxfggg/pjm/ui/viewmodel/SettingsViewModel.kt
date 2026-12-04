@@ -52,7 +52,7 @@ private const val TAG = "SettingsViewModel"
  *
  * 职责边界（各类专项任务已拆出，避免单类无限膨胀）：
  * - Bilibili 缓存扫描 / 合并 / 导入 → [BiliSettingsController]
- * - 查重 / 删除重复 / 重建索引 / 完整性校验 → [VaultMaintenanceController]
+ * - 查重 / 删除重复 / 重建索引 / 完整性校验 → [CabinetMaintenanceController]
  * - 随机抽取图片（打包成 .pjm / 直发源文件） → [RandomPickController]
  *
  * 本类只保留设置项读写、uiState 组装，以及对上述三个控制器的门面转发
@@ -70,8 +70,8 @@ class SettingsViewModel
         private val _isInitialized = MutableStateFlow(value = false)
 
         // 长任务：独占进度条、跑在 IO 线程池、需要处理取消，与设置项读写不是一个关注点
-        private val maintenance: VaultMaintenanceController by lazy {
-            VaultMaintenanceController(
+        private val maintenance: CabinetMaintenanceController by lazy {
+            CabinetMaintenanceController(
                 app = app,
                 fileDao = fileDao,
                 repository = repository,
@@ -138,7 +138,7 @@ class SettingsViewModel
 
         // ---------------- 门面转发：库维护 ----------------
 
-        /** 查重（单任务、单进度条、分阶段着色），实现见 [VaultMaintenanceController.scanForDuplicates] */
+        /** 查重（单任务、单进度条、分阶段着色），实现见 [CabinetMaintenanceController.scanForDuplicates] */
         fun scanForDuplicates() = maintenance.scanForDuplicates()
 
         /** 重建索引 */

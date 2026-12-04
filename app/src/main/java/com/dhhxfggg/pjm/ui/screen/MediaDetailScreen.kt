@@ -55,13 +55,13 @@ import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.PlayMode
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.ui.component.PjmIconWithCaption
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
 import com.dhhxfggg.pjm.ui.component.VideoControlBar
 import com.dhhxfggg.pjm.ui.component.VideoSurface
-import com.dhhxfggg.pjm.ui.component.ZoomableVaultImage
+import com.dhhxfggg.pjm.ui.component.ZoomableCabinetImage
 import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
 import com.dhhxfggg.pjm.ui.component.rememberAudioInfo
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
@@ -121,7 +121,7 @@ fun MediaDetailScreen(
     val entity = fileEntity
     val file =
         remember(entity) {
-            entity?.let { VaultManager.getFileFromEntity(context, it) }
+            entity?.let { CabinetManager.getFileFromEntity(context, it) }
         }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -257,7 +257,7 @@ private fun ImagePager(
             beyondViewportPageCount = 1,
         ) { page ->
             val entity = files.getOrNull(page) ?: return@VerticalPager
-            val file = remember(entity.relativePath) { VaultManager.getFileFromEntity(context, entity) }
+            val file = remember(entity.relativePath) { CabinetManager.getFileFromEntity(context, entity) }
             ZoomableImagePage(file)
         }
         val currentTitle =
@@ -279,7 +279,7 @@ private fun ImagePager(
 @Composable
 private fun ZoomableImagePage(file: File) {
     // 缩放/边界/双击全部交给共用组件，库内查看器与发现页行为一致
-    ZoomableVaultImage(file = file, modifier = Modifier.fillMaxSize())
+    ZoomableCabinetImage(file = file, modifier = Modifier.fillMaxSize())
 }
 
 // ---------------- 视频 ----------------
@@ -307,7 +307,7 @@ private fun VideoPager(
             beyondViewportPageCount = 0,
         ) { page ->
             val entity = files.getOrNull(page) ?: return@VerticalPager
-            val file = remember(entity.relativePath) { VaultManager.getFileFromEntity(context, entity) }
+            val file = remember(entity.relativePath) { CabinetManager.getFileFromEntity(context, entity) }
             VideoPage(file = file, isActive = pagerState.settledPage == page)
         }
         val title =
@@ -737,7 +737,7 @@ private fun AudioViewer(
     var showLyrics by remember { mutableStateOf(false) }
 
     // 整个音频分类就是播放队列：上一首/下一首/随机都能用，不用用户自己挑
-    val queueFiles = remember(queue) { queue.map { VaultManager.getFileFromEntity(context, it) } }
+    val queueFiles = remember(queue) { queue.map { CabinetManager.getFileFromEntity(context, it) } }
     val start = startIndex.coerceIn(0, (queueFiles.size - 1).coerceAtLeast(0))
     val currentFile = queueFiles.getOrNull(currentIndex) ?: file
     val info = rememberAudioInfo(currentFile)

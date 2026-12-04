@@ -1,11 +1,11 @@
 package com.dhhxfggg.pjm.domain.util
 
 /**
- * 保险库的资产分类常量，纯逻辑、无 Android 依赖。
+ * 资源柜的资产分类常量，纯逻辑、无 Android 依赖。
  *
  * 分类键同时是 FileEntity.category 与磁盘目录名；显示名与图标由各 Screen 负责映射。
  */
-object VaultCategories {
+object CabinetCategories {
     const val CAT_PJM = "pjm"
     const val CAT_BILI_VIDEOS = "bili_videos"
     const val CAT_IMAGES = "images"

@@ -14,7 +14,7 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
-import com.dhhxfggg.pjm.domain.util.VaultManager
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -253,15 +253,15 @@ class FileViewerViewModel
         }
 
         /**
-         * 从保险库删除单个文件。
+         * 从资源柜删除单个文件。
          *
          * @param category 文件所属分类，删除后用于刷新对应列表
          * @param relativePath 相对 pjm_vault 的路径
          */
         suspend fun deleteFile(entity: FileEntity) =
-            withContext(VaultManager.PjmDispatchers.IO) {
+            withContext(CabinetManager.PjmDispatchers.IO) {
                 // 同一任务（删除）防连点；查重、扫描等不同任务可并行
-                if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
+                if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_DELETE)) {
                     withContext(
                         Dispatchers.Main,
                     ) { AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress)) }
@@ -269,14 +269,14 @@ class FileViewerViewModel
                 }
                 try {
                     // 顶部横幅：删除进度（独立进度条）
-                    VaultManager.updateProgress(0.3f, app.getString(R.string.status_shredding), taskId = VaultManager.TASK_DELETE)
-                    val absolutePath = VaultManager.getFileFromEntity(app, entity).absolutePath
+                    CabinetManager.updateProgress(0.3f, app.getString(R.string.status_shredding), taskId = CabinetManager.TASK_DELETE)
+                    val absolutePath = CabinetManager.getFileFromEntity(app, entity).absolutePath
                     app.imageLoader.diskCache?.remove(absolutePath)
                     ThumbnailCache.delete(app, entity)
                     repository.deleteFile(entity)
-                    VaultManager.updateProgress(1f, app.getString(R.string.status_delete_done), taskId = VaultManager.TASK_DELETE)
+                    CabinetManager.updateProgress(1f, app.getString(R.string.status_delete_done), taskId = CabinetManager.TASK_DELETE)
                     delay(1000)
-                    VaultManager.clearProgress(VaultManager.TASK_DELETE)
+                    CabinetManager.clearProgress(CabinetManager.TASK_DELETE)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -284,7 +284,7 @@ class FileViewerViewModel
                     // 删除失败（文件被占用、权限异常）会直接闪退。
                     PjmLogger.e("FileViewerVM", "删除文件失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
-                    VaultManager.endOperation(VaultManager.TASK_DELETE)
+                    CabinetManager.endOperation(CabinetManager.TASK_DELETE)
                 }
             }
 
@@ -295,10 +295,10 @@ class FileViewerViewModel
          * @param relativePaths 待删除文件的相对路径
          */
         suspend fun deleteFiles(entities: List<FileEntity>) =
-            withContext(VaultManager.PjmDispatchers.IO) {
+            withContext(CabinetManager.PjmDispatchers.IO) {
                 if (entities.isEmpty()) return@withContext
                 // 同一任务（删除）防连点，其他任务可并行
-                if (!VaultManager.tryBeginOperation(VaultManager.TASK_DELETE)) {
+                if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_DELETE)) {
                     withContext(
                         Dispatchers.Main,
                     ) { AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress)) }
@@ -306,20 +306,20 @@ class FileViewerViewModel
                 }
                 try {
                     // 顶部横幅：批量删除进度，使用独立进度条
-                    VaultManager.updateProgress(0.2f, app.getString(R.string.status_shredding), taskId = VaultManager.TASK_DELETE)
+                    CabinetManager.updateProgress(0.2f, app.getString(R.string.status_shredding), taskId = CabinetManager.TASK_DELETE)
                     val loader = app.imageLoader
                     val pathsToRemove = mutableSetOf<String>()
                     entities.forEach { entity ->
-                        val absolutePath = VaultManager.getFileFromEntity(app, entity).absolutePath
+                        val absolutePath = CabinetManager.getFileFromEntity(app, entity).absolutePath
                         loader.diskCache?.remove(absolutePath)
                         loader.memoryCache?.remove(MemoryCache.Key(absolutePath))
                         ThumbnailCache.delete(app, entity)
                         pathsToRemove.add(entity.relativePath)
                     }
                     repository.deleteFiles(entities)
-                    VaultManager.updateProgress(1f, app.getString(R.string.status_delete_done), taskId = VaultManager.TASK_DELETE)
+                    CabinetManager.updateProgress(1f, app.getString(R.string.status_delete_done), taskId = CabinetManager.TASK_DELETE)
                     delay(1000)
-                    VaultManager.clearProgress(VaultManager.TASK_DELETE)
+                    CabinetManager.clearProgress(CabinetManager.TASK_DELETE)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -331,31 +331,31 @@ class FileViewerViewModel
                         AppNoticeBus.warning(title = msg)
                     }
                 } finally {
-                    VaultManager.endOperation(VaultManager.TASK_DELETE)
+                    CabinetManager.endOperation(CabinetManager.TASK_DELETE)
                 }
             }
 
         /**
          * 把 .pjm 容器解开，内容放回普通分类。
          */
-        fun extractPjmToVault(entity: FileEntity) {
+        fun extractPjmToCabinet(entity: FileEntity) {
             viewModelScope.launch {
                 // 同一任务防连点，其他任务可并行
-                if (!VaultManager.tryBeginOperation(VaultManager.TASK_EXTRACT)) {
+                if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_EXTRACT)) {
                     withContext(
                         Dispatchers.Main,
                     ) { AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress)) }
                     return@launch
                 }
                 try {
-                    repository.extractPjmToVault(entity)
+                    repository.extractPjmToCabinet(entity)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     // 解包失败（容器损坏、空间不足）不能变成闪退
                     PjmLogger.e("FileViewerVM", "提取容器失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
-                    VaultManager.endOperation(VaultManager.TASK_EXTRACT)
+                    CabinetManager.endOperation(CabinetManager.TASK_EXTRACT)
                 }
             }
         }
@@ -364,60 +364,60 @@ class FileViewerViewModel
          * 分类为空时触发一次数据库同步，找回磁盘上存在但索引里缺失的文件。
          */
         fun syncIfEmpty(category: String) {
-            viewModelScope.launch(VaultManager.PjmDispatchers.IO) {
+            viewModelScope.launch(CabinetManager.PjmDispatchers.IO) {
                 // 同一任务防连点，其他任务可并行
-                if (!VaultManager.tryBeginOperation(VaultManager.TASK_RECOVER)) return@launch
+                if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_RECOVER)) return@launch
                 try {
                     // 判空只需一次聚合查询，不必把该分类的实体全读进内存只看 size 是否为 0
                     val dbCount = repository.categoryCounts.first()[category] ?: 0
                     PjmLogger.d("FileViewerVM", "Checking category [$category], DB count: $dbCount")
 
                     if (dbCount == 0) {
-                        val dir = VaultManager.getCategoryDir(app, category)
+                        val dir = CabinetManager.getCategoryDir(app, category)
                         val physicalFiles = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".thumbnail") }
 
                         PjmLogger.d("FileViewerVM", "Physical path: ${dir.absolutePath}, count: ${physicalFiles?.size ?: 0}")
 
                         if (!physicalFiles.isNullOrEmpty()) {
-                            VaultManager.updateProgress(
+                            CabinetManager.updateProgress(
                                 0f,
                                 app.getString(R.string.status_recovering_assets),
-                                taskId = VaultManager.TASK_RECOVER,
+                                taskId = CabinetManager.TASK_RECOVER,
                                 isActive = true,
                             )
                             repository.syncDatabase()
-                            VaultManager.updateProgress(
+                            CabinetManager.updateProgress(
                                 1f,
                                 app.getString(R.string.status_recovery_complete),
-                                taskId = VaultManager.TASK_RECOVER,
+                                taskId = CabinetManager.TASK_RECOVER,
                                 isActive = true,
                             )
                             delay(1000.milliseconds)
-                            VaultManager.clearProgress(VaultManager.TASK_RECOVER)
+                            CabinetManager.clearProgress(CabinetManager.TASK_RECOVER)
                         } else {
                             // 如果当前分类文件夹为空，尝试扫描所有分类
                             PjmLogger.d("FileViewerVM", "Category folder empty, trying full sync check...")
                             // 判空改用 COUNT，不再把全库几万条实体读进内存
                             if (repository.totalFileCount() == 0L) {
-                                val root = VaultManager.getCategoryDir(app, VaultManager.CAT_OTHERS).parentFile
+                                val root = CabinetManager.getCategoryDir(app, CabinetManager.CAT_OTHERS).parentFile
                                 val anyPhysical =
                                     root?.listFiles()?.any { it.isDirectory && (it.listFiles()?.isNotEmpty() == true) } == true
                                 if (anyPhysical) {
-                                    VaultManager.updateProgress(
+                                    CabinetManager.updateProgress(
                                         0f,
                                         app.getString(R.string.status_recovering_files),
-                                        taskId = VaultManager.TASK_RECOVER,
+                                        taskId = CabinetManager.TASK_RECOVER,
                                         isActive = true,
                                     )
                                     repository.syncDatabase()
-                                    VaultManager.updateProgress(
+                                    CabinetManager.updateProgress(
                                         1f,
                                         app.getString(R.string.status_recovery_complete),
-                                        taskId = VaultManager.TASK_RECOVER,
+                                        taskId = CabinetManager.TASK_RECOVER,
                                         isActive = true,
                                     )
                                     delay(1000.milliseconds)
-                                    VaultManager.clearProgress(VaultManager.TASK_RECOVER)
+                                    CabinetManager.clearProgress(CabinetManager.TASK_RECOVER)
                                 }
                             }
                         }
@@ -428,7 +428,7 @@ class FileViewerViewModel
                     // 自动找回是进入空分类时触发的后台动作，失败时只能提示，不能闪退
                     PjmLogger.e("FileViewerVM", "自动找回失败: ${e.javaClass.simpleName}", e as? Exception)
                 } finally {
-                    VaultManager.endOperation(VaultManager.TASK_RECOVER)
+                    CabinetManager.endOperation(CabinetManager.TASK_RECOVER)
                 }
             }
         }

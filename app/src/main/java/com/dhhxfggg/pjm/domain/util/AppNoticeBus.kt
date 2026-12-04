@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * 没有留在通知栏回顾的价值。
  *
  * ### 唯一例外：前台服务通知
- * [com.dhhxfggg.pjm.domain.service.VaultService] 的常驻进度通知必须保留 ——
+ * [com.dhhxfggg.pjm.domain.service.CabinetService] 的常驻进度通知必须保留 ——
  * Android 规定 startForeground 必须携带通知，去掉会被系统立即杀进程。
  * 那是平台契约，不是样式选择。
  *

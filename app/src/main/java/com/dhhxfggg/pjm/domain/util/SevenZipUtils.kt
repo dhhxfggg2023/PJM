@@ -253,7 +253,7 @@ object SevenZipUtils {
         if (archiveSize > 0 && declaredTotal > archiveSize * MAX_EXPANSION_RATIO) {
             throw InsufficientStorageException(context)
         }
-        VaultManager.ensureDiskSpace(context, declaredTotal)
+        CabinetManager.ensureDiskSpace(context, declaredTotal)
     }
 
     private suspend fun processWithTempFile(
@@ -263,7 +263,7 @@ object SevenZipUtils {
         block: suspend (File) -> Unit,
     ) {
         val fileSize = FileUtils.getFileSize(context, uri)
-        VaultManager.ensureDiskSpace(context, fileSize)
+        CabinetManager.ensureDiskSpace(context, fileSize)
 
         val tempFile = File(context.cacheDir, "ext_idx_${System.nanoTime()}")
         try {
@@ -273,11 +273,11 @@ object SevenZipUtils {
                 context.contentResolver.openInputStream(uri)
                     ?: throw NotAnArchiveException("Cannot open input stream for $fileName")
             input.use { src ->
-                tempFile.outputStream().use { output -> src.copyTo(output, VaultManager.ADAPTIVE_BUFFER_SIZE) }
+                tempFile.outputStream().use { output -> src.copyTo(output, CabinetManager.ADAPTIVE_BUFFER_SIZE) }
             }
             block(tempFile)
         } finally {
-            VaultManager.shredFile(tempFile)
+            CabinetManager.shredFile(tempFile)
         }
     }
 
@@ -532,7 +532,7 @@ object SevenZipUtils {
                             temp.outputStream().use { out -> archive.extractFile(header, out) }
                             temp.inputStream().use { onEntry(name, it) }
                         } finally {
-                            VaultManager.shredFile(temp)
+                            CabinetManager.shredFile(temp)
                         }
                     }
                 } else {

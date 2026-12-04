@@ -124,7 +124,7 @@ object FileUtils {
     /**
      * 显示名用的入库时间戳，精确到毫秒（`yyyyMMdd_HHmmssSSS`）。
      *
-     * 必须与磁盘名里的图片命名（[VaultPaths.getNextVaultPath] 的 `PJM_` + 同一格式）
+     * 必须与磁盘名里的图片命名（[CabinetPaths.getNextCabinetPath] 的 `PJM_` + 同一格式）
      * 保持同一精度：只到秒时，同一秒入库的两张图显示名完全相同，
      * 「导出到相册 / 分享到外部」按显示名落盘就会互相覆盖，用户只看到一张。
      */
@@ -189,7 +189,7 @@ object FileUtils {
         return if (stripped.isEmpty()) raw else stripped + ext
     }
 
-    /** 与 VaultPaths.getNextVaultPath 写入的形态严格一致：下划线加 16 位小写十六进制 */
+    /** 与 CabinetPaths.getNextCabinetPath 写入的形态严格一致：下划线加 16 位小写十六进制 */
     private val DISK_SUFFIX_PATTERN = Regex("^(.*)_[0-9a-f]{16}$")
 
     /**
@@ -230,7 +230,7 @@ object FileUtils {
         context: Context,
         entity: FileEntity,
     ): File {
-        val src = VaultManager.getFileFromEntity(context, entity)
+        val src = CabinetManager.getFileFromEntity(context, entity)
         if (!src.exists()) return src
         val displayName = normalizedDisplayName(entity)
         // 磁盘名已是规范名（容器或已规范命名的文件）时直接返回
@@ -412,7 +412,7 @@ object FileUtils {
 
     fun isArchiveFile(fileName: String): Boolean = getFileExtension(fileName) in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
 
-    /** 按扩展名归入保险库分类 */
+    /** 按扩展名归入资源柜分类 */
     fun getCategory(fileName: String): String {
         val ext = getFileExtension(fileName)
         return when (ext) {
@@ -601,7 +601,7 @@ object FileUtils {
             }
             output.use { out ->
                 file.inputStream().use { input ->
-                    input.copyTo(out, VaultManager.ADAPTIVE_BUFFER_SIZE)
+                    input.copyTo(out, CabinetManager.ADAPTIVE_BUFFER_SIZE)
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

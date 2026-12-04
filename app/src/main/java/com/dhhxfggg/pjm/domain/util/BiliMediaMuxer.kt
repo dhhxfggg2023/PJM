@@ -33,7 +33,7 @@ object BiliMediaMuxer {
         item: BiliBridge.BiliCacheItem,
         outputFile: File,
     ): PjmResult<Unit> =
-        withContext(VaultManager.PjmDispatchers.IO) {
+        withContext(CabinetManager.PjmDispatchers.IO) {
             try {
                 val cacheDir = context.cacheDir
                 val vTmp = File(cacheDir, "bili_v_${System.nanoTime()}.m4v")
@@ -119,7 +119,7 @@ object BiliMediaMuxer {
         val input = context.contentResolver.openInputStream(srcUri) ?: throw IOException("读取流失败: $srcUri")
         input.use { inputStream ->
             FileOutputStream(destFile).use { outputStream ->
-                val buffer = VaultManager.acquireBuffer()
+                val buffer = CabinetManager.acquireBuffer()
                 try {
                     val firstRead = inputStream.read(buffer)
                     if (firstRead <= 0) return
@@ -150,7 +150,7 @@ object BiliMediaMuxer {
                     } catch (_: Exception) {
                     }
                 } finally {
-                    VaultManager.releaseBuffer(buffer)
+                    CabinetManager.releaseBuffer(buffer)
                 }
             }
         }
