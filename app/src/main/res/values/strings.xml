@@ -163,7 +163,7 @@
     <!-- Settings -->
     <string name="setting_category_automation_cabinet">自动化与存放</string>
     <string name="setting_auto_delete_original">存放后自动清理原图</string>
-    <string name="setting_auto_delete_original_desc">进入保险箱，原件即消失（需系统授权）</string>
+    <string name="setting_auto_delete_original_desc">进入资源柜，原件即消失（需系统授权）</string>
     <string name="action_store_and_classify">📥 存放并自动分类</string>
     <string name="settings_title">个性化与资产管理</string>
     <string name="settings_group_general">通用</string>
