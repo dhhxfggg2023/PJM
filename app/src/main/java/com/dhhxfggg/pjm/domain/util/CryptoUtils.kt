@@ -214,6 +214,14 @@ object CryptoUtils {
                         var streamPos = 0L
                         // 新容器统一使用 MODULO 模式（34 个密钥字节全部参与）。
                         val mode = KeyStreamMode.MODULO
+                        // 「不许用 legacy 写新容器」（#12）在这里断言，而不是在 native 里。
+                        //
+                        // legacy 的 `pos & (keyLen-1)` 在 34 字节密钥下只有 3 个密钥字节真正参与运算，
+                        // 写出去的容器等于弱加密。约束属于**写路径**语义，只有这里知道自己在写新容器；
+                        // native 拿不到读写语义，曾在这里加断言，结果把**读历史容器**的必经路径也堵死了。
+                        check(mode != KeyStreamMode.LEGACY_MASK) {
+                            "写新容器必须使用 MODULO：LEGACY_MASK 在 34 字节密钥下只用了 3 个密钥字节"
+                        }
                         // 复用同一块 scratch 缓冲：写入前必须把调用方字节拷出再原地变换，
                         // 不能污染调用方缓冲区。逐次分配会累积垃圾：NO_COMPRESSION 路径下
                         // ZipArchiveOutputStream 常按 1MB 批量写，每次 write 分配 1MB 会造成明显 GC 尖峰。

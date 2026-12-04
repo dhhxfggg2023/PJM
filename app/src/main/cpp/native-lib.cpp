@@ -145,6 +145,22 @@ Java_com_dhhxfggg_pjm_domain_util_CryptoUtils_transformBytesNative(
     }
     env->GetByteArrayRegion(key, 0, keyLen, reinterpret_cast<jbyte*>(keyBuf));
 
+    // 这里不做「keyLen 必须是 2 的幂」的校验。
+    //
+    // 曾经的教训：那条断言把 LEGACY_MASK 当成了「取模的近似」，于是要求 keyLen 是 2 的幂。
+    // 但 PJM 的密钥固定 34 字节（34 & 33 = 32 ≠ 0），而 LEGACY_MASK 正是**解开历史容器**
+    // 的必经路径（detectContainerHeader 会先试它）—— 断言一落地，所有历史容器一读就崩。
+    //
+    // 正确的事实是：`pos & (keyLen - 1)` 对任何 keyLen 都有定义，
+    // 它只是**不等于** `pos % keyLen`，而历史容器本来就是按前一种算法写的。
+    // 「不许用 legacy 写新容器」是**写路径**的语义约束，
+    // 由 Kotlin 侧 CryptoUtils.encryptUris 里的 check() 断言，native 只负责忠实实现给定模式。
+    //
+    // 另：任何 JNI 调用（FindClass/ThrowNew）都必须在**取得 critical 指针之前**完成。
+    // 临界区内调用 JNI 是未定义行为，ART 会直接 abort
+    // （"JNI DETECTED ERROR IN APPLICATION: using JNI after critical get"），
+    // 连 Java 异常都抛不出来。
+
     // data 用 critical 获取，避免 GetByteArrayElements 在部分 VM 上「拷出 → 变换 → 拷回」
     // 的两次 1MB 级内存过手（加密/解密是 I/O 热路径）。
     jbyte* pData = (jbyte*) env->GetPrimitiveArrayCritical(data, nullptr);
@@ -160,21 +176,13 @@ Java_com_dhhxfggg_pjm_domain_util_CryptoUtils_transformBytesNative(
     const uint8_t* uKey = keyBuf;
 
     if (mode == 0) {
-        // 历史模式要求 keyLen 是 2 的幂（#12）：
-        // `pos & (keyLen - 1)` 只有在 keyLen 为 2 的幂时才等价于取模，
-        // 34 字节密钥下 mask = 0b100001，下标只在 {0,1,32,33} 之间跳 ——
-        // 结果是错的。此前只有注释约束、没有运行时断言，
-        // 传进非 2 的幂的密钥时会静默产出乱码。
-        // 这里显式拒绝：历史容器都是 34 字节密钥，合法调用不会触发。
-        const uint32_t klen = (uint32_t) keyLen;
-        if ((klen & (klen - 1)) != 0) {
-            env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"),
-                          "transformBytesNative: legacy mode requires a power-of-two key length");
-            env->ReleasePrimitiveArrayCritical(data, pData, 0);
-            return;
-        }
+        // LEGACY_MASK 是**解开历史容器**的必经路径（detectContainerHeader 会先试它），
+        // 这里绝不能拒绝它：34 字节密钥下 mask = 0b100001 正是历史容器本来的算法。
+        //
+        // 「不许用 legacy 写新容器」的约束属于写路径语义，放在 Kotlin 的 encryptUris 里断言；
+        // native 只负责忠实实现给定模式。
         transformLegacyMask(uData, (int32_t) off, (int32_t) len, uKey,
-                            klen, (uint64_t) startPos);
+                            (uint32_t) keyLen, (uint64_t) startPos);
     } else {
         transformModulo(uData, (int32_t) off, (int32_t) len, uKey,
                         (uint32_t) keyLen, (uint64_t) startPos);
