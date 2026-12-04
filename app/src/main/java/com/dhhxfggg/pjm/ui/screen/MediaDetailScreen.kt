@@ -51,11 +51,14 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.service.AudioPlaybackService
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.domain.util.LrcParser
+import com.dhhxfggg.pjm.domain.util.LyricsLocator
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.PlayMode
-import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.SleepTimerController
 import com.dhhxfggg.pjm.ui.component.PjmIconWithCaption
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
@@ -677,28 +680,6 @@ private fun playModeIcon(mode: PlayMode) =
         PlayMode.SHUFFLE -> Lucide.Shuffle
     }
 
-/**
- * 定时关闭状态。分钟制与按首数制严格互斥：设置其一时另一个清零，
- * 对应的计时协程也会因为 key 变化被取消，不会出现「两个都在跑」。
- */
-private data class SleepTimer(
-    /** 分钟制：剩余分钟数（0 = 未启用） */
-    val minutes: Int = 0,
-    /** 按首数制：还要再播几首（0 = 未启用） */
-    val songs: Int = 0,
-    /** 分钟制剩余毫秒，只用于 UI 显示 */
-    val leftMs: Long = 0L,
-)
-
-/** 单曲循环回绕判定：新位置在这以内、旧位置不小于它，才算「播完一遍」而不是 seek */
-private const val REPEAT_WRAP_TOLERANCE_MS = 1500L
-
-/** 「播完一首」的去重窗口：同一次回绕/切歌最多只算一首 */
-private const val SONG_COUNT_DEBOUNCE_MS = 2000L
-
-/** 按首数定时到点后，等下一首起播再暂停的延迟 */
-private const val AFTER_PLAY_DELAY_MS = 250L
-
 /** 点过播放模式后，多久内不按播放器回读覆盖 UI（等 MediaController 的异步写入落地） */
 private const val MODE_SETTLE_MS = 600L
 
@@ -730,8 +711,9 @@ private fun AudioViewer(
     var playMode by remember { mutableStateOf(PlayMode.SEQUENTIAL) }
     // 本地点按播放模式的时间戳，用来屏蔽随后 600ms 内轮询回读的旧值
     var lastModeSetAt by remember { mutableLongStateOf(0L) }
-    // 定时关闭：分钟制与按首数制合并成一个状态，设置其一时另一个清零（严格互斥）
-    var sleepTimer by remember { mutableStateOf(SleepTimer()) }
+    // 定时关闭：状态由后台服务持有（SleepTimerController），
+    // 页面只负责设置与显示 —— 定时器必须活在播放生命周期的持有者手里（#197）
+    val sleepTimer by SleepTimerController.state.collectAsStateWithLifecycle()
     // 封面点一下 = 播放列表
     var showPlaylist by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
@@ -741,15 +723,16 @@ private fun AudioViewer(
     val start = startIndex.coerceIn(0, (queueFiles.size - 1).coerceAtLeast(0))
     val currentFile = queueFiles.getOrNull(currentIndex) ?: file
     val info = rememberAudioInfo(currentFile)
-    // 歌词：优先内嵌（ID3 USLT 等）。库里的文件都是 UUID 名，旁边不会有同名 .lrc
+    // 歌词：库里文件的物理名带 UUID 尾缀（`歌名_0123456789abcdef.mp3`），
+    // 按物理名找同名 .lrc 永远找不到 —— 歌词整条功能不可达（#196）。
+    // 改为按「去掉 UUID 尾缀的原名」跨分类目录匹配 .lrc。
     val lyrics by
         androidx.compose.runtime.produceState(emptyList<Pair<Long, String>>(), currentFile) {
             value =
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
-                        // 内嵌 ID3 的 USLT 没有系统 API 可读；这里读同目录同名的 .lrc（自己放进库里的歌词）
-                        val lrc = java.io.File(currentFile.parentFile, currentFile.nameWithoutExtension + ".lrc")
-                        if (lrc.isFile) parseLrc(lrc.readText()) else emptyList()
+                        val lrc = LyricsLocator.findLyricsFile(context, currentFile) ?: return@runCatching emptyList()
+                        LrcParser.parse(lrc.readText())
                     }.getOrDefault(emptyList())
                 }
         }
@@ -861,117 +844,9 @@ private fun AudioViewer(
         onDispose { c.removeListener(listener) }
     }
 
-    // 定时关闭（分钟制）：剩余时间按墙钟算，后台被挂起再回来也不会多跑/少跑。
-    // 切歌不重建这个协程（key 只有分钟数），所以上一首/下一首/列表点选不会重置定时。
-    LaunchedEffect(sleepTimer.minutes) {
-        val minutes = sleepTimer.minutes
-        if (minutes <= 0) {
-            sleepTimer = sleepTimer.copy(leftMs = 0L)
-            return@LaunchedEffect
-        }
-        val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
-        sleepTimer = sleepTimer.copy(leftMs = minutes * 60_000L)
-        // 播放中每 250ms 看一次：到点即停，不用等满 1 秒；但只在「秒数变了」时才写状态，
-        // 免得整屏（封面模糊底、按钮行）跟着 4Hz 重组 —— 暂停时退化成 1 秒一次省电
-        var lastShownSecond = -1L
-        while (true) {
-            val left = deadline - SystemClock.elapsedRealtime()
-            if (left <= 0L) break
-            val second = left / 1000L
-            if (second != lastShownSecond) {
-                lastShownSecond = second
-                sleepTimer = sleepTimer.copy(leftMs = left)
-            }
-            delay(if (controller?.isPlaying == true) 250L else 1000L)
-        }
-        controller?.pause()
-        sleepTimer = SleepTimer()
-    }
-
-    // 按首数定时：每「自然播完一首」计数加一（含单曲循环的原地回绕），手动切歌不计。
-    // listener 回调在播放器线程，用 rememberUpdatedState 拿最新的定时状态，避免闭包读到旧值。
-    var playedCount by remember { mutableIntStateOf(0) }
-    val latestSleepSongs by rememberUpdatedState(sleepTimer.songs)
-    // 定时到点时的「稍后再停」：回绕/切歌瞬间 pause 会被随后的 prepare+play 覆盖，延后一帧再停
-    val uiScope = rememberCoroutineScope()
-    val afterPlayOne: (() -> Unit) -> Unit = { block ->
-        uiScope.launch {
-            delay(AFTER_PLAY_DELAY_MS)
-            block()
-        }
-    }
-    // 同一次「播完一首」可能同时来 onMediaItemTransition 和 onPositionDiscontinuity，
-    // 用时间戳去重：一首歌不可能 2 秒内播完两遍
-    var lastCountAt by remember { mutableLongStateOf(0L) }
-    val countPlayedSong = {
-        val target = latestSleepSongs
-        val now = SystemClock.elapsedRealtime()
-        if (target > 0 && now - lastCountAt >= SONG_COUNT_DEBOUNCE_MS) {
-            lastCountAt = now
-            playedCount += 1
-            if (playedCount >= target) {
-                // 暂停放在「下一首已经就绪」之后：回绕/切歌的瞬间 setMediaItems 会先清空曲目，
-                // 直接 pause 会被随后的 prepare+play 覆盖，这里下一帧再停
-                afterPlayOne {
-                    controller?.pause()
-                    sleepTimer = SleepTimer()
-                }
-                playedCount = 0
-            }
-        }
-    }
-    // 重新选择歌数时从头计数
-    LaunchedEffect(sleepTimer.songs) { playedCount = 0 }
-
-    // 定时关闭（按首数）：只在「自然播完一首」时计数，手动切歌不算。
-    // 只认 onMediaItemTransition(AUTO) 不够 —— 单曲循环没有 item transition，只会原地回绕，
-    // 「播完 N 首暂停」永远不会触发。因此两个信号都算一次：
-    // 1. 列表里自动切到下一首：MEDIA_ITEM_TRANSITION_REASON_AUTO；
-    // 2. 单曲循环原地回绕：onPositionDiscontinuity(AUTO_TRANSITION) 且曲目没变，并做位置回绕校验，
-    //    seek / 拖动进度条 / 手动切歌（REASON_SEEK、REASON_SKIP）都不计数。
-    DisposableEffect(controller) {
-        val c = controller
-        if (c == null) return@DisposableEffect onDispose { }
-        val listener =
-            object : Player.Listener {
-                /** 上一次见过的曲目下标：只有下标真的变了才算「切歌」，防止与回绕重复计数 */
-                private var lastIndex = c.currentMediaItemIndex
-
-                override fun onMediaItemTransition(
-                    mediaItem: MediaItem?,
-                    reason: Int,
-                ) {
-                    val index = c.currentMediaItemIndex
-                    // AUTO 且下标变了 = 列表里自然切到下一首；REASON_REPEAT 且下标没变
-                    // = 单曲循环原地回绕（重复计数由 countPlayedSong 内部去重兜住）
-                    val autoAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && index != lastIndex
-                    val singleRepeat = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && index == lastIndex
-                    if (autoAdvance || singleRepeat) countPlayedSong()
-                    lastIndex = index
-                }
-
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    // 顺序播放放到最后一首自然结束：没有下一首可切，但这一首确实播完了，
-                    // 「播完 N 首暂停」要把它算进去（循环模式不会进入 ENDED，不会重复计数）
-                    if (playbackState == Player.STATE_ENDED) countPlayedSong()
-                }
-
-                override fun onPositionDiscontinuity(
-                    oldPosition: Player.PositionInfo,
-                    newPosition: Player.PositionInfo,
-                    reason: Int,
-                ) {
-                    val repeatWrap =
-                        reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
-                            oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
-                            newPosition.positionMs <= REPEAT_WRAP_TOLERANCE_MS &&
-                            oldPosition.positionMs >= newPosition.positionMs
-                    if (repeatWrap) countPlayedSong()
-                }
-            }
-        c.addListener(listener)
-        onDispose { c.removeListener(listener) }
-    }
+    // 定时关闭的计时与执行都在后台服务里（#197）：
+    // 离开音频页时页面协程被取消，但服务照放不误 —— 定时器若活在页面上就等于没设。
+    // 这里只保留「显示剩余时间」与「设置定时」两件事。
 
     val iconPack = rememberIconPack()
     val backdrop = info?.artwork
@@ -1192,8 +1067,8 @@ private fun AudioViewer(
                                     )
                                 },
                                 onClick = {
-                                    // 选分钟制 = 清掉按首数制（另一个计时协程会被 key 变化取消）
-                                    sleepTimer = SleepTimer(minutes = minutes)
+                                    // 选分钟制 = 清掉按首数制（定时器状态由服务持有，这里只改状态）
+                                    SleepTimerController.setMinutes(minutes)
                                     sleepMenu = false
                                 },
                             )
@@ -1209,7 +1084,7 @@ private fun AudioViewer(
                                 },
                                 onClick = {
                                     // 选按首数制 = 清掉分钟制，保证同一时刻只有一条路径在跑
-                                    sleepTimer = SleepTimer(songs = songs)
+                                    SleepTimerController.setSongs(songs)
                                     sleepMenu = false
                                 },
                             )
@@ -1423,33 +1298,6 @@ private fun LyricsList(
             )
         }
     }
-}
-
-/** LRC 歌词解析：[mm:ss.xx] / [mm:ss:xx] 都可，同一行多个时间标签按每个时间各算一行 */
-private val LRC_TAG = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?\\]")
-
-private fun parseLrc(raw: String): List<Pair<Long, String>> {
-    val out = mutableListOf<Pair<Long, String>>()
-    raw.lineSequence().forEach { line ->
-        val matches = LRC_TAG.findAll(line).toList()
-        if (matches.isEmpty()) return@forEach
-        val text = line.replace(LRC_TAG, "").trim()
-        if (text.isEmpty()) return@forEach
-        matches.forEach { match ->
-            val minutes = match.groupValues[1].toLongOrNull() ?: 0L
-            val seconds = match.groupValues[2].toLongOrNull() ?: 0L
-            val frac = match.groupValues[3]
-            val millis =
-                when (frac.length) {
-                    0 -> 0L
-                    1 -> frac.toLongOrNull()?.times(100) ?: 0L
-                    2 -> frac.toLongOrNull()?.times(10) ?: 0L
-                    else -> frac.toLongOrNull() ?: 0L
-                }
-            out.add((minutes * 60_000L + seconds * 1000L + millis) to text)
-        }
-    }
-    return out.sortedBy { it.first }
 }
 
 /**

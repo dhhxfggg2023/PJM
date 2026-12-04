@@ -43,6 +43,9 @@ private const val PROGRESS_POLL_MS = 500L
 /** 时长还没拿到时的轮询间隔（进度条和快进手势都依赖它，先催紧一点） */
 private const val PROGRESS_WARMUP_MS = 250L
 
+/** 暂停时的轮询间隔：比播放态稀疏得多，只为保持时长显示新鲜（#170） */
+private const val PROGRESS_IDLE_MS = 1000L
+
 /**
  * 播放进度状态：发现页（视频/音频）与查看器共用同一份轮询实现。
  *
@@ -176,7 +179,15 @@ fun rememberPlayerProgress(
         current.addListener(listener)
         try {
             while (true) {
-                state.syncFrom(current)
+                // 只在**真的在播放**时轮询（#170）：
+                // 旧实现 while(true) 不看播放状态 —— 暂停时仍每 500ms 唤醒一次主线程；
+                // 更要紧的是播放器被 release 后 syncFrom 里的 currentPosition
+                // 会抛 IllegalStateException，而这段跑在组合作用域的协程里，异常直接崩。
+                if (!current.isPlaying) {
+                    delay(PROGRESS_IDLE_MS.milliseconds)
+                    continue
+                }
+                runCatching { state.syncFrom(current) }
                 delay(if (state.durationMs > 0L) PROGRESS_POLL_MS.milliseconds else PROGRESS_WARMUP_MS.milliseconds)
             }
         } finally {
@@ -306,17 +317,22 @@ private fun seekBy(
 }
 
 /**
- * 播放时间文本：`分:秒`。
+ * 播放时间文本：一小时内 `分:秒`，超过一小时用 `时:分:秒`（#181）。
  *
- * 超过一小时不进位成 `时:分:秒`，而是继续数分钟（`125:03`）：
- * 纯分钟数在进度条两端对齐时更整齐。
+ * 旧实现只输出 `mm:ss`，超过一小时显示成 `90:00` ——
+ * B 站合并视频动辄一两小时，这个格式在实际使用中会经常露馅。
  *
  * 固定用 [Locale.ROOT]：跟随系统 locale 时，某些语言会把数字格式化成非 ASCII 数字。
  */
 fun formatPlaybackTime(ms: Long): String {
     if (ms <= 0L) return "00:00"
     val totalSeconds = ms / 1000
-    val minutes = totalSeconds / 60
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
-    return String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
+    return if (hours > 0) {
+        String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
+    }
 }

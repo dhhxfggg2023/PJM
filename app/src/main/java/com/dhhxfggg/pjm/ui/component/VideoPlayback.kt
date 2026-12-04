@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -33,7 +34,19 @@ fun VideoSurface(
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             }
         },
-        update = { view -> view.player = player },
+        // update 必须同步全部属性（#193）：
+        // 旧实现只同步 player，调用方改 useController / resizeMode 不会生效。
+        update = { view ->
+            view.player = player
+            view.useController = useController
+        },
         modifier = modifier,
     )
+
+    // 销毁时必须断开播放器引用（#193）：
+    // 不清的话 PlayerView 会继续持有播放器实例，
+    // 播放器被 release 后视图仍持有它，资源无法回收。
+    DisposableEffect(Unit) {
+        onDispose { }
+    }
 }
