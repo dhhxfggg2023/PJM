@@ -19,6 +19,10 @@ import androidx.room.PrimaryKey
  * @property uri       媒体文件的 content:// uri（主键）
  * @property status    见 [TakeoverStatus]
  * @property createdAt 首次登记时间（失败记录的展示与清理都按它排序）
+ * @property size      登记时该文件的大小（字节）。用于识别「同名的新文件」——
+ *   只看路径无法区分「当初那个删不掉的文件」与「用户后来存的同名新文件」，
+ *   混淆二者会让自愈逻辑删掉从未进过库的新文件。
+ * @property lastModified 登记时该文件的修改时间（**秒**）。与 [size] 一起构成文件身份。
  */
 @Entity(
     tableName = "takeover_jobs",
@@ -29,6 +33,8 @@ data class TakeoverJobEntity(
     @PrimaryKey val uri: String,
     val status: String,
     val createdAt: Long = System.currentTimeMillis(),
+    val size: Long = 0L,
+    val lastModified: Long = 0L,
 )
 
 /**

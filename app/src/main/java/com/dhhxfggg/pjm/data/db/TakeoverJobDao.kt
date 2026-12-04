@@ -1,8 +1,9 @@
 package com.dhhxfggg.pjm.data.db
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Upsert
 import com.dhhxfggg.pjm.data.model.TakeoverJobEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -14,8 +15,50 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface TakeoverJobDao {
-    @Upsert
-    suspend fun upsert(job: TakeoverJobEntity)
+    /**
+     * 登记一条任务。
+     *
+     * **不能用 [androidx.room.Upsert]**：Room 生成的 upsert 是
+     * `UPDATE takeover_jobs SET uri=?,status=?,createdAt=? WHERE uri=?`，
+     * 会把 createdAt 刷成当前时间。而 createdAt 正是失败记录的排序依据与
+     * 7 天清理的判据（见 [pruneFinished]）：每次重新登记都刷新它，
+     * 一个反复失败的文件就永远不会被清理，设置页的「N 个文件删不掉」
+     * 也会一直挂着。
+     *
+     * 这里拆成两步：插入用 [Insert]（新行才带 createdAt），
+     * 更新用 [updateStatus]（只改状态）。同一次登记重复执行不会刷新 createdAt。
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(job: TakeoverJobEntity)
+
+    /**
+     * 更新一行状态与文件身份，**不动 createdAt**。
+     *
+     * createdAt 是失败记录的展示排序与 7 天清理的依据，用 upsert 重建整行会把它刷成当前时间。
+     */
+    @Query("UPDATE takeover_jobs SET status = :status, size = :size, lastModified = :lastModified WHERE uri = :uri")
+    suspend fun updateStatus(
+        uri: String,
+        status: String,
+        size: Long = 0L,
+        lastModified: Long = 0L,
+    )
+
+    /**
+     * 登记一条任务：先按主键插入（已存在则忽略），再更新状态与身份。
+     *
+     * 两步分开是有意的：插入负责「首次登记的时间」，更新负责「状态与身份」，
+     * 合成一个 upsert 就会把 createdAt 一起刷掉。
+     */
+    suspend fun register(job: TakeoverJobEntity) {
+        insertIfAbsent(job)
+        updateStatus(
+            uri = job.uri,
+            status = job.status,
+            size = job.size,
+            lastModified = job.lastModified,
+        )
+    }
 
     @Query("SELECT * FROM takeover_jobs WHERE uri = :uri LIMIT 1")
     suspend fun findByUri(uri: String): TakeoverJobEntity?
@@ -33,18 +76,6 @@ interface TakeoverJobDao {
     /** 删除单条记录：清掉进程被杀后残留的 PENDING 行，使其重新走完整入库流程 */
     @Query("DELETE FROM takeover_jobs WHERE uri = :uri")
     suspend fun deleteByUri(uri: String)
-
-    /**
-     * 只改状态，保留 createdAt。
-     *
-     * createdAt 是失败记录的展示排序与 7 天清理的依据，用 [upsert] 重建整行会把它刷成当前时间。
-     * 行必然已由 PENDING 插入过；未命中时影响 0 行且不报错。
-     */
-    @Query("UPDATE takeover_jobs SET status = :status WHERE uri = :uri")
-    suspend fun updateStatus(
-        uri: String,
-        status: String,
-    )
 
     /** 按状态统计的行数流（设置页的失败提示行） */
     @Query("SELECT COUNT(*) FROM takeover_jobs WHERE status = :status")

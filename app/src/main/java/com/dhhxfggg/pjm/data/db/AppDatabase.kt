@@ -25,7 +25,7 @@ import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
  */
 @Database(
     entities = [FileEntity::class, ViewHistoryEntity::class, ManagedAppEntity::class, TakeoverJobEntity::class],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -177,6 +177,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /**
+         * v16 → v17：接管账本补上文件身份（大小 + 修改时间）。
+         *
+         * 账本主键是路径，而路径不是身份：用户删掉原图后用同一个文件名再存一张新图，
+         * 旧账本行会把新图当成「当初那个删不掉的文件」——目录深扫的自愈分支直接把它删掉，
+         * 媒体通道则因「已处理」跳过它。两种都是销毁用户数据。
+         *
+         * 补上登记时的大小与修改时间后，判定「是同一个文件」有了依据。
+         *
+         * 老行这两列是 0（身份未知）：按「无法证明不同」处理，行为与旧版一致，
+         * 只是不会对它们执行基于身份判断的破坏性删除。
+         */
+        private val MIGRATION_16_17 =
+            object : Migration(16, 17) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `takeover_jobs` ADD COLUMN `size` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `takeover_jobs` ADD COLUMN `lastModified` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
+        /**
          * 显式迁移注册表。
          */
         val MIGRATIONS: Array<Migration> =
@@ -188,6 +208,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_13_14,
                 MIGRATION_14_15,
                 MIGRATION_15_16,
+                MIGRATION_16_17,
             )
     }
 }

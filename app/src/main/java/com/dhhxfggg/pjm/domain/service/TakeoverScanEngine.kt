@@ -17,6 +17,7 @@ import com.dhhxfggg.pjm.data.model.TakeoverStatus
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.TakeoverIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -287,6 +288,24 @@ object TakeoverScanEngine {
                     else -> {
                         // IMPORTED / DELETE_FAILED：已经收尾（入库完成；原文件删没删是另一回事），
                         // 水位可以越过这一行 —— 这是水位推进的**唯一**两种允许情形之一。
+                        //
+                        // **但先确认是同一个文件**：账本主键是路径，而路径不是身份。
+                        // 用户删掉原图后用同一个文件名再存一张新图，路径完全相同。
+                        // 旧账本行会让这张新图被当成「已处理」而直接跳过 ——
+                        // 它永远不会进库，也永远不会被接管，用户以为接管在工作，其实漏了。
+                        // 身份（大小 + 修改时间）不符时：作废旧行，当作新文件重新接管。
+                        val recorded = TakeoverIdentity.Identity(existing.size, existing.lastModified)
+                        val actual =
+                            TakeoverIdentity.ofSeconds(
+                                size = candidateSize(item),
+                                lastModifiedSec = candidateMtimeSec(item),
+                            )
+                        if (!TakeoverIdentity.sameFile(recorded, actual)) {
+                            takeoverJobDao.deleteByUri(existing.uri)
+                            PjmLogger.i(TAG, "接管账本命中同名但不同的文件，作废旧行重新接管: " + item.uri)
+                            // 不推进水位：当前文件要重新走一遍接管流程。
+                            continue
+                        }
                         // 注意：这里不做 DELETE_FAILED 的自愈重试。媒体通道按 _id 水位增量扫描，
                         // 一旦收尾（哪怕删失败）水位就越过了这一行，本分支对同一行**不会**再次进入；
                         // 自愈放在目录深扫里（见 sweepManagedAppMediaDirs），那条通道每轮都会重扫时间窗。
@@ -300,7 +319,14 @@ object TakeoverScanEngine {
                 budgetExhausted = true
                 break
             }
-            takeoverJobDao.upsert(TakeoverJobEntity(uri = key, status = TakeoverStatus.PENDING))
+            takeoverJobDao.register(
+                TakeoverJobEntity(
+                    uri = key,
+                    status = TakeoverStatus.PENDING,
+                    size = candidateSize(item),
+                    lastModified = candidateMtimeSec(item),
+                ),
+            )
             if (!importOne(context, fileDao, item.uri)) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORT_FAILED)
                 PjmLogger.w(TAG, "入库失败，保留原文件: " + item.uri)
@@ -500,6 +526,22 @@ object TakeoverScanEngine {
                 if (matched) result.add(child)
             }
         }
+        // 目录名猜不到时的兜底：**按包名**再找一遍应用专属目录。
+        // `Pictures/WeChat` 这类目录，若应用 label 是「微信」且包名分段不含 WeChat，
+        // 上面的 label 匹配就落空；而媒体通道又要求 OWNER_PACKAGE_NAME 非空，
+        // 部分 ROM 该列返回 null —— 两头都扫不到，文件被静默漏接管（#89）。
+        // 应用专属目录（Android/media、DCIM 等）下的同名子目录按包名找即可。
+        for ((_, children) in rootChildren) {
+            if (children.isEmpty()) continue
+            children.forEach { child ->
+                val name = child.name
+                if (name.equals(app.packageName, ignoreCase = true) ||
+                    name.startsWith(app.packageName + ".", ignoreCase = true)
+                ) {
+                    result.add(child)
+                }
+            }
+        }
         return result.distinctBy { it.absolutePath }
     }
 
@@ -550,7 +592,22 @@ object TakeoverScanEngine {
             if (existing != null) {
                 // 已入库但当年删不掉的行：每轮重扫时补删一次。用户后来装了 Shizuku、
                 // 或系统后来允许删除，这里就能自动收尾，不必等他去点通知一条条手工清。
+                //
+                // **删之前必须确认身份**：账本主键是路径，而路径不是身份。
+                // 用户删掉原图后用同一个文件名再存一张新图，两者的路径完全相同。
+                // 旧账本行会把新图当成「当初那个删不掉的文件」——这里一删，
+                // 新图就被销毁了，而且它从未进过库，用户永远找不回来。
+                // 判定用登记时记录的大小 + 修改时间（见 TakeoverIdentity）。
                 if (existing.status == TakeoverStatus.DELETE_FAILED) {
+                    val recorded = TakeoverIdentity.Identity(existing.size, existing.lastModified)
+                    val actual = TakeoverIdentity.of(file.length(), file.lastModified())
+                    if (!TakeoverIdentity.sameFile(recorded, actual)) {
+                        // 不是同一个文件：旧账本行描述的是另一个（已经不存在的）文件。
+                        // 删掉旧行，让当前这个文件按新文件重新走一遍接管流程。
+                        takeoverJobDao.deleteByUri(key)
+                        PjmLogger.i(TAG, "接管账本命中同名但不同的文件，作废旧行重新接管: " + file.absolutePath)
+                        continue
+                    }
                     if (file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath)) {
                         takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
                         PjmLogger.i(TAG, "补删历史失败原件成功: " + file.absolutePath)
@@ -566,7 +623,14 @@ object TakeoverScanEngine {
                 }
             }
             if (!budget.tryAcquire()) return DirSweep(handled = handled, budgetExhausted = true, fullyScanned = false)
-            takeoverJobDao.upsert(TakeoverJobEntity(uri = key, status = TakeoverStatus.PENDING))
+            takeoverJobDao.register(
+                TakeoverJobEntity(
+                    uri = key,
+                    status = TakeoverStatus.PENDING,
+                    size = file.length(),
+                    lastModified = file.lastModified() / 1000L,
+                ),
+            )
             if (!importOne(context, fileDao, uri)) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORT_FAILED)
                 // 只有真正失败这一次才递增；与媒体通道同一计数，一轮不再双加。
@@ -672,6 +736,29 @@ object TakeoverScanEngine {
         val dataPath: String?,
     )
 
+    /**
+     * 候选文件的大小（字节）。取不到时返回 0（身份未知）。
+     *
+     * 媒体库通道拿的是 content:// URI，取大小要走一次 ContentResolver 查询；
+     * 拿不到真实路径时（绝大多数情况下 DATA 都有值）就退化为 0 ——
+     * 身份未知时账本不做基于身份判断的破坏性删除。
+     */
+    private fun candidateSize(item: MediaCandidate): Long =
+        item.dataPath?.let { path ->
+            runCatching { File(path).length() }.getOrDefault(0L)
+        } ?: 0L
+
+    /**
+     * 候选文件的修改时间（**秒**）。
+     *
+     * 统一到秒：媒体库记录的 DATE_MODIFIED 是秒，目录深扫的 File.lastModified() 是毫秒，
+     * 不统一的话同一文件在两条通道会算出两个身份，白白当成两个文件各导入一份。
+     */
+    private fun candidateMtimeSec(item: MediaCandidate): Long =
+        item.dataPath?.let { path ->
+            runCatching { File(path).lastModified() / 1000L }.getOrDefault(0L)
+        } ?: 0L
+
     private fun queryNewMedia(
         context: Context,
         lastId: Long,
@@ -760,10 +847,14 @@ object TakeoverScanEngine {
                     uris = listOf(uri),
                     fileDao = fileDao,
                 )
-            val imported = summary.imported > 0
+            // 成功判据必须是「入库了 **或** 明确跳过了」。
+            // 只看 imported > 0 时，重复 URI 被判定为跳过（imported=0, skipped>0）
+            // 会被记成入库失败 → 重试 3 轮后 giveUpImport 放弃并推进水位 ——
+            // 文件既没进库也不再被接管（#88）。
+            val ok = summary.imported > 0 || summary.skipped > 0
             // 入库成功说明当前通道可用；把受限缓存写回 false，前台服务文案才能恢复。
-            if (imported) TakeoverPrefs.setRestricted(context, false)
-            imported
+            if (summary.imported > 0) TakeoverPrefs.setRestricted(context, false)
+            ok
         }.getOrElse { e ->
             PjmLogger.e(TAG, "接管入库异常: " + uri, e as? Exception)
             false

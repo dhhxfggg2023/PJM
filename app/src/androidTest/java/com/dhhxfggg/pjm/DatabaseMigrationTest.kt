@@ -36,8 +36,18 @@ class DatabaseMigrationTest {
             FrameworkSQLiteOpenHelperFactory(),
         )
 
-    /** 必须与 AppDatabase.version 同步；升版本时改这里，迁移测试才会跑到最新 schema。 */
-    private val latestVersion = 16
+    /**
+     * 目标版本：**从 [AppDatabase] 的注解里读**，不再手抄。
+     *
+     * 原来这里写死 `16`，而 AppDatabase.version 是另一处独立维护的常量。
+     * 升到 17 而忘了改这里，迁移测试仍然只校验到 v16 ——
+     * 新写的迁移**一次都不会被执行**，而测试照样绿。
+     * 这种「测试自己声明自己通过」是最危险的假绿：schema 错了、迁移错了，CI 全都看不见。
+     *
+     * 从注解派生之后，两处永远是同一个值，不存在「忘了改」的可能。
+     */
+    private val latestVersion: Int =
+        AppDatabase::class.java.getAnnotation(androidx.room.Database::class.java).version
 
     @Test
     fun migrate9ToLatest_keepsDataAndAddsAllTables() {
@@ -176,6 +186,49 @@ class DatabaseMigrationTest {
         db.query("SELECT createdAt FROM takeover_jobs WHERE uri = 'content://media/1'").use { cursor ->
             cursor.moveToFirst()
             assertEquals("createdAt 不能被迁移刷新", 5000L, cursor.getLong(0))
+        }
+        db.close()
+    }
+
+    /**
+     * v16 → v17 单独一条：接管账本补上文件身份两列（大小 + 修改时间），数据一行都不能动。
+     *
+     * 这条迁移的意义是「让账本能区分同名的新文件」：
+     * 此前账本主键只是路径，用户删掉原图后存同名新图，旧行会让自愈逻辑把它直接删掉。
+     * 老行这两列是 0（身份未知），迁移不猜它们 —— 猜错比不知道更危险。
+     */
+    @Test
+    fun migrate16To17_addsTakeoverIdentityColumnsAndKeepsRows() {
+        val dbName = "pjm-migration-test-16"
+        helper.createDatabase(dbName, 16).apply {
+            execSQL(
+                "INSERT INTO takeover_jobs (uri, status, createdAt) " +
+                    "VALUES ('file:///storage/emulated/0/DCIM/a.jpg', 'delete_failed', 6000)",
+            )
+            execSQL(
+                "INSERT INTO files " +
+                    "(id, relativePath, name, size, category, lastModified, isImage, extension, contentHash, importedAt) " +
+                    "VALUES (9, 'images/e.jpg', 'e.jpg', 50, 'images', 5000, 1, 'jpg', NULL, 5000)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(dbName, latestVersion, true, *AppDatabase.MIGRATIONS)
+        // 新列必须存在且默认为 0（身份未知）
+        db.query("SELECT size, lastModified FROM takeover_jobs WHERE uri = 'file:///storage/emulated/0/DCIM/a.jpg'").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("size 列必须存在且默认为 0", 0L, cursor.getLong(0))
+            assertEquals("lastModified 列必须存在且默认为 0", 0L, cursor.getLong(1))
+        }
+        // createdAt 不能被迁移刷新：它是 7 天清理的判据
+        db.query("SELECT createdAt FROM takeover_jobs WHERE uri = 'file:///storage/emulated/0/DCIM/a.jpg'").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("createdAt 不能被迁移刷新", 6000L, cursor.getLong(0))
+        }
+        // files 表一行都不能动
+        db.query("SELECT COUNT(*) FROM files WHERE id = 9").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("v16 的 files 数据必须保留", 1, cursor.getInt(0))
         }
         db.close()
     }
