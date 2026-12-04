@@ -9,6 +9,8 @@ import com.dhhxfggg.pjm.data.db.TakeoverJobDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.data.repository.FileRepositoryImpl
+import com.dhhxfggg.pjm.domain.ai.AiEngine
+import com.dhhxfggg.pjm.domain.ai.RegistryAiEngine
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -27,6 +29,16 @@ abstract class AppModule {
     @Binds
     @Singleton
     abstract fun bindFileRepository(fileRepositoryImpl: FileRepositoryImpl): FileRepository
+
+    /**
+     * 把 [RegistryAiEngine] 绑定到 [AiEngine] 接口。
+     *
+     * 界面与领域层只依赖 [AiEngine]，具体提供方由 [AiProviderRegistry] 在运行期注册。
+     * 当前没有注册任何提供方，因此调用一律返回「不可用」，应用行为与未接入 AI 时一致。
+     */
+    @Binds
+    @Singleton
+    abstract fun bindAiEngine(registryAiEngine: RegistryAiEngine): AiEngine
 
     companion object {
         /**
