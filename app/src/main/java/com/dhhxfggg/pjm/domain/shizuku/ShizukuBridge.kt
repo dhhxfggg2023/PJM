@@ -34,7 +34,23 @@ object ShizukuBridge {
     /** Shizuku 管理器的包名（官方包名，用于检测是否已安装 + 定位 start.sh） */
     const val SHIZUKU_MANAGER_PKG = "moe.shizuku.privileged.api"
 
+    /**
+     * 存活探测的最小间隔（毫秒）。
+     *
+     * [isAvailable] 会在扫描的每个文件删除前被调用，一次几百个就是几百次 binder 往返。
+     * 存活状态一秒内不会变，按这个间隔复用结论即可。
+     */
+    private const val LIVENESS_MIN_INTERVAL_MS = 2_000L
+
     private var appContext: Context? = null
+
+    /** 上次做 Shizuku 存活探测的时刻：用于限流 */
+    @Volatile
+    private var lastLivenessAtMs = 0L
+
+    /** 最近一次存活探测的结论 */
+    @Volatile
+    private var lastLiveness: Boolean = false
 
     /**
      * 授权状态机。
@@ -149,9 +165,15 @@ object ShizukuBridge {
             }
         if (!installed) {
             _authState.value = AuthState.NotInstalled
+            // Shizuku 没装不代表内置特权服务没在跑：它不依赖 Shizuku。
+            // 这里探一次，把内置服务的可用性填进缓存，扫描的第一轮就能用上。
+            EmbeddedPrivilegedIo.probeInBackground(appContext ?: context)
             return
         }
         refreshState()
+        // 同样先把内置服务探一次：扫描引擎的特权删除门禁读的就是这份缓存，
+        // 冷启动时它是空的，门禁永远不放行，内置特权服务这条回退分支等于不存在。
+        EmbeddedPrivilegedIo.probeInBackground(appContext ?: context)
     }
 
     /**
@@ -434,6 +456,23 @@ object ShizukuBridge {
 
     /**
      * 判断当前是否处于可用状态（内置特权服务 或 Shizuku 任一可用）。
+     *
+     * ## 为什么不能只看缓存
+     * 旧实现只有两条判据：内置服务的 TTL 缓存，以及 Shizuku 已授权且 UserService 已绑定。
+     * 但那条缓存**只由** [EmbeddedPrivilegedIo.isAvailable] 填写，而调用它的特权删除路径
+     * 先要通过本函数的门禁 —— 要填缓存必须先过门禁，要过门禁必须先有缓存，
+     * 冷启动下缓存永远是空的，内置特权服务这条回退分支永远进不去。
+     *
+     * 现在改成三条独立判据，任何一条成立就算可用：
+     *  1. 内置服务的 TTL 缓存（快路径，命中即返回）；
+     *  2. Shizuku 侧的内存态：已授权或 root，**且** UserService 真的绑上了；
+     *  3. Shizuku 服务端的实时存活探测（pingBinder），不依赖任何缓存。
+     *
+     * 第 3 条能独立成立，是因为 [authState] 由 [refreshState] 依据 pingBinder 更新，
+     * 而 refreshState 在初始化、权限回调、binder 回调时都会跑：用户一授权，状态立刻变 Ready，
+     * 不必等 UserService 绑定完成（绑定是异步的，慢一拍很正常）。
+     * 绑定确实失败时真正的文件操作仍会失败，但那时用户已经能在界面上看到 Shizuku 状态，
+     * 不该再被「受限」提示挡在门外。
      */
     fun isAvailable(): Boolean {
         // 实际文件操作优先走内置特权服务，受限判定必须把它算进来；
@@ -442,7 +481,36 @@ object ShizukuBridge {
         // Shizuku 必须「已授权且 UserService 真的绑上了」才算可用：
         // authState=Ready 但 bindService 失败时 boundService 为空，文件照样读不到。
         val shizukuReady = _authState.value == AuthState.Ready || _authState.value == AuthState.Root
-        return shizukuReady && _serviceReady.value
+        if (shizukuReady && _serviceReady.value) return true
+        // 兜底：直接问 Shizuku 服务端「你还活着吗」。这是一次极轻量的 IPC，
+        // 不经过文件队列，也不依赖任何缓存，冷启动后第一次判断就能拿到真实答案。
+        if (shizukuReady && isShizukuAlive()) return true
+        // 内置服务那条路：缓存没填上时在后台探一次，把结论补进缓存。
+        // 这里**不能**同步等：探测要写请求文件再轮询响应，最长 1.5 秒，
+        // 而本函数在每轮扫描开头都会被调用。
+        appContext?.let { EmbeddedPrivilegedIo.probeInBackground(it) }
+        return false
+    }
+
+    /**
+     * Shizuku 服务端是否还活着（一次极轻量的存活探测）。
+     *
+     * Shizuku.pingBinder 只发一个 ping 报文并等回包，不涉及文件、不涉及权限，
+     * 因此可以安全地在只读判定路径上调用。
+     */
+    private fun isShizukuAlive(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastLivenessAtMs < LIVENESS_MIN_INTERVAL_MS) return lastLiveness
+        lastLivenessAtMs = now
+        val alive =
+            try {
+                Shizuku.pingBinder()
+            } catch (e: Throwable) {
+                PjmLogger.w(TAG, "Shizuku 存活探测失败: " + (e.message ?: ""))
+                false
+            }
+        lastLiveness = alive
+        return alive
     }
 
     /**

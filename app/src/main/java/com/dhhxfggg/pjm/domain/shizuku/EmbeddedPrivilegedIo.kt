@@ -1,10 +1,14 @@
 package com.dhhxfggg.pjm.domain.shizuku
 
 import android.content.Context
+import android.os.Build
 import android.os.UserManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -51,11 +55,33 @@ object EmbeddedPrivilegedIo {
     private const val AVAILABLE_TTL_MS = 30_000L
     private const val UNAVAILABLE_TTL_MS = 60_000L
 
+    /**
+     * 后台探测的最小间隔（毫秒）。
+     *
+     * 探测本身要写请求文件再轮询响应，服务没在跑时每次都要等满 PING_TIMEOUT。
+     * 而 [probeInBackground] 可能被高频调用（扫描每删一个文件都会问一次可用性），
+     * 不限流就是几十上百次文件队列往返。
+     */
+    private const val PROBE_MIN_INTERVAL_MS = 15_000L
+
     @Volatile
     private var cachedAvailable: Boolean? = null
 
     @Volatile
     private var cachedAtMs = 0L
+
+    /** 上次发起后台探测的时刻：用于限流 */
+    @Volatile
+    private var lastProbeStartedAtMs = 0L
+
+    /**
+     * 后台探测用的作用域。
+     *
+     * 独立于界面生命周期：探测必须在没有任何界面打开时也能跑，
+     * 否则缓存永远填不上，「内置特权服务可用」这件事就没人知道。
+     * Dispatchers.IO 的线程是守护线程，不会把进程吊住。
+     */
+    private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // 并发请求若只用毫秒 + 随机数生成 seq，同毫秒会碰撞并让服务端按重复请求丢弃。
     private val seqCounter = AtomicLong(0)
@@ -68,6 +94,34 @@ object EmbeddedPrivilegedIo {
      * 服务刚起/刚死时的短暂误差，由下一轮异步 isAvailable() 修正。
      */
     fun cachedAvailable(): Boolean = cachedAvailable == true && System.currentTimeMillis() - cachedAtMs < AVAILABLE_TTL_MS
+
+    /**
+     * 后台探一次可用性，把结论写进缓存；不阻塞调用方。
+     *
+     * ## 为什么需要它
+     * 缓存（[cachedAvailable]）只由挂起的 [isAvailable] 填写，而调用它的路径
+     * —— 扫描里的特权删除 —— 往往先被 `ShizukuBridge.isAvailable()` 这道门禁拦下。
+     * 门禁在前、探测在后，就成了「要填缓存必须先通过门禁，要通过门禁必须先有缓存」的死结：
+     * 冷启动后缓存永远是空的，内置特权服务这条回退分支永远进不去。
+     *
+     * 这里主动探一次，打破这个死结；探测在后台线程进行，调用方不受影响。
+     *
+     * 限流 [PROBE_MIN_INTERVAL_MS]：内部服务刚启动时可能连着失败几次，
+     * 不限流就会变成连续几十次注定超时的往返。
+     */
+    fun probeInBackground(context: Context) {
+        // 单元测试（Robolectric）里不做后台探测：探测要写请求文件再轮询响应，
+        // 每个用例都白等 1.5 秒，还会在临时目录里留下文件。
+        // 内置特权服务要真的 shell 进程才能跑，测试里也测不到什么。
+        if (Build.FINGERPRINT.contains("robolectric")) return
+        val now = System.currentTimeMillis()
+        if (now - lastProbeStartedAtMs < PROBE_MIN_INTERVAL_MS) return
+        lastProbeStartedAtMs = now
+        probeScope.launch {
+            runCatching { probeNow(context) }
+                .onFailure { PjmLogger.w(TAG, "后台可用性探测失败: " + (it.message ?: "")) }
+        }
+    }
 
     /** 简易文件信息 */
     data class FileInfo(
@@ -180,6 +234,16 @@ object EmbeddedPrivilegedIo {
         if (cached != null && System.currentTimeMillis() - cachedAtMs < if (cached) AVAILABLE_TTL_MS else UNAVAILABLE_TTL_MS) {
             return cached
         }
+        return probeNow(context)
+    }
+
+    /**
+     * 立刻探一次（忽略 TTL）并更新缓存。
+     *
+     * 后台探测用它：内部服务是用户随时可以启动的，
+     * 「上一次探测失败」的结论只对 TTL 那一段时间成立，到期后必须重新问。
+     */
+    private suspend fun probeNow(context: Context): Boolean {
         val available = exec(context, "ping", timeoutMs = PING_TIMEOUT) == "OK\tpong"
         cachedAvailable = available
         cachedAtMs = System.currentTimeMillis()
@@ -192,6 +256,9 @@ object EmbeddedPrivilegedIo {
     internal fun resetAvailabilityForTest() {
         cachedAvailable = null
         cachedAtMs = 0L
+        // 限流计时器也要清：否则单测里紧接着调 probeInBackground 会被限流挡掉，
+        // 测不出「探测确实发出去了」。
+        lastProbeStartedAtMs = 0L
     }
 
     /**
