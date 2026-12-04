@@ -11,7 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -185,15 +184,26 @@ fun PJMTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
-            window.statusBarColor = Color.Transparent.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            // 宿主不一定是 Activity（ComposeView 嵌 Dialog/Service、@Preview）：
+            // 硬转 Activity 会直接 ClassCastException（#129）。取不到就跳过。
+            val activity = view.context as? Activity ?: return@SideEffect
+            val window = activity.window
+            // 不再设 statusBarColor（#130）：targetSdk 35 强制 edge-to-edge，
+            // 这一行早已无效，留着会误导后来人以为状态栏靠它透明。
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            // 导航栏图标也要跟随主题（#131）：
+            // 深色主题下三键导航栏图标仍是深色，压在深色底上几乎看不见。
+            controller.isAppearanceLightNavigationBars = !darkTheme
         }
     }
 
+    // 缩放比必须夹在合法区间（#132）：偏好值被写成 0 或负数时 Density 非法，
+    // 布局会除零崩溃。滑杆 UI 的边界拦不住手改的偏好文件。
+    val uiScale = settings.globalUiScale.coerceIn(0.5f, 3.0f)
     val customDensity =
         Density(
-            density = LocalDensity.current.density * settings.globalUiScale,
+            density = LocalDensity.current.density * uiScale,
             fontScale = LocalDensity.current.fontScale,
         )
 

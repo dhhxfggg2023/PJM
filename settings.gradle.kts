@@ -14,8 +14,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // 【添加】JitPack 仓库，用于引入针对 Android 优化的 SevenZipJBinding
-        maven { url = uri("https://jitpack.io") }
+        // 不再引入 JitPack（#2）：SevenZipJBinding 从未被使用，
+        // 多余的仓库会扩大依赖解析面与供应链风险，还拖慢构建。
     }
 }
 

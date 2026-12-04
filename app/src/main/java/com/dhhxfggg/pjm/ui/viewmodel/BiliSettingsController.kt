@@ -144,6 +144,13 @@ class BiliSettingsController(
 
                 _biliMergedVideos.value = if (items.isNotEmpty()) items else null
                 _isScanningBiliMerged.value = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // 与 scanBiliCache 对称：updateProgress 或状态赋值一旦抛异常，
+                // 没有 catch 时会直接冒泡出 viewModelScope 造成闪退（#163）。
+                PjmLogger.e("BiliController", "Bili merged scan failed: " + e.javaClass.simpleName, e as? Exception)
+                AppNoticeBus.warning(title = app.getString(R.string.toast_bili_merged_empty))
             } finally {
                 // finally 里同时清进度条目与扫描标志：只 endOperation 时，取消或异常会留下
                 // 残余进度条目；扫描标志若只在成功路径复位，异常后按钮会永久禁用。
@@ -364,61 +371,70 @@ class BiliSettingsController(
 
                         val tempMp4 = File(app.cacheDir, "bili_merge_${System.nanoTime()}.mp4")
 
-                        BiliBridge
-                            .merge(app, item, tempMp4)
-                            .onSuccess {
-                                if (tempMp4.exists() && tempMp4.length() > 0) {
-                                    CabinetManager
-                                        .digestFileToEntity(
-                                            context = app,
-                                            fileName = "${item.title}.mp4",
-                                            inputStream = tempMp4.inputStream(),
-                                            expectedSize = tempMp4.length(),
-                                            overrideCategory = CabinetManager.CAT_BILI_VIDEOS,
-                                        ).onSuccess { entity ->
-                                            fileDao.upsertLocked(entity)
-                                            ThumbnailCache.generateVideoThumbnail(app, entity)
+                        // 临时文件必须在**所有**退出路径上被删（#164）：
+                        // 原先只在 merge 的 onSuccess/onFailure 里删，
+                        // digestFileToEntity 抛异常或协程被取消时文件留在 cacheDir，
+                        // 批量导入失败会持续堆积（几个 GB 的合并视频）。
+                        try {
+                            BiliBridge
+                                .merge(app, item, tempMp4)
+                                .onSuccess {
+                                    if (tempMp4.exists() && tempMp4.length() > 0) {
+                                        CabinetManager
+                                            .digestFileToEntity(
+                                                context = app,
+                                                fileName = "${item.title}.mp4",
+                                                inputStream = tempMp4.inputStream(),
+                                                expectedSize = tempMp4.length(),
+                                                overrideCategory = CabinetManager.CAT_BILI_VIDEOS,
+                                            ).onSuccess { entity ->
+                                                fileDao.upsertLocked(entity)
+                                                ThumbnailCache.generateVideoThumbnail(app, entity)
 
-                                            if (biliAutoDelete) {
-                                                try {
-                                                    // 只删除本条目对应的两个 m4s 源文件，绝不递归删除父目录 ——
-                                                    // 缓存目录里可能还放着用户没勾选的其他条目。
-                                                    // 目录清理交给 cleanupEmptyBiliDirs（只删整棵树已无音视频的目录）。
-                                                    val shizukuSources = listOfNotNull(item.shizukuVideoPath, item.shizukuAudioPath)
-                                                    if (shizukuSources.isNotEmpty()) {
-                                                        shizukuSources.forEach { p ->
-                                                            runCatching { ShizukuBridge.deletePath(app, p) }
-                                                                .onFailure { PjmLogger.w("BiliController", "Delete failed: " + p) }
-                                                        }
-                                                        item.shizukuParentPath?.let { cleanupEmptyBiliParents(app, it) }
-                                                    } else if (item.parentFolder.scheme == "file") {
-                                                        listOf(item.videoM4s, item.audioM4s).forEach { u ->
-                                                            runCatching { u.path?.let { File(it).delete() } }
-                                                        }
-                                                        val folderPath = item.parentFolder.path ?: ""
-                                                        cleanupEmptyBiliParents(app, folderPath)
-                                                    } else {
-                                                        listOf(item.videoM4s, item.audioM4s).forEach { u ->
-                                                            runCatching {
-                                                                if (DocumentsContract.isDocumentUri(app, u)) {
-                                                                    DocumentsContract.deleteDocument(app.contentResolver, u)
-                                                                } else {
-                                                                    app.contentResolver.delete(u, null, null)
+                                                if (biliAutoDelete) {
+                                                    try {
+                                                        // 只删除本条目对应的两个 m4s 源文件，绝不递归删除父目录 ——
+                                                        // 缓存目录里可能还放着用户没勾选的其他条目。
+                                                        // 目录清理交给 cleanupEmptyBiliDirs（只删整棵树已无音视频的目录）。
+                                                        val shizukuSources = listOfNotNull(item.shizukuVideoPath, item.shizukuAudioPath)
+                                                        if (shizukuSources.isNotEmpty()) {
+                                                            shizukuSources.forEach { p ->
+                                                                runCatching { ShizukuBridge.deletePath(app, p) }
+                                                                    .onFailure { PjmLogger.w("BiliController", "Delete failed: " + p) }
+                                                            }
+                                                            item.shizukuParentPath?.let { cleanupEmptyBiliParents(app, it) }
+                                                        } else if (item.parentFolder.scheme == "file") {
+                                                            listOf(item.videoM4s, item.audioM4s).forEach { u ->
+                                                                runCatching { u.path?.let { File(it).delete() } }
+                                                            }
+                                                            val folderPath = item.parentFolder.path ?: ""
+                                                            cleanupEmptyBiliParents(app, folderPath)
+                                                        } else {
+                                                            listOf(item.videoM4s, item.audioM4s).forEach { u ->
+                                                                runCatching {
+                                                                    if (DocumentsContract.isDocumentUri(app, u)) {
+                                                                        DocumentsContract.deleteDocument(app.contentResolver, u)
+                                                                    } else {
+                                                                        app.contentResolver.delete(u, null, null)
+                                                                    }
                                                                 }
                                                             }
                                                         }
+                                                    } catch (e: Exception) {
+                                                        PjmLogger.e("BiliController", "Failed to clean Bili source files", e)
                                                     }
-                                                } catch (e: Exception) {
-                                                    PjmLogger.e("BiliController", "Failed to clean Bili source files", e)
                                                 }
                                             }
-                                        }
+                                    }
+                                    tempMp4.delete()
+                                }.onFailure { fail ->
+                                    PjmLogger.e("BiliController", "Merge fail: ${fail.message}")
+                                    tempMp4.delete()
                                 }
-                                tempMp4.delete()
-                            }.onFailure { fail ->
-                                PjmLogger.e("BiliController", "Merge fail: ${fail.message}")
-                                tempMp4.delete()
-                            }
+                        } finally {
+                            // 兜底清理：异常与取消路径也会走到这里
+                            runCatching { tempMp4.delete() }
+                        }
                     }
                 }
                 // 同 TASK_BILI_IMPORT_MERGED：这行会做 Shizuku IPC 与递归遍历，必须放在 IO 上。

@@ -346,6 +346,10 @@
     <string name="settings_title_import_unmerged">导入未合并视频</string>
     <string name="settings_desc_import_unmerged">选择目录，识别 B站 分离的 m4s 音视频并合并导入</string>
     <string name="toast_auth_records_destroyed">所有授权记录已物理销毁</string>
+    <string name="settings_title_clear_bili_auth">清除目录授权</string>
+    <string name="settings_desc_clear_bili_auth">撤销系统授予的目录访问权限，下次导入需重新授权</string>
+    <string name="dialog_title_clear_bili_auth">确认清除目录授权？</string>
+    <string name="dialog_msg_clear_bili_auth">此操作会撤销已授予的目录访问权限且不可撤销，下次导入 B 站缓存时需要重新授权。</string>
     <string name="settings_title_check_update">检查更新</string>
     <string name="settings_desc_check_update">检查 GitHub 上是否有新版本安装包</string>
     <string name="settings_desc_clear_cache_only_tmp">仅清临时缓存，保留缩略图</string>
@@ -419,6 +423,7 @@
 
     <!-- 删除 -->
     <string name="toast_delete_failed">有 %1$d 个文件删除失败，已保留在库中以便重试</string>
+    <string name="toast_takeover_partial">共 %1$d 个原文件待处理，本次只处理前 %2$d 个</string>
 
     <!-- 压缩包解压 -->
     <string name="status_archive_failed">压缩包解压失败，已按原文件存入：%1$s</string>
@@ -449,6 +454,8 @@
     <string name="takeover_picker_empty">没有可添加的应用</string>
     <string name="takeover_picker_managed">已接管</string>
     <string name="takeover_picker_add">添加选中 (%1$d)</string>
+    <string name="cabinet_channel_service">PJM 资源柜</string>
+    <string name="cabinet_channel_service_desc">入库与混淆任务的进度通知（常驻，静音）</string>
     <string name="takeover_channel_service">应用接管（常驻）</string>
     <string name="takeover_channel_service_desc">保持应用接管运行的常驻通知，静音无提示</string>
     <string name="takeover_channel_failure">接管失败提醒</string>
@@ -501,6 +508,9 @@
     <string name="transfer_step2">2. 电脑上双击 PJM-Link 文件夹里的 PJM-Link.cmd</string>
     <string name="transfer_step3">3. 回到这里打开上面的开关，再到电脑上点「接收手机文件」</string>
     <string name="transfer_step4">全程走线缆：不开 Wi-Fi、不共享网络、不产生手机流量，手机也不产生副本</string>
+    <string name="transfer_legacy_token_title">此系统版本的传输令牌可被同机应用读取</string>
+    <string name="transfer_legacy_token_msg">Android 10 及以下没有应用私有目录隔离，电脑端需要从共享存储读取连接令牌，这台设备上的其它应用同样能读到它并连接传输服务。建议升级到 Android 11 及以上再使用传输功能。</string>
+    <string name="action_continue_anyway">仍要开启</string>
     <string name="transfer_direction">方向</string>
     <string name="transfer_dir_push">发到电脑</string>
     <string name="transfer_dir_pull">从电脑取回</string>
@@ -641,6 +651,12 @@
     <string name="reader_margins">左右边距</string>
     <string name="reader_colors">配色</string>
     <string name="reader_reset_layout">恢复默认排版</string>
+    <string name="reader_volume_key_paging">音量键翻页</string>
+    <string name="msg_index_out_of_sync">索引与磁盘内容不一致，这个分类可能没有显示全部文件。</string>
+    <string name="action_rebuild_index">重建索引</string>
+    <string name="msg_index_rebuilt">索引已按磁盘重建</string>
+    <string name="msg_index_rebuild_failed">重建索引失败，请稍后重试</string>
+    <string name="reader_page_scroll_hint">本页内容较长，可上下滑动查看</string>
     <string name="reader_loading">正在读取…</string>
     <string name="reader_load_failed">这本书打不开：格式无法识别或文件已损坏</string>
     <string name="reader_truncated">仅显示前 8 MB</string>

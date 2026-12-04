@@ -324,6 +324,10 @@
     <string name="settings_title_import_unmerged">Import unmerged videos</string>
     <string name="settings_desc_import_unmerged">Pick a folder, detect and merge separated Bilibili m4s streams</string>
     <string name="toast_auth_records_destroyed">All authorization records destroyed</string>
+    <string name="settings_title_clear_bili_auth">Clear folder access</string>
+    <string name="settings_desc_clear_bili_auth">Revoke the system-granted folder access; you will need to grant it again next time</string>
+    <string name="dialog_title_clear_bili_auth">Clear folder access?</string>
+    <string name="dialog_msg_clear_bili_auth">This revokes the granted folder access and cannot be undone. You will need to grant it again when importing Bilibili cache.</string>
     <string name="settings_title_check_update">Check for updates</string>
     <string name="settings_desc_check_update">Check GitHub for a newer release</string>
     <string name="settings_desc_clear_cache_only_tmp">Only clears temp cache, keeps thumbnails</string>
@@ -396,7 +400,8 @@
     <string name="toast_share_partial_failed">%1$d file(s) could not be shared and were skipped</string>
 
     <!-- Deletion -->
-    <string name="toast_delete_failed">%1$d file(s) could not be deleted and were kept in the cabinet</string>
+    <string name="toast_delete_failed">%1$d file(s) could not be deleted and were kept in the cabinet for retry</string>
+    <string name="toast_takeover_partial">%1$d original(s) pending; only the first %2$d are handled in this round</string>
 
     <!-- Archive extraction -->
     <string name="status_archive_failed">Extraction failed, stored as a plain file instead: %1$s</string>
@@ -422,6 +427,8 @@
     <string name="takeover_picker_loading">Loading installed apps…</string>
     <string name="takeover_picker_empty">No apps available to add</string>
     <string name="takeover_picker_add">Add selected (%1$d)</string>
+    <string name="cabinet_channel_service">PJM Cabinet</string>
+    <string name="cabinet_channel_service_desc">Progress for ingest and obfuscation tasks (ongoing, silent)</string>
     <string name="takeover_channel_service">App takeover (running)</string>
     <string name="takeover_channel_service_desc">Persistent notice for the takeover service, silent</string>
     <string name="takeover_channel_failure">Takeover failures</string>
@@ -500,6 +507,9 @@
     <string name="transfer_step2">2. On the PC, double-click PJM-Link.cmd inside the PJM-Link folder</string>
     <string name="transfer_step3">3. Come back here and turn on the switch above, then click “Receive phone files” on the PC</string>
     <string name="transfer_step4">Everything goes through the cable: no Wi-Fi, no network sharing, no mobile data, and no extra copy on the phone</string>
+    <string name="transfer_legacy_token_title">Other apps on this system can read the transfer token</string>
+    <string name="transfer_legacy_token_msg">On Android 10 and below there is no app-private storage isolation: the PC has to read the connection token from shared storage, where other apps on this device can read it too and connect to the transfer service. Consider upgrading to Android 11 or later before using transfer.</string>
+    <string name="action_continue_anyway">Start anyway</string>
     <string name="transfer_direction">Direction</string>
     <string name="transfer_dir_push">Send to PC</string>
     <string name="transfer_dir_pull">Fetch from PC</string>
@@ -636,6 +646,12 @@
     <string name="reader_margins">Side margins</string>
     <string name="reader_colors">Colors</string>
     <string name="reader_reset_layout">Reset layout</string>
+    <string name="reader_volume_key_paging">Page turn with volume keys</string>
+    <string name="msg_index_out_of_sync">The index and the disk disagree; this category may not show every file.</string>
+    <string name="action_rebuild_index">Rebuild index</string>
+    <string name="msg_index_rebuilt">Index rebuilt from disk</string>
+    <string name="msg_index_rebuild_failed">Could not rebuild the index; please retry</string>
+    <string name="reader_page_scroll_hint">This page is long — scroll to read the rest</string>
     <string name="reader_loading">Loading…</string>
     <string name="reader_load_failed">Cannot open this book: unrecognized format or damaged file</string>
     <string name="reader_truncated">Showing the first 8 MB only</string>

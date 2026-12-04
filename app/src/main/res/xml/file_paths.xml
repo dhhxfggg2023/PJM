@@ -4,8 +4,13 @@
     <files-path name="cabinet" path="pjm_vault/" />
     <files-path name="logs" path="logs/" />
 
-    <!-- 应用缓存目录（规范名分享副本、更新包、解压临时索引都落在这里） -->
-    <cache-path name="cache_root" path="." />
+    <!-- 应用缓存目录：**只暴露确有分享需求的三类子目录**（#5） -->
+    <!-- 规范名分享副本（分享时按显示名重建的文件） -->
+    <cache-path name="named_share" path="pjm_named_share/" />
+    <!-- 更新包（应用内下载的 apk） -->
+    <cache-path name="updates" path="pjm_updates/" />
+    <!-- 阅读页临时页图 -->
+    <cache-path name="reader_pages" path="reader_pages/" />
 
     <!-- 外部私有目录（仅 getExternalFilesDir()，不是整个 /sdcard） -->
     <external-files-path name="external_files" path="." />

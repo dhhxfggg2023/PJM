@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+     * 深色档的 windowBackground（#3）。
+     * 取值与 Compose 的深色背景（BackgroundDark = #0B1420）一致。
+     * 没有这一份时，深色模式启动会先闪一下白。
+     -->
+    <color name="window_background">#0B1420</color>
+</resources>

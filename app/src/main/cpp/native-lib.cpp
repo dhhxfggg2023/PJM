@@ -160,8 +160,21 @@ Java_com_dhhxfggg_pjm_domain_util_CryptoUtils_transformBytesNative(
     const uint8_t* uKey = keyBuf;
 
     if (mode == 0) {
+        // 历史模式要求 keyLen 是 2 的幂（#12）：
+        // `pos & (keyLen - 1)` 只有在 keyLen 为 2 的幂时才等价于取模，
+        // 34 字节密钥下 mask = 0b100001，下标只在 {0,1,32,33} 之间跳 ——
+        // 结果是错的。此前只有注释约束、没有运行时断言，
+        // 传进非 2 的幂的密钥时会静默产出乱码。
+        // 这里显式拒绝：历史容器都是 34 字节密钥，合法调用不会触发。
+        const uint32_t klen = (uint32_t) keyLen;
+        if ((klen & (klen - 1)) != 0) {
+            env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"),
+                          "transformBytesNative: legacy mode requires a power-of-two key length");
+            env->ReleasePrimitiveArrayCritical(data, pData, 0);
+            return;
+        }
         transformLegacyMask(uData, (int32_t) off, (int32_t) len, uKey,
-                            (uint32_t) keyLen, (uint64_t) startPos);
+                            klen, (uint64_t) startPos);
     } else {
         transformModulo(uData, (int32_t) off, (int32_t) len, uKey,
                         (uint32_t) keyLen, (uint64_t) startPos);

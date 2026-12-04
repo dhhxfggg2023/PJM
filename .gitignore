@@ -19,7 +19,6 @@ captures/
 *.keystore
 *.jks
 keystore.properties
-*.jks
 *.p12
 
 # ===== IDE: IntelliJ / Android Studio =====
@@ -61,3 +60,8 @@ docs/preview/
 
 # ===== Room schema（入库，供迁移测试）=====
 !app/schemas/
+
+# ===== 本机私有：审查报告与设计文档，不随仓库分发 =====
+docs/
+skills/
+

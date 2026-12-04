@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+     * 「查看文件」快捷方式：打开文件柜的「其他」分类。
+     *
+     * 用 data URI 传路由，而不是 extra：
+     * 旧实现读的是 intent.getStringExtra("shortcutId")，
+     * 而系统给静态快捷方式注入的是 Intent.EXTRA_SHORTCUT_ID，
+     * 键名根本对不上 —— 这段路由从来就没生效过，点快捷方式只会打开主界面。
+     -->
     <shortcut
         android:shortcutId="cabinet"
         android:enabled="true"
@@ -9,9 +17,18 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.dhhxfggg.pjm"
-            android:targetClass="com.dhhxfggg.pjm.MainActivity" />
-        <categories android:name="android.shortcut.conversation" />
+            android:targetClass="com.dhhxfggg.pjm.MainActivity"
+            android:data="pjm://shortcut/cabinet" />
+        <categories android:name="android.shortcut.launcher" />
     </shortcut>
+
+    <!--
+     * 「混淆」快捷方式。
+     *
+     * 旧实现发的是无 data、无 extra 的 SEND：系统找不到任何可共享的内容，
+     * 实际效果只是「打开主界面」，与「立即开始混淆文件」的文案完全不符。
+     * 改成 VIEW 加路由 data，直接落到混淆页。
+     -->
     <shortcut
         android:shortcutId="encrypt"
         android:enabled="true"
@@ -19,9 +36,10 @@
         android:shortcutShortLabel="@string/shortcut_encrypt"
         android:shortcutLongLabel="@string/shortcut_encrypt_long">
         <intent
-            android:action="android.intent.action.SEND"
+            android:action="android.intent.action.VIEW"
             android:targetPackage="com.dhhxfggg.pjm"
-            android:targetClass="com.dhhxfggg.pjm.MainActivity" />
-        <categories android:name="android.shortcut.conversation" />
+            android:targetClass="com.dhhxfggg.pjm.MainActivity"
+            android:data="pjm://shortcut/encrypt" />
+        <categories android:name="android.shortcut.launcher" />
     </shortcut>
 </shortcuts>

@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
+<resources>
+    <!--
+     * 应用主题（#3）。
+     *
+     * windowBackground 必须显式给：Activity 的第一帧在 Compose 画出之前
+     * 用的是这个背景色。不给的话就是系统默认的白，
+     * 深色模式下启动/转屏会闪一下白。
+     *
+     * 取值与 Compose 里的浅色背景一致（BackgroundLight = #FBFDFF），
+     * 深色档在 values-night/themes.xml 里给出对应值。
+     -->
     <style name="Theme.PJM" parent="android:Theme.Material.Light.NoActionBar">
-        <!-- Customize your theme here. -->
-        <!-- 为了快速构建成功，先使用简单主题 -->
-    </style>
-
-    <!-- 或者用这个更简单的主题 -->
-    <style name="Theme.PJM.Simple" parent="android:Theme.Material.Light">
-        <item name="android:colorPrimary">#FF6200EE</item>
-        <item name="android:colorPrimaryDark">#FF3700B3</item>
-        <item name="android:colorAccent">#FF03DAC6</item>
+        <item name="android:windowBackground">@color/window_background</item>
     </style>
 </resources>

@@ -22,12 +22,10 @@ import com.dhhxfggg.pjm.R
  * 用途是个人自用场景，不做权限用途讲解的展开页，只给「缺什么、去哪儿开」。
  */
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun PermissionScreen(
     onOpenSettings: () -> Unit,
     onSkip: (() -> Unit)? = null,
-    _onRequestPermissions: () -> Unit = {}, // Kept for compatibility but unused
 ) {
     Scaffold { paddingValues ->
         Column(

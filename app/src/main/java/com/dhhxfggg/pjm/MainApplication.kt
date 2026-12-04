@@ -20,6 +20,8 @@ import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.FrameMonitor
@@ -27,7 +29,6 @@ import com.dhhxfggg.pjm.domain.util.IntegritySweeper
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.domain.util.ThumbnailSyncManager
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -127,8 +128,14 @@ class MainApplication :
         // 与同一 JVM 里并发的用例互相干扰（例如完整性抽查用真实时间写 last_run_at，
         // 会让「24 小时门控」这类用例变得不确定）。生产构建永远不满足该条件。
         val isUnitTest = Build.FINGERPRINT.contains("robolectric")
-        // 调试版慢帧统计（release 自动禁用），用于定位具体页面的掉帧
-        FrameMonitor.start(this)
+        // 调试版慢帧统计（release 自动禁用），用于定位具体页面的掉帧。
+        //
+        // 单元测试里**不能**启动：FrameMonitor 是进程级单例，它的 Choreographer 回调
+        // 每帧都会重新 post 一次自己 —— 在 Robolectric 里这会让主 Looper 永远不 idle，
+        // Compose UI 测试的 waitForIdle() 就此永远等下去（整个测试进程挂死）。
+        if (!isUnitTest) {
+            FrameMonitor.start(this)
+        }
         // FrameMonitor 的 Choreographer 回调此前从不 stop —— 进程活着就每帧回调，
         // 全项目没有一处 stop() 调用。现在由 Activity 生命周期驱动：全部 Activity 都 onStop 时
         // stop()，任一 onStart 时 start()（start 本身幂等，不会重复注册回调）。
@@ -139,6 +146,14 @@ class MainApplication :
 
         // 安装全局崩溃捕获：未捕获异常写入 error 日志，便于事后定位
         PjmLogger.installCrashHandler()
+
+        // 缓存失效回调注入（#32）：
+        // domain 层的 CabinetTasks 不该直接依赖 data 层的 CategoryListCache
+        // （分层倒置）。由这里 —— 知道具体缓存实现的一方 —— 注入动作。
+        CabinetTasks.onCacheInvalidate = {
+            com.dhhxfggg.pjm.data.repository.CategoryListCache
+                .invalidate()
+        }
 
         // 初始化 Shizuku 桥接（检测服务/授权状态，用于突破 Android/data 访问限制）
         ShizukuBridge.init(this)
@@ -285,6 +300,9 @@ class MainApplication :
         private var startedCount = 0
 
         override fun onActivityStarted(activity: Activity) {
+            // 单元测试里同样不启动（理由见 onCreate 里的说明）：
+            // FrameMonitor 的回调链会让 Robolectric 的主 Looper 永远不 idle。
+            if (Build.FINGERPRINT.contains("robolectric")) return
             if (startedCount++ == 0) FrameMonitor.start(activity)
         }
 

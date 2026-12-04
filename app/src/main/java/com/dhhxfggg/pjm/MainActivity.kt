@@ -58,6 +58,7 @@ import com.dhhxfggg.pjm.ui.component.PjmNoticeTone
 import com.dhhxfggg.pjm.ui.component.UpdateNoticeBanner
 import com.dhhxfggg.pjm.ui.navigation.AppNavHost
 import com.dhhxfggg.pjm.ui.navigation.Screen
+import com.dhhxfggg.pjm.ui.navigation.ShortcutRoute
 import com.dhhxfggg.pjm.ui.screen.PermissionScreen
 import com.dhhxfggg.pjm.ui.theme.AppTheme
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
@@ -114,6 +115,16 @@ class MainActivity : ComponentActivity() {
      */
     private var pendingSystemDeleteForTakeover: List<Uri>? = null
 
+    /**
+     * 「混淆」快捷方式：等 Activity 可见后弹出文件选择器（#6）。
+     *
+     * 不能在 handleIntent 里直接 launch：那时 Activity 还没 RESUMED。
+     */
+    private var pendingEncryptRequest by mutableStateOf(false)
+
+    /** 「混淆」快捷方式用：选中的文件直接进入打包混淆流程 */
+    private lateinit var encryptFileLauncher: ActivityResultLauncher<Array<String>>
+
     // 权限门：Android 11+ 的「所有文件访问」允许用户跳过（资源柜本身不需要它）
     private var permissionBypassed by mutableStateOf(false)
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
@@ -154,6 +165,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+        encryptFileLauncher =
+            registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+                pendingEncryptRequest = false
+                if (uris.isEmpty()) return@registerForActivityResult
+                // 混淆需要长期读权限：选择器返回的 URI 只在本次任务里有效，
+                // 服务在后台读文件时可能已经拿不到 —— 先把读权限持久化。
+                grantPersistableRead(uris)
+                cryptoViewModel.handlePackAndEncrypt(uris)
+            }
+
         permissionLauncher =
             registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                 checkPermissionsInternal()
@@ -172,7 +193,6 @@ class MainActivity : ComponentActivity() {
             // 同一时间只显示一条进度：多个任务叠三根进度条既挤又互相遮挡
             val activeList = activeTasks.filter { it.isActive }
             val opTasks = activeList.take(1)
-            val otherTaskCount = (activeList.size - 1).coerceAtLeast(0)
             val opState = opTasks.firstOrNull()
 
             // 实时同步全局焦点
@@ -188,6 +208,12 @@ class MainActivity : ComponentActivity() {
             val busNotice by AppNoticeBus.current.collectAsStateWithLifecycle()
             LaunchedEffect(busNotice) {
                 val n = busNotice ?: return@LaunchedEffect
+                // 过期提示直接丢弃：后台凌晨投递的「接管受限」不该在用户第二天
+                // 打开 App 时原样弹出（#93）。
+                if (AppNoticeBus.isExpired(n)) {
+                    AppNoticeBus.consume(n)
+                    return@LaunchedEffect
+                }
                 activeNotice =
                     PjmNotice(
                         title = n.title,
@@ -281,11 +307,10 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 opTasks.forEach { task ->
-                                    AnimatedVisibility(
-                                        visible = true,
-                                        enter = fadeIn() + expandVertically(),
-                                        exit = fadeOut() + shrinkVertically(),
-                                    ) {
+                                    // 不再包 AnimatedVisibility（#127）：
+                                    // visible 恒为 true，进/出场动画永不触发（卡片是随 opTasks 整体增删的）。
+                                    // 真正的淡入需要把可见性交给状态，而不是常量。
+                                    run {
                                         GlobalProgressOverlay(
                                             progress = task.progress,
                                             message = task.message,
@@ -420,6 +445,16 @@ class MainActivity : ComponentActivity() {
             pendingSystemDeleteForTakeover = null
             triggerSystemDelete(uris)
         }
+        // 「混淆」快捷方式同理：选择器必须在 Activity 可见后才能弹（#6）。
+        if (pendingEncryptRequest) {
+            pendingEncryptRequest = false
+            runCatching {
+                encryptFileLauncher.launch(arrayOf("*/*"))
+            }.onFailure {
+                PjmLogger.w("MainActivity", "混淆快捷方式：无法打开文件选择器")
+                AppNoticeBus.warning(title = getString(R.string.toast_share_nothing_available))
+            }
+        }
     }
 
     /** 是否已经自动引导过一次权限设置页（持久化，跨进程有效） */
@@ -500,17 +535,29 @@ class MainActivity : ComponentActivity() {
     private fun performFinalDelete(uris: List<Uri>) {
         lifecycleScope.launch(Dispatchers.IO) {
             var deletedCount = 0
+            // 只回写**真正删掉**的那些 uri：
+            // 旧实现 deletedCount > 0 就把整批 uris 都标成已删除，
+            // 一批 20 个只删成功 1 个，接管账本里 19 条 DELETE_FAILED 也会被改成 IMPORTED，
+            // 设置页「N 个文件删不掉」提前归零，磁盘上却还留着文件 —— 账本在说谎（#120）。
+            val deletedUris = mutableListOf<Uri>()
             uris.forEach { uri ->
                 try {
                     val isDoc = android.provider.DocumentsContract.isDocumentUri(this@MainActivity, uri)
-                    if (isDoc) {
-                        if (android.provider.DocumentsContract.deleteDocument(contentResolver, uri)) deletedCount++
-                    } else if (uri.scheme == "file") {
-                        val path = uri.path
-                        if (path != null && File(path).delete()) deletedCount++
-                    } else if (uri.scheme == "content") {
-                        // 普通 media/content URI：让 provider 自己删（MediaStore 等允许时返回删除行数）
-                        deletedCount += contentResolver.delete(uri, null, null)
+                    val ok =
+                        if (isDoc) {
+                            android.provider.DocumentsContract.deleteDocument(contentResolver, uri)
+                        } else if (uri.scheme == "file") {
+                            val path = uri.path
+                            path != null && File(path).delete()
+                        } else if (uri.scheme == "content") {
+                            // 普通 media/content URI：让 provider 自己删（MediaStore 等允许时返回删除行数）
+                            contentResolver.delete(uri, null, null) > 0
+                        } else {
+                            false
+                        }
+                    if (ok) {
+                        deletedCount++
+                        deletedUris.add(uri)
                     }
                 } catch (e: Exception) {
                     PjmLogger.e("MainActivity", "Delete failed for $uri", e)
@@ -519,7 +566,8 @@ class MainActivity : ComponentActivity() {
             if (deletedCount > 0) {
                 // 自定义弹窗这条回退路径同样要回写账本：用户确实删掉了，
                 // 设置页的「N 个文件删不掉」必须跟着归零，否则界面在说谎。
-                markTakeoverDeletesResolved(uris)
+                // 只回写成功集合，失败的保持 DELETE_FAILED。
+                markTakeoverDeletesResolved(deletedUris)
                 withContext(Dispatchers.Main) {
                     AppNoticeBus.success(title = getString(R.string.toast_cleaned_originals, deletedCount))
                 }
@@ -768,7 +816,16 @@ class MainActivity : ComponentActivity() {
         // 由用户走系统删除流程重试（后台服务自己拿不到授权弹窗，只能借前台这一步）。
         val takeoverFailedUris = intent.getStringArrayExtra(TakeoverNotifications.EXTRA_FAILED_URIS)
         if (!takeoverFailedUris.isNullOrEmpty()) {
-            val uris = takeoverFailedUris.mapNotNull { raw -> runCatching { Uri.parse(raw) }.getOrNull() }.take(20)
+            val all = takeoverFailedUris.mapNotNull { raw -> runCatching { Uri.parse(raw) }.getOrNull() }
+            // 超出 20 个要**如实告知**（#123）：静默 take(20) 会让用户以为全部处理完了，
+            // 而剩下的 uri 根本没进待删列表。
+            val uris = all.take(20)
+            if (all.size > uris.size) {
+                PjmLogger.w("MainActivity", "接管失败通知共 ${all.size} 个，本次只处理前 ${uris.size} 个")
+                AppNoticeBus.warning(
+                    title = getString(R.string.toast_takeover_partial, all.size, uris.size),
+                )
+            }
             if (uris.isNotEmpty()) {
                 PjmLogger.i("MainActivity", "接管失败通知：${uris.size} 个原文件待处理")
                 // 直接走系统删除请求（用户点通知的本意就是「把这些删掉」）：
@@ -782,11 +839,22 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
-        if (intent.getStringExtra("shortcutId") ==
-            "cabinet"
-        ) {
-            initialRoute.value = Screen.FileViewer.createRoute(CabinetManager.CAT_OTHERS)
-            return
+        // 桌面快捷方式（#6）：路由走 data URI（pjm://shortcut/<动作>）。
+        // 旧实现读 getStringExtra("shortcutId")，而系统注入的是 EXTRA_SHORTCUT_ID，
+        // 键名对不上 —— 快捷方式从来就只打开主界面。现在按 data URI 解析。
+        when (ShortcutRoute.parse(intent.data?.toString())) {
+            ShortcutRoute.ACTION_CABINET -> {
+                initialRoute.value = Screen.FileViewer.createRoute(CabinetManager.CAT_OTHERS)
+                return
+            }
+            ShortcutRoute.ACTION_ENCRYPT -> {
+                // 「混淆」快捷方式：落到主界面并直接弹出混淆入口（文件选择器）。
+                // 没有独立的混淆页，直接复用分享进来的同一条路径。
+                initialRoute.value = Screen.Main.route
+                pendingEncryptRequest = true
+                return
+            }
+            else -> Unit
         }
         val uris =
             when (intent.action) {
@@ -797,7 +865,9 @@ class MainActivity : ComponentActivity() {
             } ?: return
         // 核心加固：外部 Intent 是不可信输入 —— 限制数量与 scheme，避免被第三方
         // 利用 MANAGE_EXTERNAL_STORAGE 触发批量导入/填满存储（confused deputy）。
-        val safeUris = uris.take(200).filter { it.scheme == "content" || it.scheme == "file" }
+        // **先 filter 再 take（#124）**：先 take 的话，前 200 项里若混入大量非 content/file 项，
+        // 后面的合法文件会被直接截断丢弃。
+        val safeUris = uris.filter { it.scheme == "content" || it.scheme == "file" }.take(200)
         if (safeUris.isEmpty()) return
         // 拿持久化读权限最多是 200 次跨进程调用，原先在主线程同步跑（分享大量文件时
         // 首帧明显卡顿）。现在放到下面协程的 IO 段里、且排在判定与入库之前，保证时序不变。
@@ -915,9 +985,9 @@ private fun DeleteCandidateRow(
         if (size >= 0L) fileSize = size
     }
     var loadFailed by remember(uri) { mutableStateOf(false) }
-    val isVideo =
-        listOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts")
-            .any { fileName.lowercase().endsWith(it) }
+    // 复用 FileUtils 的判定（#125）：这里原来硬编码了一份视频扩展名列表，
+    // 与 FileUtils.VIDEO_EXT 不同步（漏 m4v/3gp/ts 等），同一文件两处判定不同。
+    val isVideo = FileUtils.isVideoFile(fileName)
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),

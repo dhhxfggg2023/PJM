@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+     * 深色模式下的应用主题（#3）。
+     *
+     * 只覆盖 windowBackground 与窗口标志：其余配色由 Compose 的 Material3
+     * 主题负责，XML 主题在这里只负责首帧打底。
+     -->
+    <style name="Theme.PJM" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>

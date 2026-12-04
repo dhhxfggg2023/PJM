@@ -13,9 +13,9 @@ import androidx.core.content.IntentCompat
 import com.dhhxfggg.pjm.MainActivity
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.repository.FileRepository
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.OperationResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import java.util.concurrent.ConcurrentHashMap
@@ -348,11 +348,12 @@ class CabinetService : Service() {
             val serviceChannel =
                 NotificationChannel(
                     CHANNEL_ID,
-                    // 渠道名/描述也走资源（中文系统上原来直接显示英文）。
-                    // 描述先留空：现有 strings 里没有语义合适的 key，已列入报告待补 cabinet_channel_desc。
-                    getString(R.string.main_title),
+                    getString(R.string.cabinet_channel_service),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
+                    // 渠道描述（#96）：系统「通知渠道」设置页会显示它。
+                    // 之前留空，用户只看到一个叫「PJM 资源柜」的渠道，不知道它管什么。
+                    description = getString(R.string.cabinet_channel_service_desc)
                     setShowBadge(false)
                 }
             val manager = getSystemService(NotificationManager::class.java)

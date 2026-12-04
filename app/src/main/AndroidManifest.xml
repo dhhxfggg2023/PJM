@@ -17,7 +17,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <!-- 应用接管：长期观察 MediaStore 的观察者服务（不属于 dataSync，避免 6 小时配额掐断） -->
+    <!-- 应用接管：常驻观察 MediaStore 的前台服务需要 specialUse 类型
+         （不属于 dataSync，避免 6 小时配额掐断） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 应用接管：引导用户关闭电池优化，否则后台进程会被 ROM 冻结 -->
@@ -62,13 +63,13 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
 
-            <!-- 处理系统分享 (SEND)：增加针对媒体类型的显式支持 -->
+            <!-- 处理系统分享 (SEND) -->
+            <!-- 只声明 */*（#9）：image/* 与 video/* 都被它涵盖，
+                 同时声明三者的效果完全相同，多余的条目只会让人误以为有区别。 -->
             <intent-filter android:label="@string/share_to_pjm" android:priority="500">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="video/*" />
                 <data android:mimeType="*/*" />
             </intent-filter>
 
@@ -84,8 +85,7 @@
 
         <service android:name=".domain.service.CabinetService" android:enabled="true" android:exported="false" android:foregroundServiceType="dataSync" />
 
-        <!-- 应用接管：观察 MediaStore，把被接管应用新保存的文件搬进 PJM。
-             specialUse 而非 dataSync —— 它不传输数据，只是常驻观察，没有 6 小时配额。 -->
+        <!-- 媒体播放服务（Media3）：给系统媒体控件、锁屏与蓝牙键用 -->
         <service
             android:name=".domain.service.AudioPlaybackService"
             android:exported="true"
@@ -95,6 +95,8 @@
             </intent-filter>
         </service>
 
+        <!-- 应用接管：观察 MediaStore，把被接管应用新保存的文件搬进 PJM。
+             specialUse 而非 dataSync —— 它不传输数据，只是常驻观察，没有 6 小时配额。 -->
         <service
             android:name=".domain.service.TakeoverService"
             android:enabled="true"

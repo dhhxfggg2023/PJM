@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.Test
+import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.util.Properties
@@ -8,6 +10,8 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ktlint)
+    // 覆盖率报告（#265）：量化「哪些模块真的被测到」。
+    jacoco
 }
 
 // 签名策略（2026-11-18 调整）：debug 与 release 使用【两套独立证书】。
@@ -136,6 +140,17 @@ android {
         }
     }
 
+    // 每个测试类用独立的 JVM 跑（#261）：
+    //
+    // Robolectric 把 `preferencesDataStore` 这类**进程级单例**缓存了下来，
+    // 同一 JVM 里跑第二个用到它的测试类时，会与第一个类遗留的
+    // DataStore 文件锁互相等待 —— 表现为「单跑每个类都过，一起跑就挂死」。
+    // 按类隔离 JVM 后，每个类都拿到干净的单例状态与文件锁。
+    // 代价是每次多启动一个 JVM（本项目测试类不多，可接受）。
+    tasks.withType<Test>().configureEach {
+        forkEvery = 1
+    }
+
     // Room 迁移测试需要把导出的 schema JSON 作为 androidTest assets（MigrationTestHelper 读取）
     sourceSets {
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
@@ -145,6 +160,25 @@ android {
         // Kotlin 编译不看它，夹具会在两边都「找不到符号」。
         getByName("test").kotlin.srcDir("$projectDir/src/sharedTest/java")
         getByName("androidTest").kotlin.srcDir("$projectDir/src/sharedTest/java")
+    }
+}
+
+// release 变体的单测（#264）
+//
+// AGP 9 默认**只给 debug 变体建单元测试组件**，release 变体的单测任务根本不存在
+// （`testReleaseUnitTest` 会报「task not found」）。
+// 而 release 与 debug 的差别恰恰是风险最高的部分：R8 混淆（minifyEnabled +
+// shrinkResources）、变体专属源码集、BuildConfig 差异都只在 release 生效。
+// 这里显式打开 release 变体的单测，让 CI 能跑 `testReleaseUnitTest`。
+androidComponents {
+    beforeVariants { builder ->
+        // enableUnitTest 挂在 **builder** 上（HasUnitTestBuilder），不是 variant 上：
+        // 变体还没创建时就要决定「这个变体要不要有单元测试组件」。
+        // 显式转成 HasUnitTestBuilder：泛型在脚本里被投影成星号，
+        // 直接写 builder.enableUnitTest 解析不到这个属性。
+        if (builder.buildType == "release") {
+            (builder as com.android.build.api.variant.HasUnitTestBuilder).enableUnitTest = true
+        }
     }
 }
 
@@ -252,6 +286,14 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.room.testing)
+    // Compose UI 测试（#261）：Robolectric 下跑 Compose 界面断言。
+    // ui-test-manifest 提供测试需要的 ComponentActivity。
+    // 注意：必须给**所有**变体加，只加 debug 的话 release 变体的单测
+    // 会因为「找不到 Activity」而整类失败（#264 要求 release 变体也跑单测）。
+    // ui-test-manifest 是 test 专用的空壳 Activity，不进正式包。
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    add("debugImplementation", libs.androidx.compose.ui.test.manifest)
+    add("releaseImplementation", libs.androidx.compose.ui.test.manifest)
 
     // 仪器化测试（ExampleInstrumentedTest 需要 AndroidJUnit4 + InstrumentationRegistry）
     androidTestImplementation(libs.androidx.test.core)
@@ -281,6 +323,58 @@ tasks.withType<KotlinCompile>().configureEach {
             "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
         )
     }
+}
+
+// 覆盖率报告（#265）
+//
+// 目的：让「哪些模块真的被测到」可量化。此前 CI 只有「跑不跑得通」，
+// 没有任何数字说明覆盖面 —— 一个删掉全部断言的测试文件同样能让 CI 变绿。
+//
+// 只统计主源码（domain / data / ui 的 Kotlin 代码），不统计测试代码本身。
+// Android 生成的 R / BuildConfig 类天然测不到，排除掉免得拉低数字。
+jacoco {
+    // 与 Gradle 9.6.1 内置的默认版本一致，省掉一次版本解析
+    toolVersion = "0.8.14"
+}
+
+// 覆盖率（#265）
+//
+// Gradle 内置的 jacoco 插件只给 **JVM 的 Test 任务**自动挂 agent 与报告任务；
+// Android 的单测任务由 AGP 生成，插件虽然应用了，但 `jacocoTestReport` 任务根本不存在
+// （报「task not found」）。
+//
+// AGP 本身已经给单元测试任务挂了 jacoco agent（它注册了同名的 `jacoco` 扩展），
+// 所以这里**不能**再调一次 applyTo —— 会报「extension already registered」。
+// 只补最后一步：显式注册报告任务，把各测试任务的 .exec 汇总成 HTML + XML。
+val jacocoTestReport by tasks.registering(JacocoReport::class) {
+    group = "verification"
+    description = "生成 jacoco 覆盖率报告（HTML + XML）"
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+        csv.required.set(false)
+    }
+    val buildDir =
+        project.layout
+            .buildDirectory
+            .get()
+            .asFile
+    // 只看主源码：测试代码、生成代码（BuildConfig / R）不计入
+    classDirectories.setFrom(
+        files(
+            fileTree("$buildDir/tmp/kotlin-classes/debug"),
+            fileTree("$buildDir/tmp/kotlin-classes/release"),
+        ),
+    )
+    sourceDirectories.setFrom(files("src/main/java"))
+    // .exec 由 AGP 的 jacoco agent 产出，统一落在 build/jacoco/ 下
+    executionData.setFrom(
+        files(
+            fileTree("$buildDir/jacoco").matching { include("**/*.exec") },
+        ),
+    )
+    // 报告任务必须等单测跑完才有 .exec
+    dependsOn(tasks.withType<Test>())
 }
 
 // ktlint 静态检查（与 CI 一致）
