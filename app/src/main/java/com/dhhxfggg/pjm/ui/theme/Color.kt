@@ -61,6 +61,24 @@ val OnSurfaceVariantLight = Color(0xFF546E7E)
 // 当前值实测 3.46:1。（深色档 #7E97AA 原本就有 6.07:1，不需要改。）
 val OutlineLight = Color(0xFF6C8DA0)
 val OutlineVariantLight = Color(0xFFC7E2F2)
+
+// 控件边界专用档位：**看得见，但不抢眼**。
+//
+// 项目里「控件边界」此前没有中间档，只有两个极端：
+// - `outline`（#6C8DA0，3.46:1）—— 中性灰、饱和极低（HSL 0.21），
+//   夹在饱和 1.00 的晴空蓝界面里就是「一块灰」，这是「边框不合群」的直接原因；
+// - `outlineVariant`（#C7E2F2，1.32:1）—— 太淡，淡到框会碎成几段看不见的线。
+//
+// 所以补这一档：**取主色系（蓝），把明度压到刚好达 3:1**。
+// 实测 3.14:1（卡片底）/ 2.97:1（弹窗底）。深色取 #6F8697，4.19:1。
+//
+// 三档语义从此清晰，不再有第四档：
+// - 控件边界 → `controlOutline`（这一档）
+// - 状态指示（选中/聚焦/错误）→ `primary` / `error` 全饱和
+// - 分隔线、卡片轮廓、代码块 → `outlineVariant`（本该低对比）
+val ControlOutlineLight = Color(0xFF6396B6)
+val ControlOutlineDark = Color(0xFF6F8697)
+
 val InverseSurfaceLight = Color(0xFF2F4A63)
 val InverseOnSurfaceLight = Color(0xFFF0F7FD)
 val InversePrimaryLight = Color(0xFF74C6FF)

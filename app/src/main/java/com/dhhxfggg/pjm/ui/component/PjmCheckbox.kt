@@ -5,6 +5,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.dhhxfggg.pjm.ui.theme.controlOutline
 
 /**
  * 复选框的唯一入口。
@@ -34,9 +35,17 @@ fun PjmCheckbox(
 ) {
     val colors =
         when (tone) {
-            CheckboxTone.Default -> CheckboxDefaults.colors()
+            // 未选中必须显式给色：Material 默认用的是 onSurfaceVariant + 2dp，
+            // 实测 5.28:1（深色 9.70:1）—— 比页面里任何按钮、任何输入框都重，
+            // 一排批量选择框就是一排黑框，这正是「不该有黑色边框」最典型的来源。
+            // 改走控件边界档（3.14:1 / 深色 4.19:1）：仍能看出是个方框，但不再压过内容。
+            CheckboxTone.Default ->
+                CheckboxDefaults.colors(
+                    uncheckedColor = controlOutline,
+                )
             CheckboxTone.Danger ->
                 CheckboxDefaults.colors(
+                    uncheckedColor = controlOutline,
                     checkedColor = MaterialTheme.colorScheme.error,
                     checkmarkColor = MaterialTheme.colorScheme.onError,
                 )

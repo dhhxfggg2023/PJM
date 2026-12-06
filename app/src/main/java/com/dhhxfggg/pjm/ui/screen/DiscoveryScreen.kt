@@ -1,4 +1,4 @@
-﻿package com.dhhxfggg.pjm.ui.screen
+package com.dhhxfggg.pjm.ui.screen
 
 import android.app.Activity
 import android.content.Context
@@ -57,11 +57,11 @@ import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ShareUtils
-import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
 import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.VideoControlBar
 import com.dhhxfggg.pjm.ui.component.VideoSurface
@@ -332,24 +332,21 @@ fun DiscoveryScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     // 命中区 48dp、圆形底色仍是 40dp：装饰圈保持原视觉尺寸，
                     // 可点范围补到 Material 建议的最小触控目标，避免小圆钮难点中。
-                    IconButton(
-                        onClick = { itemMenuOpen = true },
-                        modifier = Modifier.size(48.dp),
-                    ) {
+                    // 底衬单独画一层：PjmIconButton 是纯图标无底色，而这里压在不可预期的封面上，需要一圈底色保证可见。
+                    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                         Box(
                             modifier =
                                 Modifier
                                     .size(PjmSpacing.IconBox)
                                     .background(Color.Black.copy(alpha = 0.35f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(iconPack.actionMore, contentDescription = stringResource(R.string.action_more), tint = Color.White)
-                        }
+                        )
+                        PjmIconButton(
+                            icon = iconPack.actionMore,
+                            contentDescription = stringResource(R.string.action_more),
+                            onClick = { itemMenuOpen = true },
+                            tint = Color.White,
+                        )
                     }
-                    PjmButtonCaption(
-                        caption = stringResource(R.string.hint_more_actions),
-                        color = Color.White.copy(alpha = 0.7f),
-                    )
                 }
                 DropdownMenu(expanded = itemMenuOpen, onDismissRequest = { itemMenuOpen = false }) {
                     DropdownMenuItem(
@@ -611,17 +608,15 @@ private fun DiscoveryAudioControls(player: ExoPlayer?) {
             modifier = Modifier.align(Alignment.CenterHorizontally),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            IconButton(
+            // 纯图标按钮走统一档位；播放器的命中区比工具栏大，用 containerSize 指定。
+            PjmIconButton(
+                icon = if (progress.isPlaying) Lucide.Pause else Lucide.Play,
+                contentDescription = stringResource(if (progress.isPlaying) R.string.action_pause else R.string.action_play),
                 onClick = { if (progress.isPlaying) player?.pause() else player?.play() },
-                modifier = Modifier.size(64.dp),
-            ) {
-                Icon(
-                    imageVector = if (progress.isPlaying) Lucide.Pause else Lucide.Play,
-                    contentDescription = stringResource(if (progress.isPlaying) R.string.action_pause else R.string.action_play),
-                    tint = Color.White,
-                    modifier = Modifier.size(44.dp),
-                )
-            }
+                tint = Color.White,
+                iconSize = 44.dp,
+                containerSize = 64.dp,
+            )
         }
     }
 }
@@ -890,14 +885,15 @@ fun DiscoveryVideoRenderer(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                IconButton(onClick = { exoPlayer?.play() }) {
-                    Icon(
-                        Lucide.Play,
-                        stringResource(R.string.action_play),
-                        modifier = Modifier.size(80.dp),
-                        tint = Color.White.copy(alpha = 0.8f),
-                    )
-                }
+                // 视频中央的播放键：容器与图标都放大到 80dp。
+                PjmIconButton(
+                    icon = Lucide.Play,
+                    contentDescription = stringResource(R.string.action_play),
+                    onClick = { exoPlayer?.play() },
+                    tint = Color.White.copy(alpha = 0.8f),
+                    iconSize = 80.dp,
+                    containerSize = 80.dp,
+                )
             }
         }
 
@@ -929,15 +925,15 @@ fun DiscoveryActionIcon(
     tint: Color = Color.White,
     onClick: () -> Unit,
 ) {
-    IconButton(
+    // 圆形半透明底衬保留在调用方：这是压在封面上的「浮层」外观，
+    // 不属于统一图标按钮的职责（组件是纯图标无底色）。
+    PjmIconButton(
+        icon = icon,
+        contentDescription = label,
         onClick = onClick,
-        modifier =
-            Modifier
-                .background(Color.Black.copy(alpha = 0.3f), CircleShape)
-                .size(48.dp),
-    ) {
-        Icon(icon, label, tint = tint)
-    }
+        tint = tint,
+        modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), CircleShape),
+    )
 }
 
 /**

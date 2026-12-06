@@ -3,7 +3,6 @@ package com.dhhxfggg.pjm.ui.component
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -348,6 +347,10 @@ fun pjmPrimaryBrush(): Brush {
  * 需要压在彩色容器上（如横幅）时用 [tint] 显式指定。
  *
  * @param iconSize 图标视觉尺寸。默认 21dp；横幅的关闭按钮要小一号（16dp）。
+ * @param containerSize 可点区域尺寸。默认 48dp（Material 建议的最小触控目标）。
+ *   媒体播放器那种大号按钮（64/80dp）必须显式传大值 —— 否则图标会被 48dp
+ *   容器夹回去，调用方只能靠外层 `Modifier.size()` 绕开组件自己的尺寸，
+ *   等于组件的参数不生效。
  * @param tint 图标颜色。为 null 时按 [danger] 推导；压在 onPrimaryContainer 这类
  *   非中性底上时必须显式给，否则图标与底色对比度不足。
  */
@@ -359,36 +362,24 @@ fun PjmIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     danger: Boolean = false,
-    /** 图标下方的 10sp 功能小字；为 null 时只显示图标 */
-    caption: String? = null,
     iconSize: Dp = 21.dp,
+    containerSize: Dp = 48.dp,
     tint: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val resolvedTint = tint ?: if (danger) scheme.error else scheme.onSurfaceVariant
-    val button: @Composable () -> Unit = {
-        // 命中区 48dp、图标仍是 [iconSize]：Material 建议的最小触控目标是 48dp，
-        // 42dp 的容器在工具条里并排多项时容易点偏。视觉尺寸不变，只有可点范围变大。
-        IconButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = resolvedTint,
-                modifier = Modifier.size(iconSize),
-            )
-        }
-    }
-    // 视觉规格统一交给 PjmButtonCaption（10sp / 单行 / 同色系更淡），避免工具条出现第二种注释字样式
-    if (caption == null) {
-        button()
-    } else {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            button()
-            PjmButtonCaption(caption = caption, color = resolvedTint.copy(alpha = 0.75f))
-        }
+    // 命中区默认 48dp（Material 建议的最小触控目标，42dp 在工具条里并排时容易点偏）；
+    // 视觉尺寸由 [iconSize] 独立控制，两者互不干扰。
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.size(containerSize),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = resolvedTint,
+            modifier = Modifier.size(iconSize),
+        )
     }
 }

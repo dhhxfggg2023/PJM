@@ -39,13 +39,16 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
+import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDuplicateCompareDialog
 import com.dhhxfggg.pjm.ui.component.PjmFolderPickerDialog
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PjmTextField
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.viewmodel.RandomShareMode
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
@@ -421,17 +424,14 @@ fun SettingsScreen(
                 navigationIcon = {
                     // 返回是通用图标，不再加小字；图标自带 contentDescription 供读屏使用。
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(onClick = {
-                            // 模型服务/人格页有自己的层内导航（列表 → 详情）：
-                            // 先在层内退一层，退无可退才退出本页。
-                            // 与系统返回键走同一个 lambda（见 goBackOneLevel）。
-                            goBackOneLevel()
-                        }) {
-                            Icon(
-                                if (currentPage == null) Lucide.ArrowLeft else Lucide.ChevronLeft,
-                                stringResource(R.string.action_back),
-                            )
-                        }
+                        // 模型服务/人格页有自己的层内导航（列表 → 详情）：
+                        // 先在层内退一层，退无可退才退出本页。
+                        // 与系统返回键走同一个 lambda（见 goBackOneLevel）。
+                        PjmIconButton(
+                            icon = if (currentPage == null) Lucide.ArrowLeft else Lucide.ChevronLeft,
+                            contentDescription = stringResource(R.string.action_back),
+                            onClick = { goBackOneLevel() },
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -674,10 +674,14 @@ fun SettingsScreen(
             title = stringResource(R.string.dialog_title_dir_auth),
             icon = { Icon(Lucide.ShieldAlert, null, tint = MaterialTheme.colorScheme.primary) },
             confirmButton = {
-                Button(onClick = {
-                    showBiliAuthExplanation = false
-                    launchSafAuth(null)
-                }) { Text(stringResource(R.string.action_goto_grant)) }
+                // 这份弹窗只有一个真实动作（去系统界面授权），取消由 dismissButton 承担
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_goto_grant),
+                    onClick = {
+                        showBiliAuthExplanation = false
+                        launchSafAuth(null)
+                    },
+                )
             },
             dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showBiliAuthExplanation = false }) },
         ) {
@@ -734,7 +738,10 @@ fun SettingsScreen(
             onDismissRequest = { showFactoryResetConfirm = false },
             title = stringResource(R.string.dialog_title_factory_reset_confirm),
             confirmButton = {
-                Button(
+                // 恢复出厂设置是二次确认对话框里的**危险确认**：实心红，
+                // 与入口的淡红（DangerActionButton）形成强度递进。
+                DangerConfirmButton(
+                    text = stringResource(R.string.action_confirm_reset),
                     onClick = {
                         showFactoryResetConfirm = false
                         // 顶部横幅：与其它功能一致的完成提示
@@ -769,8 +776,7 @@ fun SettingsScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) { Text(stringResource(R.string.action_confirm_reset)) }
+                )
             },
             dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showFactoryResetConfirm = false }) },
         ) {
@@ -785,7 +791,9 @@ fun SettingsScreen(
             onDismissRequest = { showRandomShareDialog = false },
             title = stringResource(R.string.dialog_title_random_share),
             confirmButton = {
-                Button(
+                // 随机分享的「开始」是这个弹窗唯一的前进动作
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_start_random),
                     onClick = {
                         showRandomShareDialog = false
                         when (shareMode) {
@@ -796,7 +804,7 @@ fun SettingsScreen(
                                 }
                         }
                     },
-                ) { Text(stringResource(R.string.action_start_random)) }
+                )
             },
             dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showRandomShareDialog = false }) },
         ) {
@@ -896,20 +904,28 @@ fun SettingsScreen(
                 when (result) {
                     null -> Unit
                     is UpdateChecker.CheckResult.UpdateAvailable ->
-                        Button(onClick = {
-                            showUpdateDialog = false
-                            updateCheckResult = null
-                            // 下载交给进程级的 UpdateController：离开设置页也不会被取消。
-                            // 横幅的「可用更新」状态与设置页检查结果共用同一条数据。
-                            UpdateController.publishAvailable(result)
-                            UpdateController.startDownload(context)
-                        }) { Text(stringResource(R.string.action_download_install)) }
+                        // 「下载并安装」是这个弹窗唯一的前进动作
+                        PrimaryActionButton(
+                            text = stringResource(R.string.action_download_install),
+                            onClick = {
+                                showUpdateDialog = false
+                                updateCheckResult = null
+                                // 下载交给进程级的 UpdateController：离开设置页也不会被取消。
+                                // 横幅的「可用更新」状态与设置页检查结果共用同一条数据。
+                                UpdateController.publishAvailable(result)
+                                UpdateController.startDownload(context)
+                            },
+                        )
 
                     else ->
-                        Button(onClick = {
-                            showUpdateDialog = false
-                            updateCheckResult = null
-                        }) { Text(stringResource(R.string.action_dismiss)) }
+                        // 已是最新 / 检查失败：这里只有「知道了」这一个出口
+                        TextActionButton(
+                            text = stringResource(R.string.action_dismiss),
+                            onClick = {
+                                showUpdateDialog = false
+                                updateCheckResult = null
+                            },
+                        )
                 }
             },
             dismissButton = {
@@ -998,11 +1014,15 @@ fun SettingsScreen(
             onDismissRequest = { UpdateController.consumeMessage() },
             title = stringResource(R.string.dialog_title_download_failed),
             confirmButton = {
-                Button(onClick = {
-                    UpdateController.consumeMessage()
-                    updateCheckResult = null
-                    UpdateChecker.openReleasePage(context)
-                }) { Text(stringResource(R.string.action_browser_download)) }
+                // 兜底出口：打开浏览器手动下载是这条失败链路里唯一的前进动作
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_browser_download),
+                    onClick = {
+                        UpdateController.consumeMessage()
+                        updateCheckResult = null
+                        UpdateChecker.openReleasePage(context)
+                    },
+                )
             },
             dismissButton = {
                 TextActionButton(text = stringResource(R.string.action_cancel), onClick = { UpdateController.consumeMessage() })
@@ -1017,7 +1037,10 @@ fun SettingsScreen(
             onDismissRequest = { integrityCheckFailed = false },
             title = stringResource(R.string.dialog_title_integrity_results),
             confirmButton = {
-                Button(onClick = { integrityCheckFailed = false }) { Text(stringResource(R.string.action_dismiss)) }
+                TextActionButton(
+                    text = stringResource(R.string.action_dismiss),
+                    onClick = { integrityCheckFailed = false },
+                )
             },
         ) {
             Text(stringResource(R.string.msg_integrity_failed), style = MaterialTheme.typography.bodyMedium)
@@ -1037,12 +1060,19 @@ fun SettingsScreen(
                 // 只有 missing/corrupted 才是「修复」能处理的；unchecked 只是没算指纹，
                 // syncDatabase 只重建索引不会计算指纹，给unchecked-only显示「立即修复」会误导。
                 if (missing.isEmpty() && corrupted.isEmpty()) {
-                    Button(onClick = { integrityResults = null }) { Text(stringResource(R.string.action_dismiss)) }
+                    TextActionButton(
+                        text = stringResource(R.string.action_dismiss),
+                        onClick = { integrityResults = null },
+                    )
                 } else {
-                    Button(onClick = {
-                        integrityResults = null
-                        settingsViewModel.syncDatabase()
-                    }) { Text(stringResource(R.string.action_repair_now)) }
+                    // 「立即修复」是这个弹窗唯一的前进动作
+                    PrimaryActionButton(
+                        text = stringResource(R.string.action_repair_now),
+                        onClick = {
+                            integrityResults = null
+                            settingsViewModel.syncDatabase()
+                        },
+                    )
                 }
             },
             dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { integrityResults = null }) },

@@ -56,19 +56,32 @@ fun PjmLinearProgress(
 /**
  * 环形进度条。
  *
+ * @param progress 0..1；传 null 表示不确定进度（无限转圈）。
+ *   两者的视觉语义不同：确定进度要让用户看到「还剩多少」，
+ *   不确定进度只表示「在忙」。
  * @param size 外径。默认 24dp；行内小号（如「检测中」按钮旁）传 16dp。
  * @param strokeWidth 线宽。默认按 [size] 的 1/8 推导，小尺寸不会显得过粗。
  */
 @Composable
 fun PjmCircularProgress(
     modifier: Modifier = Modifier,
+    progress: Float? = null,
     size: Dp = 24.dp,
     strokeWidth: Dp = (size.value / 8f).dp,
     color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
 ) {
-    CircularProgressIndicator(
-        modifier = modifier.size(size),
-        color = color,
-        strokeWidth = strokeWidth,
-    )
+    if (progress == null) {
+        CircularProgressIndicator(
+            modifier = modifier.size(size),
+            color = color,
+            strokeWidth = strokeWidth,
+        )
+    } else {
+        CircularProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = modifier.size(size),
+            color = color,
+            strokeWidth = strokeWidth,
+        )
+    }
 }

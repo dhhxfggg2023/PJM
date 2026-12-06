@@ -54,6 +54,8 @@ import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.BookmarkCheck
 import com.composables.icons.lucide.ListTodo
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Minus
+import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.SlidersHorizontal
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.reader.BookChapter
@@ -62,9 +64,11 @@ import com.dhhxfggg.pjm.domain.reader.BookLoader
 import com.dhhxfggg.pjm.domain.reader.Paginator
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
-import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -617,28 +621,28 @@ fun ReaderScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                TextButton(
+                                // 左右并排的次要动作，走次要档：深色浮层上一块淡主色底
+                                // 既区分出按钮边界，又不必依赖白字自己撑对比度。
+                                TonalActionButton(
+                                    text = stringResource(R.string.reader_prev_chapter),
                                     enabled = chapterIndex > 0,
                                     onClick = {
-                                        val prev = currentBook.chapters.getOrNull(chapterIndex - 1) ?: return@TextButton
+                                        val prev = currentBook.chapters.getOrNull(chapterIndex - 1) ?: return@TonalActionButton
                                         scope.launch {
                                             pagerState.scrollToPage(paragraphToPage(pageStarts, prev.startParagraph))
                                         }
                                     },
-                                ) {
-                                    Text(stringResource(R.string.reader_prev_chapter), color = Color.White.copy(alpha = 0.9f))
-                                }
-                                TextButton(
+                                )
+                                TonalActionButton(
+                                    text = stringResource(R.string.reader_next_chapter),
                                     enabled = chapterIndex < currentBook.chapters.lastIndex,
                                     onClick = {
-                                        val next = currentBook.chapters.getOrNull(chapterIndex + 1) ?: return@TextButton
+                                        val next = currentBook.chapters.getOrNull(chapterIndex + 1) ?: return@TonalActionButton
                                         scope.launch {
                                             pagerState.scrollToPage(paragraphToPage(pageStarts, next.startParagraph))
                                         }
                                     },
-                                ) {
-                                    Text(stringResource(R.string.reader_next_chapter), color = Color.White.copy(alpha = 0.9f))
-                                }
+                                )
                             }
                         }
                     }
@@ -752,9 +756,13 @@ private fun ReaderTopBar(
     ) {
         // 返回是通用图标，不再加小字；其余功能按钮保留一行 10sp 小字。
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconButton(onClick = onBack) {
-                Icon(Lucide.ArrowLeft, stringResource(R.string.action_back), tint = Color.White)
-            }
+            PjmIconButton(
+                icon = Lucide.ArrowLeft,
+                contentDescription = stringResource(R.string.action_back),
+                onClick = onBack,
+                // 顶栏压在黑色半透明浮层上，必须显式给白色：默认的 onSurfaceVariant 会糊进背景。
+                tint = Color.White,
+            )
         }
         Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(
@@ -775,31 +783,31 @@ private fun ReaderTopBar(
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconButton(onClick = onOpenToc) {
-                Icon(Lucide.ListTodo, stringResource(R.string.reader_cd_toc), tint = Color.White)
-            }
-            PjmButtonCaption(caption = stringResource(R.string.hint_toc), color = Color.White.copy(alpha = 0.7f))
+            PjmIconButton(
+                icon = Lucide.ListTodo,
+                contentDescription = stringResource(R.string.reader_cd_toc),
+                onClick = onOpenToc,
+                tint = Color.White,
+            )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconButton(onClick = onOpenSettings) {
-                Icon(Lucide.SlidersHorizontal, stringResource(R.string.reader_cd_settings), tint = Color.White)
-            }
-            PjmButtonCaption(caption = stringResource(R.string.hint_settings), color = Color.White.copy(alpha = 0.7f))
+            PjmIconButton(
+                icon = Lucide.SlidersHorizontal,
+                contentDescription = stringResource(R.string.reader_cd_settings),
+                onClick = onOpenSettings,
+                tint = Color.White,
+            )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconButton(onClick = onToggleBookmark) {
-                Icon(
-                    imageVector = if (bookmarked) Lucide.BookmarkCheck else Lucide.Bookmark,
-                    contentDescription =
-                        stringResource(
-                            if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
-                        ),
-                    tint = if (bookmarked) Color(0xFFF2C14E) else Color.White,
-                )
-            }
-            PjmButtonCaption(
-                caption = stringResource(if (bookmarked) R.string.hint_bookmarked else R.string.hint_bookmark),
-                color = if (bookmarked) Color(0xFFF2C14E).copy(alpha = 0.8f) else Color.White.copy(alpha = 0.7f),
+            PjmIconButton(
+                icon = if (bookmarked) Lucide.BookmarkCheck else Lucide.Bookmark,
+                contentDescription =
+                    stringResource(
+                        if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
+                    ),
+                onClick = onToggleBookmark,
+                // 已收藏用金色而非统一的中性色：这是状态反馈，不是「又一个工具按钮」。
+                tint = if (bookmarked) Color(0xFFF2C14E) else Color.White,
             )
         }
     }
@@ -918,17 +926,15 @@ private fun ReaderTocSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             val page = Paginator.pageOf(pageStarts, paragraph)
-                            TextButton(
+                            // 「跳到这一页」是弱化的文本动作，走弱化档；
+                            // weight 直接交给组件，让整行左半侧都可点。
+                            TextActionButton(
+                                text =
+                                    stringResource(R.string.reader_page_label, page + 1) +
+                                        "  ·  " + percentOf(page, pageCount) + "%",
                                 onClick = { onJumpToParagraph(paragraph) },
                                 modifier = Modifier.weight(1f),
-                            ) {
-                                Text(
-                                    text =
-                                        stringResource(R.string.reader_page_label, page + 1) +
-                                            "  ·  " + percentOf(page, pageCount) + "%",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
+                            )
                             // 删除书签是可撤销的破坏性操作：走危险档（淡红底 + 红字），
                             // 裸 TextButton 只有红字、没有底色，在一列页码里几乎看不出是操作
                             DangerActionButton(
@@ -1033,6 +1039,10 @@ private fun ReaderSettingsSheet(
             }
             Spacer(Modifier.height(8.dp))
             // 音量键翻页开关（#206）：默认开；关掉后阅读时仍能调节系统音量
+            //
+            // 这里用 PjmSwitch 而不是 SettingsSwitch：后者是「图标 + 标题 + 描述」的整行设置项，
+            // 而本行已经自带左侧文字标签，套进去会变成行中行、多出一个图标块。
+            // PjmSwitch 正是为这种「列表行尾的内嵌开关」抽出的配色实现，开关外观仍然是统一的那一套。
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1042,7 +1052,7 @@ private fun ReaderSettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
-                Switch(checked = volumeKeyPaging, onCheckedChange = onVolumeKeyPaging)
+                PjmSwitch(checked = volumeKeyPaging, onCheckedChange = onVolumeKeyPaging)
             }
             Spacer(Modifier.height(4.dp))
             TextActionButton(
@@ -1066,14 +1076,16 @@ private fun StepperRow(
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(72.dp))
         Spacer(Modifier.weight(1f))
-        TextButton(onClick = onMinus) { Text("−", style = MaterialTheme.typography.titleLarge) }
+        // 步进器的 −/+ 用图标按钮而不是「−」「+」字形：字形随字体基线偏移、读屏也拿不到可读名。
+        // 与设置页的 SettingsStepper 同一套图标与无障碍文案（cd_decrease / cd_increase）。
+        PjmIconButton(icon = Lucide.Minus, contentDescription = stringResource(R.string.cd_decrease), onClick = onMinus)
         Text(
             text = valueText,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.width(60.dp),
             textAlign = TextAlign.Center,
         )
-        TextButton(onClick = onPlus) { Text("+", style = MaterialTheme.typography.titleLarge) }
+        PjmIconButton(icon = Lucide.Plus, contentDescription = stringResource(R.string.cd_increase), onClick = onPlus)
     }
 }
 

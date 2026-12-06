@@ -255,42 +255,35 @@ fun VideoControlBar(
             // 快退 / 快进做成常驻按钮，与双击左右分区的快捷手势并存：
             // 手势不显眼，只靠手势会让用户以为没有快进功能。
             if (seekStepMs > 0L) {
-                // 快退/快进只有箭头图标，靠小字说清楚方向和步长是「一次 10 秒」
-                PjmIconWithCaption(
+                PjmIconButton(
                     icon = Lucide.Rewind,
                     contentDescription = stringResource(R.string.cd_seek_back),
-                    caption = stringResource(R.string.hint_seek_back),
                     onClick = { seekBy(player, progress, -seekStepMs) },
                     iconSize = 20.dp,
-                    buttonSize = 34.dp,
+                    tint = Color.White,
                 )
                 Text(formatPlaybackTime(progress.durationMs), color = Color.White, fontSize = 12.sp)
-                PjmIconWithCaption(
+                PjmIconButton(
                     icon = Lucide.FastForward,
                     contentDescription = stringResource(R.string.cd_seek_forward),
-                    caption = stringResource(R.string.hint_seek_forward),
                     onClick = { seekBy(player, progress, seekStepMs) },
                     iconSize = 20.dp,
-                    buttonSize = 34.dp,
+                    tint = Color.White,
                 )
             } else {
                 Text(formatPlaybackTime(progress.durationMs), color = Color.White, fontSize = 12.sp)
             }
             if (onToggleFullscreen != null) {
                 Spacer(Modifier.width(10.dp))
-                PjmIconWithCaption(
+                PjmIconButton(
                     icon = if (fullscreen) Lucide.Minimize else Lucide.Maximize,
                     contentDescription =
                         stringResource(
                             if (fullscreen) R.string.cd_toggle_portrait else R.string.cd_toggle_fullscreen,
                         ),
-                    caption =
-                        stringResource(
-                            if (fullscreen) R.string.hint_exit_fullscreen else R.string.hint_fullscreen,
-                        ),
                     onClick = onToggleFullscreen,
                     iconSize = 20.dp,
-                    buttonSize = 30.dp,
+                    tint = Color.White,
                 )
             }
         }

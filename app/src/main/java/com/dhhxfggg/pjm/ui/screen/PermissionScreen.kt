@@ -15,6 +15,8 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.ShieldAlert
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 
 /**
  * 权限申请页：列出缺失的高危权限，并直接跳系统设置。
@@ -84,35 +86,25 @@ fun PermissionScreen(
 
             Spacer(modifier = Modifier.height(48.dp))
 
-            Button(
+            // 「去设置」是这一页唯一的主操作，走主操作档（渐变/胶囊圆角/图标间距统一）。
+            PrimaryActionButton(
+                text = stringResource(R.string.action_open_settings),
+                icon = Lucide.Settings,
                 onClick = onOpenSettings,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .height(64.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                    ),
-            ) {
-                Icon(Lucide.Settings, contentDescription = null)
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = stringResource(R.string.action_open_settings),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            )
 
             if (onSkip != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = stringResource(R.string.action_skip_permission),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                // 「跳过」是放弃主操作的出口，弱化到文字档。
+                TextActionButton(
+                    text = stringResource(R.string.action_skip_permission),
+                    onClick = onSkip,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

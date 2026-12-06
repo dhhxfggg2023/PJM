@@ -30,9 +30,13 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.ArchivePasswordStore
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.component.DangerActionButton
+import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmSlider
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -82,7 +86,7 @@ private fun EqualizerPanel(
                     modifier = Modifier.weight(1f),
                 )
                 // 涓€閿妸 5 娈垫帹瀛愬綊闆讹紙卤0 dB锛夛紝鐪佸幓涓€娈垫鎷栧洖鍘?
-                TextButton(onClick = onReset) { Text(stringResource(R.string.eq_reset)) }
+                TextActionButton(text = stringResource(R.string.eq_reset), onClick = onReset)
             }
             // 鎺ㄥ瓙闀垮害璺熼殢鍙敤绌洪棿锛氱珫鍚戞帹瀛愬お鐭氨娌℃硶寰皟锛屽洜姝や繚搴?200dp
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -333,7 +337,7 @@ internal fun AudioPlaybackSettings() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { showEqPanel = true }) { Text(stringResource(R.string.eq_adjust)) }
+                TextActionButton(text = stringResource(R.string.eq_adjust), onClick = { showEqPanel = true })
             }
             if (showEqPanel) {
                 EqualizerPanel(
@@ -686,20 +690,19 @@ internal fun IngestionSettings(
             val clearedMsg = stringResource(R.string.toast_saved_password_cleared)
             if (rememberPassword && savedCount > 0) {
                 Row(modifier = Modifier.padding(start = 12.dp)) {
-                    TextButton(onClick = { showPasswordList = true }) {
-                        Text(stringResource(R.string.settings_view_saved_password))
-                    }
-                    TextButton(
+                    TextActionButton(
+                        text = stringResource(R.string.settings_view_saved_password),
+                        onClick = { showPasswordList = true },
+                    )
+                    // 清空全库密码走危险档（淡红底 + 红字）：与下面二次确认的实心红
+                    // （DangerConfirmButton）形成强度递进，并排的两个文字按钮区分不出破坏性
+                    DangerActionButton(
+                        text = stringResource(R.string.settings_clear_saved_password),
                         onClick = {
                             // 娓呴櫎涓嶅彲鎾ら攢锛氬繀椤诲厛寮圭‘璁わ紝涓嶈兘涓€鐐瑰氨鎶规帀鍏ㄥ簱瀵嗙爜
                             showClearConfirm = true
                         },
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_clear_saved_password),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                    )
                 }
             }
             if (showClearConfirm) {
@@ -708,24 +711,20 @@ internal fun IngestionSettings(
                     title = stringResource(R.string.dialog_title_clear_saved_password),
                     icon = { Icon(Lucide.Trash2, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     confirmButton = {
-                        TextButton(
+                        // 清掉全库密码不可撤销，确认按钮用实心红（DangerConfirmButton），
+                        // 与入口的淡红（DangerActionButton）区分开
+                        DangerConfirmButton(
+                            text = stringResource(R.string.action_delete),
                             onClick = {
                                 ArchivePasswordStore.clear(composeContext)
                                 savedCount = 0
                                 showClearConfirm = false
                                 AppNoticeBus.success(title = clearedMsg)
                             },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_delete),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                        )
                     },
                     dismissButton = {
-                        TextButton(onClick = { showClearConfirm = false }) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
+                        TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showClearConfirm = false })
                     },
                 ) {
                     Text(
@@ -761,9 +760,8 @@ private fun SavedPasswordsDialog(
         title = stringResource(R.string.dialog_title_saved_passwords),
         icon = { Icon(Lucide.KeyRound, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_confirm))
-            }
+            // 只读列表的关闭出口，没有任何实际动作 → 弱化档
+            TextActionButton(text = stringResource(R.string.action_confirm), onClick = onDismiss)
         },
     ) {
         Column(
@@ -961,7 +959,10 @@ internal fun BilibiliSettings(
             title = stringResource(R.string.dialog_title_clear_bili_auth),
             icon = { Icon(Lucide.Eraser, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             confirmButton = {
-                Button(
+                // 销毁全部 SAF 授权不可恢复：确认按钮用实心红（DangerConfirmButton），
+                // 与入口的淡红（DangerActionButton，见上方「清除 B 站授权」）形成强度递进
+                DangerConfirmButton(
+                    text = stringResource(R.string.action_confirm_delete),
                     onClick = {
                         showClearAuthConfirm = false
                         // 鐪熸閿€姣侊細閲婃斁鍏ㄩ儴鎸佷箙鍖栨巿鏉冨苟娓呮帀 B 绔欐牴鐩綍璁剧疆
@@ -977,10 +978,9 @@ internal fun BilibiliSettings(
                         settingsViewModel.updateSetting(Settings.KEY_BILI_ROOT_URI, null)
                         AppNoticeBus.success(title = authRecordsDestroyedMsg)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) { Text(stringResource(R.string.action_confirm_delete)) }
+                )
             },
-            dismissButton = { TextButton(onClick = { showClearAuthConfirm = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showClearAuthConfirm = false }) },
         ) {
             Text(stringResource(R.string.dialog_msg_clear_bili_auth), style = MaterialTheme.typography.bodyMedium)
         }
@@ -1002,7 +1002,9 @@ internal fun BilibiliSettings(
             onDismissRequest = { showPrivilegedAdbDialog = false },
             title = stringResource(R.string.settings_title_adb_start_service_dialog),
             confirmButton = {
-                Button(
+                // 这份弹窗只有一个真实动作（复制命令），取消由 dismissButton 承担 → 主操作档
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_copy_command),
                     onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("pjm_start", adbCommand))
@@ -1010,9 +1012,9 @@ internal fun BilibiliSettings(
                         AppNoticeBus.info(title = copiedMsg)
                     },
                     enabled = adbCommand.isNotEmpty(),
-                ) { Text(stringResource(R.string.action_copy_command)) }
+                )
             },
-            dismissButton = { TextButton(onClick = { showPrivilegedAdbDialog = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showPrivilegedAdbDialog = false }) },
         ) {
             Column {
                 Text(stringResource(R.string.dialog_label_steps), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)

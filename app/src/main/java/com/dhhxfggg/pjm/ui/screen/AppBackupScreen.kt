@@ -36,8 +36,10 @@ import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PjmTextField
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AppBackupViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.BackupAppInfo
@@ -121,9 +123,12 @@ fun AppBackupScreen(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Lucide.ArrowLeft, stringResource(R.string.action_back))
-                        }
+                        // 顶栏返回：统一图标档，与其他页顶栏同一套。
+                        PjmIconButton(
+                            icon = Lucide.ArrowLeft,
+                            contentDescription = stringResource(R.string.action_back),
+                            onClick = onBack,
+                        )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 )
@@ -186,7 +191,11 @@ fun AppBackupScreen(
             onDismissRequest = { viewModel.dismissOutcome() },
             title = stringResource(R.string.app_backup_result_title),
             confirmButton = {
-                Button(onClick = { viewModel.dismissOutcome() }) { Text(stringResource(R.string.action_confirm)) }
+                // 结果弹窗只有「知道了」一个出口，做成用户回家的确认动作：主操作档。
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_confirm),
+                    onClick = { viewModel.dismissOutcome() },
+                )
             },
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -228,13 +237,13 @@ private fun AppBackupBottomBar(
 ) {
     Surface(color = Color.Transparent) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Button(
-                onClick = onBackup,
+            // 页面的唯一主操作（开始备份），走主操作档；禁用态由统一组件按 enabled 处理。
+            PrimaryActionButton(
+                text = stringResource(R.string.app_backup_action_backup, selectedCount),
                 enabled = selectedCount > 0 && !isRunning,
+                onClick = onBackup,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.app_backup_action_backup, selectedCount))
-            }
+            )
         }
     }
 }

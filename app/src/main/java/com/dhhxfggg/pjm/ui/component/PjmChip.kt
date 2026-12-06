@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.controlOutline
 
 /**
  * 可选芯片（FilterChip）的唯一入口。
@@ -59,9 +60,10 @@ fun PjmChip(
         border =
             BorderStroke(
                 width = 1.dp,
-                // 选中用主色（已有底色区分，边框只是强化）；未选中用 outline ——
-                // 同一套调色板里「标识控件边界」的那一档（浅 3.46:1 / 深 6.07:1）。
-                color = if (selected) scheme.primary else scheme.outline,
+                // 选中用主色（已有底色区分，边框只是强化）；
+                // 未选中走「控件边界」档：需要看得出是个可点胶囊，但不用深中性灰
+                // —— `outline` 的灰蓝色相与整套蓝色配色不是一套，夹在中间显得脏。
+                color = if (selected) scheme.primary else controlOutline,
             ),
     )
 }

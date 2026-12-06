@@ -229,30 +229,39 @@ fun PjmFolderPickerDialog(
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = {
-                            val docDir = currentDocDir
-                            if (docDir != null) {
-                                val parent = docDir.parentFile
-                                if (parent != null) {
-                                    currentDocDir = parent
-                                } else {
-                                    currentDocDir = null
-                                    currentTreeUri = null
-                                    currentRawDir =
-                                        File(Environment.getExternalStorageDirectory(), "Android/data")
+                        // 顶栏返回层级：统一图标档（无底色），与其他页顶栏一致。
+                        PjmIconButton(
+                            icon = Lucide.ChevronLeft,
+                            contentDescription = stringResource(R.string.action_go_back),
+                            onClick = {
+                                val docDir = currentDocDir
+                                if (docDir != null) {
+                                    val parent = docDir.parentFile
+                                    if (parent != null) {
+                                        currentDocDir = parent
+                                    } else {
+                                        currentDocDir = null
+                                        currentTreeUri = null
+                                        currentRawDir =
+                                            File(Environment.getExternalStorageDirectory(), "Android/data")
+                                    }
+                                } else if (currentRawDir.absolutePath != "/storage/emulated/0") {
+                                    currentRawDir = currentRawDir.parentFile ?: currentRawDir
                                 }
-                            } else if (currentRawDir.absolutePath != "/storage/emulated/0") {
-                                currentRawDir = currentRawDir.parentFile ?: currentRawDir
-                            }
-                        }) { Icon(Lucide.ChevronLeft, stringResource(R.string.action_go_back)) }
+                            },
+                        )
                     },
                     actions = {
-                        IconButton(onClick = {
-                            currentDocDir = null
-                            currentTreeUri = null
-                            currentRawDir =
-                                Environment.getExternalStorageDirectory()
-                        }) { Icon(Lucide.House, stringResource(R.string.filebrowser_go_home)) }
+                        PjmIconButton(
+                            icon = Lucide.House,
+                            contentDescription = stringResource(R.string.filebrowser_go_home),
+                            onClick = {
+                                currentDocDir = null
+                                currentTreeUri = null
+                                currentRawDir =
+                                    Environment.getExternalStorageDirectory()
+                            },
+                        )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 )
@@ -402,7 +411,10 @@ fun PjmFolderPickerDialog(
                 Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f), tonalElevation = 8.dp) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
-                        Button(
+                        // 「选定此目录」是弹窗的唯一主操作，走主操作档（自带图标间距）。
+                        PrimaryActionButton(
+                            text = stringResource(R.string.action_confirm_select),
+                            icon = Lucide.FolderCheck,
                             onClick = {
                                 val rawUri = Uri.fromFile(currentRawDir)
                                 val docDir = currentDocDir
@@ -441,12 +453,7 @@ fun PjmFolderPickerDialog(
                                     }
                                 onFolderSelected(selectedUri)
                             },
-                            shape = MaterialTheme.shapes.large,
-                        ) {
-                            Icon(Lucide.FolderCheck, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.action_confirm_select))
-                        }
+                        )
                     }
                 }
             }

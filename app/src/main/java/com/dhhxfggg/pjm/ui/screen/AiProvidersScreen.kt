@@ -29,7 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +65,7 @@ import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -1110,7 +1110,11 @@ private fun ActionRow(
         )
         when {
             trailingSwitch != null ->
-                Switch(
+                // 这是 SettingsButton 行尾的内嵌开关，不是独立设置行 ——
+                // `SettingsSwitch` 是一整行（自带图标+标题+描述），套进来会变成
+                // 「行中行」。但配色必须与 SettingsSwitch 用同一套，
+                // 否则同一个应用里两种开关长相不同。
+                PjmSwitch(
                     checked = trailingSwitch,
                     onCheckedChange = onSwitchChange,
                     enabled = enabled,

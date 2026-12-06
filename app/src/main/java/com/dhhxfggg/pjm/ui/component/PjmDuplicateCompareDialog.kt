@@ -85,13 +85,12 @@ fun PjmDuplicateCompareDialog(
         icon = { Icon(Lucide.Brush, null, tint = MaterialTheme.colorScheme.error) },
         title = stringResource(R.string.dialog_title_clean_duplicates_confirm),
         confirmButton = {
-            Button(
-                onClick = { onConfirm(selected.toList()) },
+            // 这是**二次确认删除**：用实心红的危险确认档，与淡红删除入口形成强度递进。
+            DangerConfirmButton(
+                text = stringResource(R.string.action_delete_selected, selected.size),
                 enabled = selected.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(R.string.action_delete_selected, selected.size))
-            }
+                onClick = { onConfirm(selected.toList()) },
+            )
         },
         dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
     ) {
@@ -108,20 +107,23 @@ fun PjmDuplicateCompareDialog(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = {
-                    if (isAllSelected) {
-                        selected.clear()
-                    } else {
-                        // 只选**推荐删除**的成员（#169）：
-                        // 旧实现选中 allMembers（含每组推荐保留的那一个），
-                        // 用户点「全选 → 确认」等于把每一组的所有副本（含原件）一起删掉，
-                        // 重复文件清理变成「整组抹除」。
-                        selected.clear()
-                        selected.addAll(recommendedMembers)
-                    }
-                }) {
-                    Text(if (isAllSelected) stringResource(R.string.action_deselect_all) else stringResource(R.string.action_select_all))
-                }
+                // 全选/取消全选只是弹窗正文里的辅助开关，不参与「主/次并排」层级，
+                // 因此用弱化的文字档，不抢删除确认按钮的视线。
+                TextActionButton(
+                    text = if (isAllSelected) stringResource(R.string.action_deselect_all) else stringResource(R.string.action_select_all),
+                    onClick = {
+                        if (isAllSelected) {
+                            selected.clear()
+                        } else {
+                            // 只选**推荐删除**的成员（#169）：
+                            // 旧实现选中 allMembers（含每组推荐保留的那一个），
+                            // 用户点「全选 → 确认」等于把每一组的所有副本（含原件）一起删掉，
+                            // 重复文件清理变成「整组抹除」。
+                            selected.clear()
+                            selected.addAll(recommendedMembers)
+                        }
+                    },
+                )
             }
 
             Text(

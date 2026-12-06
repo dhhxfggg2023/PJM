@@ -439,7 +439,8 @@ abstract class UnifiedComponentGuard : DefaultTask() {
             "PjmDivider.kt", // 分隔线的实现
             "PjmProgress.kt", // 进度指示的实现
             "PagerArrowButton.kt", // 翻页箭头的实现
-            "PjmIconCaption.kt", // 带注释的图标按钮的实现
+            "PjmTextField.kt", // 输入框的实现
+            "PjmSwitch.kt", // 开关配色的实现
             "SettingsComponents.kt", // SettingsSwitch 的实现
             "ThemeShowcase.kt", // 设计对照页：故意展示原始组件
         )
@@ -456,7 +457,7 @@ abstract class UnifiedComponentGuard : DefaultTask() {
         mapOf(
             "Button" to "PrimaryActionButton / TonalActionButton / DangerActionButton",
             "TextButton" to "TextActionButton",
-            "OutlinedButton" to "OutlinedActionButton",
+            "OutlinedButton" to "TonalActionButton（需要可见外形时）",
             "FilledTonalButton" to "TonalActionButton",
             "FilterChip" to "PjmChip",
             "HorizontalDivider" to "PjmDivider",
@@ -465,6 +466,8 @@ abstract class UnifiedComponentGuard : DefaultTask() {
             // IconButton 也收口了：统一走 PjmIconButton（带 iconSize / tint 参数）
             "IconButton" to "PjmIconButton",
             "Checkbox" to "PjmCheckbox",
+            "OutlinedTextField" to "PjmTextField",
+            "Switch" to "SettingsSwitch",
         )
 
     @TaskAction
@@ -476,13 +479,44 @@ abstract class UnifiedComponentGuard : DefaultTask() {
             .filter { it.isFile && it.extension == "kt" }
             .filter { it.name !in allowedFiles }
             .forEach { file ->
+                // 必须同时识别**精确 import** 与**通配 import**。
+                // 早期版本只匹配 `import androidx.compose.material3.Button` 这一种写法，
+                // 而项目里 20 多个文件写的是 `import androidx.compose.material3.*`，
+                // 于是守卫长期报「0 处违规」—— 它根本没在看这些文件，
+                // 45 处裸按钮因此一直合法存在。一个永远 PASS 的检查比没有检查更糟：
+                // 它让人相信已经收口了。
+                var wildcard = false
                 file.readLines().forEachIndexed { index, line ->
                     val trimmed = line.trim()
                     if (!trimmed.startsWith("import ")) return@forEachIndexed
+                    if (trimmed == "import androidx.compose.material3.*") {
+                        wildcard = true
+                        return@forEachIndexed
+                    }
                     guarded.forEach { (component, replacement) ->
                         if (trimmed == "import androidx.compose.material3.$component") {
                             val rel = file.relativeTo(root)
                             violations += "$rel:${index + 1} 直接引用了 $component —— 改用 $replacement"
+                        }
+                    }
+                }
+                if (!wildcard) return@forEach
+                // 通配 import 要看**实际调用点**，不能一见 `material3.*` 就报错：
+                // 只引入主题类、常量、Modifier 扩展的文件不该被误伤。
+                val rel = file.relativeTo(root)
+                file.readLines().forEachIndexed { index, line ->
+                    val trimmed = line.trim()
+                    if (trimmed.startsWith("import ") || trimmed.startsWith("*") || trimmed.startsWith("//")) {
+                        return@forEachIndexed
+                    }
+                    // 去掉行尾注释再判断，避免注释里提到组件名就误报
+                    val code = trimmed.substringBefore("//")
+                    guarded.forEach { (component, replacement) ->
+                        // 调用形态：`Foo(`，且前面不是标识符字符或点号
+                        // （排除 `Foo.bar(` 这类限定调用与 `MyFoo(` 这类自定义名字）
+                        val pattern = Regex("(?<![\\w.])" + Regex.escape(component) + "\\s*\\(")
+                        if (pattern.containsMatchIn(code)) {
+                            violations += "$rel:${index + 1} 直接调用了 $component —— 改用 $replacement"
                         }
                     }
                 }
@@ -508,6 +542,8 @@ abstract class UnifiedComponentGuard : DefaultTask() {
 tasks.register<UnifiedComponentGuard>("checkUnifiedComponents") {
     group = "verification"
     description = "守卫：UI 代码不得直接引用受统一组件管理的 Material 控件（E5）"
-    uiSourceDir.set(layout.projectDirectory.dir("src/main/java/com/dhhxfggg/pjm/ui"))
+    // 扫描整个包根而不是只扫 ui/：`MainActivity` 在包根下，
+    // 它里面也有裸 Button / OutlinedButton。只扫 ui/ 会漏掉它。
+    uiSourceDir.set(layout.projectDirectory.dir("src/main/java/com/dhhxfggg/pjm"))
     reportFile.set(layout.buildDirectory.file("reports/unified-components.txt"))
 }

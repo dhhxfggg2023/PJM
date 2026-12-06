@@ -51,12 +51,19 @@ import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.domain.ai.gate.ToolApprovalBus
 import com.dhhxfggg.pjm.domain.service.TakeoverNotifications
 import com.dhhxfggg.pjm.domain.util.*
+import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.EnhancedPasswordInput
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PjmNotice
 import com.dhhxfggg.pjm.ui.component.PjmNoticeHost
 import com.dhhxfggg.pjm.ui.component.PjmNoticeTone
 import com.dhhxfggg.pjm.ui.component.PjmToolApprovalDialog
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.component.UpdateNoticeBanner
 import com.dhhxfggg.pjm.ui.navigation.AppNavHost
 import com.dhhxfggg.pjm.ui.navigation.Screen
@@ -338,19 +345,20 @@ class MainActivity : ComponentActivity() {
                                     onDismissRequest = { deletePendingUris = null },
                                     title = stringResource(R.string.dialog_title_delete_original),
                                     confirmButton = {
-                                        Button(
+                                        DangerConfirmButton(
+                                            text = stringResource(R.string.action_confirm_delete),
                                             onClick = {
                                                 val toDelete = deletePendingUris ?: emptyList()
                                                 deletePendingUris = null
                                                 performFinalDelete(toDelete)
                                             },
-                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                        ) { Text(stringResource(R.string.action_confirm_delete)) }
+                                        )
                                     },
                                     dismissButton = {
-                                        TextButton(
+                                        TextActionButton(
+                                            text = stringResource(R.string.action_keep_original),
                                             onClick = { deletePendingUris = null },
-                                        ) { Text(stringResource(R.string.action_keep_original)) }
+                                        )
                                     },
                                 ) {
                                     // 与"清理重复文件"对话框一致 —— 展示可滚动的文件列表（缩略图+文件名+大小），
@@ -650,9 +658,9 @@ class MainActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isIndeterminate) {
                         // 不确定进度：无限循环圆环，不显示百分比
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 3.dp)
+                        PjmCircularProgress(size = 22.dp, strokeWidth = 3.dp)
                     } else {
-                        CircularProgressIndicator(progress = { animatedProgress }, modifier = Modifier.size(22.dp), strokeWidth = 3.dp)
+                        PjmCircularProgress(progress = animatedProgress, size = 22.dp, strokeWidth = 3.dp)
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(
@@ -670,28 +678,27 @@ class MainActivity : ComponentActivity() {
                     if (onCancel != null) {
                         Spacer(Modifier.width(4.dp))
                         // 核心新增：任务取消按钮 —— 进度条卡住时可随时中断
-                        IconButton(onClick = onCancel, modifier = Modifier.size(26.dp)) {
-                            Icon(
-                                Lucide.X,
-                                contentDescription = stringResource(R.string.content_desc_cancel_task),
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        PjmIconButton(
+                            icon = Lucide.X,
+                            contentDescription = stringResource(R.string.content_desc_cancel_task),
+                            onClick = onCancel,
+                            iconSize = 16.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 when {
                     isIndeterminate ->
                         // 不确定进度：无限循环线性条
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        PjmLinearProgress(modifier = Modifier.fillMaxWidth())
 
                     stages.size >= 2 ->
                         // 分阶段任务：一条进度条切成彩色分段，依次点亮，进度只会向前
                         StagedProgressBar(progress = animatedProgress, stages = stages)
 
                     else ->
-                        LinearProgressIndicator(progress = { animatedProgress }, Modifier.fillMaxWidth())
+                        PjmLinearProgress(progress = animatedProgress, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -771,12 +778,14 @@ class MainActivity : ComponentActivity() {
             title = stringResource(R.string.dialog_title_encrypted_archive),
             icon = { Icon(Lucide.LockKeyholeOpen, null, tint = MaterialTheme.colorScheme.primary) },
             confirmButton = {
-                Button(onClick = { onConfirm(password) }, enabled = password.isNotEmpty()) {
-                    Text(stringResource(R.string.action_confirm))
-                }
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_confirm),
+                    enabled = password.isNotEmpty(),
+                    onClick = { onConfirm(password) },
+                )
             },
             dismissButton = {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
             },
         ) {
             Column {
@@ -797,18 +806,21 @@ class MainActivity : ComponentActivity() {
             onDismissRequest = onDismiss,
             title = stringResource(R.string.share_to_pjm),
             confirmButton = {
-                Button(
-                    onClick = onStore,
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_store_and_classify),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                ) { Text(stringResource(R.string.action_store_and_classify)) }
+                    onClick = onStore,
+                )
             },
             dismissButton = {
-                OutlinedButton(
-                    onClick = onEncrypt,
+                // 次选动作：与主操作同样铺满、同样醒目层级差一档。
+                // 这里原本是 Material 的 OutlinedButton，边框色走 outlineVariant，
+                // 在深色档几乎看不见，和上面的实心主按钮并排时主次完全颠倒。
+                TonalActionButton(
+                    text = stringResource(R.string.action_pack_and_encrypt),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                ) { Text(stringResource(R.string.action_pack_and_encrypt)) }
+                    onClick = onEncrypt,
+                )
             },
         ) {
             Text(stringResource(R.string.dialog_msg_new_file_found), style = MaterialTheme.typography.bodyMedium)

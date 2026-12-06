@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.component.PjmSlider
+import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
@@ -162,28 +163,11 @@ internal fun SettingsSwitch(
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        // 开关配色统一由这里指定，不用 Material 默认值。
-        //
-        // 默认值在「开」态用 primary（跟主色走，没问题），但「关」态的轨道与滑块
-        // 会退到 surfaceVariant / outline —— 而这个应用的卡片本身是半透明 surface，
-        // 两者叠起来后「关」态看起来是一团**比周围更重的深灰**，
-        // 与相邻的「开」态开关不像同一套控件（实测截图里一眼能看出来）。
-        // 显式给一套：关 = 淡轨道 + 浅滑块；开 = 主色轨道。
-        Switch(
+        // 配色收在 PjmSwitch 里：独立设置行与列表行尾的内嵌开关共用同一套，
+        // 避免「改一处漏另一处」——这条以前真的发生过（两种开关长相不同）。
+        PjmSwitch(
             checked = checked,
             onCheckedChange = null,
-            colors =
-                SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    checkedBorderColor = MaterialTheme.colorScheme.primary,
-                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    // 用 outline 而不是 outlineVariant：后者是**分隔线**色，
-                    // 深色档 #41586B 压在页面底上只有 2.50:1、浅色档 #C7E2F2 只有 1.32:1，
-                    // 远低于 WCAG 1.4.11 对控件边界的 3:1 —— 开关「关」态的轮廓会看不见。
-                    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                ),
         )
     }
 }

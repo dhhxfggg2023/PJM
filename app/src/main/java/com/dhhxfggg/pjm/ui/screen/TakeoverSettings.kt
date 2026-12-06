@@ -34,9 +34,11 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.domain.service.TakeoverBackgroundPermission
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
-import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
 import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
 import com.dhhxfggg.pjm.ui.viewmodel.InstalledApp
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
@@ -330,21 +332,15 @@ private fun ManagedAppRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        // 单独的「✕」看不出是移除接管还是关闭弹窗，因此补一行小字
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconButton(onClick = onRemove) {
-                Icon(
-                    imageVector = Lucide.X,
-                    contentDescription = stringResource(R.string.takeover_remove_app),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            PjmButtonCaption(
-                caption = stringResource(R.string.hint_remove),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-            )
-        }
+        // 移除单个接管应用：走统一图标档，中性色不抢注意力；
+        // 「移除」的语义由 contentDescription 承担，读屏能念出来。
+        PjmIconButton(
+            icon = Lucide.X,
+            contentDescription = stringResource(R.string.takeover_remove_app),
+            onClick = onRemove,
+            iconSize = 18.dp,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -392,7 +388,10 @@ private fun TakeoverAppPickerDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.takeover_picker_title),
         confirmButton = {
-            Button(
+            // 「添加 N 个应用」是选择弹窗的唯一主操作，走主操作档。
+            PrimaryActionButton(
+                text = stringResource(R.string.takeover_picker_add, selected.size),
+                enabled = selected.isNotEmpty(),
                 onClick = {
                     selected.forEach { packageName ->
                         available
@@ -401,10 +400,9 @@ private fun TakeoverAppPickerDialog(
                     }
                     onDismiss()
                 },
-                enabled = selected.isNotEmpty(),
-            ) { Text(stringResource(R.string.takeover_picker_add, selected.size)) }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             when {

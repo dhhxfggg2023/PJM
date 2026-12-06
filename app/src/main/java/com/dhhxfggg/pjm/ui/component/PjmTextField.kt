@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.controlOutline
 
 /**
  * 输入框的唯一入口。
@@ -136,8 +137,10 @@ private fun textFieldColors(scheme: androidx.compose.material3.ColorScheme) =
     OutlinedTextFieldDefaults.colors(
         focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
         unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-        // 未聚焦：只留一个淡淡的轮廓（分隔线色，本来就不该抢眼）
-        unfocusedBorderColor = scheme.outlineVariant,
+        // 未聚焦用「控件边界」档（controlOutline，3.14:1）。
+        // 不要降到 outlineVariant（1.32:1）：输入框的标签是浮在边框缺口上的，
+        // 边框淡到看不见时，框会碎成几段，用户只能靠一块空白猜哪里能打字。
+        unfocusedBorderColor = controlOutline,
         // 已聚焦：主色，明确告诉用户「正在这里输入」
         focusedBorderColor = scheme.primary,
         // 光标也用主色，与聚焦边框同源

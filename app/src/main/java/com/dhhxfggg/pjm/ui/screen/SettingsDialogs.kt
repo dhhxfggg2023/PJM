@@ -20,6 +20,7 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCheckbox
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 
 @Composable
@@ -39,9 +40,12 @@ internal fun BiliScanResultDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.dialog_title_bili_detected),
         confirmButton = {
-            Button(onClick = {
-                onConfirm(selectedItems.toList())
-            }, enabled = selectedItems.isNotEmpty()) { Text(stringResource(R.string.action_import_bili_now)) }
+            // 「立即导入」是弹窗的唯一主操作，走主操作档。
+            PrimaryActionButton(
+                text = stringResource(R.string.action_import_bili_now),
+                enabled = selectedItems.isNotEmpty(),
+                onClick = { onConfirm(selectedItems.toList()) },
+            )
         },
         dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
     ) {
@@ -96,9 +100,12 @@ internal fun BiliMergedResultDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.dialog_title_bili_merged_detected),
         confirmButton = {
-            Button(onClick = {
-                onConfirm(selectedItems.toList())
-            }, enabled = selectedItems.isNotEmpty()) { Text(stringResource(R.string.action_import_bili_merged_now)) }
+            // 「导入合并后的视频」同样是弹窗唯一主操作，走主操作档，与上一个弹窗保持一致。
+            PrimaryActionButton(
+                text = stringResource(R.string.action_import_bili_merged_now),
+                enabled = selectedItems.isNotEmpty(),
+                onClick = { onConfirm(selectedItems.toList()) },
+            )
         },
         dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
     ) {

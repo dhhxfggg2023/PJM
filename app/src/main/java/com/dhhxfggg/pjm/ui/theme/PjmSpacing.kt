@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
@@ -118,6 +120,20 @@ object AppShapes {
     /** 输入框 */
     val field = RoundedCornerShape(18.dp)
 }
+
+/**
+ * 控件边界色：按钮/输入框/芯片/开关/复选框的轮廓都取它。
+ *
+ * 为什么需要独立一档见 `Color.kt` 里 `ControlOutlineLight` 的说明 ——
+ * 简言之：`outline` 太灰太深（3.46:1 且中和了整套蓝色配色），
+ * `outlineVariant` 太淡（1.32:1，框会看不见），中间缺一档。
+ *
+ * 用 `MaterialTheme.colorScheme` 取不到（它不是 Material 标准槽），
+ * 所以这里按明暗直接给值。
+ */
+val controlOutline: Color
+    @Composable
+    get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) ControlOutlineDark else ControlOutlineLight
 
 /**
  * 彩色图标底块上，图标该用什么颜色。

@@ -1,4 +1,4 @@
-﻿package com.dhhxfggg.pjm.ui.screen
+package com.dhhxfggg.pjm.ui.screen
 
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -65,6 +65,7 @@ import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmRenameDialog
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.SelectableFileCard
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -284,7 +285,10 @@ fun FileViewerScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    // 返回/退出多选是顶栏图标按钮，统一走 PjmIconButton（命中区 48dp 由组件负责）。
+                    PjmIconButton(
+                        icon = if (uiState.isBatchMode) Lucide.X else Lucide.ArrowLeft,
+                        contentDescription = stringResource(if (uiState.isBatchMode) R.string.action_close else R.string.action_back),
                         onClick = {
                             if (uiState.isBatchMode) {
                                 fileViewModel.setBatchMode(false)
@@ -293,12 +297,7 @@ fun FileViewerScreen(
                                 onBack()
                             }
                         },
-                    ) {
-                        Icon(
-                            if (uiState.isBatchMode) Lucide.X else Lucide.ArrowLeft,
-                            stringResource(if (uiState.isBatchMode) R.string.action_close else R.string.action_back),
-                        )
-                    }
+                    )
                 },
                 actions = {
                     if (uiState.isBatchMode) {
@@ -457,7 +456,9 @@ fun FileViewerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(
+                        // 「重建索引」是次选动作（旁边就是提示文案），用弱化的文字档，不抢视线。
+                        TextActionButton(
+                            text = stringResource(R.string.action_rebuild_index),
                             enabled = !rebuildingIndex,
                             onClick = {
                                 rebuildingIndex = true
@@ -471,7 +472,7 @@ fun FileViewerScreen(
                                     }
                                 }
                             },
-                        ) { Text(stringResource(R.string.action_rebuild_index)) }
+                        )
                     }
                 }
             }
@@ -760,19 +761,26 @@ fun FileViewerScreen(
             title = stringResource(R.string.dialog_title_details),
             confirmButton = {
                 if (entity.extension == "pjm") {
-                    Button(onClick = {
-                        fileForDetails = null
-                        fileViewModel.extractPjmToCabinet(entity)
-                    }) { Text(stringResource(R.string.action_extract_now)) }
+                    // 详情弹窗的确认操作 = 本弹窗唯一的主操作，走主操作档。
+                    PrimaryActionButton(
+                        text = stringResource(R.string.action_extract_now),
+                        onClick = {
+                            fileForDetails = null
+                            fileViewModel.extractPjmToCabinet(entity)
+                        },
+                    )
                 } else {
-                    Button(onClick = {
-                        if (isViewerSupported(entity)) {
-                            onNavigateToMediaDetail(entity.relativePath)
-                        } else {
-                            scope.launch { openFile(context, entity) }
-                        }
-                        fileForDetails = null
-                    }) { Text(stringResource(R.string.action_open)) }
+                    PrimaryActionButton(
+                        text = stringResource(R.string.action_open),
+                        onClick = {
+                            if (isViewerSupported(entity)) {
+                                onNavigateToMediaDetail(entity.relativePath)
+                            } else {
+                                scope.launch { openFile(context, entity) }
+                            }
+                            fileForDetails = null
+                        },
+                    )
                 }
             },
             dismissButton = { TextActionButton(text = stringResource(R.string.action_close), onClick = { fileForDetails = null }) },

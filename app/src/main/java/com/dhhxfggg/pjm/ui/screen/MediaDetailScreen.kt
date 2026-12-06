@@ -60,9 +60,11 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.PlayMode
 import com.dhhxfggg.pjm.domain.util.SleepTimerController
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
-import com.dhhxfggg.pjm.ui.component.PjmIconWithCaption
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.component.VideoControlBar
 import com.dhhxfggg.pjm.ui.component.VideoSurface
 import com.dhhxfggg.pjm.ui.component.ZoomableCabinetImage
@@ -610,26 +612,25 @@ private fun VideoPage(
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(
+                        // 中间按钮用实心白圆配深色图标：半透明黑圆压在画面上时，
+                        // 遇到暗场景几乎看不见按钮边界。
+                        // 54dp 的实心圆照旧由调用方的 modifier 给：组件内层的 size(48) 会被
+                        // 这层固定约束夹成 54，命中区因此反而更大（原来也是这么写的）。
+                        PjmIconButton(
+                            icon = if (progress.isPlaying) Lucide.Pause else Lucide.Play,
+                            contentDescription =
+                                stringResource(if (progress.isPlaying) R.string.action_pause else R.string.action_play),
                             onClick = {
                                 if (player.isPlaying) player.pause() else player.play()
                                 showControls = true
                             },
-                            // 中间按钮用实心白圆配深色图标：半透明黑圆压在画面上时，
-                            // 遇到暗场景几乎看不见按钮边界。
                             modifier =
                                 Modifier
                                     .size(54.dp)
                                     .background(Color.White.copy(alpha = 0.92f), CircleShape),
-                        ) {
-                            Icon(
-                                imageVector = if (progress.isPlaying) Lucide.Pause else Lucide.Play,
-                                contentDescription =
-                                    stringResource(if (progress.isPlaying) R.string.action_pause else R.string.action_play),
-                                tint = Color.Black.copy(alpha = 0.8f),
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
+                            iconSize = 28.dp,
+                            tint = Color.Black.copy(alpha = 0.8f),
+                        )
                     }
                 }
                 // 控制条和发现页共用一份；全屏 / 竖屏切换：想躺着看就全屏，想竖着刷就保持竖屏
@@ -966,7 +967,9 @@ private fun AudioViewer(
                 // 两个独立开关会在「随机 + 单曲循环」同时打开时让 ExoPlayer 在随机队列里死循环同一首；
                 // 单一枚举下不存在这种组合。
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(
+                    PjmIconButton(
+                        icon = playModeIcon(playMode),
+                        contentDescription = stringResource(R.string.play_mode_next),
                         onClick = {
                             // 先更新 UI 再写播放器：轮询 400ms 后才回读，先改状态按钮不会闪一下旧模式
                             val next = playMode.next()
@@ -974,18 +977,13 @@ private fun AudioViewer(
                             lastModeSetAt = SystemClock.elapsedRealtime()
                             applyPlayMode(controller, next)
                         },
-                    ) {
-                        Icon(
-                            imageVector = playModeIcon(playMode),
-                            contentDescription = stringResource(R.string.play_mode_next),
-                            tint =
-                                if (playMode == PlayMode.SEQUENTIAL) {
-                                    Color.White.copy(alpha = 0.6f)
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                        )
-                    }
+                        tint =
+                            if (playMode == PlayMode.SEQUENTIAL) {
+                                Color.White.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                    )
                     // 大字号下模式名可能变长，限一行省略，避免把控制条撑破
                     Text(
                         stringResource(playModeLabelRes(playMode)),
@@ -995,35 +993,28 @@ private fun AudioViewer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                // 跳过/队列这三个按钮只有图标，补一行小字说明它们各是做什么的
-                PjmIconWithCaption(
+                PjmIconButton(
                     icon = Lucide.SkipBack,
                     contentDescription = stringResource(R.string.cd_previous),
-                    caption = stringResource(R.string.hint_previous),
                     onClick = { controller?.seekToPreviousMediaItem() },
-                    iconTint = Color.White,
-                    captionColor = Color.White.copy(alpha = 0.7f),
+                    tint = Color.White,
                     iconSize = 32.dp,
                 )
                 AudioPlayPauseButton(progress = progress, controller = controller)
-                PjmIconWithCaption(
+                PjmIconButton(
                     icon = Lucide.SkipForward,
                     contentDescription = stringResource(R.string.cd_next),
-                    caption = stringResource(R.string.hint_next),
                     onClick = { controller?.seekToNextMediaItem() },
-                    iconTint = Color.White,
-                    captionColor = Color.White.copy(alpha = 0.7f),
+                    tint = Color.White,
                     iconSize = 32.dp,
                 )
                 // 队列入口：音频播放器不再有倍速按钮，这里补回一个同样大小的占位，
                 // 让上一首/播放/下一首保持居中；右侧按钮是定时关闭的入口对齐位
-                PjmIconWithCaption(
+                PjmIconButton(
                     icon = Lucide.ListMusic,
                     contentDescription = stringResource(R.string.playlist_title, queue.size),
-                    caption = stringResource(R.string.hint_queue),
                     onClick = { showPlaylist = true },
-                    iconTint = Color.White.copy(alpha = 0.6f),
-                    captionColor = Color.White.copy(alpha = 0.5f),
+                    tint = Color.White.copy(alpha = 0.6f),
                     iconSize = 24.dp,
                 )
             }
@@ -1034,25 +1025,26 @@ private fun AudioViewer(
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 if (lyrics.isNotEmpty()) {
-                    TextButton(onClick = { showLyrics = true }) {
-                        Text(stringResource(R.string.player_lyrics), color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-                    }
+                    // 音频页底是**恒定的黑色**（不随明暗主题变），所以不能用只在文字色上做文章的
+                    // 弱化档：浅色主题下 primary 是深蓝，压在黑底上对比度不够。
+                    // 次要档自带淡主色底，两种主题下都自成一块、字色由组件保证。
+                    TonalActionButton(
+                        text = stringResource(R.string.player_lyrics),
+                        onClick = { showLyrics = true },
+                    )
                 }
                 // 定时关闭：分钟制与按首数制共用一个入口，点哪个是哪个（两者严格互斥）
                 Box {
                     var sleepMenu by remember { mutableStateOf(false) }
-                    TextButton(onClick = { sleepMenu = true }) {
-                        Text(
-                            text =
-                                when {
-                                    sleepTimer.songs > 0 -> stringResource(R.string.sleep_timer_songs, sleepTimer.songs)
-                                    sleepTimer.leftMs > 0L -> stringResource(R.string.sleep_timer_left, formatPlaybackTime(sleepTimer.leftMs))
-                                    else -> stringResource(R.string.audio_sleep_timer)
-                                },
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
-                        )
-                    }
+                    TonalActionButton(
+                        text =
+                            when {
+                                sleepTimer.songs > 0 -> stringResource(R.string.sleep_timer_songs, sleepTimer.songs)
+                                sleepTimer.leftMs > 0L -> stringResource(R.string.sleep_timer_left, formatPlaybackTime(sleepTimer.leftMs))
+                                else -> stringResource(R.string.audio_sleep_timer)
+                            },
+                        onClick = { sleepMenu = true },
+                    )
                     DropdownMenu(expanded = sleepMenu, onDismissRequest = { sleepMenu = false }) {
                         listOf(0, 15, 30, 45, 60, 90).forEach { minutes ->
                             val current = sleepTimer.minutes == minutes && sleepTimer.songs == 0
@@ -1327,9 +1319,11 @@ private fun UnsupportedViewer(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.error_unsupported_preview), color = Color.White)
             Spacer(Modifier.height(14.dp))
-            Button(onClick = { FileUtils.openFileWithSystemApp(context, file) }) {
-                Text(stringResource(R.string.action_open_with_system))
-            }
+            // 兜底页唯一的出路，就是这一页的主操作，走主操作档。
+            PrimaryActionButton(
+                text = stringResource(R.string.action_open_with_system),
+                onClick = { FileUtils.openFileWithSystemApp(context, file) },
+            )
         }
         ViewerTopBar(title = "", onBack = onBack, modifier = Modifier.align(Alignment.TopCenter))
     }
@@ -1354,9 +1348,13 @@ private fun ViewerTopBar(
     ) {
         // 返回是通用图标，不再加小字。
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconButton(onClick = onBack) {
-                Icon(Lucide.ArrowLeft, stringResource(R.string.action_back), tint = Color.White)
-            }
+            // 顶栏压在黑色半透明浮层上，必须显式给白色：默认的 onSurfaceVariant 会糊进背景。
+            PjmIconButton(
+                icon = Lucide.ArrowLeft,
+                contentDescription = stringResource(R.string.action_back),
+                onClick = onBack,
+                tint = Color.White,
+            )
         }
         Text(
             text = title,
