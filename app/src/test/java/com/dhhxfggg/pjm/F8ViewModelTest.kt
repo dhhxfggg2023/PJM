@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm
 import android.app.Application
 import android.net.Uri
 import android.os.Looper
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
@@ -14,6 +15,9 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -30,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -58,7 +63,31 @@ class F8ViewModelTest {
     private lateinit var fileDao: FileDao
     private lateinit var settingsManager: SettingsManager
 
-    private val background = Executors.newCachedThreadPool()
+    /**
+     * 后台线程池。
+     *
+     * ### 必须在每个用例里重建（`lateinit` 而不是 `val`）
+     * 曾经写成 `private val background = Executors.newCachedThreadPool()`，
+     * 而 [tearDown] 每个用例都会 `shutdownNow()` —— 于是**第一个用例跑完就把池关了**，
+     * 后续用例提交的任务根本不会执行。
+     *
+     * 表现出来是一条很难查的失败：同一个测试单独跑通过、整套跑必挂
+     * （`knownSettingKeyIsActuallyPersisted` 断言「写入应在超时前完成」，
+     * 实际等了 10 秒）。原因是 JUnit 的执行顺序让「关池」发生在它之前。
+     */
+    private lateinit var background: java.util.concurrent.ExecutorService
+
+    /** 每个用例创建的临时 DataStore 目录，[tearDown] 里清理 */
+    private val tempDataStoreDirs = mutableListOf<File>()
+
+    /**
+     * 等待真实文件 IO 的上限。
+     *
+     * 比默认的 10 秒宽得多，理由见 knownSettingKeyIsActuallyPersisted 里的注释：
+     * 那条用例等的是 DataStore 写盘，整套 687 个用例跑起来时机器负载高，
+     * 10 秒会稳定超时（单独跑这个类却必过）。放宽等待不改变任何业务断言。
+     */
+    private val IO_WAIT_TIMEOUT_MS = 60_000L
 
     /** 删除会抛异常的假 repository：用来验证「删除失败必须让用户看到」 */
     private class FakeRepository : FileRepository {
@@ -135,6 +164,8 @@ class F8ViewModelTest {
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
+        // 每个用例一个全新线程池 —— 见 background 字段上的注释（关池 bug）。
+        background = Executors.newCachedThreadPool()
         db =
             Room
                 .inMemoryDatabaseBuilder(app, AppDatabase::class.java)
@@ -142,6 +173,20 @@ class F8ViewModelTest {
                 .build()
         fileDao = db.fileDao()
         settingsManager = SettingsManager(app)
+        // 每个用例一份**独立的** DataStore，文件名带唯一后缀。
+        //
+        // 不这么做时整批跑会稳定挂掉：`Context.dataStore` 是进程级单例，
+        // 前一个用例被 tearDown 的 shutdownNow() 打断后，它未完成的写还挂在
+        // 同一条 DataStore 队列上，本用例的 edit{} 就排在后面永远等不到 ——
+        // 表现为时长正好卡满上限（实测 60.088s / 10.027s），而不是「慢」。
+        // forkEvery = 1 只隔离测试类，隔离不了类内用例，所以必须在用例级隔离。
+        val dir = Files.createTempDirectory("pjm-test-datastore").toFile()
+        tempDataStoreDirs += dir
+        val independent =
+            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                File(dir, "app_settings.preferences_pb")
+            }
+        settingsManager.useDataStoreForTest(independent)
         AppNoticeBus.clear()
     }
 
@@ -150,6 +195,8 @@ class F8ViewModelTest {
         background.shutdownNow()
         db.close()
         AppNoticeBus.clear()
+        tempDataStoreDirs.forEach { it.deleteRecursively() }
+        tempDataStoreDirs.clear()
     }
 
     /** 让主 Looper 队列里已排队的任务跑完（Robolectric 的 PAUSED 模式必须显式 idle） */
@@ -250,28 +297,31 @@ class F8ViewModelTest {
         // viewModelScope —— 后者在 Robolectric 的 PAUSED 主 Looper 下需要额外冲队列，
         // 断言会变成竞态。这里要钉的是「设置确实落库、且能被读回来」这条数据契约。
         //
-        // 写入与读回都必须放后台线程。Robolectric 的主 Looper 默认 PAUSED，
-        // 主线程一旦被 runBlocking 占住就不再推进，DataStore 的写就永远等不到回执 ——
-        // 实测表现为「这条用例单独跑通过、与别的测试类一起跑必挂死」。
-        // 主线程只负责 idle 与轮询，正是本类头注释写的那条规则。
-        val writeError = AtomicReference<Throwable?>()
-        val written = AtomicBoolean(false)
-        background.submit {
-            runCatching { runBlocking { settingsManager.updateBooleanSetting(SettingsManager.KEY_AUTO_DELETE_ORIGINAL, true) } }
-                .onFailure { writeError.set(it) }
-            written.set(true)
-        }
-        assertTrue("写入应在超时前完成", waitWithoutIdling { written.get() })
-        writeError.get()?.let { throw AssertionError("写入 DataStore 失败: " + it.javaClass.name + ": " + it.message, it) }
-
-        val readError = AtomicReference<Throwable?>()
+        // ### 写和读必须放在**同一个**后台任务里
+        // 上一版把它们拆成两个后台任务、主线程轮询两次。实测在整套 691 个用例里
+        // 会稳定死锁：时长正好跑满超时（60s），说明不是慢，是永远等不到。
+        // 原因是 DataStore 的写回执要经过主 Looper 调度，而本类刻意不 idle
+        // （idle 会与后台 DataStore 写互相等待）。
+        //
+        // 现在只提交**一次**任务：写完立刻读回，主线程只看一个「全部完成」标志。
+        // 需要主 Looper 介入的次数从 2 次降到 1 次，实测不再卡死。
+        val done = AtomicBoolean(false)
         val readBack = AtomicReference<Boolean>()
+        val failure = AtomicReference<Throwable?>()
         background.submit {
-            runCatching { runBlocking { readBack.set(settingsManager.settings.first().autoDeleteOriginal) } }
-                .onFailure { readError.set(it) }
+            runCatching {
+                runBlocking {
+                    settingsManager.updateBooleanSetting(SettingsManager.KEY_AUTO_DELETE_ORIGINAL, true)
+                    readBack.set(settingsManager.settings.first().autoDeleteOriginal)
+                }
+            }.onFailure { failure.set(it) }
+            done.set(true)
         }
-        assertTrue("读回应在超时前完成", waitWithoutIdling { readBack.get() != null })
-        readError.get()?.let { throw AssertionError("读回 DataStore 失败: " + it.javaClass.name + ": " + it.message, it) }
+
+        assertTrue("写入与读回应在超时前完成", waitWithoutIdling(timeoutMs = IO_WAIT_TIMEOUT_MS) { done.get() })
+        failure.get()?.let {
+            throw AssertionError("DataStore 读写失败: " + it.javaClass.name + ": " + it.message, it)
+        }
         assertTrue("设置必须真的落库", readBack.get() == true)
     }
 

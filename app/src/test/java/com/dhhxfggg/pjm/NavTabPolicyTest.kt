@@ -45,9 +45,10 @@ class NavTabPolicyTest {
 
     @Test
     fun order_followsDeclaration() {
-        // 过滤不能打乱顺序：底栏顺序必须与 NavTab 声明一致，否则位置会随设置跳变
+        // 过滤不能打乱顺序：底栏顺序必须与 NavTab 声明一致，否则位置会随设置跳变。
+        // 隐藏「发现」后剩下主页 / 聊天 / 设置 —— 顺序与声明一致。
         val visible = NavTabPolicy.visibleTabs(setOf(NavTab.DISCOVERY.id))
-        assertEquals(listOf(NavTab.HOME, NavTab.SETTINGS), visible)
+        assertEquals(listOf(NavTab.HOME, NavTab.CHAT, NavTab.SETTINGS), visible)
     }
 
     @Test

@@ -35,7 +35,10 @@ class AiEngineTest {
                 reason = if (available) null else "不可用",
             )
 
-        override suspend fun generate(request: AiRequest): AiResult {
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult {
             if (throwOnGenerate) throw IllegalStateException("boom")
             return result
         }

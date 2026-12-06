@@ -91,12 +91,95 @@ class DatabaseMigrationTest {
         assertFalse(tableExists(raw, "novels"))
     }
 
+    /**
+     * v22 → v23：会话新增 `personaId`，老会话必须读成 NULL（= 跟随默认人格）。
+     *
+     * ### 为什么 NULL 而不能给个默认 id
+     * v22 及之前根本没有「每会话人格」这回事 —— 那些会话用的是全局那份人格。
+     * 迁移时若填一个具体人格 id，等于凭空断言「这个老对话一直用的是它」；
+     * 而 NULL 的语义正好是「没单独指定，跟随默认」，与老行为完全一致。
+     *
+     * 反过来，若这一列是 NOT NULL 而无默认值，ALTER TABLE 会直接失败 ——
+     * 表现是「升级后应用打不开」。
+     */
+    @Test
+    fun migration22To23_addsNullablePersonaId() {
+        val raw = db.openHelper.writableDatabase
+        // 先把库降回 v22 的 chat_sessions 形态
+        raw.execSQL("DROP TABLE IF EXISTS `chat_sessions_v22`")
+        raw.execSQL(
+            "CREATE TABLE `chat_sessions_v22` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                "`archived` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        raw.execSQL("DROP TABLE `chat_sessions`")
+        raw.execSQL("ALTER TABLE `chat_sessions_v22` RENAME TO `chat_sessions`")
+        raw.execSQL(
+            "INSERT INTO `chat_sessions` (id, title, createdAt, updatedAt, archived) " +
+                "VALUES ('s-old', '老会话', 1700000000000, 1700000000000, 0)",
+        )
+
+        val migration = AppDatabase.MIGRATIONS.first { it.endVersion == 23 }
+        migration.migrate(raw)
+
+        raw.query("SELECT personaId FROM chat_sessions WHERE id = 's-old'").use {
+            assertTrue("老会话必须仍可读", it.moveToFirst())
+            assertTrue("老会话的 personaId 必须是 NULL（= 跟随默认人格）", it.isNull(0))
+        }
+    }
+
     private fun tableExists(
         db: SupportSQLiteDatabase,
         name: String,
     ): Boolean {
         val sql = "SELECT name FROM sqlite_master WHERE type='table' AND name = ?"
         return db.query(sql, arrayOf(name)).use { it.moveToFirst() }
+    }
+
+    /**
+     * v20 → v21：聊天消息表新增四列 token 用量，且**老行为 0 而不是 NULL**。
+     *
+     * ### 为什么 0 与 NULL 的区别要钉住
+     * 实体里这四列是 `Int`（非空），迁移若给 NULL，Room 读回时会抛
+     * `NullPointerException`/`IllegalStateException` —— 表现是「聊天记录一打开就崩」，
+     * 而那是用户最不愿丢的东西。
+     * 0 的语义是「没有统计」（老消息、或服务端没给 usage），
+     * 界面据此不显示；这与「消耗了 0 个 token」是两件事，不能混。
+     */
+    @Test
+    fun migration20To21_addsTokenColumnsWithZeroDefaults() {
+        val raw = db.openHelper.writableDatabase
+        // 先把库降回 v20 的列形态：新建的库已经是 v21，不会再有「加列」这件事。
+        raw.execSQL("DROP TABLE IF EXISTS `chat_messages_v20`")
+        raw.execSQL(
+            "CREATE TABLE `chat_messages_v20` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`sessionId` TEXT NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `source` TEXT NOT NULL, `toolName` TEXT, " +
+                "`toolCallId` TEXT, `reasoning` TEXT)",
+        )
+        raw.execSQL("DROP TABLE `chat_messages`")
+        raw.execSQL("ALTER TABLE `chat_messages_v20` RENAME TO `chat_messages`")
+        raw.execSQL(
+            "INSERT INTO `chat_messages` (sessionId, role, content, createdAt, source) " +
+                "VALUES ('s1', 'assistant', '老消息', 1700000000000, 'remote')",
+        )
+
+        val migration = AppDatabase.MIGRATIONS.first { it.endVersion == 21 }
+        migration.migrate(raw)
+
+        // 四列必须都读得出来且是 0（不是 NULL）：实体里它们是 Int，
+        // 迁移给 NULL 的话 Room 读回时会抛异常 —— 表现是「聊天记录打不开」。
+        val cursor =
+            raw.query(
+                "SELECT promptTokens, completionTokens, reasoningTokens, requestRounds FROM chat_messages",
+            )
+        cursor.use {
+            assertTrue("老行必须在迁移后仍可读", it.moveToFirst())
+            repeat(4) { index ->
+                assertEquals("第 ${index + 1} 列的老值应为 0", 0, it.getInt(index))
+                assertFalse("第 ${index + 1} 列不能是 NULL", it.isNull(index))
+            }
+        }
     }
 
     /**
