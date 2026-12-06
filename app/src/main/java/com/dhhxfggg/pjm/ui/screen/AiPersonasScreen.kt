@@ -21,7 +21,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,12 +40,13 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiPersona
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
-import com.dhhxfggg.pjm.ui.component.OutlinedActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
@@ -185,10 +185,9 @@ private fun PersonaListPage(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    // 用描边按钮而不是纯文字按钮：它独立浮在卡片列表下面，
-                    // 没有容器可依附，纯文字看起来就是一段加粗的蓝色正文 ——
-                    // 用户看不出这里是个可点的入口。
-                    OutlinedActionButton(
+                    // 它独立浮在卡片列表下面、没有容器可依附，纯文字会被当成正文。
+                    // 用淡主色底给出「这是个控件」的外形，但不画边框。
+                    TonalActionButton(
                         text = stringResource(R.string.ai_personas_add),
                         icon = iconPack.actionPlus,
                         onClick = onAdd,
@@ -388,31 +387,33 @@ private fun PersonaDetailPage(
         // ---- 名字与内容 ----
         SettingsCategory(title = stringResource(R.string.ai_personas_section_body)) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.CardPadding, vertical = 4.dp)) {
-                OutlinedTextField(
+                PjmTextField(
                     value = name,
                     onValueChange = { name = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.ai_personas_label_name)) },
-                    supportingText = { Text(stringResource(R.string.ai_personas_desc_name)) },
+                    label = stringResource(R.string.ai_personas_label_name),
+                    supportingText = stringResource(R.string.ai_personas_desc_name),
                     singleLine = true,
                 )
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                PjmTextField(
                     value = body,
                     onValueChange = { body = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.ai_personas_label_style)) },
-                    supportingText = { Text(stringResource(R.string.ai_personas_desc_style)) },
+                    label = stringResource(R.string.ai_personas_label_style),
+                    supportingText = stringResource(R.string.ai_personas_desc_style),
+                    singleLine = false,
                     minLines = 5,
                     maxLines = 12,
                 )
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                PjmTextField(
                     value = rules,
                     onValueChange = { rules = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.ai_personas_label_rules)) },
-                    supportingText = { Text(stringResource(R.string.ai_personas_desc_rules)) },
+                    label = stringResource(R.string.ai_personas_label_rules),
+                    supportingText = stringResource(R.string.ai_personas_desc_rules),
+                    singleLine = false,
                     minLines = 2,
                     maxLines = 8,
                 )
@@ -444,7 +445,10 @@ private fun PersonaDetailPage(
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
                 )
                 if (!isDefault) {
-                    PrimaryActionButton(
+                    // 次操作而不是主操作：这一页的主操作是上面的「保存」，
+                    // 两个主色渐变按钮同屏时没有任何视觉线索说明哪个更重要。
+                    // 「设为默认」是状态切换，与传输页的「停止」同档。
+                    TonalActionButton(
                         text = stringResource(R.string.ai_personas_set_default),
                         icon = iconPack.actionCheck,
                         modifier = Modifier.fillMaxWidth(),

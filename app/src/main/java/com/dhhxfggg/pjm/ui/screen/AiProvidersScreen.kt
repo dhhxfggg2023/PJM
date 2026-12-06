@@ -28,7 +28,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -62,14 +61,15 @@ import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
-import com.dhhxfggg.pjm.ui.component.OutlinedActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
@@ -268,8 +268,9 @@ private fun ProviderListPage(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    // 同人格页：独立浮在列表末尾，需要可见边界才看得出是可点入口
-                    OutlinedActionButton(
+                    // 独立浮在列表末尾，需要可见的控件外形才看得出是可点入口。
+                    // 用淡主色底而不是描边：底块已足够标识控件，浅底上画线只会突兀。
+                    TonalActionButton(
                         text = stringResource(R.string.ai_providers_add),
                         icon = iconPack.actionImport,
                         onClick = onAdd,
@@ -631,11 +632,11 @@ private fun BasicSection(
             // 每敲一个字符就写一次 DataStore，输入法联想时会把光标顶掉。
             var name by remember(profile.id, profile.name) { mutableStateOf(profile.name) }
             var baseUrl by remember(profile.id, profile.baseUrl) { mutableStateOf(profile.baseUrl) }
-            OutlinedTextField(
+            PjmTextField(
                 value = name,
                 onValueChange = { name = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.ai_providers_label_name)) },
+                label = stringResource(R.string.ai_providers_label_name),
                 singleLine = true,
                 trailingIcon = {
                     if (name != profile.name) {
@@ -648,12 +649,12 @@ private fun BasicSection(
                 },
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            PjmTextField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.ai_label_base_url)) },
-                supportingText = { Text(stringResource(R.string.ai_desc_base_url)) },
+                label = stringResource(R.string.ai_label_base_url),
+                supportingText = stringResource(R.string.ai_desc_base_url),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 trailingIcon = {
@@ -754,9 +755,9 @@ private fun ModelsSection(
                 if (isDetecting) {
                     PjmCircularProgress(size = 16.dp, strokeWidth = 1.8.dp)
                 } else {
-                    // 描边而不是纯文字：这个按钮旁边是一行说明文字，
-                    // 纯文字时两者视觉上毫无区别，用户分不清哪句能点。
-                    OutlinedActionButton(
+                    // 弱化档：左侧只是灰色状态小字，不是另一个操作；
+                    // 文字本身有主色 + 图标 + 字重差，已经足够区别于说明文字。
+                    TextActionButton(
                         text =
                             stringResource(
                                 if (profile.models.isEmpty() || !modelsVerified) {
@@ -784,8 +785,10 @@ private fun ModelsSection(
                     )
                 }
                 if (hiddenCount > 0) {
-                    // 折叠入口给描边：它夹在模型行之间，纯文字会被当成列表里的说明行
-                    OutlinedActionButton(
+                    // 弱化档：它夹在模型行之间，而模型行本身无边框、整行可点，
+                    // 这里还带 chevron —— 外围已经充分说明「能展开」。
+                    // 套描边会让这一行比它上下所有真实条目都更抢眼，正好主次颠倒。
+                    TextActionButton(
                         text =
                             stringResource(
                                 if (showAllModels) {
@@ -993,13 +996,14 @@ private fun CredentialSection(
                     color = if (needsKey && !hasKey) scheme.error else scheme.onSurfaceVariant,
                 )
             }
-            // 「切换 Key」单独占一行、下面是卡片边界，纯文字会被当成普通链接
-            OutlinedActionButton(
-                text =
-                    stringResource(
-                        if (hasKey) R.string.ai_providers_change_key else R.string.ai_providers_edit_key,
-                    ),
-                onClick = onEditKey,
+            // 整行已经是 clickable(onClick = onEditKey)，这里再放一个绑同一动作的按钮
+            // 会产生两个无障碍节点做同一件事：读屏把「更换 API Key」播报两遍，
+            // 行高还被按钮的内缩撑大。用箭头表示「这行能进去」就够了。
+            Icon(
+                imageVector = iconPack.actionChevron,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -1343,11 +1347,11 @@ private fun ApiKeyDialog(
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
-            OutlinedTextField(
+            PjmTextField(
                 value = key,
                 onValueChange = { key = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.ai_label_api_key)) },
+                label = stringResource(R.string.ai_label_api_key),
                 singleLine = true,
                 // 密码级遮蔽：API Key 是凭据，明文显示会被录屏/旁观看到
                 visualTransformation = PasswordVisualTransformation(),

@@ -49,11 +49,11 @@ fun EnhancedPasswordInput(
     )
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        PjmTextField(
             value = password,
             onValueChange = onPasswordChange,
             modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.label_enter_password)) },
+            label = stringResource(R.string.label_enter_password),
             singleLine = true,
             // 必须声明密码输入类型：VisualTransformation 只改**显示**（圆点），
             // 不改 IME 看到的 inputType。不声明时输入法把这一栏当普通文本域处理，
@@ -70,20 +70,19 @@ fun EnhancedPasswordInput(
                     PasswordVisualTransformation()
                 },
             trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(
-                        imageVector =
-                            if (passwordVisible) {
-                                Lucide.Eye
-                            } else {
-                                Lucide.EyeOff
-                            },
-                        contentDescription =
-                            stringResource(
-                                if (passwordVisible) R.string.cd_password_hide else R.string.cd_password_show,
-                            ),
-                    )
-                }
+                PjmIconButton(
+                    icon =
+                        if (passwordVisible) {
+                            Lucide.Eye
+                        } else {
+                            Lucide.EyeOff
+                        },
+                    contentDescription =
+                        stringResource(
+                            if (passwordVisible) R.string.cd_password_hide else R.string.cd_password_show,
+                        ),
+                    onClick = { passwordVisible = !passwordVisible },
+                )
             },
         )
 

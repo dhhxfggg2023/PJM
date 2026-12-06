@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,6 +74,7 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
@@ -1374,14 +1374,14 @@ private fun ChatInputBar(
                 .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        OutlinedTextField(
+        PjmTextField(
             value = text,
             onValueChange = onTextChange,
             modifier = Modifier.weight(1f),
-            placeholder = { Text(stringResource(R.string.chat_input_hint)) },
+            placeholder = stringResource(R.string.chat_input_hint),
             enabled = enabled,
+            singleLine = false,
             maxLines = 4,
-            shape = AppShapes.field,
         )
         Spacer(Modifier.width(8.dp))
         if (busy) {

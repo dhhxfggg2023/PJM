@@ -37,6 +37,7 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
+import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AppBackupViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.BackupAppInfo
@@ -126,18 +127,16 @@ fun AppBackupScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 )
-                OutlinedTextField(
+                PjmTextField(
                     value = searchText,
                     onValueChange = {
                         searchText = it
                         viewModel.onQueryChange(it)
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    placeholder = { Text(stringResource(R.string.app_backup_search_hint)) },
+                    placeholder = stringResource(R.string.app_backup_search_hint),
                     leadingIcon = { Icon(Lucide.Search, null, modifier = Modifier.size(18.dp)) },
-                    shape = MaterialTheme.shapes.medium,
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = Color.Transparent),
                 )
             }
         },

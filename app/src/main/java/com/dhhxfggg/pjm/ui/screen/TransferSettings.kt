@@ -38,7 +38,6 @@ import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.FileThumbnail
-import com.dhhxfggg.pjm.ui.component.OutlinedActionButton
 import com.dhhxfggg.pjm.ui.component.PagerArrowButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
@@ -85,8 +84,10 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 描边档：它右边紧贴一行连接状态文字，纯文字会和那行字混成一体
-                OutlinedActionButton(
+                // 弱化档：右侧那行状态文字本身就在说「点这里能重新探测」，
+                // 再套一圈描边等于把同一句话用两种形式说两遍，
+                // 一行里三个元素（文字/胶囊/文字）挤在一起也是这页最扎眼的地方。
+                TextActionButton(
                     text = stringResource(if (state.checking) R.string.transfer_testing else R.string.transfer_test_connection),
                     enabled = !state.checking,
                     onClick = { transferViewModel.probe() },
@@ -273,12 +274,14 @@ private fun ExportSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedActionButton(
+            // 这两个是区块头部的辅助工具动作（刷新/清空选择），
+            // 不是这一页要做的事 —— 走弱化档，别再往标题行上贴胶囊。
+            TextActionButton(
                 text = stringResource(R.string.transfer_refresh_dates),
                 onClick = { viewModel.refreshDates() },
             )
             if (state.selectedDates.isNotEmpty()) {
-                OutlinedActionButton(
+                TextActionButton(
                     text = stringResource(R.string.transfer_clear),
                     onClick = { viewModel.clearDates() },
                 )
@@ -331,7 +334,7 @@ private fun ExportSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedActionButton(
+                    TextActionButton(
                         text = stringResource(if (monthAllSelected) R.string.transfer_month_clear else R.string.transfer_month_select),
                         onClick = { viewModel.toggleDates(monthDays) },
                     )
@@ -645,7 +648,7 @@ private fun ImportSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedActionButton(
+                TextActionButton(
                     text =
                         stringResource(
                             if (monthSelected) R.string.transfer_month_clear else R.string.transfer_month_select,

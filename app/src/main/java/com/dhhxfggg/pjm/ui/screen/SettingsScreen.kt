@@ -45,6 +45,7 @@ import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDuplicateCompareDialog
 import com.dhhxfggg.pjm.ui.component.PjmFolderPickerDialog
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
+import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.viewmodel.RandomShareMode
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
@@ -847,7 +848,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 // 数量输入
-                OutlinedTextField(
+                PjmTextField(
                     value = count.toString(),
                     onValueChange = { input ->
                         count = input
@@ -857,7 +858,7 @@ fun SettingsScreen(
                             ?.coerceIn(1, SettingsViewModel.MAX_RANDOM_PICK) ?: count
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.label_random_count)) },
+                    label = stringResource(R.string.label_random_count),
                     singleLine = true,
                     keyboardOptions =
                         androidx.compose.foundation.text.KeyboardOptions(

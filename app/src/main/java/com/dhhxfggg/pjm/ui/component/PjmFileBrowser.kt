@@ -257,15 +257,13 @@ fun PjmFolderPickerDialog(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 )
 
-                OutlinedTextField(
+                PjmTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    placeholder = { Text(stringResource(R.string.filebrowser_search_hint)) },
+                    placeholder = stringResource(R.string.filebrowser_search_hint),
                     leadingIcon = { Icon(Lucide.Search, null, modifier = Modifier.size(18.dp)) },
-                    shape = MaterialTheme.shapes.medium,
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = Color.Transparent),
                 )
 
                 Box(modifier = Modifier.weight(1f)) {

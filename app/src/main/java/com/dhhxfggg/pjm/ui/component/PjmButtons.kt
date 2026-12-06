@@ -52,6 +52,23 @@ import androidx.compose.ui.unit.dp
 private val BUTTON_SHAPE = RoundedCornerShape(percent = 50)
 private val BUTTON_PADDING = PaddingValues(horizontal = 20.dp, vertical = 11.dp)
 
+/**
+ * 描边档边框的透明度。
+ *
+ * 边框的作用是「提示这里有个控件」，不是「画一个圈」。文字本身已经用主色
+ * （对比度 4.76:1，远超正文标准），足够让人认出这是可点入口；边框只需要
+ * 提供一个淡淡的轮廓。
+ *
+ * 两种错误都真实发生过：
+ * - 太淡（`outlineVariant` 原值）→ 框等于没有，按钮看着像一段文字；
+ * - 太重（中性灰 `outline` 1.4dp）→ 一圈深灰箍在淡蓝卡片上，
+ *   和整套配色不是同一个色相，显得突兀。
+ *
+ * 现在的做法是**取主色同色相、只降不透明度**：轮廓与文字同源，
+ * 深浅由透明度控制，视觉上自然属于同一套。
+ */
+private const val OUTLINED_BORDER_ALPHA = 0.34f
+
 /** 主操作（Filled + 主色渐变 + 投影）。一个界面只应出现一个。 */
 @Composable
 fun PrimaryActionButton(
@@ -110,13 +127,21 @@ fun PrimaryActionButton(
     }
 }
 
-/** 次操作（Tonal：淡主色底 + 深主色字）。 */
+/**
+ * 次操作（Tonal：淡主色底 + 深主色字）。
+ *
+ * 也是「需要一个可见的控件外形、但不想画边框」时的正确选择：
+ * 淡色底块本身就能把控件与周围文字区分开，不必再套一圈线。
+ *
+ * @param trailingIcon 文字**后面**的图标（如下拉触发器的箭头）
+ */
 @Composable
 fun TonalActionButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
     Button(
@@ -138,6 +163,10 @@ fun TonalActionButton(
                 Spacer(Modifier.width(7.dp))
             }
             Text(text, fontWeight = FontWeight.SemiBold)
+            if (trailingIcon != null) {
+                Spacer(Modifier.width(7.dp))
+                Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -165,7 +194,7 @@ fun OutlinedActionButton(
         enabled = enabled,
         shape = BUTTON_SHAPE,
         contentPadding = BUTTON_PADDING,
-        border = BorderStroke(1.4.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = OUTLINED_BORDER_ALPHA)),
         colors =
             ButtonDefaults.outlinedButtonColors(
                 contentColor = MaterialTheme.colorScheme.primary,

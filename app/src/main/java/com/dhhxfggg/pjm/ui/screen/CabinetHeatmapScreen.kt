@@ -58,8 +58,8 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
-import com.dhhxfggg.pjm.ui.component.OutlinedActionButton
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.viewmodel.CabinetHeatmapViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SizeBucket
 import com.dhhxfggg.pjm.ui.viewmodel.SizeHistogram
@@ -479,9 +479,10 @@ private fun SizeDistribution(
             // 后者是实验 API，menuAnchor 的签名在 Material3 各版本间反复变动，
             // 而这里只需要「按钮弹出一个列表」，稳定 API 足够。
             Box {
-                // 走统一组件的描边档 + trailingIcon，不再直接 new Material 的 OutlinedButton：
-                // 直接写的话内缩、字重、图标尺寸都要在本文件再写一遍，等于又造一套按钮。
-                OutlinedActionButton(
+                // 表单型选择器：要显示当前值、点击弹菜单，必须有可见的控件外形。
+                // 用淡主色底而不是描边 —— 底块已经能把它和右侧静态小字区分开，
+                // 再套一圈线在浅底上只会显得突兀。
+                TonalActionButton(
                     text =
                         stringResource(
                             R.string.heatmap_size_category_item,
