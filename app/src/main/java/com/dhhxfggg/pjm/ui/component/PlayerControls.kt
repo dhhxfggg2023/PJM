@@ -32,7 +32,6 @@ import com.composables.icons.lucide.Maximize
 import com.composables.icons.lucide.Minimize
 import com.composables.icons.lucide.Rewind
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.ui.component.PjmIconWithCaption
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds

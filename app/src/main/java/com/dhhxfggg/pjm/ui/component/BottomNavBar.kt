@@ -42,7 +42,6 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.theme.IconPack
-import com.dhhxfggg.pjm.ui.theme.PrimaryDark
 
 /** 底栏胶囊本身的高度（不含上下留白与系统导航条） */
 val BottomNavBarContentHeight: Dp = 60.dp
@@ -51,13 +50,41 @@ val BottomNavBarContentHeight: Dp = 60.dp
 val BottomNavBarVerticalPadding: Dp = 10.dp
 
 /**
+ * 底栏**上方**额外的渐隐高度。
+ *
+ * ### 为什么需要它
+ * 底栏是透明的（有意：内容铺满整屏、一直滚到底）。但透明意味着内容会**穿透**
+ * 显示在底栏后面 —— 实测主页滚到底时「PJM 混淆包」的蓝色图标方块正好套在
+ * 「主页」的胶囊里，看起来像画了两个重叠的圆圈。
+ *
+ * 只在本栏自己那 80dp 高的区域里做渐变是不够的：渐变从「全透明」过渡到
+ * 「不透明」需要一段距离，如果这段距离全挤在栏内，那么**渐变起点处的内容
+ * 仍然是半可读的** —— 看起来不是「淡出」，而是「糊了一层灰」。
+ *
+ * 所以往上多留一段专门给渐变用：从这一段的顶端开始淡出，
+ * 到胶囊出现时已经完全不透明。内容有足够距离自然地淡走。
+ */
+val BottomNavBarTopFade: Dp = 28.dp
+
+/**
  * 浮动胶囊式底部导航。
  *
- * 与裸 [androidx.compose.material3.NavigationBar] 的区别：
- *  1. **悬浮**在内容之上（圆角胶囊 + 半透明表面 + 投影），而不是贴底的一条实心色带；
+ * 与裸 [androidx.material3.NavigationBar] 的区别：
+ *  1. **悬浮**在内容之上（圆角胶囊 + 半透明表面），而不是贴底的一条实心色带；
  *  2. **选中项展开**成「图标 + 文字」的渐变胶囊，未选中只留图标与细字 ——
  *     层次靠形状而非仅靠颜色，弱视用户也能分辨；
  *  3. 保留原有的触感反馈与 `saveState/restoreState` 导航语义（切 Tab 不丢滚动位置）。
+ *
+ * ### 为什么底下垫一层内容渐隐
+ * 底栏本身是**透明**的（这是有意的：内容铺满整屏、一直滚到底，
+ * 不会出现「底栏那一条永远是空白壁纸」的割裂感）。
+ * 但透明带来一个真实问题：内容滚到底部时，卡片上的图标与文字会**穿透**底栏显示出来，
+ * 与选中项的渐变胶囊叠在一起 —— 实测截图里「PJM 混淆包」的蓝色图标方块
+ * 正好套在「主页」的胶囊里，看起来像画了两个重叠的圆圈，像界面坏了。
+ *
+ * 解法不是把底栏改成不透明（那会把整条变成一块色带，回到旧样子），
+ * 而是在它**下面**垫一层从透明到页面背景色的竖向渐变：
+ * 内容滑到这个区域时自然淡出，底栏的图标与文字始终干净可读。
  *
  * 无障碍：图标带 `contentDescription`；选中项额外用 [Modifier.semantics] 标注 selected。
  */
@@ -80,6 +107,7 @@ fun BottomNavBar(
         when (tab) {
             NavTab.HOME -> iconPack.home
             NavTab.DISCOVERY -> iconPack.discovery
+            NavTab.CHAT -> iconPack.chat
             NavTab.SETTINGS -> iconPack.settings
         }
 
@@ -99,10 +127,20 @@ fun BottomNavBar(
             }
         }
 
+    // 整块（含上下留白与上方的渐隐区）用同一个 Box：
+    // 渐隐要从胶囊**上方**就开始，否则渐变起点处的内容还是半可读的。
     Box(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        // 到胶囊上沿时已经基本不透明 —— 内容在进入胶囊区之前就淡完了
+                        0.42f to MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
+                        1f to MaterialTheme.colorScheme.background,
+                    ),
+                ).padding(top = BottomNavBarTopFade)
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = BottomNavBarVerticalPadding),
     ) {
@@ -142,12 +180,9 @@ private fun NavBarItem(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // 注意用 scheme.primary 作 remember 的 key：开启动态取色后主色会变，
-    // 不重新计算的话渐变会停留在旧配色上。
-    val gradient =
-        remember(scheme.primary) {
-            Brush.linearGradient(listOf(PrimaryDark, scheme.primary))
-        }
+    // 选中胶囊的主色渐变与主按钮共用同一个画刷 —— 两者都是「主色底 + onPrimary 文字」，
+    // 各写一份迟早不一致（原来这里写死 PrimaryDark 起点，浅色下白字只有 1.61:1）。
+    val gradient = pjmPrimaryBrush()
     val interaction = remember { MutableInteractionSource() }
 
     Box(
@@ -186,12 +221,14 @@ private fun NavBarItem(
                 imageVector = icon,
                 // 下方已有同文案的 Text，图标再带 contentDescription 会被 TalkBack 念两遍
                 contentDescription = null,
-                tint = if (selected) Color.White else scheme.onSurfaceVariant,
+                // 选中态用 onPrimary 而不是写死的白：深色方案下主色是浅蓝，
+                // 白字压上去只有 1.86:1；onPrimary 在那套方案里本身就是深色。
+                tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
                 modifier = Modifier.size(21.dp),
             )
             Text(
                 text = label,
-                color = if (selected) Color.White else scheme.onSurfaceVariant,
+                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier.padding(top = 2.dp),

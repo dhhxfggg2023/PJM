@@ -87,7 +87,11 @@ class CryptoNativeLegacyDeviceTest {
      */
     private fun buildMinimalZip(content: ByteArray): ByteArray {
         val name = "legacy.txt".toByteArray()
-        val crc = java.util.zip.CRC32().apply { update(content) }.value
+        val crc =
+            java.util.zip
+                .CRC32()
+                .apply { update(content) }
+                .value
         val out = ByteArrayOutputStream()
 
         fun u16(v: Int) {
@@ -193,8 +197,7 @@ class CryptoNativeLegacyDeviceTest {
                     CryptoUtils
                         .createXorStream(ByteArrayInputStream(data), 0L, CryptoUtils.KeyStreamMode.LEGACY_MASK)
                         .use { it.copyTo(out) }
-                }
-                .toByteArray()
+                }.toByteArray()
 
         val modulo =
             ByteArrayOutputStream()
@@ -202,8 +205,7 @@ class CryptoNativeLegacyDeviceTest {
                     CryptoUtils
                         .createXorStream(ByteArrayInputStream(data), 0L, CryptoUtils.KeyStreamMode.MODULO)
                         .use { it.copyTo(out) }
-                }
-                .toByteArray()
+                }.toByteArray()
 
         assertTrue(
             "34 字节密钥下 legacy 与 modulo 必须给出不同结果（否则模式判定失效）",
@@ -228,8 +230,7 @@ class CryptoNativeLegacyDeviceTest {
                     CryptoUtils
                         .createXorStream(ByteArrayInputStream(data), 0L, CryptoUtils.KeyStreamMode.LEGACY_MASK)
                         .use { it.copyTo(out) }
-                }
-                .toByteArray()
+                }.toByteArray()
 
         val dec =
             ByteArrayOutputStream()
@@ -237,8 +238,7 @@ class CryptoNativeLegacyDeviceTest {
                     CryptoUtils
                         .createXorStream(ByteArrayInputStream(enc), 0L, CryptoUtils.KeyStreamMode.LEGACY_MASK)
                         .use { it.copyTo(out) }
-                }
-                .toByteArray()
+                }.toByteArray()
 
         assertArrayEquals("legacy 模式往返必须还原原始字节", original, dec)
     }

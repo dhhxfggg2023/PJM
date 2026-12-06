@@ -89,14 +89,12 @@ fun EnhancedPasswordInput(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        LinearProgressIndicator(
-            progress = { strength },
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(4.dp),
+        PjmLinearProgress(
+            progress = strength,
+            modifier = Modifier.fillMaxWidth(),
             color = strengthColor,
             trackColor = strengthColor.copy(alpha = 0.2f),
+            height = 4.dp,
         )
 
         Text(

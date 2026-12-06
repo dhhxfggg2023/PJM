@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.dhhxfggg.pjm.data.model.Settings
@@ -11,7 +13,24 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.dataStore by preferencesDataStore(name = "app_settings")
+/**
+ * 设置库。
+ *
+ * ### 为什么必须挂损坏处理器
+ * DataStore 遇到读不懂的文件会抛 [androidx.datastore.core.CorruptionException]
+ * —— 这是**普通异常**，而设置流是全应用的地基（MainActivity、各 ViewModel 都在收集），
+ * 它一抛就是未捕获异常 → 进程直接死。实测日志里出现过
+ * `CorruptionException: Value not set.`，表现是「应用一打开就闪退」，
+ * 而用户什么都没做错（断电、磁盘写满、进程被杀在写入中间都能造出这种文件）。
+ *
+ * 换成默认值重启的代价是「设置回到出厂」，比「应用打不开」小得多；
+ * 而且 [getSettingsFlow] 里本来就有 IOException 的降级路径，
+ * 这里补上的是损坏（读得懂结构、但内容非法）这一支。
+ */
+private val Context.dataStore by preferencesDataStore(
+    name = "app_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /**
  * 应用设置的唯一持久化入口，基于 DataStore Preferences。
@@ -25,9 +44,41 @@ class SettingsManager
     constructor(
         @ApplicationContext private val context: Context,
     ) {
+        /**
+         * 本类实际操作的那一个 DataStore。
+         *
+         * ### 为什么留一个可替换的入口
+         * `Context.dataStore` 是**进程级单例**（委托属性），同一进程里所有
+         * `SettingsManager(app)` 共享同一个实例、同一条写队列。单测里这会造成
+         * 用例之间的污染：前一个用例被 `shutdownNow()` 中断时，它的 DataStore
+         * 写还挂在队列里，后续用例的 `edit{}` 就被永久堵住。
+         *
+         * 表现是「时长正好卡满超时」而不是「慢」——
+         * 实测 `knownSettingKeyIsActuallyPersisted` 卡满 60.088s，
+         * 紧邻的 `successfulDeletePostsNoWarningNotice` 卡满 10.027s，
+         * 正好等于各自的上限。`forkEvery = 1` 只隔离测试**类**，隔离不了类内用例。
+         *
+         * 测试通过 [useDataStoreForTest] 换成独立文件名的实例即可互不影响。
+         */
+        private var store: DataStore<Preferences> = context.dataStore
+
+        /** 仅供测试：换成独立的 DataStore 实例，避免进程级单例在用例间串污染 */
+        internal fun useDataStoreForTest(replacement: DataStore<Preferences>) {
+            store = replacement
+        }
+
         companion object {
             /** 日志标签 */
             private const val TAG = "SettingsManager"
+
+            /**
+             * 生产代码在**不持有 [SettingsManager] 实例**时读取设置用。
+             *
+             * 只给 [IngestionEngine] 这类 `object` 用：它没有注入点，
+             * 没法从构造参数拿到实例。返回值就是进程级单例 DataStore，
+             * 与所有 `SettingsManager` 实例操作的是同一份数据。
+             */
+            fun productionStore(context: Context): DataStore<Preferences> = context.dataStore
 
             val KEY_THEME = stringPreferencesKey(Settings.KEY_THEME)
             val KEY_DYNAMIC_COLOR = booleanPreferencesKey(Settings.KEY_DYNAMIC_COLOR)
@@ -65,9 +116,12 @@ class SettingsManager
              * 而设置流是全应用的地基 —— 它一抛，MainActivity 的 collectAsStateWithLifecycle、
              * 各 ViewModel 的 stateIn 上游全部终止，未捕获异常直接终止进程，应用完全打不开。
              * 这里把 IOException 降级成「空偏好」（即全部默认值），其余异常照常上抛。
+             *
+             * @param store 要读的 DataStore。由调用方传入而不是直接读 `context.dataStore`：
+             *   后者是进程级单例，测试无法替换（见 [SettingsManager.store] 的注释）。
              */
-            fun getSettingsFlow(context: Context): Flow<Settings.AppSettings> =
-                context.dataStore.data
+            fun getSettingsFlow(store: DataStore<Preferences>): Flow<Settings.AppSettings> =
+                store.data
                     .catch { e ->
                         if (e is IOException) {
                             PjmLogger.w(TAG, "读取设置失败，回落为默认值", e)
@@ -112,40 +166,49 @@ class SettingsManager
                     }
         }
 
-        val settings: Flow<Settings.AppSettings> = getSettingsFlow(context)
+        /**
+         * 设置流。
+         *
+         * **必须是 `get()` 而不是 `val settings = ...`**：`val` 会在构造时就把
+         * [store] 绑死，之后 [useDataStoreForTest] 换掉 store，这个流仍然读旧实例 ——
+         * 写入进了新 store、读却来自旧 store，表现为「写成功但读回是旧值」。
+         * 惰性取值保证每次访问都绑定当前的 store。
+         */
+        val settings: Flow<Settings.AppSettings>
+            get() = getSettingsFlow(store)
 
         /** 记录一次性数据迁移是否完成 */
         suspend fun updateMigrationDone(done: Boolean) {
-            context.dataStore.edit { preferences -> preferences[KEY_MIGRATION_DONE] = done }
+            store.edit { preferences -> preferences[KEY_MIGRATION_DONE] = done }
         }
 
         /** 命名规范化迁移 v2 是否已完成（独立标志，见 KEY_PJM_NAMING_MIGRATION_V2） */
-        suspend fun isPjmNamingMigrationDone(): Boolean = context.dataStore.data.first()[KEY_PJM_NAMING_MIGRATION_V2] ?: false
+        suspend fun isPjmNamingMigrationDone(): Boolean = store.data.first()[KEY_PJM_NAMING_MIGRATION_V2] ?: false
 
         /** 记录命名规范化迁移 v2 是否完成 */
         suspend fun setPjmNamingMigrationDone(done: Boolean) {
-            context.dataStore.edit { preferences -> preferences[KEY_PJM_NAMING_MIGRATION_V2] = done }
+            store.edit { preferences -> preferences[KEY_PJM_NAMING_MIGRATION_V2] = done }
         }
 
         suspend fun updateBooleanSetting(
             key: Preferences.Key<Boolean>,
             value: Boolean,
         ) {
-            context.dataStore.edit { preferences -> preferences[key] = value }
+            store.edit { preferences -> preferences[key] = value }
         }
 
         suspend fun updateIntSetting(
             key: Preferences.Key<Int>,
             value: Int,
         ) {
-            context.dataStore.edit { preferences -> preferences[key] = value }
+            store.edit { preferences -> preferences[key] = value }
         }
 
         suspend fun updateStringSetting(
             key: Preferences.Key<String>,
             value: String?,
         ) {
-            context.dataStore.edit { preferences ->
+            store.edit { preferences ->
                 if (value == null) {
                     preferences.remove(key)
                 } else {
@@ -158,20 +221,20 @@ class SettingsManager
             key: Preferences.Key<Float>,
             value: Float,
         ) {
-            context.dataStore.edit { preferences -> preferences[key] = value }
+            store.edit { preferences -> preferences[key] = value }
         }
 
         suspend fun resetAllSettings() {
             // 两个迁移完成标志不能随「恢复出厂设置」被清掉，否则下次冷启动会重跑一次性迁移。
             // 先读出，清空后再写回。
             val namingDone = isPjmNamingMigrationDone()
-            val migrationDone = context.dataStore.data.first()[KEY_MIGRATION_DONE] ?: false
+            val migrationDone = store.data.first()[KEY_MIGRATION_DONE] ?: false
             // 第三个一次性迁移标志藏在 pjm_misc_prefs 里（文本分类迁移）。
             // 只保住 DataStore 的两个、却把这一个随 shared_prefs 一起清空，
             // 下次冷启动会重跑分类迁移，把用户手动调回「其他」的文件又挪进「文本」。
             val miscPrefs = context.getSharedPreferences("pjm_misc_prefs", Context.MODE_PRIVATE)
             val textsMigrated = miscPrefs.getBoolean("texts_category_migrated", false)
-            context.dataStore.edit { preferences ->
+            store.edit { preferences ->
                 preferences.clear()
                 if (migrationDone) preferences[KEY_MIGRATION_DONE] = true
                 if (namingDone) preferences[KEY_PJM_NAMING_MIGRATION_V2] = true

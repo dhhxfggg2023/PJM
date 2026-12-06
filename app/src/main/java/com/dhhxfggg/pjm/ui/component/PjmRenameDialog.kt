@@ -4,11 +4,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,13 +39,20 @@ fun PjmRenameDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.action_rename),
         confirmButton = {
-            Button(
+            // 走统一五级里的「主操作」档，不要直接 new Material 的 Button：
+            // 直连的话这里就是全项目第 78 个各写各样式的按钮，
+            // 以后换圆角/渐变/禁用态表现时会被漏掉。
+            PrimaryActionButton(
+                text = stringResource(R.string.action_save),
                 enabled = value.text.isNotBlank(),
                 onClick = { onConfirm(value.text) },
-            ) { Text(stringResource(R.string.action_save)) }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            TextActionButton(
+                text = stringResource(R.string.action_cancel),
+                onClick = onDismiss,
+            )
         },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

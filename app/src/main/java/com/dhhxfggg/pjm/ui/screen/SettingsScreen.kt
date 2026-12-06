@@ -26,12 +26,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
+import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -39,11 +40,16 @@ import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmChip
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDuplicateCompareDialog
 import com.dhhxfggg.pjm.ui.component.PjmFolderPickerDialog
+import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.viewmodel.RandomShareMode
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -51,14 +57,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/**
+ * 设置页需要的**非组件**单例入口。
+ *
+ * 为什么要走 EntryPoint 而不是直接 new：
+ * [com.dhhxfggg.pjm.domain.ai.AiProviderStore] 持有一个 DataStore 实例，
+ * 而 DataStore 对同一文件只允许一个活跃实例 ——
+ * 自己 new 一个会造出第二个，当场抛
+ * `There are multiple DataStores active for the same file`。
+ * 所以必须拿到 Hilt 持有的那一个。
+ */
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+internal interface SettingsAppEntryPoint {
+    fun aiProviderStore(): AiProviderStore
+}
+
 internal enum class SettingsPage {
     Appearance,
     Ingestion,
     Bilibili,
     Discovery,
+    BottomTabs,
     AppsTakeover,
     Audio,
     Transfer,
+    Ai,
+    AiProviders,
+    AiPersonas,
     Maintenance,
 }
 
@@ -93,7 +119,41 @@ fun SettingsScreen(
     val takeoverViewModel: TakeoverViewModel = hiltViewModel()
     val managedApps by takeoverViewModel.managedApps.collectAsStateWithLifecycle()
 
+    // AI 配置摘要：列表上要显示「到底配没配」，不能只写「AI 助手」。
+    // 读的是**注入的单例**（Hilt 提供），不能自己 new 一个 ——
+    // 那会造出第二个 DataStore 实例并当场崩（见 AiProviderStore 的注释）。
+    val aiProviderStore =
+        remember {
+            EntryPointAccessors
+                .fromApplication(
+                    context.applicationContext,
+                    SettingsAppEntryPoint::class.java,
+                ).aiProviderStore()
+        }
+    var aiSummary by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        aiSummary =
+            runCatching {
+                val active = aiProviderStore.loadActive()
+                if (active != null) {
+                    // 优先用服务端给的**好看名字**（`label`），退回落请求里那份 id。
+                    // 网关的 id 常是 `codearts/deepseek-v4.1-flash-1017` 这种带前缀的长串，
+                    // 直接摆在设置列表里会把这一行的说明撑得很长、读不出重点。
+                    "${active.displayName} · ${active.currentModel?.label ?: active.currentModelName}"
+                } else {
+                    null
+                }
+            }.getOrNull()
+    }
     var currentPage by remember { mutableStateOf<SettingsPage?>(null) }
+
+    // 模型服务页的层内导航（列表 → 某份档案详情）。
+    // 状态放在这里，是为了让设置页的顶栏能跟着变标题、返回键能先退回列表 ——
+    // 否则屏幕上会出现两个返回箭头，用户不知道点哪个。
+    val aiProvidersNav = remember { AiProvidersNavState() }
+
+    // 人格库页的层内导航，同理。
+    val aiPersonasNav = remember { AiPersonasNavState() }
 
     // 清理缓存/日志后让诊断页立刻重新算占用，不用退出再进来
     var maintenanceRefresh by remember { mutableIntStateOf(0) }
@@ -121,7 +181,34 @@ fun SettingsScreen(
     }
     // 返回键、左上角按钮：同步改状态，不等任何动画
     val closePage: () -> Unit = { currentPage = null }
-    if (settings.predictiveBackEnabled) {
+
+    // 有的二级页自己还有一层（模型服务 → 某份档案、人格 → 某份人格）。
+    // 返回必须**先退层内那一层**，否则用户在档案详情里按返回，会直接
+    // 掉回设置主页 —— 刚才改到一半的页面没了，而且完全出乎意料。
+    //
+    // 这是实测出来的：从人格详情按系统返回键，页面直接退出到设置主页，
+    // 而不是回到人格列表。左上角那个按钮当时是对的（它先调 goBack），
+    // 两条返回路径各写一遍就必然分叉 —— 现在两者共用同一个 lambda。
+    val hasInnerLevel =
+        (currentPage == SettingsPage.AiProviders && aiProvidersNav.detailId != null) ||
+            (currentPage == SettingsPage.AiPersonas && aiPersonasNav.detailId != null)
+
+    val goBackOneLevel: () -> Unit = {
+        when {
+            currentPage == SettingsPage.AiProviders && aiProvidersNav.goBack() -> Unit
+            currentPage == SettingsPage.AiPersonas && aiPersonasNav.goBack() -> Unit
+            // 没有二级页面时，设置页本身就是最外层：退出到上一屏。
+            // 系统返回键永远不会走到这里（BackHandler 只在 currentPage != null 时启用），
+            // 但左上角按钮会用同一个 lambda，所以这一支必须存在。
+            currentPage == null -> onBack()
+            else -> closePage()
+        }
+    }
+
+    // 有层内导航时不用预测性返回：那个手势的进度只会让**整页**滑出去，
+    // 而这里要退的只是内层，两者的动效对不上（滑到一半突然跳一行）。
+    // 这种情况改用普通返回键，退层内一层。
+    if (settings.predictiveBackEnabled && !hasInnerLevel) {
         PredictiveBackHandler(enabled = currentPage != null) { progress ->
             try {
                 progress.collect { event -> pageOpen.snapTo(1f - event.progress) }
@@ -137,7 +224,7 @@ fun SettingsScreen(
             }
         }
     } else {
-        BackHandler(enabled = currentPage != null) { closePage() }
+        BackHandler(enabled = currentPage != null) { goBackOneLevel() }
     }
 
     // 资源加载（在组合期取好：用 LocalContext.getString 不会跟随语言/配置变化）
@@ -313,9 +400,17 @@ fun SettingsScreen(
                                 SettingsPage.Ingestion -> stringResource(R.string.settings_cat_ingestion)
                                 SettingsPage.Bilibili -> stringResource(R.string.settings_cat_bili)
                                 SettingsPage.Discovery -> stringResource(R.string.settings_title_discovery)
+                                SettingsPage.BottomTabs -> stringResource(R.string.settings_title_bottom_tabs)
                                 SettingsPage.AppsTakeover -> stringResource(R.string.settings_title_app_takeover)
                                 SettingsPage.Audio -> stringResource(R.string.settings_title_audio_playback)
                                 SettingsPage.Transfer -> stringResource(R.string.settings_title_transfer)
+                                SettingsPage.Ai -> stringResource(R.string.settings_title_ai)
+                                SettingsPage.AiProviders ->
+                                    // 打开某份档案详情时，标题换成档案名 ——
+                                    // 用户得知道自己正在改哪一份。
+                                    aiProvidersNav.detailTitle ?: stringResource(R.string.ai_providers_title)
+                                SettingsPage.AiPersonas ->
+                                    aiPersonasNav.detailTitle ?: stringResource(R.string.ai_personas_title)
                                 SettingsPage.Maintenance -> stringResource(R.string.settings_cat_maintenance)
                                 null -> stringResource(R.string.settings_title)
                             },
@@ -325,7 +420,12 @@ fun SettingsScreen(
                 navigationIcon = {
                     // 返回是通用图标，不再加小字；图标自带 contentDescription 供读屏使用。
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(onClick = { if (currentPage == null) onBack() else closePage() }) {
+                        IconButton(onClick = {
+                            // 模型服务/人格页有自己的层内导航（列表 → 详情）：
+                            // 先在层内退一层，退无可退才退出本页。
+                            // 与系统返回键走同一个 lambda（见 goBackOneLevel）。
+                            goBackOneLevel()
+                        }) {
                             Icon(
                                 if (currentPage == null) Lucide.ArrowLeft else Lucide.ChevronLeft,
                                 stringResource(R.string.action_back),
@@ -368,6 +468,7 @@ fun SettingsScreen(
                     settings = settings,
                     settingsViewModel = settingsViewModel,
                     managedAppCount = managedApps.size,
+                    aiSummary = aiSummary,
                     onNavigate = { currentPage = it },
                     onOpenAppBackup = onOpenAppBackup,
                 )
@@ -409,12 +510,23 @@ fun SettingsScreen(
                             )
                         SettingsPage.Discovery ->
                             DiscoverySettings(settings = settings, settingsViewModel = settingsViewModel)
+                        SettingsPage.BottomTabs ->
+                            BottomTabsSettings(settings = settings, settingsViewModel = settingsViewModel)
                         SettingsPage.AppsTakeover ->
                             AppsTakeoverSettings(takeoverViewModel = takeoverViewModel)
                         SettingsPage.Transfer ->
                             TransferSettings()
                         SettingsPage.Audio ->
                             AudioPlaybackSettings()
+                        SettingsPage.Ai ->
+                            AiSettings(
+                                onOpenProviders = { currentPage = SettingsPage.AiProviders },
+                                onOpenPersonas = { currentPage = SettingsPage.AiPersonas },
+                            )
+                        SettingsPage.AiProviders ->
+                            AiProvidersScreen(navState = aiProvidersNav)
+                        SettingsPage.AiPersonas ->
+                            AiPersonasScreen(navState = aiPersonasNav)
                         SettingsPage.Maintenance ->
                             MaintenanceSettings(
                                 settingsViewModel = settingsViewModel,
@@ -566,7 +678,7 @@ fun SettingsScreen(
                     launchSafAuth(null)
                 }) { Text(stringResource(R.string.action_goto_grant)) }
             },
-            dismissButton = { TextButton(onClick = { showBiliAuthExplanation = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showBiliAuthExplanation = false }) },
         ) {
             Column {
                 Text(
@@ -659,7 +771,7 @@ fun SettingsScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) { Text(stringResource(R.string.action_confirm_reset)) }
             },
-            dismissButton = { TextButton(onClick = { showFactoryResetConfirm = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showFactoryResetConfirm = false }) },
         ) {
             Text(stringResource(R.string.dialog_msg_factory_reset_confirm), style = MaterialTheme.typography.bodyMedium)
         }
@@ -685,7 +797,7 @@ fun SettingsScreen(
                     },
                 ) { Text(stringResource(R.string.action_start_random)) }
             },
-            dismissButton = { TextButton(onClick = { showRandomShareDialog = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showRandomShareDialog = false }) },
         ) {
             Column(Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.dialog_msg_random_share), style = MaterialTheme.typography.bodySmall)
@@ -726,10 +838,10 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(5, 10, 20, 50).forEach { n ->
-                        FilterChip(
+                        PjmChip(
                             selected = count == n,
                             onClick = { count = n },
-                            label = { Text(stringResource(R.string.label_unit_count, n)) },
+                            label = stringResource(R.string.label_unit_count, n),
                         )
                     }
                 }
@@ -775,7 +887,7 @@ fun SettingsScreen(
                 },
             icon =
                 if (isCheckingUpdate) {
-                    { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
+                    { PjmCircularProgress(size = 24.dp, strokeWidth = 2.dp) }
                 } else {
                     null
                 },
@@ -800,10 +912,10 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
+                TextActionButton(text = stringResource(R.string.action_cancel), onClick = {
                     showUpdateDialog = false
                     updateCheckResult = null
-                }) { Text(stringResource(R.string.action_cancel)) }
+                })
             },
         ) {
             when {
@@ -862,11 +974,7 @@ fun SettingsScreen(
             dismissButton = {},
         ) {
             Column(Modifier.fillMaxWidth()) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                PjmLinearProgress(progress = progress, modifier = Modifier.fillMaxWidth(), height = 6.dp)
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "${(progress * 100).toInt()}%",
@@ -896,7 +1004,7 @@ fun SettingsScreen(
                 }) { Text(stringResource(R.string.action_browser_download)) }
             },
             dismissButton = {
-                TextButton(onClick = { UpdateController.consumeMessage() }) { Text(stringResource(R.string.action_cancel)) }
+                TextActionButton(text = stringResource(R.string.action_cancel), onClick = { UpdateController.consumeMessage() })
             },
         ) {
             Text(err, style = MaterialTheme.typography.bodyMedium)
@@ -936,7 +1044,7 @@ fun SettingsScreen(
                     }) { Text(stringResource(R.string.action_repair_now)) }
                 }
             },
-            dismissButton = { TextButton(onClick = { integrityResults = null }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { integrityResults = null }) },
         ) {
             Column {
                 when {

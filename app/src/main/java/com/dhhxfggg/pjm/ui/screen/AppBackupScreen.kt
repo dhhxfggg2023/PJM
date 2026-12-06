@@ -25,7 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Lucide
@@ -34,6 +34,10 @@ import com.composables.icons.lucide.SearchX
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmCheckbox
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AppBackupViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.BackupAppInfo
 import kotlinx.coroutines.Dispatchers
@@ -243,7 +247,7 @@ private fun AppBackupLoading() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        CircularProgressIndicator()
+        PjmCircularProgress(size = 40.dp)
         Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.app_backup_loading),
@@ -256,7 +260,7 @@ private fun AppBackupLoading() {
 @Composable
 private fun AppBackupEmptyState(isSearchEmpty: Boolean) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -342,7 +346,7 @@ private fun AppBackupRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        PjmCheckbox(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -423,11 +427,7 @@ private fun AppBackupProgressDialog(progress: com.dhhxfggg.pjm.ui.viewmodel.AppB
         dismissButton = {},
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(6.dp),
-                color = MaterialTheme.colorScheme.primary,
-            )
+            PjmLinearProgress(progress = fraction, modifier = Modifier.fillMaxWidth(), height = 6.dp)
             Spacer(Modifier.height(10.dp))
             Text(
                 text =

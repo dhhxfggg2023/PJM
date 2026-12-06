@@ -39,7 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -59,6 +59,7 @@ import com.dhhxfggg.pjm.domain.util.LyricsLocator
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.PlayMode
 import com.dhhxfggg.pjm.domain.util.SleepTimerController
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmIconWithCaption
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
@@ -69,6 +70,7 @@ import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
 import com.dhhxfggg.pjm.ui.component.rememberAudioInfo
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
 import kotlinx.coroutines.Dispatchers
@@ -213,7 +215,7 @@ fun MediaDetailScreen(
 @Composable
 private fun ImageListLoading() {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = Color.White)
+        PjmCircularProgress(color = Color.White)
     }
 }
 
@@ -228,7 +230,7 @@ private fun LoadingHint() {
         if (failed) {
             Text(stringResource(R.string.error_media_load_failed), color = Color.White)
         } else {
-            CircularProgressIndicator(color = Color.White)
+            PjmCircularProgress(color = Color.White)
         }
     }
 }
@@ -884,7 +886,7 @@ private fun AudioViewer(
             Box(modifier = Modifier.fillMaxSize().background(scrimBrush))
         }
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp).padding(top = 88.dp, bottom = 24.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter).padding(top = 88.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // 封面：内嵌封面优先，没有就用类型图标

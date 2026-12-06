@@ -17,6 +17,8 @@ import coil3.video.VideoFrameDecoder
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
+import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
+import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
@@ -89,6 +91,10 @@ class MainApplication :
         fun viewHistoryDao(): ViewHistoryDao
 
         fun settingsManager(): SettingsManager
+
+        fun aiProviderRegistry(): AiProviderRegistry
+
+        fun remoteAiProvider(): RemoteAiProvider
     }
 
     /**
@@ -157,6 +163,14 @@ class MainApplication :
 
         // 初始化 Shizuku 桥接（检测服务/授权状态，用于突破 Android/data 访问限制）
         ShizukuBridge.init(this)
+
+        // 注册远端 AI 提供方：注册表是运行期选提供方的唯一入口，
+        // 界面（走 AiEngine）与聊天编排（走注册表）看到的是同一份判断。
+        // 注册失败不影响 App 其余功能 —— AI 只是可选能力。
+        runCatching {
+            val entry = EntryPointAccessors.fromApplication(this, MainAppEntryPoint::class.java)
+            entry.aiProviderRegistry().register(entry.remoteAiProvider())
+        }.onFailure { e -> PjmLogger.w("MainApplication", "AI 提供方注册失败（AI 功能不可用）: ${e.message}") }
 
         // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）
         try {

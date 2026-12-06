@@ -19,6 +19,8 @@ import com.dhhxfggg.pjm.domain.util.BiliBridge
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmCheckbox
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 
 @Composable
 internal fun BiliScanResultDialog(
@@ -41,7 +43,7 @@ internal fun BiliScanResultDialog(
                 onConfirm(selectedItems.toList())
             }, enabled = selectedItems.isNotEmpty()) { Text(stringResource(R.string.action_import_bili_now)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.dialog_msg_bili_found_count, items.size), style = MaterialTheme.typography.bodySmall)
@@ -61,7 +63,7 @@ internal fun BiliScanResultDialog(
                                 }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(checked = isSelected, onCheckedChange = null)
+                        PjmCheckbox(checked = isSelected, onCheckedChange = null)
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -98,7 +100,7 @@ internal fun BiliMergedResultDialog(
                 onConfirm(selectedItems.toList())
             }, enabled = selectedItems.isNotEmpty()) { Text(stringResource(R.string.action_import_bili_merged_now)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.dialog_msg_bili_merged_found_count, items.size), style = MaterialTheme.typography.bodySmall)
@@ -116,7 +118,7 @@ internal fun BiliMergedResultDialog(
                                 }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(checked = isSelected, onCheckedChange = null)
+                        PjmCheckbox(checked = isSelected, onCheckedChange = null)
                         Spacer(Modifier.width(8.dp))
                         Text(item.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }

@@ -5,8 +5,8 @@ import com.dhhxfggg.pjm.R
 /**
  * 底部导航的可配置页签。
  *
- * 为什么要单独建模：现在只有主页/发现/设置三个，但功能页会越来越多。
- * 如果底栏继续硬编码这三项，加第四个页面就只能改 UI 代码；用户不想看的页面也没法收起来。
+ * 为什么要单独建模：功能页会越来越多。
+ * 如果底栏继续硬编码这几项，加第四个页面就只能改 UI 代码；用户不想看的页面也没法收起来。
  * 所以把「有哪些页签」集中到这里，底栏按设置过滤后渲染，加页面只需要在这里加一行。
  *
  * @param id 持久化用的稳定标识（**不要**用 ordinal 或 route，改名/改路由会让设置失配）
@@ -20,6 +20,7 @@ enum class NavTab(
 ) {
     HOME("home", Screen.Main.route, R.string.nav_home),
     DISCOVERY("discovery", Screen.Discovery.route, R.string.nav_discovery),
+    CHAT("chat", Screen.Chat.route, R.string.nav_chat),
     SETTINGS("settings", Screen.Settings.route, R.string.nav_settings),
     ;
 

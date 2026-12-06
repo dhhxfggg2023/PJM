@@ -6,7 +6,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,9 +22,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -35,6 +33,8 @@ import com.composables.icons.lucide.HardDrive
 import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.*
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
@@ -52,7 +52,6 @@ import java.io.File
 @Composable
 fun MainScreen(
     mainViewModel: MainViewModel = hiltViewModel(),
-    bottomPadding: Dp = 0.dp,
     onNavigateToCategory: (String) -> Unit,
     onOpenHeatmap: () -> Unit = {},
 ) {
@@ -75,7 +74,7 @@ fun MainScreen(
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = PjmSpacing.ScreenGutter)
                     .verticalScroll(rememberScrollState()),
         ) {
             Spacer(modifier = Modifier.height(16.dp))
@@ -130,7 +129,24 @@ fun MainScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            Spacer(modifier = Modifier.height(bottomPadding + 32.dp))
+            // 末尾留白只需让最后一张卡片能滚出渐隐区、停在底栏上沿之上。
+            //
+            // ### 为什么不能把 bottomPadding 也算进来
+            // 底栏自己是 `navigationBarsPadding()` 的 —— 系统导航条那一段它**内部**已经让出来了。
+            // 这里再加一次 bottomPadding 就是**重复计算**：多留出一整条系统导航条的高度，
+            // 滚到底时最后一张卡片被推到离底栏很远的地方，中间空出一大块。
+            // 实测（1080x2400 / 420dpi）：底栏占 247px、卡片区需要 ~16dp 呼吸空间；
+            // 旧实现留 124dp + bottomPadding ≈ 374px，多留了约 127px。
+            //
+            // 现在只留「底栏内容高 + 上下留白 + 渐隐高度」，再补 16dp 呼吸空间。
+            Spacer(
+                Modifier.height(
+                    com.dhhxfggg.pjm.ui.component.BottomNavBarContentHeight +
+                        com.dhhxfggg.pjm.ui.component.BottomNavBarVerticalPadding * 2 +
+                        com.dhhxfggg.pjm.ui.component.BottomNavBarTopFade +
+                        16.dp,
+                ),
+            )
         }
     }
 }
@@ -290,7 +306,7 @@ fun CabinetCategoryCard(
     onClick: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(84.dp),
+        modifier = Modifier.fillMaxWidth().height(PjmSpacing.FeatureRowHeight),
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = glassColor),
         border = androidx.compose.foundation.BorderStroke(0.5.dp, glassBorderColor),
@@ -322,15 +338,15 @@ fun CabinetCategoryCard(
                 )
             }
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp).fillMaxHeight(),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter).fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 彩色渐变图标底配白色图标：比淡色底更有分量，六个分类也能一眼区分
                 Box(
                     modifier =
                         Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(PjmSpacing.IconBox)
+                            .clip(AppShapes.iconBox)
                             .background(
                                 Brush.linearGradient(
                                     listOf(accentColor, accentColor.copy(alpha = 0.70f)),

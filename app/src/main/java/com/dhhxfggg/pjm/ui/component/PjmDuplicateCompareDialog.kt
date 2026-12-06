@@ -93,7 +93,7 @@ fun PjmDuplicateCompareDialog(
                 Text(stringResource(R.string.action_delete_selected, selected.size))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 已选统计 + 全选/取消全选
@@ -217,7 +217,7 @@ private fun GroupHeader(
             overflow = TextOverflow.Ellipsis,
         )
     }
-    HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+    PjmDivider(modifier = Modifier.padding(top = 4.dp))
 }
 
 /**
@@ -331,11 +331,7 @@ private fun CompareImageCard(
 
         // 勾选 + 推荐保留标签
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = isChecked,
-                onCheckedChange = { onToggle() },
-                colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.error),
-            )
+            PjmCheckbox(checked = isChecked, onCheckedChange = { onToggle() }, tone = CheckboxTone.Danger)
             Spacer(Modifier.width(4.dp))
             Text(
                 text =

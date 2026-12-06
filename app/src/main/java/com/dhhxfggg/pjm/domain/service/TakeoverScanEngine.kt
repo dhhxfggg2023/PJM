@@ -608,6 +608,19 @@ object TakeoverScanEngine {
                         PjmLogger.i(TAG, "接管账本命中同名但不同的文件，作废旧行重新接管: " + file.absolutePath)
                         continue
                     }
+                    // **身份未知时不删**：sameFile 在身份未知时恒返回 true
+                    // （TakeoverIdentity.kt:73），此时「同名的新文件」与「当初那个」
+                    // 无法区分。删除是不可逆操作，宁可让原件留在相册里让用户自己处理，
+                    // 也不能赌一把同名文件是不是当初那个 —— 赌错就是销毁用户的新数据。
+                    if (!TakeoverIdentity.isKnown(existing.size, existing.lastModified)) {
+                        takeoverJobDao.deleteByUri(key)
+                        PjmLogger.w(
+                            TAG,
+                            "接管账本缺少文件身份，无法确认同名文件是否同一个，放弃自动补删（原件保留）: " +
+                                file.absolutePath,
+                        )
+                        continue
+                    }
                     if (file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath)) {
                         takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
                         PjmLogger.i(TAG, "补删历史失败原件成功: " + file.absolutePath)

@@ -32,16 +32,41 @@ interface TakeoverJobDao {
     suspend fun insertIfAbsent(job: TakeoverJobEntity)
 
     /**
-     * 更新一行状态与文件身份，**不动 createdAt**。
+     * 只更新状态，**保留**登记时记录的文件身份。
      *
      * createdAt 是失败记录的展示排序与 7 天清理的依据，用 upsert 重建整行会把它刷成当前时间。
+     *
+     * ### 为什么身份列不能在这里被覆盖
+     * `size` / `lastModified` 是「这个路径上的文件是不是当初那个」的判据
+     * （见 [com.dhhxfggg.pjm.domain.util.TakeoverIdentity]）。
+     * v16→17 迁移专门加了这两列，就是为了堵住「用户删掉原图后用同名存了新图，
+     * 旧账本行把新图当成删不掉的原文件直接删掉」这个数据销毁漏洞。
+     *
+     * 所以**状态流转不得清零身份**：一旦写回 0，
+     * [TakeoverIdentity.isKnown] 变 false，sameFile 恒返回 true，
+     * 目录深扫的自愈分支会把同名的新文件当成旧文件删掉 —— 正是迁移要堵的那个洞。
+     *
+     * 身份只在登记时写入一次（[register]），此后只读不改。
      */
-    @Query("UPDATE takeover_jobs SET status = :status, size = :size, lastModified = :lastModified WHERE uri = :uri")
+    @Query("UPDATE takeover_jobs SET status = :status WHERE uri = :uri")
     suspend fun updateStatus(
         uri: String,
         status: String,
-        size: Long = 0L,
-        lastModified: Long = 0L,
+    )
+
+    /**
+     * 更新状态**并**记录文件身份。
+     *
+     * 只在登记时用（[register]）；之后的状态流转用 [updateStatus] 即可。
+     */
+    @Query(
+        "UPDATE takeover_jobs SET status = :status, size = :size, lastModified = :lastModified WHERE uri = :uri",
+    )
+    suspend fun updateStatusWithIdentity(
+        uri: String,
+        status: String,
+        size: Long,
+        lastModified: Long,
     )
 
     /**
@@ -52,7 +77,7 @@ interface TakeoverJobDao {
      */
     suspend fun register(job: TakeoverJobEntity) {
         insertIfAbsent(job)
-        updateStatus(
+        updateStatusWithIdentity(
             uri = job.uri,
             status = job.status,
             size = job.size,

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,10 +26,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.dhhxfggg.pjm.ui.theme.PrimaryDark
 
 /**
  * PJM 统一按钮层级（五级）。
@@ -74,6 +77,15 @@ fun PrimaryActionButton(
         Button(
             onClick = onClick,
             enabled = enabled,
+            // 必须与外框同宽：渐变画在 Box 上、随调用方的 `fillMaxWidth()` 铺满整行，
+            // 而 Button 默认只按内容宽度居中。两者宽度不一致时，
+            // **只有文字那一小块能点** —— 视觉上一整条大按钮，
+            // 点右侧却毫无反应（实测在人格页保存按钮上复现：
+            // 视觉宽度 890px，可点区域只有左侧 178px）。
+            //
+            // 用 fillMaxWidth 而不是改 Box：调用方不传 fillMaxWidth 时
+            // 外框本身就是内容宽度，这里再撑满不会有任何变化。
+            modifier = Modifier.fillMaxWidth(),
             shape = BUTTON_SHAPE,
             contentPadding = BUTTON_PADDING,
             colors =
@@ -130,13 +142,21 @@ fun TonalActionButton(
     }
 }
 
-/** 第三级（描边 + 主色字）。 */
+/**
+ * 第三级（描边 + 主色字）。
+ *
+ * @param trailingIcon 文字**后面**的图标（如「展开下拉」的箭头）。
+ *   单独一个参数而不是让调用方自己拼内容：拼内容就绕过了统一组件的
+ *   内缩/字重/图标尺寸，等于没统一。这个坑在热力图的下拉触发器上真实出现过 ——
+ *   那里为了放一个 ChevronDown 而直接用了 Material 的 `OutlinedButton`。
+ */
 @Composable
 fun OutlinedActionButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
     OutlinedButton(
@@ -157,6 +177,10 @@ fun OutlinedActionButton(
                 Spacer(Modifier.width(7.dp))
             }
             Text(text, fontWeight = FontWeight.SemiBold)
+            if (trailingIcon != null) {
+                Spacer(Modifier.width(7.dp))
+                Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -178,6 +202,14 @@ fun TextActionButton(
         colors =
             ButtonDefaults.textButtonColors(
                 contentColor = MaterialTheme.colorScheme.primary,
+                // 禁用态必须显式给色。只设 contentColor 时，Material 会用自己的
+                // 默认 disabled 前景（在深色底下几乎是背景色）—— 实测人格页
+                // 「删除这份人格」在只剩一份被禁用时，字和图标糊进背景里，
+                // 用户看不出那里还有一个操作，更看不出「为什么不能点」。
+                //
+                // onSurfaceVariant 在明暗两套方案里都是「可读但明显弱于正文」的
+                // 中性色，正好是禁用态该有的视觉权重。
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             ),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,11 +290,23 @@ fun DangerConfirmButton(
     }
 }
 
-/** 主色渐变画刷，供需要自定义背景的按钮复用 */
+/**
+ * 主色渐变画刷：**所有「主色底 + [onPrimary] 文字」的表面共用这一个**。
+ *
+ * ### 为什么起点不能取 primaryContainer
+ * 浅色方案里 primaryContainer 是近白色（#D3ECFF），白字压上去只有 1.22:1 ——
+ * 主按钮文字落在渐变中点，实测 2.12:1，肉眼「看得见」但远低于 AA 的 4.5:1。
+ * 深色方案反向失败：文字用的是深色 onPrimary，压在深色 primaryContainer 上只有 1.48:1。
+ *
+ * 所以起点从 primary **朝远离 onPrimary 的方向**偏移，让整段渐变都满足对比度。
+ * 偏移量 0.18 是实测取的最小值：浅色 6.74:1 → 4.95:1，深色 7.87:1 → 7.03:1，全程 ≥4.5。
+ */
 @Composable
 fun pjmPrimaryBrush(): Brush {
     val scheme = MaterialTheme.colorScheme
-    return Brush.linearGradient(listOf(PrimaryDark, scheme.primary))
+    val away = if (scheme.onPrimary.luminance() > 0.5f) Color.Black else Color.White
+    val start = lerp(scheme.primary, away, 0.18f)
+    return Brush.linearGradient(listOf(start, scheme.primary))
 }
 
 /**
@@ -271,8 +315,12 @@ fun pjmPrimaryBrush(): Brush {
  * 采用纯图标、无底色的形式：顶栏里多个色块并排会与左侧裸返回箭头冲突，
  * 也会抢走内容本身的注意力。
  *
- * 只有 [danger] 会改变图标颜色（删除用错误红），其余统一中性色。
- * 点击反馈交给 Material 自带的水波纹，不额外加容器。
+ * 只有 [danger] 会改变图标颜色（删除用错误红），其余统一中性色；
+ * 需要压在彩色容器上（如横幅）时用 [tint] 显式指定。
+ *
+ * @param iconSize 图标视觉尺寸。默认 21dp；横幅的关闭按钮要小一号（16dp）。
+ * @param tint 图标颜色。为 null 时按 [danger] 推导；压在 onPrimaryContainer 这类
+ *   非中性底上时必须显式给，否则图标与底色对比度不足。
  */
 @Composable
 fun PjmIconButton(
@@ -284,11 +332,13 @@ fun PjmIconButton(
     danger: Boolean = false,
     /** 图标下方的 10sp 功能小字；为 null 时只显示图标 */
     caption: String? = null,
+    iconSize: Dp = 21.dp,
+    tint: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val tint = if (danger) scheme.error else scheme.onSurfaceVariant
+    val resolvedTint = tint ?: if (danger) scheme.error else scheme.onSurfaceVariant
     val button: @Composable () -> Unit = {
-        // 命中区 48dp、图标仍是 21dp：Material 建议的最小触控目标是 48dp，
+        // 命中区 48dp、图标仍是 [iconSize]：Material 建议的最小触控目标是 48dp，
         // 42dp 的容器在工具条里并排多项时容易点偏。视觉尺寸不变，只有可点范围变大。
         IconButton(
             onClick = onClick,
@@ -298,8 +348,8 @@ fun PjmIconButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(21.dp),
+                tint = resolvedTint,
+                modifier = Modifier.size(iconSize),
             )
         }
     }
@@ -309,7 +359,7 @@ fun PjmIconButton(
     } else {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             button()
-            PjmButtonCaption(caption = caption, color = tint.copy(alpha = 0.75f))
+            PjmButtonCaption(caption = caption, color = resolvedTint.copy(alpha = 0.75f))
         }
     }
 }

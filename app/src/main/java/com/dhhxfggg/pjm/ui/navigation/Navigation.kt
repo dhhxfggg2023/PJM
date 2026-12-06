@@ -23,6 +23,7 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.BottomNavBar
 import com.dhhxfggg.pjm.ui.screen.AppBackupScreen
 import com.dhhxfggg.pjm.ui.screen.CabinetHeatmapScreen
+import com.dhhxfggg.pjm.ui.screen.ChatScreen
 import com.dhhxfggg.pjm.ui.screen.DiscoveryScreen
 import com.dhhxfggg.pjm.ui.screen.FileViewerScreen
 import com.dhhxfggg.pjm.ui.screen.MainScreen
@@ -42,6 +43,8 @@ sealed class Screen(
     object Main : Screen("main")
 
     object Discovery : Screen("discovery")
+
+    object Chat : Screen("chat")
 
     object Settings : Screen("settings")
 
@@ -69,6 +72,53 @@ sealed class Screen(
     /** 备份已安装应用：把 APK 提取进资源柜「其他」分类 */
     object AppBackup : Screen("app_backup")
 }
+
+/**
+ * 把一次导航的目的地渲染成可读的日志标签。
+ *
+ * 优先用**真实路由**（模板里的占位符已由导航框架替换成实参），
+ * 拿不到时才退回模板。模板里带 `{...}` 说明这条日志读的是模板而不是实参，
+ * 继续原样打出来只会误导排查（见 [AppNavHost] 里的调用点）。
+ *
+ * 参数通过 [arg] 取值而不是直接收 `Bundle`：`Bundle` 在纯 JVM 单测里
+ * 每个方法都是 `not mocked`（JVM 上没有 Android 实现），
+ * 那样这条逻辑就只能靠真机日志验证 —— 而它偏偏是**日志**本身的问题，
+ * 犯了错只会让日志更难看，不会有人为它跑一次真机。
+ *
+ * @param arg 按名取实参；没有这个参数时返回 null
+ */
+internal fun frameLabelOf(
+    route: String?,
+    arg: (String) -> String?,
+): String {
+    val template = route.orEmpty()
+    if (template.isEmpty() || !template.contains('{')) {
+        // 没有占位符：模板就是实际路由
+        return template
+    }
+    // 用正则把 `{name}` 逐个换成实参。
+    // 换不掉（实参缺失，例如可选参数没传）就保留占位符 —— 这也是**真实信息**：
+    // 说明这个参数确实没有值，比伪装成一个完整路由更诚实。
+    return PLACEHOLDER_PATTERN.replace(template) { match ->
+        val key = match.groupValues[1]
+        arg(key) ?: match.value
+    }
+}
+
+/**
+ * 路由模板里的 `{name}` 占位符。
+ *
+ * ### 右花括号也必须转义（真机崩溃换来的）
+ * 写成 `\{([A-Za-z0-9_]+)}` 在 **JVM 上完全正常**（单元测试全绿），
+ * 但在 Android 上直接 `PatternSyntaxException: Syntax error in regexp pattern near index 18`
+ * —— Android 用的是 ICU 正则，孤立的 `}` 被视为非法模式，
+ * 而报错发生在 `NavigationKt.<clinit>`，也就是**进程启动时的类初始化**：
+ * 结果是应用一打开就闪退，连界面都出不来。
+ *
+ * 教训：`java.util.regex` 与 `android.icu` 的行为不完全一致，
+ * 正则这种「看起来跨平台」的代码，单测通过不代表真机通过。
+ */
+private val PLACEHOLDER_PATTERN = Regex("""\{([A-Za-z0-9_]+)\}""")
 
 /**
  * 应用导航宿主：装配路由表、底栏可见性与转场动画。
@@ -102,8 +152,22 @@ fun AppNavHost(
     }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    // 给调试版的慢帧统计标注当前页面，日志里能直接看出是哪一屏在掉帧
-    LaunchedEffect(currentRoute) { FrameMonitor.currentScreen = currentRoute.orEmpty() }
+    // 给调试版的慢帧统计标注当前页面，日志里能直接看出是哪一屏在掉帧。
+    //
+    // ### 为什么不能直接用 destination.route
+    // 它是**路由模板**，带参数的页面会原样留下占位符 ——
+    // 日志里因此出现过 `慢帧 file_viewer/{category}?sizeMin={sizeMin}&sizeMax={sizeMax}`。
+    // 模板看着像「参数没填」，其实参数是填了的（在 `arguments` 里），
+    // 只是这条日志读了错的东西。它还会误导排查：占位符让每一档筛选都变成同一行，
+    // 看不出到底是哪个分类在掉帧。
+    //
+    // 有实参就把参数拼回去，没有就退回模板 —— 日志宁可难看，不能误导。
+    LaunchedEffect(navBackStackEntry) {
+        val entry = navBackStackEntry ?: return@LaunchedEffect
+        // 参数在 `arguments` 里，不在模板里 —— 见 frameLabelOf 的注释。
+        FrameMonitor.currentScreen =
+            frameLabelOf(entry.destination.route) { key -> entry.arguments?.getString(key) }
+    }
 
     val iconPack = rememberIconPack()
 
@@ -165,7 +229,6 @@ fun AppNavHost(
         ) {
             composable(Screen.Main.route) {
                 MainScreen(
-                    bottomPadding = innerPadding.calculateBottomPadding(),
                     onNavigateToCategory = { category ->
                         navController.navigate(Screen.FileViewer.createRoute(category))
                     },
@@ -185,9 +248,17 @@ fun AppNavHost(
             composable(Screen.Discovery.route) {
                 DiscoveryScreen(
                     navController = navController,
-                    bottomPadding = innerPadding.calculateBottomPadding(),
+                    // 与聊天页同理：全屏时底栏不画了，这份留白也要归零，
+                    // 否则底部会空出一条与底栏等高的空白。
+                    bottomPadding = if (isDiscoveryFullScreen) 0.dp else innerPadding.calculateBottomPadding(),
                     isFullScreen = isDiscoveryFullScreen,
                     onFullScreenChange = { isDiscoveryFullScreen = it },
+                )
+            }
+            composable(Screen.Chat.route) {
+                ChatScreen(
+                    bottomPadding = innerPadding.calculateBottomPadding(),
+                    onOpenSettings = { navController.navigate(Screen.Settings.route) },
                 )
             }
             composable(Screen.Settings.route) {

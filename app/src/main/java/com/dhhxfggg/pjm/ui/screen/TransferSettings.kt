@@ -9,14 +9,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.File
 import com.composables.icons.lucide.Lucide
@@ -40,9 +36,15 @@ import com.composables.icons.lucide.ShieldAlert
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.FileThumbnail
+import com.dhhxfggg.pjm.ui.component.OutlinedActionButton
+import com.dhhxfggg.pjm.ui.component.PagerArrowButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.viewmodel.TransferFailedItem
 import com.dhhxfggg.pjm.ui.viewmodel.TransferUiState
 import com.dhhxfggg.pjm.ui.viewmodel.TransferViewModel
@@ -83,9 +85,12 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { transferViewModel.probe() }, enabled = !state.checking) {
-                    Text(stringResource(if (state.checking) R.string.transfer_testing else R.string.transfer_test_connection))
-                }
+                // 描边档：它右边紧贴一行连接状态文字，纯文字会和那行字混成一体
+                OutlinedActionButton(
+                    text = stringResource(if (state.checking) R.string.transfer_testing else R.string.transfer_test_connection),
+                    enabled = !state.checking,
+                    onClick = { transferViewModel.probe() },
+                )
                 Text(
                     stringResource(if (state.pcOnline) R.string.transfer_probe_online else R.string.transfer_probe_offline),
                     style = MaterialTheme.typography.labelSmall,
@@ -93,7 +98,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 )
             }
             if (state.checking) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                PjmLinearProgress(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
             }
             SettingsSwitch(
                 icon = Lucide.MonitorSmartphone,
@@ -168,15 +173,17 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
             title = stringResource(R.string.transfer_legacy_token_title),
             icon = { Icon(Lucide.ShieldAlert, null, tint = MaterialTheme.colorScheme.error) },
             confirmButton = {
-                Button(
+                // 走统一五级里的「危险确认」档（实心红），
+                // 删掉这里的私有 Button 包裹：那等于在本文件里又造了一套按钮层级。
+                DangerConfirmButton(
+                    text = stringResource(R.string.action_continue_anyway),
                     onClick = {
                         showLegacyTokenWarning = false
                         transferViewModel.toggleServer()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) { Text(stringResource(R.string.action_continue_anyway)) }
+                )
             },
-            dismissButton = { TextButton(onClick = { showLegacyTokenWarning = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showLegacyTokenWarning = false }) },
         ) {
             Text(stringResource(R.string.transfer_legacy_token_msg), style = MaterialTheme.typography.bodyMedium)
         }
@@ -266,9 +273,15 @@ private fun ExportSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { viewModel.refreshDates() }) { Text(stringResource(R.string.transfer_refresh_dates)) }
+            OutlinedActionButton(
+                text = stringResource(R.string.transfer_refresh_dates),
+                onClick = { viewModel.refreshDates() },
+            )
             if (state.selectedDates.isNotEmpty()) {
-                TextButton(onClick = { viewModel.clearDates() }) { Text(stringResource(R.string.transfer_clear)) }
+                OutlinedActionButton(
+                    text = stringResource(R.string.transfer_clear),
+                    onClick = { viewModel.clearDates() },
+                )
             }
         }
         if (state.dates.isEmpty()) {
@@ -293,10 +306,11 @@ private fun ExportSection(
             val monthLabel = monthTitle(month)
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
-                        onClick = { if (monthIdx < months.size - 1) monthIdx++ },
+                    PagerArrowButton(
+                        forward = false,
                         enabled = monthIdx < months.size - 1,
-                    ) { Text("‹", style = MaterialTheme.typography.titleMedium) }
+                        onClick = { if (monthIdx < months.size - 1) monthIdx++ },
+                    )
                     Text(
                         monthLabel,
                         style = MaterialTheme.typography.titleSmall,
@@ -304,10 +318,11 @@ private fun ExportSection(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(
-                        onClick = { if (monthIdx > 0) monthIdx-- },
+                    PagerArrowButton(
+                        forward = true,
                         enabled = monthIdx > 0,
-                    ) { Text("›", style = MaterialTheme.typography.titleMedium) }
+                        onClick = { if (monthIdx > 0) monthIdx-- },
+                    )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -316,9 +331,10 @@ private fun ExportSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { viewModel.toggleDates(monthDays) }) {
-                        Text(stringResource(if (monthAllSelected) R.string.transfer_month_clear else R.string.transfer_month_select))
-                    }
+                    OutlinedActionButton(
+                        text = stringResource(if (monthAllSelected) R.string.transfer_month_clear else R.string.transfer_month_select),
+                        onClick = { viewModel.toggleDates(monthDays) },
+                    )
                 }
                 monthDays.chunked(3).forEach { rowDays ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -386,7 +402,7 @@ private fun ExportSection(
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(progress = { percent }, modifier = Modifier.fillMaxWidth())
+                    PjmLinearProgress(progress = percent, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
                     Text(
                         stringResource(R.string.transfer_progress, t.done, t.total) +
@@ -416,14 +432,19 @@ private fun ExportSection(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PrimaryButton(
+            PrimaryActionButton(
                 text = stringResource(if (task?.active == true) R.string.transfer_in_progress else R.string.transfer_start_push),
                 enabled = state.pcOnline && !state.checking && task?.active != true,
                 modifier = Modifier.weight(1f),
                 onClick = { onStart(state.selectedDates.toList()) },
             )
             if (task?.active == true) {
-                TextButton(onClick = { viewModel.stopPush() }) { Text(stringResource(R.string.transfer_stop)) }
+                // 「停止」与主按钮并排：走次要档（淡主色底），
+                // 既区别于主操作、又比纯文字更明确是一个可点的按钮
+                TonalActionButton(
+                    text = stringResource(R.string.transfer_stop),
+                    onClick = { viewModel.stopPush() },
+                )
             }
         }
     }
@@ -596,10 +617,11 @@ private fun ImportSection(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    onClick = { if (safeIdx < months.size - 1) monthIdx = safeIdx + 1 },
+                PagerArrowButton(
+                    forward = false,
                     enabled = safeIdx < months.size - 1,
-                ) { Text("‹", style = MaterialTheme.typography.titleMedium) }
+                    onClick = { if (safeIdx < months.size - 1) monthIdx = safeIdx + 1 },
+                )
                 Text(
                     monthTitle(month),
                     style = MaterialTheme.typography.titleSmall,
@@ -607,10 +629,11 @@ private fun ImportSection(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(
-                    onClick = { if (safeIdx > 0) monthIdx = safeIdx - 1 },
+                PagerArrowButton(
+                    forward = true,
                     enabled = safeIdx > 0,
-                ) { Text("›", style = MaterialTheme.typography.titleMedium) }
+                    onClick = { if (safeIdx > 0) monthIdx = safeIdx - 1 },
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -622,13 +645,13 @@ private fun ImportSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { onToggleMany(monthFolders.map { it.key }) }) {
-                    Text(
+                OutlinedActionButton(
+                    text =
                         stringResource(
                             if (monthSelected) R.string.transfer_month_clear else R.string.transfer_month_select,
                         ),
-                    )
-                }
+                    onClick = { onToggleMany(monthFolders.map { it.key }) },
+                )
             }
             monthFolders.forEach { folder ->
                 FolderRow(folder, folder.key in state.selected) { onToggle(folder.key) }
@@ -637,7 +660,7 @@ private fun ImportSection(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PrimaryButton(
+                PrimaryActionButton(
                     text = stringResource(if (state.importing) R.string.transfer_importing else R.string.transfer_import_to_phone),
                     enabled = !state.importing && state.selected.isNotEmpty(),
                     modifier = Modifier.weight(1f),
@@ -645,14 +668,17 @@ private fun ImportSection(
                 )
                 // 传输中必须能停下来：大文件动辄几个 GB，等它自己传完不现实
                 if (state.importing) {
-                    TextButton(onClick = onStop) { Text(stringResource(R.string.transfer_stop)) }
+                    TonalActionButton(
+                        text = stringResource(R.string.transfer_stop),
+                        onClick = onStop,
+                    )
                 }
             }
         }
         if (state.importing || state.importTotal > 0) {
             val percent = if (state.importTotal > 0) state.importDone.toFloat() / state.importTotal else 0f
-            LinearProgressIndicator(
-                progress = { percent.coerceIn(0f, 1f) },
+            PjmLinearProgress(
+                progress = percent,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             )
             Hint(
@@ -738,13 +764,3 @@ private fun monthTitle(month: String?): String =
             month.substring(5, 7).toIntOrNull() ?: 0,
         )
     }
-
-@Composable
-private fun PrimaryButton(
-    text: String,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Button(onClick = onClick, enabled = enabled, modifier = modifier, shape = RoundedCornerShape(14.dp)) { Text(text) }
-}

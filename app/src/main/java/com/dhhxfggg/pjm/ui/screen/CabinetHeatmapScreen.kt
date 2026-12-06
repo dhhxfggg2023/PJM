@@ -8,7 +8,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -25,9 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,7 +49,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ChevronDown
@@ -61,6 +58,8 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.component.OutlinedActionButton
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.viewmodel.CabinetHeatmapViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SizeBucket
 import com.dhhxfggg.pjm.ui.viewmodel.SizeHistogram
@@ -113,12 +112,11 @@ fun CabinetHeatmapScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
             // 用图标而不是「‹」字形：字形在不同字体下基线与大小不一，读屏也拿不到可读名
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Lucide.ArrowLeft,
-                    contentDescription = stringResource(R.string.action_back),
-                )
-            }
+            PjmIconButton(
+                icon = Lucide.ArrowLeft,
+                contentDescription = stringResource(R.string.action_back),
+                onClick = onBack,
+            )
             Text(stringResource(R.string.heatmap_title), style = MaterialTheme.typography.titleLarge)
         }
 
@@ -477,31 +475,22 @@ private fun SizeDistribution(
         Text(stringResource(R.string.heatmap_size_title), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // 用 OutlinedButton + DropdownMenu 而不是 ExposedDropdownMenuBox：
+            // 用描边按钮 + DropdownMenu 而不是 ExposedDropdownMenuBox：
             // 后者是实验 API，menuAnchor 的签名在 Material3 各版本间反复变动，
             // 而这里只需要「按钮弹出一个列表」，稳定 API 足够。
             Box {
-                OutlinedButton(
+                // 走统一组件的描边档 + trailingIcon，不再直接 new Material 的 OutlinedButton：
+                // 直接写的话内缩、字重、图标尺寸都要在本文件再写一遍，等于又造一套按钮。
+                OutlinedActionButton(
+                    text =
+                        stringResource(
+                            R.string.heatmap_size_category_item,
+                            selectedLabelRes?.let { stringResource(it) } ?: "",
+                            total,
+                        ),
+                    trailingIcon = Lucide.ChevronDown,
                     onClick = { menuExpanded = true },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.heatmap_size_category_item,
-                                selectedLabelRes?.let { stringResource(it) } ?: "",
-                                total,
-                            ),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        Lucide.ChevronDown,
-                        // 分类名已由按钮文本念出，这里补的是「点它会做什么」
-                        contentDescription = stringResource(R.string.heatmap_size_category_cd),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                )
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     available.forEach { (key, labelRes) ->
                         DropdownMenuItem(

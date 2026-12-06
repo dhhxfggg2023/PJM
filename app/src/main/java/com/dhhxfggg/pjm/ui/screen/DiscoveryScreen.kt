@@ -1,4 +1,4 @@
-package com.dhhxfggg.pjm.ui.screen
+﻿package com.dhhxfggg.pjm.ui.screen
 
 import android.app.Activity
 import android.content.Context
@@ -7,9 +7,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
@@ -39,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -56,7 +58,9 @@ import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
+import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.VideoControlBar
@@ -66,6 +70,7 @@ import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
 import com.dhhxfggg.pjm.ui.component.rememberAudioInfo
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.DiscoveryItem
 import com.dhhxfggg.pjm.ui.viewmodel.DiscoveryMode
@@ -233,13 +238,13 @@ fun DiscoveryScreen(
         if (queueWindow.items.isEmpty() && uiState.isLoading) {
             // 还在加载：显示转圈
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 3.dp)
+                PjmCircularProgress(strokeWidth = 3.dp)
             }
         } else if (queueWindow.items.isEmpty()) {
             // 加载完成但确实没有内容：只有上面那个分支时，空库会一直转圈，
             // 用户以为卡住了，实际是没有东西可看。
             Box(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
                 contentAlignment = Alignment.Center,
             ) {
                 PjmEmptyState(
@@ -265,7 +270,7 @@ fun DiscoveryScreen(
                         modifier = Modifier.fillMaxSize().background(Color.Black),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 3.dp)
+                        PjmCircularProgress(strokeWidth = 3.dp)
                     }
                 } else {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -334,7 +339,7 @@ fun DiscoveryScreen(
                         Box(
                             modifier =
                                 Modifier
-                                    .size(40.dp)
+                                    .size(PjmSpacing.IconBox)
                                     .background(Color.Black.copy(alpha = 0.35f), CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -355,7 +360,7 @@ fun DiscoveryScreen(
                             shareDiscoveryItem(context, currentItem, shareContentTitle)
                         },
                     )
-                    HorizontalDivider()
+                    PjmDivider()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_delete), color = Color.Red.copy(alpha = 0.9f)) },
                         leadingIcon = {
@@ -371,16 +376,27 @@ fun DiscoveryScreen(
         }
 
         if (!isFullScreen) {
+            // 切换条做成**浅色玻璃胶囊**而不是「黑底半透明」。
+            //
+            // ### 为什么不能黑底
+            // 这一条下面是用户自己的图片/视频封面，颜色不可预期。
+            // 实测在浅色封面（白墙、文档截图）上，黑底 40% 压成一片中灰，
+            // 未选中文案（白 70%）几乎读不出来，选中项（主色蓝）也发灰 ——
+            // 四个分类名糊成一团，看起来像界面坏了。
+            //
+            // 浅色玻璃 + 描边在明暗封面上都能立住：
+            // 底色跟着主题的 surface 走，深色主题下它自然变深。
             Surface(
                 modifier =
                     Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 16.dp)
                         .statusBarsPadding(),
-                color = Color.Black.copy(alpha = 0.4f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f),
                 shape = MaterialTheme.shapes.extraLarge,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             ) {
-                Row(modifier = Modifier.padding(horizontal = 4.dp)) {
+                Row(modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp)) {
                     DiscoveryModeTab(stringResource(R.string.mode_bili_videos), uiState.mode == DiscoveryMode.BILI_VIDEOS) {
                         viewModel.setMode(DiscoveryMode.BILI_VIDEOS)
                     }
@@ -495,7 +511,7 @@ fun DiscoveryAudioRenderer(
                 },
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 72.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.weight(0.5f))
@@ -925,7 +941,13 @@ fun DiscoveryActionIcon(
 }
 
 /**
- * 发现模式切换的 Tab 按钮。
+ * 发现模式切换的分类标签。
+ *
+ * 选中项**垫一层主色胶囊**，未选中只留文字 —— 与底栏选中态的
+ * 「靠形状而非仅靠颜色」同一套语言，弱视用户也能分辨。
+ *
+ * 未选中文字用 `onSurfaceVariant` 而不是半透明白：
+ * 这一条下面是用户自己的封面图，颜色不可预期，白色在浅色封面上会消失。
  */
 @Composable
 fun DiscoveryModeTab(
@@ -933,12 +955,20 @@ fun DiscoveryModeTab(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
-    TextButton(onClick = onClick) {
-        Text(
-            text = text,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-        )
-    }
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+        color = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+        maxLines = 1,
+        modifier =
+            Modifier
+                .clip(MaterialTheme.shapes.extraLarge)
+                .background(if (isSelected) scheme.primary else Color.Transparent)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 13.dp, vertical = 7.dp),
+    )
 }
 
 /**

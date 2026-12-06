@@ -61,7 +61,10 @@ import com.dhhxfggg.pjm.domain.reader.BookDocument
 import com.dhhxfggg.pjm.domain.reader.BookLoader
 import com.dhhxfggg.pjm.domain.reader.Paginator
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -809,7 +812,7 @@ private fun ReaderLoading(
 ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(color = color)
+            PjmCircularProgress(color = color)
             Spacer(Modifier.height(12.dp))
             Text(text = text, color = color.copy(alpha = 0.7f), fontSize = 12.sp)
         }
@@ -926,9 +929,12 @@ private fun ReaderTocSheet(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
-                            TextButton(onClick = { onToggleBookmark(paragraph) }) {
-                                Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
-                            }
+                            // 删除书签是可撤销的破坏性操作：走危险档（淡红底 + 红字），
+                            // 裸 TextButton 只有红字、没有底色，在一列页码里几乎看不出是操作
+                            DangerActionButton(
+                                text = stringResource(R.string.action_delete),
+                                onClick = { onToggleBookmark(paragraph) },
+                            )
                         }
                     }
                 }
@@ -1039,7 +1045,10 @@ private fun ReaderSettingsSheet(
                 Switch(checked = volumeKeyPaging, onCheckedChange = onVolumeKeyPaging)
             }
             Spacer(Modifier.height(4.dp))
-            TextButton(onClick = onReset) { Text(stringResource(R.string.reader_reset_layout)) }
+            TextActionButton(
+                text = stringResource(R.string.reader_reset_layout),
+                onClick = onReset,
+            )
         }
     }
 }

@@ -35,6 +35,8 @@ import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.domain.service.TakeoverBackgroundPermission
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmButtonCaption
+import com.dhhxfggg.pjm.ui.component.PjmCheckbox
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
 import com.dhhxfggg.pjm.ui.viewmodel.InstalledApp
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
@@ -408,7 +410,7 @@ private fun TakeoverAppPickerDialog(
             when {
                 installed == null ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        PjmCircularProgress(size = 18.dp, strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
                         Text(stringResource(R.string.takeover_picker_loading), style = MaterialTheme.typography.bodySmall)
                     }
@@ -448,7 +450,7 @@ private fun TakeoverAppPickerDialog(
                                         }.padding(vertical = 6.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Checkbox(checked = checked, onCheckedChange = null)
+                                PjmCheckbox(checked = checked, onCheckedChange = null)
                                 Spacer(Modifier.width(8.dp))
                                 AppIcon(
                                     packageName = app.packageName,

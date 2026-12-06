@@ -1,4 +1,4 @@
-package com.dhhxfggg.pjm.ui.screen
+﻿package com.dhhxfggg.pjm.ui.screen
 
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -39,7 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.CheckCheck
@@ -60,10 +60,14 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.ui.component.FileCard
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
+import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmRenameDialog
 import com.dhhxfggg.pjm.ui.component.SelectableFileCard
+import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
@@ -474,14 +478,46 @@ fun FileViewerScreen(
             if (flattenedItems.isEmpty()) {
                 if (filesStillLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 3.dp,
-                        )
+                        PjmCircularProgress(strokeWidth = 3.dp)
                     }
                 } else {
-                    // 空分类只留干净背景，不显示图标与「暂无加密资源」之类的提示块
-                    Box(modifier = Modifier.fillMaxSize())
+                    // 空分类：**必须**有内容，不能只留干净背景。
+                    //
+                    // 上一版这里是 `Box(Modifier.fillMaxSize())`，注释写着
+                    // 「不显示图标与提示块」—— 实测后果是整屏一片空白，
+                    // 用户停在「视频库」页面上什么也看不到：
+                    // 分不清是加载失败、筛选没匹配、还是这个分类真的没东西。
+                    // 而且再也看不到「怎么把东西放进来」的说明。
+                    //
+                    // 用统一的 PjmEmptyState，与其他空状态同一套语言。
+                    // 带大小筛选进来时空的原因不同，文案要分开说。
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PjmEmptyState(
+                            icon = if (sizeMin != null || sizeMax != null) iconPack.stateSearchEmpty else iconPack.stateEmpty,
+                            title =
+                                if (sizeMin != null || sizeMax != null) {
+                                    stringResource(R.string.file_viewer_empty_filtered_title)
+                                } else {
+                                    stringResource(R.string.empty_cabinet_msg)
+                                },
+                            description =
+                                if (sizeMin != null || sizeMax != null) {
+                                    stringResource(R.string.file_viewer_empty_filtered_hint)
+                                } else {
+                                    stringResource(R.string.empty_cabinet_hint)
+                                },
+                            actionLabel =
+                                if (sizeMin != null || sizeMax != null) {
+                                    stringResource(R.string.size_filter_clear)
+                                } else {
+                                    null
+                                },
+                            onAction = onClearSizeFilter,
+                        )
+                    }
                 }
             } else if (settings.fileViewMode == "grid") {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -739,7 +775,7 @@ fun FileViewerScreen(
                     }) { Text(stringResource(R.string.action_open)) }
                 }
             },
-            dismissButton = { TextButton(onClick = { fileForDetails = null }) { Text(stringResource(R.string.action_close)) } },
+            dismissButton = { TextActionButton(text = stringResource(R.string.action_close), onClick = { fileForDetails = null }) },
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(

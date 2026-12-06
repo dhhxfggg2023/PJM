@@ -67,7 +67,7 @@ object IngestionEngine {
             val globalProcessedBytes = AtomicLong(0L)
             val failedCount = AtomicInteger(0)
 
-            val settings = SettingsManager.getSettingsFlow(context).first()
+            val settings = SettingsManager.getSettingsFlow(SettingsManager.productionStore(context)).first()
             val isAutoExtractEnabled = settings.isArchiveAutoExtractionEnabled
 
             // 顶部横幅进度（独立任务 id，可与其他任务并行）

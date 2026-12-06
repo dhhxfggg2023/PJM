@@ -17,10 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -112,11 +109,7 @@ fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (progress != null) {
-                    CircularProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 3.dp,
-                    )
+                    PjmCircularProgress(size = 20.dp, strokeWidth = 3.dp)
                 } else {
                     Icon(
                         imageVector = Lucide.Download,
@@ -148,24 +141,19 @@ fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
                     modifier = Modifier.size(48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    IconButton(
+                    // 走统一图标按钮：压在主色容器上，tint 必须显式给
+                    // （默认的中性色在 onPrimaryContainer 底上对比度不足）
+                    PjmIconButton(
+                        icon = Lucide.X,
+                        contentDescription = stringResource(R.string.update_banner_close),
                         onClick = { UpdateController.dismiss() },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Lucide.X,
-                            contentDescription = stringResource(R.string.update_banner_close),
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
+                        iconSize = 16.dp,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 }
             }
             if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                PjmLinearProgress(progress = progress, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
             }
         }

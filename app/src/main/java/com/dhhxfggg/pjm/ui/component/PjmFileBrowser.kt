@@ -306,10 +306,7 @@ fun PjmFolderPickerDialog(
                                     },
                                     modifier = Modifier.clickable { if (!dataAccessReady) onRequestSafAuth(null) },
                                 )
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 4.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f),
-                                )
+                                PjmDivider(modifier = Modifier.padding(vertical = 4.dp), strength = PjmDividerStrength.Subtle)
                             }
                             // MT 同款：所有文件访问（MANAGE_EXTERNAL_STORAGE）——未开启时给出入口
                             if (!hasAllFilesAccess && !privilegedAvailable) {
@@ -325,10 +322,7 @@ fun PjmFolderPickerDialog(
                                         leadingContent = { Icon(Lucide.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) },
                                         modifier = Modifier.clickable { onRequestSafAuth(null) },
                                     )
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(vertical = 4.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f),
-                                    )
+                                    PjmDivider(modifier = Modifier.padding(vertical = 4.dp), strength = PjmDividerStrength.Subtle)
                                 }
                             }
                         }
@@ -409,7 +403,7 @@ fun PjmFolderPickerDialog(
 
                 Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f), tonalElevation = 8.dp) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                        TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
                         Button(
                             onClick = {
                                 val rawUri = Uri.fromFile(currentRawDir)

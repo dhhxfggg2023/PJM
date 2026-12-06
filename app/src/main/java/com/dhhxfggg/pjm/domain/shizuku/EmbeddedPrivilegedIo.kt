@@ -187,7 +187,16 @@ object EmbeddedPrivilegedIo {
                 // 否则队列里堆积无人读取的响应，后续请求也会被拖慢。
                 deleteQuietly(reqFile)
                 deleteQuietly(respFile)
-                PjmLogger.w(TAG, "请求超时（" + timeoutMs + "ms），已清理请求文件: " + args.firstOrNull())
+                // ### 为什么探测超时要降级成 D 级日志
+                // 「服务没在跑」是最常见的正常状态（用户根本没启动这个功能），
+                // 用 W 级记录会让日志里充满「错误」，把真正的问题淹掉 ——
+                // 实测 AI 读日志时就把这条当成「唯一的警告」重点分析了一遍，
+                // 而它其实什么都不用做。只有**非探测**命令超时才值得 W。
+                if (args.firstOrNull() == "ping") {
+                    PjmLogger.d(TAG, "探测超时（服务未运行）：" + timeoutMs + "ms")
+                } else {
+                    PjmLogger.w(TAG, "请求超时（" + timeoutMs + "ms），已清理请求文件: " + args.firstOrNull())
+                }
                 null
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "exec failed: ${args.firstOrNull()}", e)

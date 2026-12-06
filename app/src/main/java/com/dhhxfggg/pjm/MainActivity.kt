@@ -48,6 +48,7 @@ import com.composables.icons.lucide.LockKeyholeOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ShieldCheck
 import com.composables.icons.lucide.X
+import com.dhhxfggg.pjm.domain.ai.gate.ToolApprovalBus
 import com.dhhxfggg.pjm.domain.service.TakeoverNotifications
 import com.dhhxfggg.pjm.domain.util.*
 import com.dhhxfggg.pjm.ui.component.EnhancedPasswordInput
@@ -55,6 +56,7 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmNotice
 import com.dhhxfggg.pjm.ui.component.PjmNoticeHost
 import com.dhhxfggg.pjm.ui.component.PjmNoticeTone
+import com.dhhxfggg.pjm.ui.component.PjmToolApprovalDialog
 import com.dhhxfggg.pjm.ui.component.UpdateNoticeBanner
 import com.dhhxfggg.pjm.ui.navigation.AppNavHost
 import com.dhhxfggg.pjm.ui.navigation.Screen
@@ -590,6 +592,15 @@ class MainActivity : ComponentActivity() {
             onDismiss = { activeNotice = null },
             modifier = Modifier.padding(top = 48.dp),
         )
+        // AI 的操作批准卡也挂在最上层：请求可能在任何页面发起（含切走页签之后），
+        // 挂在单个页面里会出现「卡在不在前台的页上」→ 用户看不到 → 超时按拒绝。
+        val approval by ToolApprovalBus.pending.collectAsStateWithLifecycle()
+        approval?.let { pending ->
+            PjmToolApprovalDialog(
+                request = pending,
+                onResolve = { id, allow -> ToolApprovalBus.resolve(id = id, allow = allow) },
+            )
+        }
         shareGatewayUris?.let { uris ->
             ShareGatewayDialog(
                 onStore = {

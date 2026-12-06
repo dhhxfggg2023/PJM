@@ -31,8 +31,6 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
-import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
-import com.dhhxfggg.pjm.ui.component.TextActionButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -106,22 +104,24 @@ fun PjmDeleteConfirmDialog(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = {
-                    if (isAllSelected) {
-                        selected.clear()
-                    } else {
-                        selected.clear()
-                        selected.addAll(candidates)
-                    }
-                }) {
-                    Icon(
-                        if (isAllSelected) Lucide.SquareCheck else Lucide.Square,
-                        null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isAllSelected) stringResource(R.string.action_deselect_all) else stringResource(R.string.action_select_all))
-                }
+                // 全选/取消全选：对话框内的次要操作，走弱化档而不是裸 TextButton
+                TextActionButton(
+                    text =
+                        if (isAllSelected) {
+                            stringResource(R.string.action_deselect_all)
+                        } else {
+                            stringResource(R.string.action_select_all)
+                        },
+                    icon = if (isAllSelected) Lucide.SquareCheck else Lucide.Square,
+                    onClick = {
+                        if (isAllSelected) {
+                            selected.clear()
+                        } else {
+                            selected.clear()
+                            selected.addAll(candidates)
+                        }
+                    },
+                )
             }
 
             if (message != null) {
@@ -311,13 +311,6 @@ private fun DeletableFileRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Checkbox(
-            checked = isChecked,
-            onCheckedChange = { onToggle() },
-            colors =
-                CheckboxDefaults.colors(
-                    checkedColor = MaterialTheme.colorScheme.error,
-                ),
-        )
+        PjmCheckbox(checked = isChecked, onCheckedChange = { onToggle() }, tone = CheckboxTone.Danger)
     }
 }

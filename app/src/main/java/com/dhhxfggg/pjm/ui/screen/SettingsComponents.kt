@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +21,8 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.component.PjmSlider
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
@@ -29,6 +30,7 @@ import com.dhhxfggg.pjm.ui.theme.PresetForest
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import com.dhhxfggg.pjm.ui.theme.PresetRose
 import com.dhhxfggg.pjm.ui.theme.PresetSage
+import com.dhhxfggg.pjm.ui.theme.iconTintOnBlock
 import kotlin.math.absoluteValue
 
 /**
@@ -43,7 +45,10 @@ internal fun SettingsBottomSpacer() {
     val inset =
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
             com.dhhxfggg.pjm.ui.component.BottomNavBarVerticalPadding * 2 +
-            com.dhhxfggg.pjm.ui.component.BottomNavBarContentHeight
+            com.dhhxfggg.pjm.ui.component.BottomNavBarContentHeight +
+            // 底栏上方还有一段渐隐区：留白不含它的话，最后一项会停在渐隐里，
+            // 既看不清也点不到。
+            com.dhhxfggg.pjm.ui.component.BottomNavBarTopFade
     Spacer(Modifier.height(inset))
 }
 
@@ -53,11 +58,11 @@ internal fun SettingsCategory(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 8.dp),
         // 与主页统一：同一套 surface @ 0.82，而不是另一套 surfaceVariant @ 0.78。
         // alpha 太低时，浅色花纹壁纸下卡片边界几乎不可见、文字发飘。
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)),
-        shape = MaterialTheme.shapes.large,
+        shape = AppShapes.card,
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Text(
@@ -77,7 +82,7 @@ internal fun SettingsCategory(
 
 /**
  * 设置项左侧的图标块 —— 与主页分类卡完全一致的视觉语言：
- * 彩色渐变圆角方块 + 白色图标。
+ * 彩色渐变圆角方块 + 图标。
  *
  * 主页是彩色块、设置页曾是裸图标，这是「设置页和主页不统一」最主要的来源。
  *
@@ -112,12 +117,12 @@ private fun SettingsIconBox(
     Box(
         modifier =
             Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(13.dp))
+                .size(PjmSpacing.IconBox)
+                .clip(AppShapes.iconBox)
                 .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.70f)))),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = iconTintOnBlock(color), modifier = Modifier.size(20.dp))
     }
 }
 
@@ -148,7 +153,7 @@ internal fun SettingsSwitch(
                 .clip(
                     MaterialTheme.shapes.medium,
                 ).toggleable(value = checked, onValueChange = onCheckedChange, role = Role.Switch)
-                .padding(horizontal = 12.dp, vertical = 13.dp),
+                .padding(horizontal = PjmSpacing.CardPadding, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingsIconBox(icon, accent)
@@ -157,7 +162,29 @@ internal fun SettingsSwitch(
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Switch(checked = checked, onCheckedChange = null)
+        // 开关配色统一由这里指定，不用 Material 默认值。
+        //
+        // 默认值在「开」态用 primary（跟主色走，没问题），但「关」态的轨道与滑块
+        // 会退到 surfaceVariant / outline —— 而这个应用的卡片本身是半透明 surface，
+        // 两者叠起来后「关」态看起来是一团**比周围更重的深灰**，
+        // 与相邻的「开」态开关不像同一套控件（实测截图里一眼能看出来）。
+        // 显式给一套：关 = 淡轨道 + 浅滑块；开 = 主色轨道。
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors =
+                SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                    checkedBorderColor = MaterialTheme.colorScheme.primary,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    // 用 outline 而不是 outlineVariant：后者是**分隔线**色，
+                    // 深色档 #41586B 压在页面底上只有 2.50:1、浅色档 #C7E2F2 只有 1.32:1，
+                    // 远低于 WCAG 1.4.11 对控件边界的 3:1 —— 开关「关」态的轮廓会看不见。
+                    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
+        )
     }
 }
 
@@ -178,7 +205,7 @@ internal fun SettingsButton(
                 .clip(
                     MaterialTheme.shapes.medium,
                 ).combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = 12.dp, vertical = 13.dp),
+                .padding(horizontal = PjmSpacing.CardPadding, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingsIconBox(icon, accent)
