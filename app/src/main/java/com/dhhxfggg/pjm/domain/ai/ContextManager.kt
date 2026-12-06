@@ -1,0 +1,145 @@
+package com.dhhxfggg.pjm.domain.ai
+
+/**
+ * 上下文管理：决定「这一轮请求里带哪些历史」。
+ *
+ * ### 为什么需要它
+ * 上下文是**有限注意力预算**（Anthropic 的 context engineering 原文）：
+ * 每加一个 token 都在消耗，而长对话真正需要保留的往往只有最近几轮。
+ * 但直接截断又会丢掉关键信息（「我刚才说的那个文件叫什么来着」）。
+ *
+ * 这里用三件事解决：
+ *  1. **保底最近 N 轮** —— 最近的对话最常被引用；
+ *  2. **压缩更早的部分** —— 老的轮次压成一句摘要，保留「聊过什么」；
+ *  3. **工具输出限量** —— 见 [ToolOutputLimit]。
+ *
+ * ### 摘要从哪来
+ * 摘要**不额外调用一次模型**：那要钱、要时间、还要网络。
+ * 这里用**本地摘要**：把老轮次压成「角色 + 首句」的形式。
+ * 它不漂亮，但足够回答「我们之前聊过什么」，
+ * 且**不引入新的外部依赖**（这个应用是本地优先的）。
+ *
+ * 若将来要真正的模型摘要，替换点只有 [compress] 一处。
+ */
+object ContextManager {
+    /** 保底带进请求的最近轮数 */
+    const val KEEP_RECENT_TURNS = 12
+
+    /** 单条消息进入请求时的字符上限 */
+    const val MAX_MESSAGE_CHARS = 8000
+
+    /** 压缩摘要里，每条历史最多取多少字符 */
+    private const val SUMMARY_HEAD_CHARS = 60
+
+    /**
+     * 一次上下文装配的结果。
+     *
+     * @property items 真正要发出去的历史（按时间顺序）
+     * @property summary 压缩出来的摘要，没有可压缩内容时为 null
+     */
+    data class Packed<T>(
+        val items: List<T>,
+        val summary: String?,
+    )
+
+    /**
+     * 把消息序列切成**轮次**。
+     *
+     * 一轮 = 一个用户输入 + 其后所有的助手/工具消息，直到下一个用户输入为止。
+     *
+     * ### 为什么按轮次而不是按条数
+     * 40 条消息可能只是 5 轮（工具结果多），也可能等于 20 轮（纯问答）——
+     * 同一个数字，实际携带的信息量差 4 倍。
+     * 而且按条数截断会留下**孤儿工具结果**（没有对应助手 tool_calls 的 tool 消息），
+     * 那种消息会让部分 API 直接 400。按轮次整轮丢弃天然避免了这个。
+     *
+     * @param isNewRound 判断这一项是否开启新一轮（用户消息为真）
+     */
+    fun <T> splitIntoRounds(
+        items: List<T>,
+        isNewRound: (T) -> Boolean,
+    ): List<List<T>> {
+        val rounds = mutableListOf<List<T>>()
+        var current = mutableListOf<T>()
+        for (item in items) {
+            if (isNewRound(item) && current.isNotEmpty()) {
+                rounds.add(current)
+                current = mutableListOf()
+            }
+            current.add(item)
+        }
+        if (current.isNotEmpty()) rounds.add(current)
+        return rounds
+    }
+
+    /**
+     * 装配上下文。
+     *
+     * @param items 全部历史，按时间顺序
+     * @param isNewRound 判断这一项是否开启新一轮
+     * @param keepRecent 保底保留的最近轮数
+     * @param describe 取一条消息的正文（用于摘要）
+     */
+    fun <T> pack(
+        items: List<T>,
+        isNewRound: (T) -> Boolean,
+        describe: (T) -> String,
+        keepRecent: Int = KEEP_RECENT_TURNS,
+    ): Packed<T> {
+        if (items.size <= keepRecent) {
+            return Packed(items = items, summary = null)
+        }
+        val rounds = splitIntoRounds(items, isNewRound)
+        // 按**条数**回退到 keepRecent 是不行的 —— 一轮可能有多条。
+        // 这里按轮次切：最后 keepRecent 轮全留，更早的压成摘要。
+        if (rounds.size <= keepRecent) {
+            return Packed(items = items, summary = null)
+        }
+        val olderRounds = rounds.subList(0, rounds.size - keepRecent)
+        val recentRounds = rounds.subList(rounds.size - keepRecent, rounds.size)
+        val older = olderRounds.flatten()
+        val recent = recentRounds.flatten()
+        return Packed(
+            items = recent,
+            summary = compress(older.map(describe)),
+        )
+    }
+
+    /**
+     * 把一批旧消息压成一句摘要。
+     *
+     * 格式刻意做成**逐条列举**而不是一段话：
+     * 模型看「用户问过 X、模型答过 Y」比看一段概括更容易接上话。
+     *
+     * @param texts 每条消息的正文
+     */
+    fun compress(texts: List<String>): String? {
+        if (texts.isEmpty()) return null
+        val lines =
+            texts.mapNotNull { raw ->
+                val first =
+                    raw
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                        .take(SUMMARY_HEAD_CHARS)
+                        .takeIf { it.isNotEmpty() }
+                        ?: return@mapNotNull null
+                val who = if (raw == texts.firstOrNull()) "用户" else "助手"
+                "- $who：$first" + if (first.length >= SUMMARY_HEAD_CHARS) "…" else ""
+            }
+        if (lines.isEmpty()) return null
+        return "（以下是较早对话的摘要）\n" + lines.joinToString("\n")
+    }
+
+    /**
+     * 裁剪单条消息的长度。
+     *
+     * 超长消息（粘贴了一大段日志之类）不能让单条就吃掉整个预算。
+     */
+    fun clip(text: String): String =
+        if (text.length <= MAX_MESSAGE_CHARS) {
+            text
+        } else {
+            text.take(MAX_MESSAGE_CHARS) + ToolOutputLimit.TRUNCATION_NOTICE
+        }
+}

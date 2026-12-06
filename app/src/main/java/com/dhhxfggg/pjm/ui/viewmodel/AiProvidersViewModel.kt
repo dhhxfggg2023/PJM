@@ -1,0 +1,401 @@
+package com.dhhxfggg.pjm.ui.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
+import com.dhhxfggg.pjm.domain.ai.AiDiscoveredModel
+import com.dhhxfggg.pjm.domain.ai.AiModelCatalog
+import com.dhhxfggg.pjm.domain.ai.AiModelEntry
+import com.dhhxfggg.pjm.domain.ai.AiProviderPreset
+import com.dhhxfggg.pjm.domain.ai.AiProviderPresets
+import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
+import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.ai.AiProviderTester
+import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
+import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
+import com.dhhxfggg.pjm.domain.ai.isChatModelId
+import com.dhhxfggg.pjm.domain.util.PjmLogger
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+import javax.inject.Inject
+
+/**
+ * 模型服务页的状态层。
+ *
+ * ### 页面结构（借鉴 AstrBot 的 WebUI）
+ * AstrBot 那边是「提供方来源（source）」+「提供方实例（provider）」两层：
+ * 来源是适配器模板（openai / ollama / anthropic…），实例是用户配好的一份。
+ *
+ * 本项目对应：
+ *  - **预设**（[AiProviderPreset]）= 来源，一份模板；
+ *  - **档案**（[AiProviderProfile]）= 实例，用户配好的一份。
+ *
+ * ### 模型名一律**自动识别**，不靠用户填
+ * 预设里的模型名只是「出厂默认」，服务商随时会改（DeepSeek 就换过一轮，
+ * 本机 Ollama 更是每个人装的都不一样）。
+ * 所以新建档案后**立刻**拉一次 `GET /models`：
+ *  - 拉到了 → 用真实列表覆盖，并自动选中第一个（除非原来的模型确实在列表里）；
+ *  - 拉不到 → 保留预设值，界面提示可手改。
+ *
+ * 拉失败不阻断任何操作：模型列表是便利功能，不是功能本身。
+ */
+@HiltViewModel
+class AiProvidersViewModel
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+        private val providerStore: AiProviderStore,
+        private val modelCatalog: AiModelCatalog,
+        private val tester: AiProviderTester,
+    ) : ViewModel() {
+        private val _state = MutableStateFlow(UiState())
+        val state: StateFlow<UiState> = _state.asStateFlow()
+
+        init {
+            refresh()
+        }
+
+        /** 重新读档案列表与当前选中项 */
+        fun refresh() {
+            viewModelScope.launch {
+                val profiles = providerStore.load()
+                val activeId = providerStore.loadActiveId()
+                _state.update {
+                    it.copy(
+                        profiles = profiles,
+                        activeId = activeId,
+                        hasKeyOf =
+                            profiles.associate { profile ->
+                                profile.id to AiCredentialStore.hasKeyForProfile(context.applicationContext, profile.id)
+                            },
+                        loaded = true,
+                    )
+                }
+            }
+        }
+
+        /**
+         * 从预设新建一份档案，并**立刻自动识别模型**。
+         *
+         * 自动识别是建完就跑的：用户点「本机 Ollama」之后什么都不用做，
+         * 档案里就是他那台机器上真实装着的模型。
+         * 让用户再点一次「拉取模型列表」才知道自己装了什么，是多余的步骤。
+         *
+         * 第一份档案自动设为当前 —— 用户刚配好就希望它生效。
+         */
+        fun addFromPreset(preset: AiProviderPreset) {
+            viewModelScope.launch {
+                val profile = preset.toProfile(UUID.randomUUID().toString())
+                providerStore.add(profile)
+                if (providerStore.loadActiveId() == null) {
+                    providerStore.setActive(profile.id)
+                }
+                refresh()
+                if (profile.baseUrl.isNotBlank()) {
+                    detectModels(profile, applyToStore = true)
+                }
+            }
+        }
+
+        /**
+         * 自动识别模型：拉服务端的列表，并用它替换档案里的模型。
+         *
+         * ### 选中规则
+         *  1. 原来的模型**真的在**列表里 → 不动它（用户的选择优先）；
+         *  2. 不在 → 自动挑一个能被**聊天**用的模型（见 [isChatModelId]）。
+         *     这一步是关键：预设给的默认模型名多半已经过时，
+         *     不换掉的话第一次聊天必然 404。
+         *  3. 一个都拉不到 → 什么都不改。
+         *
+         * ### 已拉到的模型条目保留用户设置
+         * 同名条目的思考强度**不被覆盖** —— 那是用户调过的。
+         */
+        private suspend fun detectModels(
+            profile: AiProviderProfile,
+            applyToStore: Boolean,
+        ) {
+            _state.update { it.copy(detectingFor = profile.id, detectFailure = null) }
+            val apiKey = AiCredentialStore.loadForProfile(context.applicationContext, profile.id)
+            val result = modelCatalog.fetch(profile.baseUrl, apiKey)
+            val fetched = (result as? ModelFetchResult.Success)?.models.orEmpty()
+            _state.update {
+                it.copy(
+                    detectingFor = null,
+                    detectFailure = result.takeIf { r -> r !is ModelFetchResult.Success },
+                )
+            }
+            if (fetched.isEmpty() || !applyToStore) return
+
+            val merged = mergeModels(profile.models, fetched)
+            val ids = fetched.map { it.id }.toSet()
+            val keepCurrent = profile.currentModelId in ids
+            providerStore.update(
+                profile.copy(
+                    models = merged,
+                    currentModelId = if (keepCurrent) profile.currentModelId else pickChatModel(fetched).orEmpty(),
+                ),
+            )
+            refresh()
+        }
+
+        /**
+         * 合并「已有条目」与「服务端列表」。
+         *
+         * 已有的排前面（保持顺序）且保留用户的思考强度设置；
+         * 服务端新出现的追加在后面。
+         *
+         * 服务端这次没列出的旧条目**保留**：可能是一次没拉到、
+         * 也可能是服务端分页，直接删等于抹掉用户的配置。
+         *
+         * ### 元数据取**服务端本次**的
+         * 服务端声明的「支持哪些思考档位」是**当前事实**，
+         * 缓存下来的旧值可能已经过时（服务端加了档位、或这个模型下架了）。
+         * 所以每次识别都用新值覆盖，只有用户选的 `reasoningEffort` 不动。
+         */
+        private fun mergeModels(
+            existing: List<AiModelEntry>,
+            fetched: List<AiDiscoveredModel>,
+        ): List<AiModelEntry> {
+            val fetchedIds = fetched.map { it.id }.toSet()
+            val existingById = existing.associateBy { it.id }
+            val refreshed =
+                fetched.map { discovered ->
+                    existingById[discovered.id]?.copy(
+                        displayName = discovered.displayName,
+                        supportedEfforts = discovered.supportedEfforts,
+                    ) ?: discovered.toEntry()
+                }
+            // 服务端这次没列出的旧条目接在后面（保留，不删）
+            val missing = existing.filter { it.id !in fetchedIds }
+            return refreshed + missing
+        }
+
+        /** 从拉到的列表里挑一个能聊天的模型；挑不出就退回第一个 */
+        private fun pickChatModel(fetched: List<AiDiscoveredModel>): String? = fetched.firstOrNull { isChatModelId(it.id) }?.id ?: fetched.firstOrNull()?.id
+
+        /** 改一份档案 */
+        fun update(profile: AiProviderProfile) {
+            viewModelScope.launch {
+                providerStore.update(profile)
+                refresh()
+            }
+        }
+
+        /** 删一份档案（连带清掉它的 Key） */
+        fun delete(id: String) {
+            viewModelScope.launch {
+                providerStore.delete(id)
+                AiCredentialStore.clearForProfile(context.applicationContext, id)
+                refresh()
+            }
+        }
+
+        /** 设为当前使用 */
+        fun setActive(id: String) {
+            viewModelScope.launch {
+                providerStore.setActive(id)
+                refresh()
+            }
+        }
+
+        /** 启用/停用一份档案 */
+        fun setEnabled(
+            id: String,
+            enabled: Boolean,
+        ) {
+            viewModelScope.launch {
+                val profile = providerStore.load().firstOrNull { it.id == id } ?: return@launch
+                providerStore.update(profile.copy(enabled = enabled))
+                refresh()
+            }
+        }
+
+        /** 切换某个档案当前使用的模型 */
+        fun setCurrentModel(
+            profileId: String,
+            modelId: String,
+        ) {
+            viewModelScope.launch {
+                val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return@launch
+                providerStore.update(profile.copy(currentModelId = modelId))
+                refresh()
+            }
+        }
+
+        /**
+         * 改某个模型的思考强度（挂在模型条目上，不是服务上）
+         */
+        fun setReasoningEffort(
+            profileId: String,
+            modelId: String,
+            effort: AiReasoningEffort?,
+        ) {
+            viewModelScope.launch {
+                val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return@launch
+                val models =
+                    profile.models.map { entry ->
+                        if (entry.id == modelId) entry.copy(reasoningEffort = effort) else entry
+                    }
+                providerStore.update(profile.copy(models = models))
+                refresh()
+            }
+        }
+
+        /**
+         * 手动「重新识别模型」。
+         *
+         * 与新建时的自动识别走同一条逻辑 ——
+         * 用户可能换了服务端地址、加了 Key、或刚 pull 了新模型。
+         */
+        fun detectModels(profile: AiProviderProfile) {
+            viewModelScope.launch { detectModels(profile, applyToStore = true) }
+        }
+
+        /** 改档案名字（详情页自动保存，没有「保存」按钮） */
+        fun rename(
+            profileId: String,
+            name: String,
+        ) {
+            viewModelScope.launch {
+                val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return@launch
+                profileStoreUpdate(profile.copy(name = name))
+            }
+        }
+
+        /**
+         * 改服务地址。
+         *
+         * 改完**立刻重新识别模型**：地址换了，服务端的模型列表就是另一份，
+         * 留着旧列表只会让用户选到一个新服务上不存在的模型。
+         */
+        fun changeBaseUrl(
+            profileId: String,
+            baseUrl: String,
+        ) {
+            viewModelScope.launch {
+                val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return@launch
+                val updated = profile.copy(baseUrl = baseUrl.trim().trimEnd('/'))
+                profileStoreUpdate(updated)
+                if (updated.baseUrl.isNotBlank()) {
+                    detectModels(updated, applyToStore = true)
+                }
+            }
+        }
+
+        /** 写回一份档案并刷新界面 */
+        private suspend fun profileStoreUpdate(profile: AiProviderProfile) {
+            providerStore.update(profile)
+            refresh()
+        }
+
+        /**
+         * 保存某个档案的 API Key。
+         *
+         * 密钥库不可用时**直接失败**，绝不退化成明文保存 ——
+         * 那等于把第三方账号凭据裸奔在磁盘上。
+         *
+         * ### 保存成功后**立刻重新识别模型**
+         * 这是实测出来的一个真 bug：新建档案时自动识别先跑，而那时 Key 还没填，
+         * 服务端回 401，模型列表为空 → 界面显示「没能识别模型」。
+         * 用户接着填了 Key、点保存，保存**成功**了，但模型列表还是空的 ——
+         * 因为没人再拉一次。于是这份档案看起来「配好了但其实没有模型」，
+         * 聊天直接不可用，而用户完全不知道还差一步点「重新识别」。
+         *
+         * 日志里的三条 `AiModelCatalog: 拉取模型列表失败：HTTP 401`
+         * 就是这个顺序留下的痕迹。
+         */
+        fun saveApiKey(
+            profileId: String,
+            apiKey: String,
+            onDone: (Boolean) -> Unit = {},
+        ) {
+            viewModelScope.launch {
+                PjmLogger.i(TAG, "开始保存 API Key：profile=$profileId len=${apiKey.length} available=${AiCredentialStore.isAvailable}")
+                val ok = AiCredentialStore.saveForProfile(context.applicationContext, profileId, apiKey)
+                PjmLogger.i(TAG, "保存 API Key 结果=$ok")
+                if (ok) {
+                    _state.update {
+                        it.copy(hasKeyOf = it.hasKeyOf + (profileId to AiCredentialStore.hasKeyForProfile(context.applicationContext, profileId)))
+                    }
+                    // Key 变了 → 服务端的模型列表可能整份都不一样了（换账号、换租户）。
+                    // 地址没变也要重拉：401 的时候拉不到，现在能拉到了。
+                    providerStore.load().firstOrNull { it.id == profileId }?.let { profile ->
+                        if (profile.baseUrl.isNotBlank()) {
+                            detectModels(profile, applyToStore = true)
+                        }
+                    }
+                }
+                onDone(ok)
+            }
+        }
+
+        /** 清除某个档案的 API Key */
+        fun clearApiKey(profileId: String) {
+            viewModelScope.launch {
+                AiCredentialStore.clearForProfile(context.applicationContext, profileId)
+                _state.update { it.copy(hasKeyOf = it.hasKeyOf + (profileId to false)) }
+            }
+        }
+
+        /**
+         * 连通性自检：发一个最小请求，确认地址/Key/模型这套配置真的能用。
+         */
+        fun testConnection(profile: AiProviderProfile) {
+            viewModelScope.launch {
+                _state.update { it.copy(testingId = profile.id, testResult = null) }
+                val apiKey = AiCredentialStore.loadForProfile(context.applicationContext, profile.id)
+                val result = tester.test(profile.baseUrl, profile.currentModelName, apiKey)
+                _state.update {
+                    it.copy(
+                        testingId = null,
+                        testResult = result,
+                    )
+                }
+            }
+        }
+
+        /** 清掉自检结果 */
+        fun clearTestResult() {
+            _state.update { it.copy(testResult = null) }
+        }
+
+        /** 界面状态 */
+        data class UiState(
+            /** 全部档案 */
+            val profiles: List<AiProviderProfile> = emptyList(),
+            /** 当前选中的档案 id */
+            val activeId: String? = null,
+            /** 每个档案是否已保存 Key */
+            val hasKeyOf: Map<String, Boolean> = emptyMap(),
+            /** 正在识别模型的档案 id */
+            val detectingFor: String? = null,
+            /** 最近一次识别的失败原因；null = 成功或还没识别过 */
+            val detectFailure: ModelFetchResult? = null,
+            /** 正在自检的档案 id */
+            val testingId: String? = null,
+            /** 自检结果 */
+            val testResult: AiProviderTester.TestResult? = null,
+            /** 是否已读完 */
+            val loaded: Boolean = false,
+        ) {
+            /** 当前生效的档案 */
+            val activeProfile: AiProviderProfile? get() = profiles.firstOrNull { it.id == activeId }
+
+            /** 按 id 找档案 */
+            fun profileOf(id: String): AiProviderProfile? = profiles.firstOrNull { it.id == id }
+        }
+
+        companion object {
+            private const val TAG = "AiProvidersVM"
+
+            /** 全部预设 */
+            val presets: List<AiProviderPreset> get() = AiProviderPresets.all
+        }
+    }

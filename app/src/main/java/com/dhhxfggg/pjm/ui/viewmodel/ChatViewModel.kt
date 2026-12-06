@@ -1,0 +1,426 @@
+package com.dhhxfggg.pjm.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.dhhxfggg.pjm.data.model.ChatMessageEntity
+import com.dhhxfggg.pjm.data.model.ChatSessionEntity
+import com.dhhxfggg.pjm.domain.ai.AiPersona
+import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
+import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
+import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
+import com.dhhxfggg.pjm.domain.ai.ChatService
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/**
+ * 聊天页的状态层。
+ *
+ * 界面只认这里的 [UiState]，不直接碰 [ChatService] ——
+ * 状态组合多（未配置 / 空 / 生成中 / 不可用 / 失败 / 有内容），
+ * 散在界面里判断会很快变成一堆 if。
+ *
+ * ### 会话列表挂在 VM 上而不是界面上
+ * 会话列表要跨页面保留（切到设置页再回来还在），挂在界面上的 remember 会丢。
+ *
+ * ### 流式文本**单独**一个流
+ * 流式正文在 [streaming] 里，**不在** [UiState.messages] 里。
+ * 混在一起会有个具体的坏处：每来一个 token 都要复制整份消息列表，
+ * 列表里的每条消息都要重新算一次 equals —— 白白浪费。
+ * 单独一个流之后，token 到达只重组「正在生成的那一条」。
+ */
+@HiltViewModel
+class ChatViewModel
+    @Inject
+    constructor(
+        private val chatService: ChatService,
+        private val providerStore: AiProviderStore,
+        private val personaStore: AiPersonaStore,
+    ) : ViewModel() {
+        private val _state = MutableStateFlow(UiState())
+        val state: StateFlow<UiState> = _state.asStateFlow()
+
+        private val _sessions = MutableStateFlow<List<ChatSessionEntity>>(emptyList())
+        val sessions: StateFlow<List<ChatSessionEntity>> = _sessions.asStateFlow()
+
+        /**
+         * 正在流式输出的正文。
+         *
+         * 单独一个流的原因见类注释。
+         */
+        private val _streaming = MutableStateFlow("")
+        val streaming: StateFlow<String> = _streaming.asStateFlow()
+
+        /** 流式缓冲：攒够了再发布 */
+        private val buffer = StreamingBuffer()
+
+        /** 当前这次请求的协程，取消生成靠它 */
+        private var sendJob: Job? = null
+
+        init {
+            refresh()
+        }
+
+        /** 重新读会话列表与配置状态 */
+        fun refresh() {
+            viewModelScope.launch {
+                _sessions.value = chatService.sessions()
+                // 「配没配好」与「用哪个模型」都只能问 store ——
+                // 聊天页顶栏要显示当前模型，用户得知道是谁在回答。
+                // 两件事同一次读，避免出现「配置了但模型名为空」的中间态。
+                val active = providerStore.loadActive()
+                // 人格同理：会话可能指定了自己的人格，也可能跟随全局默认。
+                val book = personaStore.load()
+                val sessionId = _state.value.sessionId
+                val overrideId = sessionId?.let { chatService.sessionPersonaId(it) }
+                _state.update {
+                    it.copy(
+                        configured = active != null,
+                        modelLabel = active?.currentModel?.label ?: active?.currentModelName.orEmpty(),
+                        providerLabel = active?.displayName.orEmpty(),
+                        personaBook = book,
+                        sessionPersonaId = overrideId,
+                        personaLabel = personaLabelOf(book, overrideId),
+                    )
+                }
+            }
+        }
+
+        /**
+         * 改这个对话用的人格。
+         *
+         * @param personaId null = 跟随全局默认。
+         *
+         * ### 为什么要写进会话而不是只改内存
+         * 用户在一个对话里切换到「简洁助手」，下次进来应该还是它 ——
+         * 只改内存的话，切一次 Tab 回来就变回默认，用户会以为切换没生效。
+         */
+        fun setSessionPersona(personaId: String?) {
+            viewModelScope.launch {
+                // 还没有会话时先记在状态里，等第一条消息建会话后再落库
+                // （见 send 里的 sessionPersonaId 补写）。
+                val sessionId = _state.value.sessionId
+                if (sessionId != null) {
+                    chatService.setSessionPersona(sessionId, personaId)
+                }
+                val book = _state.value.personaBook
+                _state.update {
+                    it.copy(
+                        sessionPersonaId = personaId,
+                        personaLabel = personaLabelOf(book, personaId),
+                    )
+                }
+            }
+        }
+
+        /**
+         * 人格在顶栏/弹窗里显示的名字。
+         *
+         * 没起名时退回人格正文的前几个字 —— 显示「未命名」会让用户
+         * 在好几份没起名的人格之间完全无法区分。
+         */
+        private fun personaLabelOf(
+            book: AiPersonaBook,
+            personaId: String?,
+        ): String {
+            val persona = book.resolve(personaId)
+            return persona.name.ifBlank { persona.persona.trim().take(12) }
+        }
+
+        /** 打开一个已有会话 */
+        fun openSession(sessionId: String) {
+            viewModelScope.launch {
+                val messages = chatService.messages(sessionId)
+                // 会话自己的人格要一起读出来：顶栏与切换弹窗都靠它。
+                val overrideId = chatService.sessionPersonaId(sessionId)
+                val book = personaStore.load()
+                _state.update {
+                    it.copy(
+                        sessionId = sessionId,
+                        messages = messages,
+                        error = null,
+                        unavailable = null,
+                        personaBook = book,
+                        sessionPersonaId = overrideId,
+                        personaLabel = personaLabelOf(book, overrideId),
+                    )
+                }
+                clearStreaming()
+            }
+        }
+
+        /** 新建会话并进入 */
+        fun newSession() {
+            _state.update {
+                it.copy(
+                    sessionId = null,
+                    messages = emptyList(),
+                    error = null,
+                    unavailable = null,
+                    // 新会话继承「跟随默认」：人格是有上下文的，
+                    // 上一个对话选的临时人格不该自动带到下一个话题里。
+                    sessionPersonaId = null,
+                    personaLabel = personaLabelOf(it.personaBook, null),
+                )
+            }
+            clearStreaming()
+        }
+
+        /**
+         * 发送一条消息。
+         *
+         * ### 为什么流式正文**不**进 [UiState]
+         * 见类注释。消息列表与流式正文是两个独立的数据源，
+         * 界面各订阅各的。
+         */
+        fun send(text: String) {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty() || _state.value.isBusy) return
+            sendJob =
+                viewModelScope.launch {
+                    _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
+                    buffer.reset()
+                    _streaming.value = ""
+                    // 先把用户消息显示出来：会话 id 可能还没有
+                    var sessionId = _state.value.sessionId
+                    if (sessionId == null) {
+                        val created = chatService.createSession(trimmed)
+                        sessionId = created.id
+                        _state.update { it.copy(sessionId = created.id) }
+                        // 新会话：把「发送前选好的人格」补写进去。
+                        // 用户在还没开始对话时就能切人格，那时没有会话可写。
+                        val pendingPersona = _state.value.sessionPersonaId
+                        if (pendingPersona != null) {
+                            chatService.setSessionPersona(created.id, pendingPersona)
+                        }
+                    }
+                    // 立刻回读一次历史：**用户的提问要马上出现在界面上**。
+                    // 等请求结束再回读的话，提问会跟回答一起出现 ——
+                    // 用户看到的是「我问了一句，然后凭空冒出一大段回答」，
+                    // 少了一条提问这件事根本看不出来。
+                    refreshMessages(sessionId)
+                    val result =
+                        chatService.send(
+                            sessionId = sessionId,
+                            text = trimmed,
+                            onDelta = { delta ->
+                                buffer.append(delta)
+                                publishIfDue()
+                            },
+                            // 模型要先调工具再回答时，撤掉上一段正文重来
+                            onReset = {
+                                buffer.reset()
+                                _streaming.value = ""
+                            },
+                        )
+                    // 最后一次发布：把缓冲里剩下的全发出去，不能漏尾巴
+                    flushStreaming()
+                    _state.update { it.copy(isBusy = false) }
+                    applyResult(result, sessionId)
+                    _sessions.value = chatService.sessions()
+                }
+        }
+
+        /**
+         * 重新读一次会话里的消息。
+         *
+         * 单独抽出来是因为有两个地方需要它：发送后立刻回读（让提问马上出现），
+         * 以及请求结束后的回读（让回答入库后出现）。
+         */
+        private suspend fun refreshMessages(sessionId: String) {
+            _state.update { it.copy(messages = chatService.messages(sessionId)) }
+        }
+
+        /** 处理一次请求的结果：成功重载消息，失败/不可用分别落到对应状态 */
+        private suspend fun applyResult(
+            result: ChatService.ChatResult,
+            sessionId: String,
+        ) {
+            when (result) {
+                is ChatService.ChatResult.Success -> {
+                    // 回答已经落库，所以**清掉流式气泡** ——
+                    // 不清的话界面上会同时出现「流式的那一条」和「落库的那一条」，
+                    // 同一段回答显示两遍。
+                    clearStreaming()
+                    refreshMessages(sessionId)
+                    _state.update {
+                        it.copy(
+                            error = null,
+                            // 最近一轮的用量：顶栏/尾行显示「这一问花了多少」。
+                            // 不累积到会话级 —— 用户问的是「这一问」，
+                            // 而历史累计值没法归因到某条回答。
+                            lastUsage = result.usage.takeIf { u -> u.hasData },
+                            lastRounds = result.rounds,
+                        )
+                    }
+                }
+
+                is ChatService.ChatResult.Unavailable -> {
+                    // 「不可用」与「失败」要分开：前者是「没配 AI 服务」，
+                    // 界面应引导去设置；后者是「这次没成」，界面应提示重试。
+                    clearStreaming()
+                    _state.update { it.copy(unavailable = result.reason, error = null) }
+                }
+
+                is ChatService.ChatResult.Failed -> {
+                    // 失败时**保留**流式气泡：那是模型已经吐出来的半截内容，
+                    // 抹掉等于把用户已经看到的东西也抹了。
+                    _state.update { it.copy(error = result.message, unavailable = null) }
+                }
+            }
+        }
+
+        /**
+         * 重新生成某条助手消息的回答。
+         *
+         * @param messageId 要重新生成的助手消息 id
+         */
+        fun regenerate(messageId: Long) {
+            val sessionId = _state.value.sessionId ?: return
+            if (_state.value.isBusy) return
+            sendJob =
+                viewModelScope.launch {
+                    _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
+                    buffer.reset()
+                    _streaming.value = ""
+                    val result =
+                        chatService.regenerate(
+                            sessionId = sessionId,
+                            messageId = messageId,
+                            onDelta = { delta ->
+                                buffer.append(delta)
+                                publishIfDue()
+                            },
+                            onReset = {
+                                buffer.reset()
+                                _streaming.value = ""
+                            },
+                        )
+                    flushStreaming()
+                    _state.update { it.copy(isBusy = false) }
+                    applyResult(result, sessionId)
+                    _sessions.value = chatService.sessions()
+                }
+        }
+
+        /**
+         * 停止生成。
+         *
+         * 取消协程会一路传到 provider 的 `continuation.invokeOnCancellation`，
+         * 那里会 `eventSource.cancel()` 断掉 SSE 连接 —— 所以是真停，不是假装停。
+         */
+        fun stop() {
+            sendJob?.cancel()
+            sendJob = null
+            clearStreaming()
+            _state.update { it.copy(isBusy = false) }
+        }
+
+        /** 到了发布间隔就发布一次 */
+        private fun publishIfDue() {
+            if (buffer.shouldPublish(System.currentTimeMillis())) {
+                _streaming.value = buffer.publish()
+            }
+        }
+
+        /** 把缓冲里剩下的全部发布出去 */
+        private fun flushStreaming() {
+            if (buffer.hasPending) {
+                _streaming.value = buffer.publish()
+            }
+        }
+
+        /** 清空流式正文 */
+        private fun clearStreaming() {
+            buffer.reset()
+            _streaming.value = ""
+        }
+
+        /** 删除会话 */
+        fun deleteSession(sessionId: String) {
+            viewModelScope.launch {
+                chatService.deleteSession(sessionId)
+                if (_state.value.sessionId == sessionId) newSession()
+                _sessions.value = chatService.sessions()
+            }
+        }
+
+        /** 清空全部聊天记录 */
+        fun clearAll() {
+            viewModelScope.launch {
+                chatService.clearAll()
+                newSession()
+                _sessions.value = chatService.sessions()
+            }
+        }
+
+        /** 界面状态 */
+        data class UiState(
+            /** 是否已配置 AI 服务 */
+            val configured: Boolean = false,
+            /** 当前模型的显示名（顶栏用；未配置时为空） */
+            val modelLabel: String = "",
+            /** 当前服务档案名（顶栏副标题用） */
+            val providerLabel: String = "",
+            /** 全部人格 + 默认指针（切换弹窗用） */
+            val personaBook: AiPersonaBook = AiPersonaBook.INITIAL,
+            /** 这个会话指定的人格 id；null = 跟随全局默认 */
+            val sessionPersonaId: String? = null,
+            /** 当前生效人格的显示名（顶栏用） */
+            val personaLabel: String = "",
+            /** 当前会话 */
+            val sessionId: String? = null,
+            /** 会话里的消息（**不含**正在流式的那条） */
+            val messages: List<ChatMessageEntity> = emptyList(),
+            /** 是否在等待模型 */
+            val isBusy: Boolean = false,
+            /** 错误信息（面向用户） */
+            val error: String? = null,
+            /** AI 不可用的原因（与失败区分：前者隐藏入口，后者提示重试） */
+            val unavailable: String? = null,
+            /** 最近一次回答的 token 用量；null = 服务端没给或还没问过 */
+            val lastUsage: AiTokenUsage? = null,
+            /** 最近一次回答发了几次请求（多步工具调用会 > 1） */
+            val lastRounds: Int = 1,
+        ) {
+            /** 当前是否显示首屏空状态 */
+            val isEmpty: Boolean get() = messages.isEmpty() && !isBusy
+
+            /** 当前生效的人格（“跟随默认”时就是默认那份） */
+            val activePersona: AiPersona get() = personaBook.resolve(sessionPersonaId)
+        }
+
+        companion object {
+            /**
+             * 消息角色。
+             *
+             * 聊天记录里 `role` 列存的就是这三个值（见 ChatService 的 ROLE_*）。
+             * 界面按角色分三种样式（用户右对齐 / 模型左对齐 / 工具描边卡），
+             * 所以界面也要认这三个常量 —— 否则字符串散落在两处，改一处就漏一处。
+             */
+            const val ROLE_USER = "user"
+            const val ROLE_ASSISTANT = "assistant"
+            const val ROLE_TOOL = "tool"
+
+            /**
+             * 首屏给的示例问题。
+             *
+             * 硬编码中文：这个列表是**给用户看的按钮文案**，不是协议常量。
+             * 英文界面下仍显示中文是已知的小瑕疵 —— 要修就得给每条示例问题配一个
+             * 资源键（3 条 × 2 语言），为一个首屏装饰付出六条文案的维护成本不划算。
+             * 真要国际化，应把整个示例问题列表改成由界面提供。
+             */
+            val SAMPLE_PROMPTS =
+                listOf(
+                    "资源柜里现在有哪些文件？",
+                    "最近有没有导入失败的文件？",
+                    "帮我看看应用日志里有没有报错",
+                )
+        }
+    }

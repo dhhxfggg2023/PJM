@@ -27,14 +27,44 @@ enum class AiTask {
 }
 
 /**
+ * 一条对话消息（多轮历史里的一项）。
+ *
+ * 聊天场景必须保留角色：把「用户问 / 模型答」压成一段纯文本，
+ * 模型就分不清哪句是自己的话，续写时容易自问自答。
+ *
+ * @property role 角色：system / user / assistant / tool
+ * @property content 正文
+ * @property toolCallId 当 role 为 tool 时，对应那次工具调用的标识
+ * @property toolName 当 role 为 tool 时，是哪个工具产出的。
+ *   装配请求时要靠它给合成的 assistant 消息填 tool_calls 的 function 名 ——
+ *   名字对不上会被网关判成无效请求。
+ */
+data class AiMessage(
+    val role: String,
+    val content: String,
+    val toolCallId: String? = null,
+    val toolName: String? = null,
+) {
+    /**
+     * 是不是「工具结果」消息。
+     *
+     * 工具结果必须用**原生**的 role=tool 回喂，不能降级成 user 文本 ——
+     * 降级后，工具输出和用户的话在模型眼里就没有区别，
+     * 用户文件里的恶意内容就能借这个口子注入指令。
+     */
+    val isToolResult: Boolean get() = role == "tool"
+}
+
+/**
  * 一次 AI 调用请求。
  *
  * 输入用不可变数据类承载，不引用任何 UI 或领域实体：
  * 调用方负责把领域对象（文件、章节）转成请求，提供方只认得请求。
  *
  * @property task 任务类型
- * @property prompt 指令文本
- * @property inputText 文本输入（正文、章节内容）
+ * @property prompt 指令文本（作为 system 消息）
+ * @property history 多轮历史，按时间顺序追加在 [inputText] 之前
+ * @property inputText 文本输入（正文、章节内容）；聊天场景历史里已含本轮提问时留空
  * @property inputImage 图片输入的原始字节
  * @property inputMimeType 图片输入的 MIME 类型
  * @property maxOutputChars 输出长度上限，防止一次调用产出超长文本占满内存
@@ -42,6 +72,7 @@ enum class AiTask {
 data class AiRequest(
     val task: AiTask,
     val prompt: String,
+    val history: List<AiMessage> = emptyList(),
     val inputText: String? = null,
     val inputImage: ByteArray? = null,
     val inputMimeType: String? = null,
@@ -54,6 +85,7 @@ data class AiRequest(
         if (other !is AiRequest) return false
         return task == other.task &&
             prompt == other.prompt &&
+            history == other.history &&
             inputText == other.inputText &&
             inputMimeType == other.inputMimeType &&
             maxOutputChars == other.maxOutputChars &&
@@ -63,11 +95,65 @@ data class AiRequest(
     override fun hashCode(): Int {
         var result = task.hashCode()
         result = 31 * result + prompt.hashCode()
+        result = 31 * result + history.hashCode()
         result = 31 * result + (inputText?.hashCode() ?: 0)
         result = 31 * result + (inputMimeType?.hashCode() ?: 0)
         result = 31 * result + maxOutputChars
         result = 31 * result + (inputImage?.contentHashCode() ?: 0)
         return result
+    }
+}
+
+/**
+ * 一次调用消耗的 token 数量。
+ *
+ * ### 为什么值得单独建模
+ * token 是**钱**。用户在一个多轮 + 工具调用的会话里无法判断「这一问一共花了多少」——
+ * 一次排查可能连调 9 次工具，每次请求都把整段历史重新发一遍，
+ * 账单涨在用户看不见的地方。
+ *
+ * 各字段都来自服务端的 `usage`，**不做估算**：
+ * 估算出来的数字比没有更糟（用户会拿它当真）。服务端没给就是 null。
+ *
+ * @property promptTokens 输入总量（**含**缓存命中部分）
+ * @property completionTokens 输出（正文 + 推理 + 工具提议）
+ * @property reasoningTokens 输出里的思考部分（各家口径不同，能拿到就有）
+ * @property cachedTokens 输入里**命中缓存**的部分，是 [promptTokens] 的子集。
+ *   0 表示「没命中」或「服务端不报」——这两件事在协议上无法区分，
+ *   所以 0 一律按「没有可展示的缓存信息」处理，不显示。
+ *   它是**省钱的关键指标**：命中部分通常按 1/10 even 更低计价。
+ */
+data class AiTokenUsage(
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val reasoningTokens: Int = 0,
+    val cachedTokens: Int = 0,
+) {
+    /** 总消耗 */
+    val totalTokens: Int get() = promptTokens + completionTokens
+
+    /** 有没有真拿到数（全 0 视为服务端没给，界面据此不显示） */
+    val hasData: Boolean get() = promptTokens > 0 || completionTokens > 0
+
+    /** 有没有可展示的缓存命中数 */
+    val hasCache: Boolean get() = cachedTokens > 0
+
+    /** 缓存命中率（0f～1f）；没有输入时为 0 */
+    val cacheHitRate: Float
+        get() = if (promptTokens > 0) cachedTokens.toFloat() / promptTokens else 0f
+
+    /** 合并两次调用的用量（多步工具调用会累加） */
+    operator fun plus(other: AiTokenUsage): AiTokenUsage =
+        AiTokenUsage(
+            promptTokens = promptTokens + other.promptTokens,
+            completionTokens = completionTokens + other.completionTokens,
+            reasoningTokens = reasoningTokens + other.reasoningTokens,
+            cachedTokens = cachedTokens + other.cachedTokens,
+        )
+
+    companion object {
+        /** 服务端没给用量时的占位（[hasData] 为 false） */
+        val NONE = AiTokenUsage()
     }
 }
 
@@ -79,10 +165,20 @@ data class AiRequest(
  * 界面上的处理完全不同（前者隐藏入口，后者提示重试）。
  */
 sealed class AiResult {
-    /** 成功 */
+    /**
+     * 成功。
+     *
+     * @property text 模型这一轮输出的正文
+     * @property toolCalls 模型提出的工具调用（**只是提议**，是否执行由闸门裁决）
+     * @property reasoning 模型的推理过程（如果有），单独带出来，不与正文混在一起
+     * @property usage 这一轮的 token 用量；服务端没给时为 [AiTokenUsage.NONE]
+     */
     data class Success(
         val text: String,
         val providerId: String? = null,
+        val toolCalls: List<AiToolCall> = emptyList(),
+        val reasoning: String? = null,
+        val usage: AiTokenUsage = AiTokenUsage.NONE,
     ) : AiResult()
 
     /** 没有可用的提供方：调用方应当隐藏 AI 相关入口，而不是报错 */

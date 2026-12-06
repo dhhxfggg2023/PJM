@@ -6,8 +6,9 @@ import javax.inject.Singleton
 /**
  * 默认 [AiEngine] 实现：从注册表里挑一个可用提供方。
  *
- * 没有提供方时（当前状态）一切调用都返回 [AiResult.Unavailable]，
- * 调用方据此隐藏 AI 入口即可 —— 应用在完全没有 AI 的情况下行为与现在完全一致。
+ * 可用性判定只有**一个所有者**：[AiProviderRegistry.select]。
+ * 引擎不再自己遍历一遍 —— 两处各判一次「谁可用」，
+ * 迟早会出现「引擎说可用、实际调起来失败」的裂缝。
  */
 @Singleton
 class RegistryAiEngine
@@ -15,35 +16,19 @@ class RegistryAiEngine
     constructor(
         private val registry: AiProviderRegistry,
     ) : AiEngine {
-        override suspend fun capabilities(): AiCapabilities {
-            val providers = registry.providers()
-            if (providers.isEmpty()) {
-                return AiCapabilities(reason = "未注册任何 AI 提供方")
-            }
-            for (provider in providers) {
-                val caps = runCatching { provider.capabilities() }.getOrNull() ?: continue
-                if (caps.isAvailable) return caps
-            }
-            // 有提供方但都不可用：把第一个给出的原因带出去，便于定位。
-            val firstReason =
-                providers.firstNotNullOfOrNull {
-                    runCatching { it.capabilities() }.getOrNull()?.reason
-                }
-            return AiCapabilities(reason = firstReason ?: "AI 提供方均不可用")
-        }
+        override suspend fun capabilities(): AiCapabilities = registry.select().capabilities
 
         override suspend fun generate(request: AiRequest): AiResult {
-            val provider = registry.firstAvailable()
-            return provider?.let {
-                runCatching { it.generate(request) }
-                    .getOrElse { error ->
-                        AiResult.Failed(
-                            message = error.message ?: error.javaClass.simpleName,
-                            cause = error,
-                        )
-                    }
-            } ?: AiResult.Unavailable(
-                capabilities().reason ?: "AI 不可用",
-            )
+            val selection = registry.select()
+            val provider =
+                selection.provider
+                    ?: return AiResult.Unavailable(selection.capabilities.reason ?: "AI 不可用")
+            return runCatching { provider.generate(request) }
+                .getOrElse { error ->
+                    AiResult.Failed(
+                        message = error.message ?: error.javaClass.simpleName,
+                        cause = error,
+                    )
+                }
         }
     }

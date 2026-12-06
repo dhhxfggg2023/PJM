@@ -4,6 +4,8 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.dhhxfggg.pjm.data.model.ChatMessageEntity
+import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.data.model.TakeoverJobEntity
@@ -24,8 +26,15 @@ import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
  * 若确认仍有 v8 在网，补 MIGRATION_8_9 或提供升级引导。
  */
 @Database(
-    entities = [FileEntity::class, ViewHistoryEntity::class, ManagedAppEntity::class, TakeoverJobEntity::class],
-    version = 17,
+    entities = [
+        FileEntity::class,
+        ViewHistoryEntity::class,
+        ManagedAppEntity::class,
+        TakeoverJobEntity::class,
+        ChatSessionEntity::class,
+        ChatMessageEntity::class,
+    ],
+    version = 23,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,6 +45,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun managedAppDao(): ManagedAppDao
 
     abstract fun takeoverJobDao(): TakeoverJobDao
+
+    /** 聊天记录 */
+    abstract fun chatDao(): ChatDao
 
     companion object {
         /**
@@ -197,6 +209,139 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /**
+         * v17 → v18：新增聊天记录两表。
+         *
+         * 聊天记录**明文存**（内容列不加任何加密）——
+         * 它是随手留的对话，不是资产；加密的代价是换机/清数据后历史直接解不开。
+         * 隐私靠「不参与云备份 + 一键清除（二次确认）」兜底。
+         * API Key 不在这里 —— 它进 AndroidKeyStore（见 AiCredentialStore）。
+         *
+         * 只建表，不动任何既有表：既有数据一行都不能少。
+         */
+        private val MIGRATION_17_18 =
+            object : Migration(17, 18) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `chat_sessions` (" +
+                            "`id` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`createdAt` INTEGER NOT NULL, " +
+                            "`updatedAt` INTEGER NOT NULL, " +
+                            "`archived` INTEGER NOT NULL DEFAULT 0, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `chat_messages` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`sessionId` TEXT NOT NULL, " +
+                            "`role` TEXT NOT NULL, " +
+                            "`content` TEXT NOT NULL, " +
+                            "`createdAt` INTEGER NOT NULL, " +
+                            "`source` TEXT NOT NULL DEFAULT 'remote', " +
+                            "`toolName` TEXT, " +
+                            "FOREIGN KEY(`sessionId`) REFERENCES `chat_sessions`(`id`) " +
+                            "ON UPDATE NO ACTION ON DELETE CASCADE )",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_chat_messages_sessionId` ON `chat_messages` (`sessionId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_chat_messages_createdAt` ON `chat_messages` (`createdAt`)")
+                }
+            }
+
+        /**
+         * v18 → v19：聊天消息补上工具调用标识。
+         *
+         * 工具结果回喂给模型时要用**原生**的 `role=tool` 消息，
+         * 而 OpenAI 兼容协议要求它带 `tool_call_id` 指向那次调用 ——
+         * 缺了它，部分服务端直接 400。
+         *
+         * 这一列也是「工具结果与哪次调用配对」的凭据：一条消息能对上哪次提议。
+         *
+         * 老行这一列是 null：那是 v18 之前落库的工具结果，
+         * 它们没有可对应的调用标识，回喂时按「无标识」处理。
+         */
+        private val MIGRATION_18_19 =
+            object : Migration(18, 19) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `toolCallId` TEXT")
+                }
+            }
+
+        /**
+         * v19 → v20：新增 `reasoning` 列，存模型的推理过程。
+         *
+         * 推理过程与正文**分开放**：
+         *  - 界面上折叠显示（用户想看才看）；
+         *  - **不回喂给模型** —— 那是模型的内部草稿，回喂会污染下一轮的上下文。
+         *
+         * 老行这一列是 null：那是没有推理过程的老消息。
+         */
+        private val MIGRATION_19_20 =
+            object : Migration(19, 20) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `reasoning` TEXT")
+                }
+            }
+
+        /**
+         * v20 → v21：聊天消息新增 token 用量列。
+         *
+         * token 就是钱。一次带工具调用的问答会连发多轮请求，
+         * 每轮都把整段历史重新算一遍输入 —— 不记下来的话，
+         * 用户永远不知道「这一问到底花了多少」，账单涨在看不见的地方。
+         *
+         * 四列分别是：输入 / 输出 / 思考 / 请求轮数。
+         * 老行默认 0 = 「没有统计」，界面据此不显示（0 不是「消耗了 0 个」）。
+         */
+        private val MIGRATION_20_21 =
+            object : Migration(20, 21) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `promptTokens` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `completionTokens` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `reasoningTokens` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `requestRounds` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
+        /**
+         * v21 → v22：新增 `cachedTokens` 列，记录输入里**命中缓存**的部分。
+         *
+         * ### 为什么缓存命中值得单独存
+         * 它是**最省钱**的一项：命中部分通常按 1/10 甚至更低计价。
+         * 一次带工具调用的排查，输入动辄上万 token，其中大部分是重复的历史 ——
+         * 命中率高说明钱花得少，命中率低说明每轮都在全价重算。
+         * 不单独记下来的话，用户看到「输入 11736」只会觉得贵。
+         *
+         * 它是 `promptTokens` 的**子集**，不是额外的一部分。
+         * 老行默认 0 = 「没命中或不报」。
+         */
+        private val MIGRATION_21_22 =
+            object : Migration(21, 22) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `cachedTokens` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
+        /**
+         * v22 → v23：会话新增 `personaId`，记住「这个对话用哪份人格」。
+         *
+         * ### 为什么挂在会话上而不是全局
+         * 用户可能在同一个应用里做两件不同的事（查文件 vs 写东西），
+         * 两次对话适合不同的人格。全局只有一个「当前人格」时，
+         * 换个对话就得回设置页改一次，改完第一个对话也跟着变了。
+         *
+         * 存 id 而不是存整份人格：人格内容只有一个所有者（人格库）。
+         * 抄一份进会话，用户改完人格后老会话就永远停在旧版本上。
+         *
+         * 老行这一列是 null = 跟随全局默认人格，正是 v22 及之前的行为。
+         */
+        private val MIGRATION_22_23 =
+            object : Migration(22, 23) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `chat_sessions` ADD COLUMN `personaId` TEXT")
+                }
+            }
+
+        /**
          * 显式迁移注册表。
          */
         val MIGRATIONS: Array<Migration> =
@@ -209,6 +354,12 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_14_15,
                 MIGRATION_15_16,
                 MIGRATION_16_17,
+                MIGRATION_17_18,
+                MIGRATION_18_19,
+                MIGRATION_19_20,
+                MIGRATION_20_21,
+                MIGRATION_21_22,
+                MIGRATION_22_23,
             )
     }
 }

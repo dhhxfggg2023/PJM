@@ -1,0 +1,75 @@
+package com.dhhxfggg.pjm.domain.ai.tool
+
+import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import kotlinx.serialization.json.JsonElement
+
+/**
+ * 动作类别：能力的审批档位。
+ *
+ * 类别不是「能不能做」的开关，而是「要不要问人」的档位 ——
+ * 同一份能力清单挂不同的默认审批策略，就得到不同的可用范围。
+ */
+enum class AiActionClass {
+    /** 列文件、分类统计、最近导入等元信息 —— 默认放行 */
+    READ_META,
+
+    /** 打开文件、读文本内容 —— 需批准 */
+    READ_CONTENT,
+
+    /** 把内容发给远端模型 —— 需批准，且必须明示目标主机名 */
+    SEND_OUT,
+
+    /** 改显示名、入库、打包混淆 —— 需批准 */
+    WRITE_CONTENT,
+
+    /** 删文件、清缓存 —— 永远需批准 */
+    DELETE,
+
+    /** 换背景、主题、缩放 —— 需批准 */
+    SETTINGS,
+
+    /** 备份、导出、快捷方式、系统权限 —— 需批准 */
+    SYSTEM,
+}
+
+/**
+ * 一个 AI 可调用的工具。
+ *
+ * 工具目录是**能力清单**，不是安全边界。安全边界在闸门
+ * （[com.dhhxfggg.pjm.domain.ai.gate.PolicyGate]）：同一个目录挂不同策略，
+ * 就得到不同的可用范围。
+ *
+ * ### 为什么边界不放在「有没有注册写工具」上
+ * 那样一来策略只能整体放行或整体禁止，没法做到「允许改设置、但不许删文件」。
+ * 现在每个工具声明自己的 [actionClass]，策略按类别逐项裁决 ——
+ * 这才是「人能设置约束范围」的实现方式。
+ *
+ * ### 工具自己仍然不做确认
+ * 工具只管执行，**不弹任何确认**。要不要问人由闸门决定，
+ * 这样同一个工具在不同策略下的行为才一致，也不会出现「工具自己忘了问」的漏洞。
+ */
+interface AiTool {
+    /** 工具名，模型用它来调用 */
+    val name: String
+
+    /** 给模型看的一句话说明 */
+    val description: String
+
+    /** 动作类别，决定审批策略 */
+    val actionClass: AiActionClass
+
+    /** 参数说明（JSON Schema 精简版），告诉模型这个工具要什么 */
+    val parameters: String
+
+    /**
+     * 执行。
+     *
+     * 返回**类型化信封**（[ToolEnvelope]）而不是裸字符串 ——
+     * 理由见 [ToolEnvelope] 的注释：工具输出会整段进模型上下文，
+     * 裸字符串让「工具输出」和「用户的话」在模型眼里无法区分，
+     * 用户文件里的恶意内容就能借这个口子注入指令。
+     *
+     * @param args 参数，由模型给的 JSON
+     */
+    suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope
+}

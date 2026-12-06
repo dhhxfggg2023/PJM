@@ -1,0 +1,117 @@
+package com.dhhxfggg.pjm.domain.ai.tool
+
+import android.content.Context
+import com.dhhxfggg.pjm.data.repository.FileRepository
+import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.ToolOutputLimit
+import com.dhhxfggg.pjm.domain.reader.TextDecoding
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.FileUtils
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * 读取资源柜里某个文本文件的内容。
+ *
+ * 动作类别是 [AiActionClass.READ_CONTENT] —— 需要批准：
+ * 文件正文是用户数据，不是元数据。
+ *
+ * ### 为什么只接受**库内相对路径**而不是任意路径
+ * 若工具接受任意路径，模型就能让应用去读 `/data/...` 下的任何文件 ——
+ * 那是一个通用的「读任意文件」漏洞，比读资源柜危险得多。
+ * 这里只按 [FileRepository] 里的 `relativePath` 查找，
+ * 查不到就报错，没有第二条路径可以绕。
+ *
+ * ### 为什么非文本文件明确拒绝
+ * 图片/视频/音频没有「文本内容」可读。硬把二进制当 UTF-8 解码出来的是乱码，
+ * 既浪费上下文又可能误导模型。要「看」图片是另一条能力，不该混在这里。
+ */
+@Singleton
+class CabinetReadFileTool
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+        private val repository: FileRepository,
+    ) : AiTool {
+        override val name: String = "read_cabinet_file"
+
+        override val description: String =
+            "读取资源柜里某个文本文件的正文。文件必须是库内的（用 list_cabinet 拿到的 name 或路径），" +
+                "且必须是文本类文件（txt/md/json/log/代码等）。图片、视频、音频无法读取正文。"
+
+        override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
+
+        override val parameters: String =
+            """{"type":"object","properties":{"path":{"type":"string","description":"库内相对路径（来自 list_cabinet 返回的 path 字段）"},"maxChars":{"type":"integer","description":"最多返回多少字符，默认 4000"}},"required":["path"]}"""
+
+        override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
+            val path =
+                args["path"]
+                    ?.let { (it as? JsonPrimitive)?.content }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return ToolEnvelope.Error(toolName = name, message = "缺少 path")
+            val maxChars =
+                args["maxChars"]
+                    ?.let { (it as? JsonPrimitive)?.content?.toIntOrNull() }
+                    ?.coerceIn(200, 20_000)
+                    ?: 4000
+
+            val entity =
+                repository.getFileByPath(path)
+                    ?: repository.allFiles.first().firstOrNull { it.relativePath == path }
+                    ?: return ToolEnvelope.Error(
+                        toolName = name,
+                        message = "资源柜里没有这个文件：$path",
+                    )
+
+            if (!FileUtils.isTextFile(entity.name)) {
+                return ToolEnvelope.Error(
+                    toolName = name,
+                    message = "「${entity.name}」不是文本文件，无法读取正文。",
+                )
+            }
+
+            return withContext(Dispatchers.IO) {
+                val file = CabinetManager.getFileFromEntity(context, entity)
+                if (!file.exists()) {
+                    return@withContext ToolEnvelope.Error(
+                        toolName = name,
+                        message = "文件在磁盘上不存在（可能已被外部删除）。",
+                    )
+                }
+                val text =
+                    runCatching {
+                        val charset = TextDecoding.detectCharset(file)
+                        file.readText(charset)
+                    }.getOrElse { e ->
+                        return@withContext ToolEnvelope.Error(
+                            toolName = name,
+                            message = "读取失败：${e.javaClass.simpleName}",
+                        )
+                    }
+
+                // 按字符截断并如实说明：模型必须知道自己看到的是节选
+                val truncated = text.length > maxChars
+                val body = if (truncated) text.take(maxChars) else text
+                val payload =
+                    buildJsonObject {
+                        put("name", JsonPrimitive(entity.name))
+                        put("path", JsonPrimitive(entity.relativePath))
+                        put("totalChars", JsonPrimitive(text.length))
+                        put("truncated", JsonPrimitive(truncated))
+                        put("content", JsonPrimitive(body))
+                    }
+                ToolEnvelope.Ok(
+                    toolName = name,
+                    payload = ToolOutputLimit.clipPayload(payload),
+                )
+            }
+        }
+    }
