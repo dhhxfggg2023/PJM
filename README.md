@@ -149,7 +149,7 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 
 ## 构建
 
-**环境要求**：JDK 17 或更高、Android SDK（compileSdk 37）、NDK 28.x、CMake 3.22+。
+**环境要求**：JDK 17 或更高、Android SDK（compileSdk 37 + 小版本 1）、NDK 28.x、CMake 3.22+。
 
 刚克隆下来还需要三步，否则第一条报错会让你以为代码有问题：
 
@@ -165,10 +165,14 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 
    ```bash
    sdkmanager --licenses
-   sdkmanager "platforms;android-37.0" "build-tools;36.1.0" "ndk;28.2.13676358" "cmake;3.22.1"
+   sdkmanager "platforms;android-37.1" "build-tools;36.1.0" "ndk;28.2.13676358" "cmake;3.22.1"
    ```
 
-   注意平台包名带次版本号（`android-37.0`，不是 `android-37`），装错名会直接报错退出。CI 用的是同一组包名，见 `.github/workflows/ci.yml`。
+   注意平台包名带次版本号，且**必须装 37.1 而不是 37.0**：Compose 1.13.x 的 AAR 元数据写着
+   `minCompileSdk=37` + `minCompileMinorSdk=1`，装 37.0 会在 `checkDebugAarMetadata` 阶段失败
+   （报错形如 *requires ... version 37.1 or later*），而不是编译时报错。这与
+   `app/build.gradle.kts` 里的 `compileSdk = 37` + `compileSdkMinor = 1` 是同一件事的两种写法
+   —— 别写成 `compileSdk = 37.1`，该属性只收 `Int`。装错名会直接报错退出，CI 用的是同一组包名，见 `.github/workflows/ci.yml`。
 
 3. **debug 直接构建**，不需要任何密钥：调试签名由 Android Studio / 工具链自动生成（`~/.android/debug.keystore`）。
 

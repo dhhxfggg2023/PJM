@@ -43,8 +43,11 @@ val releaseKeystoreFile =
 
 android {
     namespace = "com.dhhxfggg.pjm"
+    // Compose BOM 2026.12.00 起的 AAR 元数据要求 compileSdk ≥ 37.1：
+    // 用 37.0 会在 :app:checkDebugAarMetadata 直接失败，而不是编译期报错。
+    // 小版本走 compileSdkMinor（compileSdk 本身只收 Int）。
     compileSdk = 37
-
+    compileSdkMinor = 1
     // 显式指定你安装的 NDK 版本，防止 Gradle 寻找旧版本
     ndkVersion = "28.2.13676358"
 
@@ -252,7 +255,7 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     ksp(libs.kotlin.metadata.jvm)
-    implementation(libs.androidx.hilt.navigation.compose)
+    implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
 
@@ -276,6 +279,18 @@ dependencies {
     implementation(libs.androidx.media3.common)
 
     // 日志
+
+    // AI：远端模型的 HTTP 层与 JSON 序列化
+    // okhttp 必须与 Coil 带来的 4.12.0 同版本（升大版本会把 Coil 一起拖进迁移）
+    implementation(libs.okhttp)
+    // SSE 分帧交给官方库，不自己拆字节流
+    implementation(libs.okhttp.sse)
+    // 官方 JSON 序列化：Android 上 org.json 是 stub，不能当生产依赖
+    implementation(libs.serialization.json)
+    // CommonMark 规范的标准实现（纯 Java、零运行时依赖、BSD-2-Clause）：解析 Markdown
+    implementation(libs.commonmark)
+    // 表格扩展：默认 CommonMark 不认 `| a | b |`，模型常输出表格，不解析就是一串竖线
+    implementation(libs.commonmark.ext.gfm.tables)
 
     // Shizuku：以 shell/root 身份访问 Android/data（突破 Android 14 SAF 限制）
     implementation(libs.shizuku.api)
@@ -313,6 +328,10 @@ dependencies {
     constraints {
         implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1")
         implementation("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.8.1")
+        // json 也必须锁到 1.8.1：它是本项目显式引入的，
+        // 与 core 不同版本会踩到上面写的 AbstractMethodError。
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.8.1")
     }
 }
 
@@ -380,4 +399,115 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
 // ktlint 静态检查（与 CI 一致）
 ktlint {
     // 版本默认取插件内置；Android 项目无需额外规则集
+}
+
+/**
+ * 统一组件守卫（E5）：UI 代码不得直接引用 Material 的原生控件。
+ *
+ * ### 为什么需要这个任务
+ * 项目为按钮/芯片/开关建了统一组件（`PjmButtons` / `PjmChip` / `SettingsSwitch`），
+ * 但**没有强制使用**：2026-12-06 审计发现裸 `Button`/`TextButton` 有 77 处，
+ * 统一组件只被用了 36 处 —— 组件形同虚设。
+ *
+ * 后果是具体的：改一次 `TextActionButton` 只影响那十几个调用点，
+ * 其余几十处纹丝不动，于是「按钮看起来像文本」「边框对比度不足」这类问题
+ * 修一处、漏十处，反复出现。
+ *
+ * ### 为什么用自定义任务而不是 lint 规则
+ * Android Lint 的自定义规则要独立模块 + IssueRegistry jar；ktlint 自定义规则集
+ * 同样要额外模块并配运行时类路径。两者都要新增一条构建链。
+ * 而这个检查的本质只是「扫源码里的 import 行」，用 Gradle 任务几十行就能做完，
+ * **不值得为它引入一套依赖**。
+ *
+ * ### 白名单
+ * 统一组件自身必须能引用原生控件，否则它们没法实现；预览页 `ThemeShowcase`
+ * 的用途就是逐项展示 Material 原始外观作对照，也豁免。
+ */
+abstract class UnifiedComponentGuard : DefaultTask() {
+    @get:InputDirectory
+    abstract val uiSourceDir: DirectoryProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    /** 允许直接引用原生控件的文件（统一组件自身 + 设计对照页） */
+    private val allowedFiles =
+        setOf(
+            "PjmButtons.kt", // 五级按钮 + PjmIconButton 的实现
+            "PjmChip.kt", // 芯片的实现
+            "PjmCheckbox.kt", // 复选框的实现
+            "PjmDivider.kt", // 分隔线的实现
+            "PjmProgress.kt", // 进度指示的实现
+            "PagerArrowButton.kt", // 翻页箭头的实现
+            "PjmIconCaption.kt", // 带注释的图标按钮的实现
+            "SettingsComponents.kt", // SettingsSwitch 的实现
+            "ThemeShowcase.kt", // 设计对照页：故意展示原始组件
+        )
+
+    /**
+     * 被守卫的组件 → 应该改用什么。
+     *
+     * **只列「已经有统一替代品」的**：放没有替代品的组件进来，
+     * 守卫会天天误报，最后没人看它，等于没有守卫。
+     *
+     * 新增统一组件后，把对应条目加到这里，守卫立刻生效。
+     */
+    private val guarded =
+        mapOf(
+            "Button" to "PrimaryActionButton / TonalActionButton / DangerActionButton",
+            "TextButton" to "TextActionButton",
+            "OutlinedButton" to "OutlinedActionButton",
+            "FilledTonalButton" to "TonalActionButton",
+            "FilterChip" to "PjmChip",
+            "HorizontalDivider" to "PjmDivider",
+            "LinearProgressIndicator" to "PjmLinearProgress",
+            "CircularProgressIndicator" to "PjmCircularProgress",
+            // IconButton 也收口了：统一走 PjmIconButton（带 iconSize / tint 参数）
+            "IconButton" to "PjmIconButton",
+            "Checkbox" to "PjmCheckbox",
+        )
+
+    @TaskAction
+    fun check() {
+        val violations = mutableListOf<String>()
+        val root = uiSourceDir.get().asFile
+        root
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .filter { it.name !in allowedFiles }
+            .forEach { file ->
+                file.readLines().forEachIndexed { index, line ->
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("import ")) return@forEachIndexed
+                    guarded.forEach { (component, replacement) ->
+                        if (trimmed == "import androidx.compose.material3.$component") {
+                            val rel = file.relativeTo(root)
+                            violations += "$rel:${index + 1} 直接引用了 $component —— 改用 $replacement"
+                        }
+                    }
+                }
+            }
+
+        val report = reportFile.get().asFile
+        report.parentFile.mkdirs()
+        if (violations.isEmpty()) {
+            report.writeText("OK: UI 代码未直接引用受守控件\n")
+            logger.lifecycle("统一组件守卫：通过（0 处违规）")
+        } else {
+            report.writeText(violations.joinToString("\n") + "\n")
+            violations.forEach { logger.error("统一组件守卫：$it") }
+            throw GradleException(
+                "发现 ${violations.size} 处直接引用 Material 原生控件。\n" +
+                    "统一组件的意义是「改一处就是改全部」，直连会绕过它。\n" +
+                    "详见 ${report.absolutePath}",
+            )
+        }
+    }
+}
+
+tasks.register<UnifiedComponentGuard>("checkUnifiedComponents") {
+    group = "verification"
+    description = "守卫：UI 代码不得直接引用受统一组件管理的 Material 控件（E5）"
+    uiSourceDir.set(layout.projectDirectory.dir("src/main/java/com/dhhxfggg/pjm/ui"))
+    reportFile.set(layout.buildDirectory.file("reports/unified-components.txt"))
 }
