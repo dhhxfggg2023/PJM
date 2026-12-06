@@ -15,6 +15,7 @@ interface IconPack {
     val home: ImageVector
     val discovery: ImageVector
     val settings: ImageVector
+    val chat: ImageVector
 
     val catPjm: ImageVector
     val catBiliVideos: ImageVector
@@ -40,6 +41,41 @@ interface IconPack {
     val actionRotate: ImageVector
     val actionOpen: ImageVector
     val actionChevron: ImageVector
+    val actionSend: ImageVector
+    val actionNewChat: ImageVector
+
+    /** 停止生成（方块） */
+    val actionStop: ImageVector
+
+    /** 向下箭头（回到底部） */
+    val actionChevronDown: ImageVector
+
+    /** 外部链接（去服务商网站拿 Key） */
+    val actionExternalLink: ImageVector
+
+    /** 体检（连通性自检） */
+    val actionTestTube: ImageVector
+
+    /** 列出模型（拉取模型列表） */
+    val actionListPlus: ImageVector
+
+    /** 标签（模型名） */
+    val actionTag: ImageVector
+
+    /** 返回 */
+    val actionBack: ImageVector
+
+    /** 选中勾 */
+    val actionCheck: ImageVector
+
+    /** 当前选中／单选标记 */
+    val actionRadioChecked: ImageVector
+
+    /** 增加一项（新建人格 / 添加服务） */
+    val actionPlus: ImageVector
+
+    /** 人格（角色扮演） */
+    val persona: ImageVector
 
     // 文件类型
     val fileImage: ImageVector
@@ -65,6 +101,7 @@ interface IconPack {
     val setLanguage: ImageVector
     val setNotice: ImageVector
     val setAbout: ImageVector
+    val setAi: ImageVector
 
     // 状态
     val stateEmpty: ImageVector
@@ -86,6 +123,7 @@ object LucideIconPack : IconPack {
     override val home = Lucide.House
     override val discovery = Lucide.Compass
     override val settings = Lucide.Settings
+    override val chat = Lucide.MessagesSquare
 
     // ---- 分类 ----
     // 命名提示：本项目锁定的 Lucide 快照里没有 file-video / file-audio，
@@ -114,6 +152,19 @@ object LucideIconPack : IconPack {
     override val actionRotate = Lucide.RotateCw
     override val actionOpen = Lucide.FolderOpen
     override val actionChevron = Lucide.ChevronRight
+    override val actionSend = Lucide.Send
+    override val actionNewChat = Lucide.SquarePen
+    override val actionStop = Lucide.Square
+    override val actionChevronDown = Lucide.ChevronDown
+    override val actionExternalLink = Lucide.ExternalLink
+    override val actionTestTube = Lucide.Stethoscope
+    override val actionListPlus = Lucide.ListPlus
+    override val actionTag = Lucide.Tag
+    override val actionBack = Lucide.ArrowLeft
+    override val actionCheck = Lucide.Check
+    override val actionRadioChecked = Lucide.CircleCheck
+    override val actionPlus = Lucide.Plus
+    override val persona = Lucide.Theater
 
     // ---- 文件类型 ----
     override val fileImage = Lucide.Image
@@ -139,6 +190,7 @@ object LucideIconPack : IconPack {
     override val setLanguage = Lucide.Globe
     override val setNotice = Lucide.Bell
     override val setAbout = Lucide.Info
+    override val setAi = Lucide.Bot
 
     // ---- 状态 ----
     override val stateEmpty = Lucide.Inbox

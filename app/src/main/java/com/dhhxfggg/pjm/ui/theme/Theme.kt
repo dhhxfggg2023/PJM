@@ -148,6 +148,31 @@ internal fun pjmTypography(textColor: Color) =
     )
 
 /**
+ * 是否应该用系统壁纸派生的动态配色。
+ *
+ * ### 为什么单独抽出来
+ * 这是「动态取色」唯一的能力判断，但原先内联在 [PJMTheme] 里，无法单测。
+ * 抽出来后可以锁住两条真实约束：
+ * - 低于 Android 12（API 31）**必须降级** —— 那里没有 `dynamic*ColorScheme` 的数据源；
+ * - 用户关掉开关后，即使系统支持也不能用。
+ *
+ * ### 这条判断管不了的事
+ * 系统**有 API 不代表壁纸真的提供了色板**。Android 没有公开接口能查询
+ * 「本机是否已从壁纸提取出配色」，所以无法在这里识别以下情况：
+ * 壁纸从未设置过、设备镜像不含 ThemePicker（部分 Google APIs 模拟器如此）、
+ * 用户壁纸本身是纯色/无彩色。
+ * 那些情况下 `dynamicLightColorScheme()` 会返回 Material 的默认色板（偏紫），
+ * 于是「开了动态取色但配色不像壁纸」是**环境事实，不是代码缺陷**。
+ *
+ * @param enabled 用户设置里是否开启了动态取色
+ * @param sdkInt 当前系统 API 级别
+ */
+internal fun shouldUseDynamicColor(
+    enabled: Boolean,
+    sdkInt: Int,
+): Boolean = enabled && sdkInt >= Build.VERSION_CODES.S
+
+/**
  * 应用主题根节点：解析明暗模式、动态取色、字阶、圆角与全局 UI 缩放。
  *
  * 状态栏设为透明并让图标明暗跟随主题，避免深色模式下状态栏图标不可见。
@@ -168,12 +193,20 @@ fun PJMTheme(
         }
 
     val context = LocalContext.current
-    // 动态取色要求 Android 12+ 且用户显式开启，否则回落到内置配色
-    val canUseDynamic = settings.isDynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // 动态取色要求 Android 12+ 且用户显式开启，否则回落到内置配色。
+    //
+    // 这里的版本判断**必须内联写在调用点**，不能先存进布尔变量：
+    // lint 的 NewApi 检查靠数据流推断，中间隔一层变量（哪怕只是 `val x = SDK_INT >= S`）
+    // 就推不出来，会把 dynamic*ColorScheme 报成「低于 minSdk 24 调用 API 31」。
+    // [shouldUseDynamicColor] 保留给单测锁契约，两处都判、互不替代。
     val colorScheme =
         when {
-            canUseDynamic && darkTheme -> dynamicDarkColorScheme(context)
-            canUseDynamic && !darkTheme -> dynamicLightColorScheme(context)
+            settings.isDynamicColorEnabled &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                darkTheme -> dynamicDarkColorScheme(context)
+            settings.isDynamicColorEnabled &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !darkTheme -> dynamicLightColorScheme(context)
             darkTheme -> DarkColorScheme
             else -> LightColorScheme
         }

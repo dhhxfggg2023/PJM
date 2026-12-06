@@ -10,7 +10,11 @@ import androidx.compose.ui.graphics.Color
 
 // ==================== 主色：晴空蓝 / 青绿 / 萌粉 ====================
 // 浅色档
-val PrimaryLight = Color(0xFF0089E0) // 晴空亮蓝
+// 晴空亮蓝。**不能再提亮**：这一档同时承担两种角色 ——
+// 白字压在它上面（按钮、底栏选中胶囊）与它作为正文压在浅底上（链接、图标）。
+// 实测 #0089E0 两个方向都不够：白字 3.71:1、作正文 3.64:1，都低于 WCAG AA 的 4.5:1。
+// 当前值把两个方向分别拉到 4.95:1 / 4.86:1。
+val PrimaryLight = Color(0xFF0074BE)
 val OnPrimaryLight = Color(0xFFFFFFFF)
 val PrimaryContainerLight = Color(0xFFD3ECFF) // 淡蓝气泡
 val OnPrimaryContainerLight = Color(0xFF003550)
@@ -48,7 +52,14 @@ val OnBackgroundLight = Color(0xFF1B2A38)
 val OnSurfaceLight = Color(0xFF1B2A38)
 val SurfaceVariantLight = Color(0xFFEAF3FA)
 val OnSurfaceVariantLight = Color(0xFF546E7E)
-val OutlineLight = Color(0xFF7FA6BC)
+
+// 描边色：按钮边框、输入框边界都取它。
+//
+// **浅色档必须够深**：WCAG 1.4.11 要求「能标识控件边界」的线至少 3:1。
+// 旧值 #7FA6BC 压在页面底 #FBFDFF 上只有 2.55:1 —— 这就是「描边按钮看起来
+// 像一段普通文字」的直接原因：边框淡到几乎不存在，只有文字颜色在提示可点。
+// 当前值实测 3.46:1。（深色档 #7E97AA 原本就有 6.07:1，不需要改。）
+val OutlineLight = Color(0xFF6C8DA0)
 val OutlineVariantLight = Color(0xFFC7E2F2)
 val InverseSurfaceLight = Color(0xFF2F4A63)
 val InverseOnSurfaceLight = Color(0xFFF0F7FD)
