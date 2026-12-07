@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.domain.service
 
-import android.app.PendingIntent
 import android.content.Intent
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
@@ -9,7 +8,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SleepTimerController
@@ -108,52 +106,46 @@ class AudioPlaybackService : MediaSessionService() {
                 }
             }
         }
-        // 点通知/锁屏回到 App
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val sessionBuilder = MediaSession.Builder(this, player)
-        if (launchIntent != null) {
-            sessionBuilder.setSessionActivity(
-                PendingIntent.getActivity(
-                    this,
-                    0,
-                    launchIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                ),
-            )
-        }
-        mediaSession = sessionBuilder.build()
+        // 会话本身仍然保留：抓耳机的媒体键、蓝牙控制、系统媒体控件都靠它下发
+        // （外部控制方走 onGetSession 的信任校验）。
+        // 但**不设置 sessionActivity** —— 那是给通知的点击意图用的，没有通知就没有意义。
+        mediaSession = MediaSession.Builder(this, player).build()
 
-        // 播放通知的渠道：显式建一个 IMPORTANCE_LOW 的渠道并交给 Media3。
+        // ### 不做任何通知
         //
-        // ### 为什么要自己管渠道
-        // Media3 默认会建一个叫 `default_channel_id` 的渠道，重要性由它自己决定。
-        // 那带来两个问题：
-        //  1. 渠道名是英文默认值，用户在系统「通知」页看到一串看不懂的东西；
-        //  2. 重要性偏「有明显感知」的一档 —— 助眠播放时偶有提示音/横幅，
-        //     而这是用户**主动**在听的，不需要系统再提醒他一次。
+        // 用户要求「系统通知永远都不要出现」。Media3 默认会在播放时把本服务送进前台
+        // 并发一条媒体通知；而前台服务通知**无法隐藏** ——
+        // NotificationManagerService 会把渠道重要性从 MIN/NONE 强制提升到 LOW，
+        // 而且 `Notification.isMediaNotification()` 还豁免了「渠道被屏蔽」这条规则
+        // （见 checkDisqualifyingFeatures 里的 `isBlocked && !isMediaNotification()`）。
         //
-        // 自己建渠道后：名字是「正在播放」、重要性 LOW（无声音、无横幅）。
-        // 媒体通知本身**必须保留** —— 那是锁屏/通知栏控制播放的唯一入口。
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            val nm = getSystemService(android.app.NotificationManager::class.java)
-            if (nm != null && nm.getNotificationChannel(AUDIO_CHANNEL_ID) == null) {
-                val channel = android.app.NotificationChannel(AUDIO_CHANNEL_ID, getString(R.string.audio_channel_playback), android.app.NotificationManager.IMPORTANCE_LOW)
-                channel.description = getString(R.string.audio_channel_playback_desc)
-                channel.setShowBadge(false)
-                channel.setSound(null, null)
-                channel.enableVibration(false)
-                // 锁屏可见：用户要看得到播放控制（与接管通知相反，那个要隐藏）
-                channel.lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                nm.createNotificationChannel(channel)
-            }
-        }
-        // 把渠道交给 Media3 的通知提供者。这是 Service 的方法，不是 Builder 的。
-        setMediaNotificationProvider(
-            androidx.media3.session.DefaultMediaNotificationProvider
-                .Builder(this)
-                .setChannelId(AUDIO_CHANNEL_ID)
-                .build(),
-        )
+        // 所以这里直接重写 onUpdateNotification 为空实现（见下方），
+        // Media3 就再也不会调用 startForeground / notify。播放本身照常：
+        // ExoPlayer 是本进程里的对象，音频输出、睡眠定时器、音量同步都与前台身份无关。
+        //
+        // 代价（诚实记录）：没有系统媒体通知就没有锁屏/通知栏的播放控制按钮，
+        // 退到后台后也更容易被系统回收。这是「零通知」的必然取舍，用户已知情。
+    }
+
+    /**
+     * 重写为空：Media3 每次播放状态变化都会调它来更新/撤下媒体通知。
+     *
+     * 不调用 super 就不会创建通知，也不会 startForeground —— 这正是「通知永不出现」的实现点。
+     * 播放、音频焦点、睡眠定时器全部由本服务的其他部分负责，不依赖通知。
+     */
+    override fun onUpdateNotification(session: MediaSession) {
+        // 故意留空：见 onCreate 末尾的说明
+    }
+
+    /**
+     * Media3 1.11 之后新增的重载。**两个都清空**：
+     * 只清一个时，另一个仍走默认实现，通知照样会出现。
+     */
+    override fun onUpdateNotification(
+        session: MediaSession,
+        startInForegroundRequired: Boolean,
+    ) {
+        // 故意留空：见 onCreate 末尾的说明
     }
 
     /**
@@ -314,9 +306,6 @@ class AudioPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        /** 播放通知的渠道 id：与 Media3 默认的 `default_channel_id` 区分，由本应用自己管理 */
-        private const val AUDIO_CHANNEL_ID = "audio_playback_channel"
-
         /** 播放中检查「应用内音量」的间隔：够快让音量条听起来即时，又不至于空转 */
         private const val VOLUME_SYNC_INTERVAL_MS = 500L
 

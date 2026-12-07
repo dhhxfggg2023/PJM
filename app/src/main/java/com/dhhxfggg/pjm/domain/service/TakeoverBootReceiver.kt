@@ -8,20 +8,21 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 /**
  * 开机自启：让「保存即入库」在重启后依然生效。
  *
- * 只在 BOOT_COMPLETED 时动作；真正的判断（列表是否为空、能否启动前台服务）
+ * 只在 BOOT_COMPLETED 时动作；真正的判断（列表是否为空、总开关是否打开）
  * 全部交给 [TakeoverStarter]，本类只做转发，不持有任何状态。
  *
  * 注意：部分 ROM 的自启动管理会拦截开机广播，
- * 此时服务会在用户下次打开 App 时由 Application 拉起 —— 功能不丢，只是晚一点。
+ * 此时观察者会在用户下次打开 App 时由 Application 拉起 —— 功能不丢，只是晚一点。
  */
 class TakeoverBootReceiver : BroadcastReceiver() {
     /**
-     * 开机广播必须在 onReceive 的同步路径上就把服务拉起来。
+     * 开机广播里启动进程内观察者 + 登记兜底 Job。
      *
-     * 启动决策必须在 onReceive 的同步路径上完成：广播返回后进程随时可能被降权，
-     * Android 12+ 对后台启动前台服务的限制会让迟到的 startForegroundService 直接被拒。
-     * 这里同步调用 [TakeoverStarter.startOnBoot]，并用 goAsync + finish 给系统一个短暂的工作窗口；
-     * 失败写入 [TakeoverPrefs.bootFailureCount] 及原因，设置页据此提示「重启后接管没能自己起来」。
+     * 相比旧实现简单很多：以前要在 onReceive 的同步路径上抢着调用
+     * startForegroundService（Android 12+ 会拒绝迟到的后台前台服务启动，被拒就再也拉不起来）；
+     * 现在只是启动一个进程内对象并登记 Job，没有启动限制，也不会因为被拒而永久失效。
+     * 数量判断仍用缓存的快速值（onReceive 里做主线程 DB 查询会卡住甚至抛异常），
+     * 真正的权威列表由观察者启动后核对（为空会自己停掉）。
      */
     override fun onReceive(
         context: Context,

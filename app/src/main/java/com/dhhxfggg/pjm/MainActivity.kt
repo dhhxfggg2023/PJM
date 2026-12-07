@@ -1,8 +1,6 @@
 package com.dhhxfggg.pjm
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +15,6 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
@@ -377,15 +374,12 @@ class MainActivity : ComponentActivity() {
      * 主动请求缺失的运行时权限（核心修复）。
      * 原实现从不调用 requestPermissions：Android 7~10 上 READ/WRITE_EXTERNAL_STORAGE
      * 永远拿不到，权限页又只有一个"打开设置"按钮，等于把整个应用锁死。
-     * Android 13+ 的 POST_NOTIFICATIONS 同样从未请求，前台服务进度通知因此不显示。
+     *
+     * 通知权限**不再申请**：全应用已不发任何系统通知（前台服务都改成了无通知实现），
+     * 索取一个用不到的权限只会让用户多看到一个弹窗。
      */
     private fun requestMissingPermissions() {
         requestStorageAccessIfMissing()
-        // 通知权限必须**独立**于存储权限处理：
-        // 两者条件互斥（存储未授予时上面会提前 return），
-        // 一旦写在上面的 if 后面，已授予全盘访问的设备就再也不会被请求通知权限，
-        // 前台服务的进度通知因此静默不显示。
-        requestNotificationPermissionIfMissing()
     }
 
     /** Android 11+ 引导到「所有文件访问」设置页；10 及以下弹运行时权限 */
@@ -401,16 +395,6 @@ class MainActivity : ComponentActivity() {
             // 一次请求都不会收到，权限页永远停在未授权状态（用户以为应用坏了）。
             // 这里必须主动把用户送到那个设置页。
             PermissionManager.openPermissionSettings(this)
-        }
-    }
-
-    /** Android 13+ 的通知权限：被拒时前台服务的进度通知不可见，必须单独申请一次 */
-    private fun requestNotificationPermissionIfMissing() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
     }
 }

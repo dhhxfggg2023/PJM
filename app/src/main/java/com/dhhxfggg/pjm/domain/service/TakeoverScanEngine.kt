@@ -29,18 +29,18 @@ import java.io.File
  * 应用接管的扫描引擎（无状态单例，所有进度落 SharedPreferences）。
  *
  * 抽出来的原因：现在有**两条**执行路径都要跑同一套扫描 ——
- * 1. 常驻前台服务（App 在前台/未被冻结时，秒级响应）；
- * 2. JobScheduler 兜底任务（ROM 冻结后台进程时，15 分钟一次的唤醒机会）。
+ * 1. 进程内观察者（App 进程活着时，相册一有变化就秒级响应）；
+ * 2. JobScheduler 兜底任务（进程被回收后，15 分钟一次的唤醒机会）。
  *
- * 若把扫描逻辑留在 Service 里，兜底任务只能「尝试拉起 Service」——
- * 而国产 ROM 从后台拉起前台服务本身就可能被拒，等于兜底失效。现在兜底任务
- * 直接在自己进程里跑这套扫描，不依赖前台服务是否允许启动。
+ * 若把扫描逻辑留在任何一方里，另一方就得依赖它 —— 而进程内观察者随进程生灭，
+ * 兜底任务却要在进程刚被创建时也能跑。抽成无状态引擎后两边共用同一套逻辑，
+ * 且都不依赖前台服务（本项目已不再使用前台服务，见 TakeoverWatcher 的说明）。
  */
 object TakeoverScanEngine {
     private const val TAG = "TakeoverScan"
 
     // 互斥必须在 Engine（object 单例）层：两条执行路径同处主进程，
-    // 两条执行路径 —— TakeoverService 的常驻观察者与 TakeoverJobService 的 JobScheduler 兜底 ——
+    // 两条执行路径 —— TakeoverWatcher 的进程内观察者与 TakeoverJobService 的 JobScheduler 兜底 ——
     // 却各自持有 Service 实例，只在 Service 内加 Mutex 兜底任务不共享，
     // 并发时双方读到同一水位、各自导入同一文件（两个 UUID 副本）并争抢删原文件。
     private val scanMutex = kotlinx.coroutines.sync.Mutex()
@@ -165,9 +165,9 @@ object TakeoverScanEngine {
         // 权限受限时**先**发一条失败通知再开扫。
         // 触发路径：用户升级/清数据后撤销了「所有文件访问」，或换机后没重开权限；
         // 此时每轮扫描都会失败，但用户只会在相册里看到文件越堆越多。只在受限时发，
-        // 且由 notifyPermissionRestricted 自己限流，不会把通知栏刷屏。
+        // 且由 notifyPermissionRestricted 自己限流，不会让提示条反复刷屏。
         if (TakeoverNotifications.isRestricted(context)) {
-            // 前台服务文案读 TakeoverPrefs 缓存，不在这里同步写就会一直显示不受限。
+            // 受限状态写进 TakeoverPrefs 缓存：设置页读的是这个缓存，不在这里写就会一直显示不受限。
             TakeoverPrefs.setRestricted(context, true)
             PjmLogger.w(TAG, "接管受限：无所有文件访问权限且无特权服务")
             TakeoverNotifications.notifyPermissionRestricted(context)
@@ -331,7 +331,7 @@ object TakeoverScanEngine {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORT_FAILED)
                 PjmLogger.w(TAG, "入库失败，保留原文件: " + item.uri)
                 // 第一轮就因权限失败时不能静默：受限场景下每条候选都会走到这里，
-                // 由通知侧限流（6 小时一条），用户至少能在通知栏看到「接管受限」。
+                // 由提示侧限流（6 小时一条），用户回到应用时能看到「接管受限」提示条。
                 if (TakeoverNotifications.isRestricted(context)) {
                     TakeoverPrefs.setRestricted(context, true)
                     TakeoverNotifications.notifyPermissionRestricted(context)
@@ -377,7 +377,7 @@ object TakeoverScanEngine {
         }
 
         if (budgetExhausted) {
-            // 还有剩余：由服务侧再排一轮（见 TakeoverService / TakeoverJobService 对 RoundOutcome 的处理）
+            // 还有剩余：由服务侧再排一轮（见 TakeoverWatcher / TakeoverJobService 对 RoundOutcome 的处理）
             PjmLogger.i(TAG, "本轮用尽处理预算或遇到待重试的失败文件，剩余留待下一轮")
         }
 
@@ -659,7 +659,7 @@ object TakeoverScanEngine {
                 // 这里只跳过它自己，目录的全局水位由调用方保持不动（fullyScanned=false），
                 // 下一轮按同一时间窗重新扫到这个目录，它会被再次尝试。
                 // 入库失败是「没有更多可立即处理的活」：保住水位但不触发 1.5 秒续跑，
-                // 否则永久失败的文件会让前台服务每轮空转整棵树。
+                // 否则永久失败的文件会让每一轮扫描都空转整棵树。
                 return DirSweep(handled = handled, budgetExhausted = false, fullyScanned = false)
             }
             importAttempts.remove(key)
@@ -865,7 +865,7 @@ object TakeoverScanEngine {
             // 会被记成入库失败 → 重试 3 轮后 giveUpImport 放弃并推进水位 ——
             // 文件既没进库也不再被接管（#88）。
             val ok = summary.imported > 0 || summary.skipped > 0
-            // 入库成功说明当前通道可用；把受限缓存写回 false，前台服务文案才能恢复。
+            // 入库成功说明当前通道可用；把受限缓存写回 false，设置页状态才能恢复。
             if (summary.imported > 0) TakeoverPrefs.setRestricted(context, false)
             ok
         }.getOrElse { e ->

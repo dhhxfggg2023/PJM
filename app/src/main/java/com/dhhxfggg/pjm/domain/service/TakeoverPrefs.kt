@@ -7,9 +7,8 @@ import androidx.core.content.edit
  * 「应用接管」的少量持久状态。
  *
  * 只存两样东西：
- * 1. 已接管应用数量 —— 前台服务在 onStartCommand 里就要把通知显示出来，
- *    那一刻不能查 Room（主线程查询会抛异常），先读上次写入的值，
- *    这样即使进程是被系统重新拉起的，通知也不会退回到「等待选择应用」。
+ * 1. 已接管应用数量 —— 开机广播在主线程上不能查 Room，先读上次写入的缓存值
+ *    快速判断「有没有要接管的应用」，权威列表由观察者启动后核对。
  * 2. 上次申请「后台运行」白名单的时间 —— 用户拒绝后不能每次开屏都弹系统框。
  */
 object TakeoverPrefs {
@@ -64,9 +63,9 @@ object TakeoverPrefs {
     /**
      * 最近一次扫描是否处于「接管受限」状态（无所有文件访问、也无特权服务）。
      *
-     * 写入方：TakeoverService 启动前台服务时、TakeoverScanEngine 每轮扫描开头。
-     * 读取方：前台服务的通知文案、设置页的提示行。放这里而不是每次现算，
-     * 是因为通知要在主线程构建，不能在那里做任何可能阻塞的判断。
+     * 写入方：TakeoverScanEngine 每轮扫描开头与入库成功时。
+     * 读取方：仅 [TakeoverNotifications.notifyPermissionRestricted] 的限流判断与设置页。
+     * 放这里而不是每次现算，是因为它会被高频调用，不能在那里做任何可能阻塞的判断。
      */
     fun isRestricted(context: Context): Boolean = prefs(context).getBoolean(KEY_RESTRICTED, false)
 

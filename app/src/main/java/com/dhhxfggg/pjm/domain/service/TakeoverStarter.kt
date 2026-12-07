@@ -4,8 +4,6 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import androidx.core.content.ContextCompat
 import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.data.db.ManagedAppDao
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -16,13 +14,19 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.launch
 
 /**
- * 接管服务的启动/停止开关。
+ * 接管观察者的启动/停止开关。
  *
- * 为什么要一个独立的启动器：服务需要在三个地方被拉起 ——
- * Application 冷启动、开机广播、设置页增删应用；而这三个地方都没有 ViewModel，
- * 只能靠 Hilt EntryPoint 自己拿 DAO 判断「有没有被接管的应用」。
+ * 需要在四个地方被拉起 —— Application 冷启动、开机广播、设置页增删应用/开关、
+ * JobService 每次唤醒；这些地方都没有 ViewModel，只能靠 Hilt EntryPoint 自己拿 DAO
+ * 判断「有没有被接管的应用」。
  *
- * 判断规则：列表为空就不启动（否则会常驻一条毫无意义的通知）。
+ * 判断规则：列表为空就不启动。以前这条规则是为了「别常驻一条毫无意义的通知」；
+ * 现在观察者不再产生任何通知，但它仍要跑扫描，空列表时纯属白耗电。
+ *
+ * ### 为什么不再有前台服务
+ * 前台服务必须带一条系统通知，而且系统会把通知渠道重要性从 MIN 强制提到 LOW
+ * （见 [TakeoverWatcher] 的说明）。用户要求**任何状态下都不出现系统通知**，
+ * 所以只能放弃前台身份，用「进程内观察者 + JobScheduler 兜底」。
  */
 object TakeoverStarter {
     private const val TAG = "TakeoverStarter"
@@ -41,7 +45,7 @@ object TakeoverStarter {
     /**
      * 无条件启动（调用方已确认列表非空）。
      *
-     * @param knownCount 调用方刚查到的应用数量，写进缓存供前台服务的通知文案使用；
+     * @param knownCount 调用方刚查到的应用数量，写进缓存供设置页与扫描文案使用；
      *   -1 表示调用方不知道（例如开机广播），沿用上次缓存
      */
     fun start(
@@ -50,64 +54,48 @@ object TakeoverStarter {
     ): Boolean {
         if (knownCount >= 0) TakeoverPrefs.setManagedCount(context, knownCount)
         if (!TakeoverPrefs.isEnabled(context)) {
-            PjmLogger.i(TAG, "接管总开关已关闭，不启动服务")
+            PjmLogger.i(TAG, "接管总开关已关闭，不启动观察者")
             return false
         }
-        // 兜底 Job 必须独立于前台服务启动：ROM 拒绝后台 FGS 时若把登记放在同一个
-        // try 里，唯一的 15 分钟兜底也会一并丢失，接管再也不会自愈。
+        // 兜底 Job 必须独立启动：观察者随进程生灭，进程被回收后只有这个 Job 能把
+        // 它重新拉起来（Job 唤醒 → 进程创建 → Application.onCreate 再启动观察者）。
         scheduleBackgroundJob(context)
-        return try {
-            ContextCompat.startForegroundService(context, Intent(context, TakeoverService::class.java))
-            PjmLogger.i(TAG, "请求启动接管服务（应用数=" + TakeoverPrefs.managedCount(context) + "）")
-            true
-        } catch (t: Throwable) {
-            // Android 12+ 后台限制不允许启动前台服务时会抛这个 —— 不崩溃，等用户下次打开 App 再拉起。
-            // 返回值让调用方（尤其是开机广播）能把这个失败**记下来**，而不是只留一行日志。
-            PjmLogger.w(TAG, "接管服务启动失败: " + t.javaClass.simpleName + ": " + t.message)
-            false
-        }
+        // 观察者是纯进程内对象，没有「后台启动被拒」这回事，start 不会失败
+        TakeoverWatcher.start(context)
+        PjmLogger.i(TAG, "已启动接管观察者（应用数=" + TakeoverPrefs.managedCount(context) + "）")
+        return true
     }
 
     /**
-     * 开机广播专用入口：在 onReceive 的同步路径上完成「决定 + 启动」。
+     * 开机广播专用入口。
      *
-     * 触发路径：[TakeoverBootReceiver] → 这里 → [start]。
-     * 为什么不复用 [startIfEnabled]：那个函数把 DB 查询和启动一起丢进后台协程，
-     * 广播返回后进程随时可能被降权回收，startForegroundService 就会在错误的时机被调用
-     * （Android 12+ 直接抛 ForegroundServiceStartNotAllowedException），而失败被静默吞掉。
-     *
-     * 这里刻意**不**查 Room（onReceive 里做主线程 DB 查询会卡住甚至抛异常），
-     * 只用 [TakeoverPrefs] 里缓存的开关与数量快速判定：列表是否为空由「上次缓存的数量 > 0」代表，
-     * 真正的权威列表由服务启动后再核对（服务发现为空会自己停掉）。
+     * 以前必须在 onReceive 的同步路径上完成「决定 + startForegroundService」，
+     * 因为 Android 12+ 会拒绝迟到的后台前台服务启动；现在只是登记 Job + 启动进程内观察者，
+     * 没有启动限制，失败也不会让系统杀进程。DB 数量仍用缓存值快速判断，
+     * 真正的权威列表由观察者启动后核对（为空会自己停掉）。
      */
     fun startOnBoot(context: Context) {
         val appContext = context.applicationContext
         if (!TakeoverPrefs.isEnabled(appContext)) {
-            PjmLogger.i(TAG, "开机：接管总开关已关闭，不启动服务")
+            PjmLogger.i(TAG, "开机：接管总开关已关闭，不启动观察者")
             return
         }
         val count = TakeoverPrefs.managedCount(appContext)
         if (count <= 0) {
-            PjmLogger.i(TAG, "开机：缓存里没有被接管的应用，跳过启动（用户打开 App 后由 Application 兜底）")
+            PjmLogger.i(TAG, "开机：缓存里没有被接管的应用，跳过启动（由 Application 兜底）")
             return
         }
-        if (start(appContext, count)) {
-            TakeoverPrefs.clearBootFailure(appContext)
-        } else {
-            // 记账而不是静默：设置页据此显示「重启后接管没能自己起来」。
-            TakeoverPrefs.recordBootFailure(appContext, "startForegroundService 被系统拒绝（后台启动限制）")
-            TakeoverPrefs.setRestricted(appContext, TakeoverNotifications.isRestricted(appContext))
-            PjmLogger.w(TAG, "开机：前台服务启动被拒绝，已记录一次开机自启失败")
-        }
+        start(appContext, count)
+        TakeoverPrefs.clearBootFailure(appContext)
     }
 
-    /** 停止（用户移除全部应用时调用） */
+    /** 停止（用户移除全部应用或关掉总开关时调用） */
     fun stop(context: Context) {
         try {
-            context.stopService(Intent(context, TakeoverService::class.java))
+            TakeoverWatcher.stop(context)
             cancelBackgroundJob(context)
         } catch (t: Throwable) {
-            PjmLogger.w(TAG, "接管服务停止失败: ${t.message}")
+            PjmLogger.w(TAG, "接管观察者停止失败: ${t.message}")
         }
     }
 

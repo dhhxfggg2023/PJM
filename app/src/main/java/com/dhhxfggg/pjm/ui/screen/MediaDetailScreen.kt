@@ -689,7 +689,7 @@ private const val MODE_SETTLE_MS = 600L
 /**
  * 音频播放器（助眠/日常听歌）。
  *
- * 播放本体仍在后台的 MediaSessionService 里（锁屏、通知栏、退后台都继续），
+ * 播放本体仍在后台的 MediaSessionService 里（退后台、熄屏都继续），
  * 这里只是控制端：封面、进度拖动、上一首/下一首、播放模式、队列、定时关闭。
  */
 @androidx.annotation.OptIn(UnstableApi::class)

@@ -129,8 +129,9 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
             }
         }
 
-        // 后台运行白名单：接管依赖它 —— 不授权时前台服务记录还在、通知也挂着，但协程一行都不跑
-        // （只有打开 App 才补扫）。进页面若未授权就直接调系统弹窗，被拒后不再反复弹（由 request 限流）。
+        // 后台运行白名单：接管依赖它 —— 不授权时进程一旦被 ROM 冻结，
+        // ContentObserver 就不再回调，只能等 15 分钟的兜底唤醒。
+        // 进页面若未授权就直接调系统弹窗，被拒后不再反复弹（由 request 限流）。
         // 返回页面时用 ON_RESUME 重查一次，用户点完「允许」后这块会自动消失。
         var backgroundExempt by remember { mutableStateOf(TakeoverBackgroundPermission.isExempt(context)) }
         var backgroundStatus by remember { mutableStateOf(takeoverViewModel.backgroundStatus()) }

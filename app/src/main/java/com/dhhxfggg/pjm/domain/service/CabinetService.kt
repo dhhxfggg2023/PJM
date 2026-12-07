@@ -1,38 +1,51 @@
 package com.dhhxfggg.pjm.domain.service
 
-import android.app.*
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import androidx.core.app.NotificationCompat
 import androidx.core.content.IntentCompat
-import com.dhhxfggg.pjm.MainActivity
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.OperationResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Foreground Service responsible for long-running cabinet operations such as file ingestion
- * and batch encryption.
+ * 资源柜的长任务执行者：批量入库与批量加密/混淆。
  *
- * This service is compliant with Android 15 (API 35) standards, including:
- * - Proper `foregroundServiceType` declaration (DATA_SYNC).
- * - Implementation of [onTimeout] to handle the 6-hour execution limit.
- * - Throttled notification updates to optimize system performance.
+ * ### 为什么它不再是前台服务
+ * 前台服务必须常驻一条系统通知，而系统会把该通知的渠道重要性从 MIN 强制提升到
+ * LOW —— 也就是说「前台服务 + 不显示通知」在 Android 上做不到（详见
+ * [TakeoverWatcher] 与 [AudioPlaybackService] 里的同类说明）。
+ * 用户要求**通知栏里一条 PJM 的通知都不要**，因此这里放弃前台身份。
  *
- * @author PJM Industrial Standards 2026
+ * 进度不再进通知栏：应用内的 [com.dhhxfggg.pjm.ui.component.GlobalProgressHost]
+ * 已经在顶部显示每个并行任务的进度卡与取消按钮，那才是唯一该有的进度入口。
+ *
+ * ### 这个取舍的代价（诚实记录）
+ * 后台服务没有前台身份，应用退到后台后可能被系统回收，正在进行的导入会中断。
+ * 数据是安全的：入库走「临时文件 → 完成才落库」，中断只会留下临时文件
+ * （下次启动由 `CabinetManager.cleanupStaleTempFiles` 清掉），
+ * 资源柜不会被写坏，用户的原始文件也不会被动。
+ * 也就是说最坏结果只是「这次没导完，需要重新导入一次」。
  */
 @AndroidEntryPoint
 class CabinetService : Service() {
@@ -42,7 +55,7 @@ class CabinetService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * 每个 taskId 一个独立 Job（核心修复）。
+     * 每个 taskId 一个独立 Job。
      * 旧实现只有一个 currentJob，新任务一到就 cancel 旧的 —— 入库与加密并行时
      * 先跑的那个会被静默杀掉；旧任务的 stopSelf() 还会把新任务一起带走。
      */
@@ -58,23 +71,7 @@ class CabinetService : Service() {
     /** 最近一次 onStartCommand 的 startId（主线程写读），用于 stopSelf(startId) 判断 */
     private var lastStartId = 0
 
-    // Throttling for system notification updates
-    private var lastNotificationTime = 0L
-
-    /**
-     * 最近一次因进度而更新的通知。
-     *
-     * 重复触发（同 taskId 被防连点拦下、或另一类任务已在跑）时 `startForeground` 仍必须调用，
-     * 但不能把运行中任务的进度通知重置成「准备中」—— 留着上一份原样再 post 一次即可。
-     * 写在协程线程、读在主线程，故用 @Volatile。
-     */
-    @Volatile
-    private var lastNotification: Notification? = null
-
     companion object {
-        private const val CHANNEL_ID = "vault_operation_channel"
-        private const val NOTIFICATION_ID = 1001
-
         /** 加密/入库任务进度 id（独立进度条，可与其他任务并行） */
         private const val TASK_ENCRYPT = "encrypt"
 
@@ -89,6 +86,10 @@ class CabinetService : Service() {
 
         /**
          * Starts the cabinet storage process.
+         *
+         * 用 `startService` 而不是 `startForegroundService`：不打算进前台，
+         * 还调 startForegroundService 会在 5 秒内等不到 startForeground 而被系统判死。
+         * 调用方都在界面里（用户刚选完文件），此时应用处于前台，后台启动限制不适用。
          */
         fun startStore(
             context: Context,
@@ -101,11 +102,7 @@ class CabinetService : Service() {
                     putParcelableArrayListExtra(EXTRA_URIS, ArrayList(uris))
                     putExtra(EXTRA_PASSWORD, password)
                 }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startService(intent)
         }
 
         /**
@@ -120,17 +117,8 @@ class CabinetService : Service() {
                     action = ACTION_ENCRYPT
                     putParcelableArrayListExtra(EXTRA_URIS, ArrayList(uris))
                 }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startService(intent)
         }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        createNotificationChannel()
     }
 
     override fun onStartCommand(
@@ -146,22 +134,6 @@ class CabinetService : Service() {
         // 每个 taskId 一个独立 Job：入库与加密可以真正并行，互不取消。
         val taskId = if (action == ACTION_ENCRYPT) TASK_ENCRYPT else TASK_STORE
 
-        // 前台服务契约：必须 5 秒内 startForeground，否则系统直接杀进程。
-        // 已有任务在跑时不能把它的进度通知覆盖成「准备中」——
-        // 有运行中的通知就原样复用，只有没有时才显示准备文案。
-        val foregroundNotification =
-            (if (jobs.isNotEmpty()) lastNotification else null)
-                ?: createNotification(getString(R.string.status_processing))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                foregroundNotification,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, foregroundNotification)
-        }
-
         if (!CabinetManager.tryBeginOperation(taskId)) {
             PjmLogger.w("CabinetService", "Operation already in progress, taskId=" + taskId)
             // 同 taskId 的第二次触发不再静默丢弃 —— 明确告知用户。
@@ -169,7 +141,6 @@ class CabinetService : Service() {
                 OperationResult.Error(action, getString(R.string.toast_operation_in_progress)),
             )
             if (jobs.isEmpty()) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
             }
             return START_NOT_STICKY
@@ -184,8 +155,8 @@ class CabinetService : Service() {
                                 repository.storeFiles(
                                     uris = uris,
                                     password = password,
-                                    onStatus = { updateNotification(it, taskId = taskId) },
-                                    onProgress = { updateNotification(null, (it * 100).toInt(), taskId = taskId) },
+                                    onStatus = { reportProgress(it, taskId = taskId) },
+                                    onProgress = { reportProgress(null, (it * 100).toInt(), taskId = taskId) },
                                     onUnsupported = { _, _ -> },
                                 )
                             if (!CabinetManager.isTaskCancelled(taskId)) {
@@ -209,8 +180,7 @@ class CabinetService : Service() {
                             val volumes =
                                 repository
                                     .packAndEncrypt(uris) { progress ->
-                                        // 通知栏也走资源：写死英文时中文系统上仍是英文
-                                        updateNotification(getString(R.string.status_encrypting), (progress * 100).toInt(), taskId = taskId)
+                                        reportProgress(getString(R.string.status_encrypting), (progress * 100).toInt(), taskId = taskId)
                                         CabinetManager.updateProgress(progress, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
                                     }.getOrThrow()
                             if (!CabinetManager.isTaskCancelled(taskId)) {
@@ -247,7 +217,6 @@ class CabinetService : Service() {
                     mainHandler.post {
                         jobs.remove(taskId)
                         if (jobs.isEmpty()) {
-                            stopForeground(STOP_FOREGROUND_REMOVE)
                             // 带最新 startId：AMS 若已收到更新的 start 请求就拒绝停止，
                             // 覆盖「start 已排队但 onStartCommand 还没执行」的窗口，
                             // 又不会像无参 stopSelf() 那样白白停掉正在等待启动的任务。
@@ -263,46 +232,15 @@ class CabinetService : Service() {
     }
 
     /**
-     * Android 15 (API 35) Requirement: Handle foreground service timeouts.
-     * The system allows a maximum of 6 hours for DATA_SYNC services.
+     * 只更新应用内进度（`CabinetManager.activeTasks` → [com.dhhxfggg.pjm.ui.component.GlobalProgressHost]）。
+     *
+     * 这里**没有任何通知代码**：进度只走应用内自绘的进度卡，通知栏保持干净。
      */
-    override fun onTimeout(
-        startId: Int,
-        fgsType: Int,
-    ) {
-        PjmLogger.w("CabinetService", "Foreground service timed out for type " + fgsType)
-        // 超时同样必须释放所有任务槽位，否则 taskId 永久停在 isActive=true，
-        // 之后同类型任务全被防连点拦下，只能重启应用。
-        jobs.keys.toList().forEach { id ->
-            CabinetManager.updateProgress(0f, "Operation timed out", taskId = id, isError = true)
-            CabinetManager.endOperation(id)
-        }
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    /** 每个任务各自上报自己的 taskId：旧实现共用 lastTaskId，并发任务进度会串台 */
-    private fun updateNotification(
+    private fun reportProgress(
         status: String?,
         progress: Int = -1,
         taskId: String,
     ) {
-        val currentTime = System.currentTimeMillis()
-
-        // Throttling: UI updates via StateFlow are instant, but notification updates are rate-limited to 1s.
-        // Critical states (0% or 100%) bypass throttling for immediate feedback.
-        if (currentTime - lastNotificationTime > 1000 || progress == 100 || progress == 0) {
-            val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            val notification = createNotification(status ?: getString(R.string.status_processing))
-            // 记下这一份：随后重复触发 startForeground 时原样复用，不覆盖运行中任务的进度
-            lastNotification = notification
-            notificationManager.notify(NOTIFICATION_ID, notification)
-            lastNotificationTime = currentTime
-        }
-
-        // Always update the internal state for smooth UI progress bars
         if (progress >= 0) {
             CabinetManager.updateProgress(progress / 100f, status ?: currentTaskMessage(taskId), taskId = taskId)
         } else if (status != null) {
@@ -319,47 +257,6 @@ class CabinetService : Service() {
         CabinetManager.activeTasks.value
             .firstOrNull { it.taskId == taskId }
             ?.progress ?: 0f
-
-    /**
-     * 前台服务的常驻通知。
-     *
-     * 只保留平台强制的部分（图标、标题、状态文案、点击进入应用），
-     * **不带进度条**：进度由应用内自绘的进度条展示，样式与其余界面统一。
-     * 系统通知栏里再画一条进度条，等于同一件事用两套视觉各说一遍。
-     */
-    private fun createNotification(content: String): Notification {
-        val intent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-
-        return NotificationCompat
-            .Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.main_title))
-            .setContentText(content)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentIntent(pendingIntent)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setOngoing(true)
-            .build()
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val serviceChannel =
-                NotificationChannel(
-                    CHANNEL_ID,
-                    getString(R.string.cabinet_channel_service),
-                    NotificationManager.IMPORTANCE_LOW,
-                ).apply {
-                    // 渠道描述（#96）：系统「通知渠道」设置页会显示它。
-                    // 之前留空，用户只看到一个叫「PJM 资源柜」的渠道，不知道它管什么。
-                    description = getString(R.string.cabinet_channel_service_desc)
-                    setShowBadge(false)
-                }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(serviceChannel)
-        }
-    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 

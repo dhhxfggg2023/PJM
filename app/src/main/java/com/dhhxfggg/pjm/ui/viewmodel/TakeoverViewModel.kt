@@ -146,7 +146,7 @@ class TakeoverViewModel
                 val remaining = managedAppDao.count()
                 TakeoverPrefs.setManagedCount(app, remaining)
                 if (remaining == 0) {
-                    // 列表为空就没有观察的意义，常驻通知也随之消失
+                    // 列表为空就没有观察的意义，进程内观察者随之停止
                     TakeoverStarter.stop(app)
                 }
                 PjmLogger.i("TakeoverViewModel", "取消接管: $packageName")

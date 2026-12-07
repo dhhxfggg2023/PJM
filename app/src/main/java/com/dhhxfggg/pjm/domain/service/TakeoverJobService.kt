@@ -20,9 +20,10 @@ import javax.inject.Inject
 /**
  * 后台兜底任务（JobScheduler，15 分钟一次）。
  *
- * 关键设计：**自己跑扫描**，不依赖「能不能拉起前台服务」。
- * 国产 ROM 冻结后台进程时，从任务里启动前台服务也可能被拒；那样兜底就形同虚设。
- * 这里直接调用 [TakeoverScanEngine]，在本进程里完成一轮「媒体库 + 目录」扫描。
+ * 关键设计：**自己跑扫描**，不依赖任何前台服务。
+ * 进程被系统回收后，这个 Job 被唤醒时会创建进程（Application.onCreate 随之执行、
+ * 进程内观察者 [TakeoverWatcher] 重新注册），但唤醒太晚时不该再等它 ——
+ * 所以这里直接在本进程里跑一轮「媒体库 + 目录」扫描，把该做的事立刻做掉。
  *
  * 任务时限是十分钟，扫描本身按单轮 50 个文件 + 目录水位推进，足够在时限内收尾。
  */
@@ -61,7 +62,10 @@ class TakeoverJobService : JobService() {
         val currentParams = params
         if (currentParams != null) stopRequested.remove(currentParams)
         PjmLogger.i(TAG, "定时任务触发，直接执行一轮接管扫描")
-        TakeoverNotifications.ensureChannels(this)
+        // 兜底唤醒的进程可能刚创建、观察者还没注册（或已被回收过一次），
+        // 这里顺手确保它活着：两处都是幂等的，已在跑时不做任何事。
+        runCatching { TakeoverWatcher.start(this) }
+            .onFailure { e -> PjmLogger.w(TAG, "启动接管观察者失败: ${e.message}") }
         scanJob =
             scope.launch {
                 try {

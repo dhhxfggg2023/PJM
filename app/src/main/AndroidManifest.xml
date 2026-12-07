@@ -13,17 +13,21 @@
          「部分授权」状态；不声明时系统会按完全授权降级，用户在弹窗里选「仅选中项」
          后媒体库查询可能一个文件都返回不了，而应用也拿不到「只有部分权限」的信号。 -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- 以下三个权限都是「防崩溃用的声明」，不是「要发通知」：
+         本应用在任何状态下都不显示系统通知（接管/播放/入库都不是前台服务了）。 -->
+    <!-- FOREGROUND_SERVICE(+MEDIA_PLAYBACK)：Media3 内部仍保留 startForeground 代码路径
+         （MediaSessionService.stopSelfSafely —— 媒体键或过期 Intent 的边角情况）。
+         不声明时那条路径会抛 SecurityException 直接崩溃；声明了也不会真发通知，
+         因为我们在 AudioPlaybackService 里把 onUpdateNotification 重写成空实现。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- POST_NOTIFICATIONS：**不主动申请、也从不发通知**。
+         保留声明只为让 Media3 万一走到 startForeground 时不因缺权限出异常。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <!-- 应用接管：常驻观察 MediaStore 的前台服务需要 specialUse 类型
-         （不属于 dataSync，避免 6 小时配额掐断） -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 应用接管：引导用户关闭电池优化，否则后台进程会被 ROM 冻结 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
     <!-- Shizuku：以 shell/root 身份访问 Android/data -->
@@ -83,7 +87,11 @@
             </intent-filter>
         </activity>
 
-        <service android:name=".domain.service.CabinetService" android:enabled="true" android:exported="false" android:foregroundServiceType="dataSync" />
+        <!-- 资源柜入库/加密：普通后台服务，不进通知栏。
+             前台服务那条常驻通知无法隐藏（系统会把渠道重要性从 MIN 强制提到 LOW），
+             用户要求通知栏里一条 PJM 的通知都不要，所以放弃前台身份。
+             代价：退后台时可能被回收，导入中断（只会留临时文件，不损坏资源柜）。 -->
+        <service android:name=".domain.service.CabinetService" android:enabled="true" android:exported="false" />
 
         <!-- 媒体播放服务（Media3）：给系统媒体控件、锁屏与蓝牙键用。
              exported="true" 是 Media3 的**硬性要求** —— 系统媒体控件、锁屏、
@@ -101,18 +109,13 @@
         </service>
 
         <!-- 应用接管：观察 MediaStore，把被接管应用新保存的文件搬进 PJM。
-             specialUse 而非 dataSync —— 它不传输数据，只是常驻观察，没有 6 小时配额。 -->
-        <service
-            android:name=".domain.service.TakeoverService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="media_takeover_watcher" />
-        </service>
+             这里**故意没有前台服务**：前台服务必须带系统通知，而系统会把通知渠道
+             重要性从 MIN 强制提升到 LOW（见 TakeoverWatcher 的说明），
+             用户要求任何状态下都不出现系统通知，所以改用「进程内观察者 + Job 兜底」。
+             观察者由 Application.onCreate / 开机广播 / TakeoverStarter 在进程内启动。 -->
 
-        <!-- 应用接管的兜底定时任务（15 分钟）：国产 ROM 冻结后台进程时靠它唤醒 -->
+        <!-- 应用接管的兜底定时任务（15 分钟）：进程被回收后靠它唤醒，
+             唤醒会创建进程 → Application.onCreate 重新拉起进程内观察者 -->
         <service
             android:name=".domain.service.TakeoverJobService"
             android:exported="false"
