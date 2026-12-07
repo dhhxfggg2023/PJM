@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.ui.component
 
+import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -50,53 +51,27 @@ fun PjmAeroDialog(
 ) {
     Dialog(
         onDismissRequest = onDismissRequest,
-        properties =
-            DialogProperties(
-                // 关键：**不要**设 usePlatformDefaultWidth = false。
-                //
-                // 那个参数会让弹窗窗口铺满整个屏幕。窗口自身带一层背景，
-                // 铺满后这层背景盖住了 Activity（实测弹窗显示期间弹窗之外整片黑，
-                // 关掉弹窗瞬间主界面才闪回来）。设为默认宽度后窗口只包裹弹窗内容，
-                // 窗口背景的暴露面积随之消失。
-                //
-                // 弹窗宽度由下方 Box 的 fillMaxWidth(0.85f) 控制，不依赖窗口宽度。
-                usePlatformDefaultWidth = true,
-                // 去掉 Compose 自带的半透明黑遮罩：弹窗已有实底，不需要再压一层黑。
-                scrimAlpha = 0f,
-            ),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        // 弹窗窗口自身的属性设置。作用范围仅随弹窗出现与消失。
+        // 磨砂设在弹窗自己的 Window 上：作用范围仅随弹窗出现与消失，
+        // 不需要 Activity 级别的开关，也不影响弹窗之外的界面。
         //
         // 用 DisposableEffect(window) 而不是 SideEffect：设置窗口属性是一次跨进程的
         // WindowManager 调用，SideEffect 每次成功重组都会重跑一遍；
         // 以 window 为 key 后只在窗口实例变化时执行，离开组合时还要把标志清掉，
-        // 否则窗口实例被复用时后续对话框会残留属性。
+        // 否则窗口实例被复用时后续对话框会残留背景模糊。
+        //
+        // 注：Activity 开了 FLAG_SECURE（隐私加固），系统截图里弹窗之外的区域本就是黑，
+        // 那不是渲染缺陷，不要为此去改这条路径。
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        if (window != null) {
+        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             DisposableEffect(window) {
-                // **必须连同 FLAG_DIM_BEHIND 一起清掉，只把 dimAmount 设 0 不够。**
-                //
-                // 实测 dumpsys 显示弹窗窗口属性是 `fl=DIM_BEHIND`：
-                // dimAmount=0 只是把「变暗程度」设为 0，但 DIM_BEHIND 这个标志仍会让
-                // 窗口系统在该窗口后面铺一层遮罩。本应用 Activity 根 Surface 透明时，
-                // 那层遮罩透出来就是整片黑（弹窗之外全黑、关掉瞬间主界面才闪回来）。
-                //
-                // 顺带清掉 FLAG_BLUR_BEHIND：没有可模糊的内容时它同样渲染成黑色，
-                // 且 blurBehindRadius 需要 API 31（minSdk 24），这里干脆不再设置它。
-                window.clearFlags(
-                    WindowManager.LayoutParams.FLAG_DIM_BEHIND or
-                        WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
-                )
-                window.attributes.dimAmount = 0f
-                // 弹窗窗口自身背景也置透明：内容自己画圆角与底色
-                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes.blurBehindRadius = 80
                 window.setAttributes(window.attributes)
                 onDispose {
-                    window.clearFlags(
-                        WindowManager.LayoutParams.FLAG_DIM_BEHIND or
-                            WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
-                    )
-                    window.attributes.dimAmount = 0f
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes.blurBehindRadius = 0
                     window.setAttributes(window.attributes)
                 }
             }

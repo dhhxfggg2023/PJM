@@ -4,7 +4,6 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -189,14 +189,12 @@ internal fun MainActivityRoot(
     }
 
     AppTheme(settings = settings) {
-        // 根 Surface 必须画不透明底色。
+        // 根 Surface 保持透明：壁纸/主题由各页面自己铺底。
         //
-        // 之前是 Color.Transparent：各页面自己的 Scaffold 也用透明容器时，
-        // 整棵 Compose 内容树就没有任何不透明底板，弹窗出现时背后会变成纯黑
-        // （实测：从外部 intent 分享进应用，主界面已渲染好，弹窗一出现背后立刻全黑）。
-        // 弹窗是独立 Window，它的 scrim 叠在 Activity 的**窗口**上，
-        // 而不是叠在 Compose 内容上 —— 内容没有底板时透出来的就是窗口的黑色。
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        // 注：Activity 开了 FLAG_SECURE（隐私加固），系统截图里弹窗之外的区域本就是黑 ——
+        // 那是隐私保护在生效，不是渲染缺陷。此前曾据「弹窗外全黑」误判成背景透明导致，
+        // 去改这里与弹窗窗口属性；实际根因是 FLAG_SECURE，已回退。
+        Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
             if (permissionsGranted || permissionBypassed) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // 终极隐私加固：当处于后台或隐私盾开启时，直接在内容层应用高强度模糊
