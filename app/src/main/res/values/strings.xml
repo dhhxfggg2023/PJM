@@ -426,7 +426,7 @@
     <string name="toast_auth_granted_session">已授权（本会话有效），可浏览应用目录</string>
     <string name="dialog_title_dir_auth">目录访问授权</string>
     <string name="action_goto_grant">前往授权</string>
-    <string name="dialog_label_auth_steps">授权步骤（与 MT 管理器一致）：</string>
+    <string name="dialog_label_auth_steps">授权步骤：</string>
     <string name="dialog_msg_auth_steps">1. 点下方「前往授权」打开系统文件选择器\n2. 导航到「内部存储 → Android」目录（注意：不是 Android/data，也不是根目录）\n3. 选中「Android」目录 → 点「使用此文件夹」授权</string>
     <string name="dialog_msg_auth_restriction">系统禁止直接授权 Android/data 或根目录（会提示保护隐私），授权 Android 目录后即可穿透访问应用内部文件。</string>
     <string name="label_unit_count">%1$d 张</string>
@@ -456,7 +456,7 @@
     <string name="filebrowser_desc_saf_locked">SAF 权限已锁定，可直接访问应用数据</string>
     <string name="filebrowser_desc_manual_auth">由于系统限制，需手动开启目录读写权限</string>
     <string name="filebrowser_title_all_files_access">开启所有文件访问</string>
-    <string name="filebrowser_desc_all_files_access">MT 管理器同款：前往系统设置授予全盘访问，可浏览公共目录全部文件</string>
+    <string name="filebrowser_desc_all_files_access">前往系统设置授予全盘访问，即可浏览公共目录中的全部文件</string>
     <string name="action_confirm_select">确定选择</string>
     <string name="filebrowser_go_home">主页</string>
     <string name="action_go_back">返回</string>
@@ -780,4 +780,10 @@
     <string name="chat_usage_rounds">×%1$d 轮</string>
     <string name="ai_providers_show_models">查看全部 %1$d 个其他模型</string>
     <string name="ai_providers_hide_models">收起其他 %1$d 个模型</string>
+    <string name="reader_paragraph_indent">首行缩进</string>
+    <string name="reader_indent_none">顶格</string>
+    <string name="reader_indent_value">%1$d 字</string>
+    <string name="reader_page_turn">翻页方式</string>
+    <string name="reader_page_turn_instant">瞬时</string>
+    <string name="reader_page_turn_slide">滑动</string>
 </resources>

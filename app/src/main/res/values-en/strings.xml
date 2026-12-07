@@ -402,7 +402,7 @@
     <string name="toast_auth_granted_session">Authorized (valid for this session). You can browse app directories</string>
     <string name="dialog_title_dir_auth">Directory access</string>
     <string name="action_goto_grant">Grant access</string>
-    <string name="dialog_label_auth_steps">Steps (same as MT Manager):</string>
+    <string name="dialog_label_auth_steps">Steps:</string>
     <string name="dialog_msg_auth_steps">1. Tap &quot;Grant Access&quot; below to open the system folder picker\n2. Navigate to &quot;Internal storage → Android&quot; (NOT Android/data or root)\n3. Select the &quot;Android&quot; folder and tap &quot;Use this folder&quot;</string>
     <string name="dialog_msg_auth_restriction">Android forbids granting Android/data or root directly (privacy). Granting the Android folder lets PJM reach app-internal files.</string>
     <string name="label_unit_count">%1$d photos</string>
@@ -432,7 +432,7 @@
     <string name="filebrowser_desc_saf_locked">SAF permission locked in, app data reachable</string>
     <string name="filebrowser_desc_manual_auth">Due to system limits, grant directory read/write access manually</string>
     <string name="filebrowser_title_all_files_access">Enable all files access</string>
-    <string name="filebrowser_desc_all_files_access">Same as MT Manager: grant all-files access in system settings to browse every public folder</string>
+    <string name="filebrowser_desc_all_files_access">Grant all-files access in system settings to browse every public folder</string>
     <string name="action_confirm_select">Select</string>
     <string name="filebrowser_go_home">Home</string>
     <string name="action_go_back">Back</string>
@@ -767,4 +767,10 @@
     <string name="chat_usage_rounds">×%1$d rounds</string>
     <string name="ai_providers_show_models">Show %1$d other models</string>
     <string name="ai_providers_hide_models">Hide %1$d other models</string>
+    <string name="reader_paragraph_indent">First-line indent</string>
+    <string name="reader_indent_none">None</string>
+    <string name="reader_indent_value">%1$d chars</string>
+    <string name="reader_page_turn">Page turn</string>
+    <string name="reader_page_turn_instant">Instant</string>
+    <string name="reader_page_turn_slide">Slide</string>
 </resources>

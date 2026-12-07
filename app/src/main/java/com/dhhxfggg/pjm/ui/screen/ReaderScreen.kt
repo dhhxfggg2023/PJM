@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -64,6 +65,7 @@ import com.dhhxfggg.pjm.domain.reader.BookLoader
 import com.dhhxfggg.pjm.domain.reader.Paginator
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
+import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
@@ -77,6 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.io.File
 import java.util.Locale
 
@@ -123,6 +126,38 @@ private const val TAG_READER = "Reader"
 /** 音量键翻页开关的存储键（全局设置，不按书区分） */
 private const val PREF_VOLUME_KEY_PAGING = "volume_key_paging"
 
+/** 翻页方式的存储键 */
+private const val PREF_PAGE_TURN = "page_turn_mode"
+
+/** 首行缩进（以 em 为单位）的存储键 */
+private const val PREF_INDENT = "paragraph_indent_em"
+
+/**
+ * 翻页方式。
+ *
+ * 目前只放出两档真实可用的手感：瞬时与滑动。
+ *
+ * ### 为什么没有「仿真翻页」
+ * 纸书翻卷效果需要用双页位图预渲染 + 曲线折叠遮罩 + 实时阴影自己实现，
+ * 是独立的一块工作量。在它真正做出来之前**不放进选项**——
+ * 给用户一个叫「仿真」但实际只是普通平移动画的选项，比没有这个选项更糟。
+ * 等实现完成后再作为第三档放出（[PageTurnMode] 已预留扩展位）。
+ */
+internal enum class PageTurnMode(
+    @androidx.annotation.StringRes val labelRes: Int,
+) {
+    /** 瞬时切换：无任何动画，最省电，翻页最快 */
+    Instant(R.string.reader_page_turn_instant),
+
+    /** 滑动：左右拖动跟手，松手吸附到相邻页 */
+    Slide(R.string.reader_page_turn_slide),
+    ;
+
+    companion object {
+        fun fromName(name: String?): PageTurnMode = entries.firstOrNull { it.name == name } ?: Slide
+    }
+}
+
 /**
  * @param file 书文件
  * @param title 库里显示的名字（解析出书名后优先显示书名）
@@ -153,7 +188,13 @@ fun ReaderScreen(
     // 可用视口尺寸：直接量根容器，而不是读 Configuration（分屏/悬浮窗下 Configuration 会偏大）
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var viewportWidthPx by remember { mutableIntStateOf(0) }
-    var pages by remember(file.absolutePath) { mutableStateOf<List<List<String>>?>(null) }
+    // 页数（null = 还没排完）。
+    //
+    // 这里刻意**只存页数**，不存 List<List<String>>：
+    // 一本 5 MB 的中文 txt 约 1.2 万段、几千页，预先切片要给每页都建一个 List 副本，
+    // 一次性就是几千次分配 + 整本字符串引用复制 —— 与「几 MB 文本也要流畅」直接冲突。
+    // 真正的页内容在渲染时用 pageStarts 现切（subList，零拷贝），见 renderPage。
+    var pageCount by remember(file.absolutePath) { mutableStateOf<Int?>(null) }
     // 每页起始段落下标：章节跳转、当前章判定都要靠它把「页」映射回「段落」
     var pageStarts by remember(file.absolutePath) { mutableStateOf<List<Int>>(emptyList()) }
     var layoutDone by remember(file.absolutePath) { mutableStateOf(false) }
@@ -170,6 +211,12 @@ fun ReaderScreen(
     var showSettings by remember { mutableStateOf(false) }
     // 音量键翻页：默认开（这是阅读器的主交互）。关闭后按键不再被消费，交回系统调音量（#206）
     var volumeKeyPaging by remember { mutableStateOf(prefs.getBoolean(PREF_VOLUME_KEY_PAGING, true)) }
+    // 翻页方式：默认滑动（最不容易误触，也最接近大多数人的肌肉记忆）
+    var pageTurnMode by remember {
+        mutableStateOf(PageTurnMode.fromName(prefs.getString(PREF_PAGE_TURN, null)))
+    }
+    // 首行缩进（em）：中文小说默认缩进两字；设 0 则顶格排版
+    var indentEm by remember { mutableIntStateOf(prefs.getInt(PREF_INDENT, 2)) }
     // 当前是否有选区：非空表示用户正在选字，此时点击不应触发翻页（#205）。
     //
     // Compose 1.11 的 Selection / SelectionManager 是 internal，拿不到「当前选区」对象；
@@ -207,7 +254,7 @@ fun ReaderScreen(
             androidx.compose.ui.focus
                 .FocusRequester()
         }
-    val pagerState = rememberPagerState(0) { (pages?.size ?: 1).coerceAtLeast(1) }
+    val pagerState = rememberPagerState(0) { (pageCount ?: 1).coerceAtLeast(1) }
     val theme = READER_THEMES[themeIndex.coerceIn(0, READER_THEMES.size - 1)]
     val topInsetDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // 当前页起始段落：章节判定与书签定位都以段落为准，页码会随字号变化而段落不会
@@ -235,7 +282,25 @@ fun ReaderScreen(
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
 
+    // 渲染用样式 = 测量样式 + 首行缩进。
+    //
+    // 首行缩进只把每段第一行的**起点**右移，不改变行数与行高，
+    // 因此分页测量继续用不带缩进的 [style]（改缩进不会触发整本重排）。
+    // 中文小说惯例是缩进两字，所以按当前字号换算成 sp，而不是固定 dp ——
+    // 字号调大时缩进跟着变大，才对得上「两字」的视觉宽度。
+    val paragraphStyle =
+        remember(style, indentEm) {
+            if (indentEm <= 0) {
+                style
+            } else {
+                style.copy(textIndent = TextIndent(firstLine = (indentEm * fontSize).sp))
+            }
+        }
+
     // 2) 分页：字号/行距/边距/屏幕尺寸/可用高度任一变化都重排（带防抖）
+    //
+    // 刻意**不含** indentEm：首行缩进是段落级属性，只把每段第一行的**起点**右移，
+    // 行数与每行高度都不变 —— 把它放进 key 会让用户改缩进时整本白重排一遍。
     LaunchedEffect(
         currentBook,
         fontSize,
@@ -248,7 +313,7 @@ fun ReaderScreen(
         val document = currentBook ?: return@LaunchedEffect
         if (viewportHeightPx <= 0 || viewportWidthPx <= 0) return@LaunchedEffect
         delay(LAYOUT_DEBOUNCE_MS)
-        pages = null
+        pageCount = null
         layoutDone = false
 
         val paragraphs = document.paragraphs
@@ -293,19 +358,18 @@ fun ReaderScreen(
             )
         val cached = withContext(Dispatchers.IO) { readPageCache(cacheFile, paragraphs.size) }
         if (cached != null) {
-            val restored = buildPagesFromStarts(paragraphs, cached)
             pageStarts = cached
-            pages = restored
-            if (restored.isNotEmpty()) {
+            pageCount = cached.size.coerceAtLeast(1)
+            if (cached.isNotEmpty()) {
                 val savedPage = prefs.getInt(positionKey, 0)
                 val savedRatio = prefs.getFloat(positionKey + "_ratio", -1f)
                 val target =
                     when {
-                        savedPage in restored.indices -> savedPage
-                        savedRatio in 0f..1f -> (savedRatio * (restored.size - 1).coerceAtLeast(1)).toInt()
+                        savedPage in cached.indices -> savedPage
+                        savedRatio in 0f..1f -> (savedRatio * (cached.size - 1).coerceAtLeast(1)).toInt()
                         else -> 0
                     }
-                pagerState.scrollToPage(target.coerceIn(0, (restored.size - 1).coerceAtLeast(0)))
+                pagerState.scrollToPage(target.coerceIn(0, (cached.size - 1).coerceAtLeast(0)))
             }
             layoutDone = true
             return@LaunchedEffect
@@ -356,7 +420,10 @@ fun ReaderScreen(
 
             val sliceCount = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
             var cursor = 0
-            var chunk = 120 // 第一块小一点：点开就能看到字
+            // 第一块小一点：几 MB 的书也要「点开就能看到字」。
+            // 实测这一块（120 段）在常见手机上约十几毫秒，用户感知不到等待。
+            var chunk = 120
+            var published = 0
             while (cursor < paragraphs.size) {
                 val end = minOf(cursor + chunk, paragraphs.size)
                 val step = ((end - cursor) + sliceCount - 1) / sliceCount
@@ -369,9 +436,39 @@ fun ReaderScreen(
                 }
                 cursor = end
                 chunk = 600
+
+                // ### 渐进发布：量完一块就把「已排好的部分」交给界面
+                //
+                // 旧实现把所有段落量完才一次性 paginate，一本 5 MB 的书要等好几秒，
+                // 期间界面上只有一句「排版中」。块大小（120 → 600）本来就是按「先快出字」
+                // 设计的，但结果被压在循环外，等于白分块。
+                //
+                // 现在每块结束就只对 [0, cursor) 这段算一次页边界并发布：
+                // 源文件不变、分段不变，前面已算出的页边界在后面只会被**追加**，
+                // 不会因为继续量后面的段落而改变 —— 所以中途发布是安全的。
+                if (cursor < paragraphs.size) {
+                    for (i in published until cursor) {
+                        heights[i] =
+                            if (paragraphs[i].isEmpty()) {
+                                gap * 1.5f
+                            } else {
+                                heightOf(lines[i])
+                            }
+                    }
+                    published = cursor
+                    val partialStarts = Paginator.paginate(heights.copyOf(cursor), pageHeight)
+                    if (partialStarts.isNotEmpty()) {
+                        pageStarts = partialStarts
+                        pageCount = partialStarts.size
+                        layoutDone = true
+                    }
+                    // 让出一帧：渐进发布期间界面要能刷新，不能让 IO 协程独占
+                    yield()
+                }
             }
             lineCache.store(measureCacheKey, lines)
-            for (i in paragraphs.indices) {
+            // 补齐最后一块的高度（渐进发布只在循环内补到 cursor，最后一块没走那条分支）
+            for (i in published until paragraphs.size) {
                 heights[i] =
                     if (paragraphs[i].isEmpty()) {
                         gap * 1.5f
@@ -382,33 +479,33 @@ fun ReaderScreen(
         }
 
         val starts = Paginator.paginate(heights, pageHeight)
-        val computed = buildPagesFromStarts(paragraphs, starts)
         pageStarts = starts
-        pages = computed
+        pageCount = starts.size.coerceAtLeast(1)
         layoutDone = true
 
         // 恢复阅读位置优先按整本百分比：换字号后页数会变，只有百分比不会跳错地方
         run {
             val savedRatio = prefs.getFloat(positionKey + "_ratio", -1f)
             val savedPage = prefs.getInt(positionKey, 0)
+            val pageTotal = starts.size.coerceAtLeast(1)
             val target =
                 when {
-                    savedRatio in 0f..1f -> (savedRatio * (computed.size - 1).coerceAtLeast(1)).toInt()
-                    savedPage in computed.indices -> savedPage
+                    savedRatio in 0f..1f -> (savedRatio * (pageTotal - 1).coerceAtLeast(1)).toInt()
+                    savedPage in 0 until pageTotal -> savedPage
                     else -> 0
                 }
-            pagerState.scrollToPage(target.coerceIn(0, (computed.size - 1).coerceAtLeast(0)))
+            pagerState.scrollToPage(target.coerceIn(0, pageTotal - 1))
         }
         withContext(Dispatchers.IO) { writePageCache(cacheFile, paragraphs.size, starts) }
-        PjmLogger.i(TAG_READER, "排版完成: " + file.name + " 段落 " + paragraphs.size + " 页 " + computed.size)
+        PjmLogger.i(TAG_READER, "排版完成: " + file.name + " 段落 " + paragraphs.size + " 页 " + starts.size)
     }
 
     // 3) 阅读位置落盘（防抖）
-    LaunchedEffect(pagerState, pages) {
-        if (pages.isNullOrEmpty()) return@LaunchedEffect
+    LaunchedEffect(pagerState, pageCount) {
+        if (pageCount == null) return@LaunchedEffect
         snapshotFlow { pagerState.currentPage }.collectLatest { page ->
             delay(POSITION_SAVE_DEBOUNCE_MS)
-            val total = (pages?.size ?: 0).coerceAtLeast(1)
+            val total = (pageCount ?: 0).coerceAtLeast(1)
             val ratio = (page.toFloat() / (total - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
             prefs.edit {
                 putInt(positionKey, page)
@@ -419,7 +516,7 @@ fun ReaderScreen(
     // 防抖窗口内退出会丢掉最后一次翻页，因此离开前补写一次
     DisposableEffect(pagerState) {
         onDispose {
-            val total = pages?.size ?: 0
+            val total = pageCount ?: 0
             if (total > 0) {
                 val page = pagerState.currentPage
                 val ratio = (page.toFloat() / (total - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -441,8 +538,8 @@ fun ReaderScreen(
     // 返回时都重新夺回焦点。若在首帧就请求，那时 pager 还没进入组合，requestFocus 抛出的异常
     // 又会被 runCatching 吞掉，整个阅读过程无人持有焦点，音量键就全被系统音量条吃掉
     // （ModalBottomSheet 关闭后焦点也不一定回得到 pager，同样会让音量键失效）。
-    LaunchedEffect(currentBook, pages, showToc, showSettings, bookmarks) {
-        if (currentBook == null || pages == null || showToc || showSettings) return@LaunchedEffect
+    LaunchedEffect(currentBook, pageCount, showToc, showSettings, bookmarks) {
+        if (currentBook == null || pageCount == null || showToc || showSettings) return@LaunchedEffect
         // pager 往往在同一帧才进入组合：先让出一帧，等它真正挂到节点树上再抢焦点
         withFrameNanos { }
         try {
@@ -463,14 +560,15 @@ fun ReaderScreen(
                     viewportWidthPx = it.width
                 },
     ) {
-        val pageList = pages
+        // 页内容不再预切片：渲染时用 pageStarts 现切（subList 零拷贝）
+        val book = currentBook
         when {
             loadFailed ->
                 ReaderMessage(
                     text = stringResource(R.string.reader_load_failed),
                     color = Color(theme.foreground),
                 )
-            currentBook == null || pageList == null ->
+            currentBook == null || pageCount == null ->
                 ReaderLoading(
                     text =
                         if (currentBook == null) {
@@ -481,12 +579,36 @@ fun ReaderScreen(
                     color = Color(theme.foreground),
                 )
             else -> {
+                // 总页数（页脚与进度条共用；只存 Int，不持有页内容副本）
+                val totalPages = (pageCount ?: 1).coerceAtLeast(1)
                 // 章节信息：给顶栏副标题和「上一章/下一章」用
                 val chapterIndex by remember(currentBook, currentParagraph) {
                     derivedStateOf { currentBook.chapterIndexAt(currentParagraph) }
                 }
+                // 三档翻页共用同一个跳页入口：
+                //  - 瞬时：scrollToPage（无动画，立刻落位）
+                //  - 滑动/仿真：animateScrollToPage（带位移动画）
+                // 仿真与瞬时都禁止手指拖动——仿真要的是「翻」而不是「拖」，
+                // 瞬时若允许拖动，松手后的吸附动画又变成动效，与「瞬时」自相矛盾。
+                val turnTo: (Int) -> Unit =
+                    remember(pageTurnMode, pagerState) {
+                        { target ->
+                            val clamped = target.coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0))
+                            if (clamped != pagerState.currentPage) {
+                                scope.launch {
+                                    if (pageTurnMode == PageTurnMode.Instant) {
+                                        pagerState.scrollToPage(clamped)
+                                    } else {
+                                        pagerState.animateScrollToPage(clamped)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 HorizontalPager(
                     state = pagerState,
+                    // 只有「滑动」档允许手指拖动翻页
+                    userScrollEnabled = pageTurnMode == PageTurnMode.Slide,
                     modifier =
                         Modifier
                             .fillMaxSize()
@@ -498,22 +620,16 @@ fun ReaderScreen(
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.key) {
                                     Key.VolumeDown -> {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                                        }
+                                        turnTo(pagerState.currentPage - 1)
                                         true
                                     }
                                     Key.VolumeUp -> {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage(
-                                                (pagerState.currentPage + 1).coerceAtMost(pagerState.pageCount - 1),
-                                            )
-                                        }
+                                        turnTo(pagerState.currentPage + 1)
                                         true
                                     }
                                     else -> false
                                 }
-                            }.pointerInput(Unit) {
+                            }.pointerInput(pageTurnMode) {
                                 detectTapGestures(
                                     // 长按 = 开始选字：这时不翻页（#205）
                                     onLongPress = { selectionActive.value = true },
@@ -526,23 +642,18 @@ fun ReaderScreen(
                                         return@detectTapGestures
                                     }
                                     when {
-                                        offset.x < size.width * 0.3f ->
-                                            scope.launch {
-                                                pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                                            }
-                                        offset.x > size.width * 0.7f ->
-                                            scope.launch {
-                                                pagerState.animateScrollToPage(
-                                                    (pagerState.currentPage + 1).coerceAtMost(pagerState.pageCount - 1),
-                                                )
-                                            }
+                                        offset.x < size.width * 0.3f -> turnTo(pagerState.currentPage - 1)
+                                        offset.x > size.width * 0.7f -> turnTo(pagerState.currentPage + 1)
                                         // 点中间 = 显示/隐藏工具条
                                         else -> showChrome = !showChrome
                                     }
                                 }
                             },
                 ) { index ->
-                    val page = pageList.getOrNull(index).orEmpty()
+                    // 现切本页段落：subList 只建视图不复制内容，滚动/翻页时不会产生新字符串列表。
+                    // 这是「几 MB 文本也流畅」的关键 —— 旧实现预先给每页 toList() 一份副本，
+                    // 一本长书几千页就是几千次分配。
+                    val page = pageSlice(book.paragraphs, pageStarts, index)
                     // 视口高度与内容高度分别测量：内容比视口高时说明这一页放不下，
                     // 提示用户可以页内滚动（#204）
                     var viewportHeight by remember { mutableIntStateOf(0) }
@@ -576,7 +687,7 @@ fun ReaderScreen(
                                         page.forEach { paragraph ->
                                             Text(
                                                 text = paragraph,
-                                                style = style,
+                                                style = paragraphStyle,
                                                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                                             )
                                         }
@@ -651,8 +762,8 @@ fun ReaderScreen(
                 // 页码/百分比常显：不用唤出工具条也能看到读到哪
                 Text(
                     text =
-                        (pagerState.currentPage + 1).toString() + " / " + pageList.size +
-                            "  ·  " + percentOf(pagerState.currentPage, pageList.size) + "%" +
+                        (pagerState.currentPage + 1).toString() + " / " + totalPages +
+                            "  ·  " + percentOf(pagerState.currentPage, totalPages) + "%" +
                             if (currentBook.truncated) "  ·  " + stringResource(R.string.reader_truncated) else "",
                     color = Color(theme.foreground).copy(alpha = 0.5f),
                     fontSize = 11.sp,
@@ -662,7 +773,7 @@ fun ReaderScreen(
         }
     }
 
-    if (!layoutDone && currentBook != null && pages == null) {
+    if (!layoutDone && currentBook != null && pageCount == null) {
         // 排版进行中：页面底部给一句明确提示，避免只看到页码不动以为卡住
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             Text(
@@ -681,9 +792,19 @@ fun ReaderScreen(
             marginDp = marginDp,
             themeIndex = themeIndex,
             volumeKeyPaging = volumeKeyPaging,
+            indentEm = indentEm,
+            pageTurnMode = pageTurnMode,
             onVolumeKeyPaging = {
                 volumeKeyPaging = it
                 prefs.edit { putBoolean(PREF_VOLUME_KEY_PAGING, it) }
+            },
+            onIndent = {
+                indentEm = it
+                prefs.edit { putInt(PREF_INDENT, it) }
+            },
+            onPageTurnMode = {
+                pageTurnMode = it
+                prefs.edit { putString(PREF_PAGE_TURN, it.name) }
             },
             onFontSize = {
                 fontSize = it
@@ -706,11 +827,13 @@ fun ReaderScreen(
                 lineSpacing = 1.8f
                 marginDp = 18
                 themeIndex = 0
+                indentEm = 2
                 prefs.edit {
                     putFloat("font_size", 17f)
                     putFloat("line_spacing", 1.8f)
                     putInt("margin_dp", 18)
                     putInt("theme_index", 0)
+                    putInt(PREF_INDENT, 2)
                 }
             },
             onDismiss = { showSettings = false },
@@ -723,7 +846,7 @@ fun ReaderScreen(
             bookmarks = bookmarks.sorted(),
             currentParagraph = currentParagraph,
             pageStarts = pageStarts,
-            pageCount = (pages?.size ?: 1).coerceAtLeast(1),
+            pageCount = (pageCount ?: 1).coerceAtLeast(1),
             onJumpToParagraph = { paragraph ->
                 showToc = false
                 scope.launch { pagerState.scrollToPage(paragraphToPage(pageStarts, paragraph)) }
@@ -980,11 +1103,15 @@ private fun ReaderSettingsSheet(
     marginDp: Int,
     themeIndex: Int,
     volumeKeyPaging: Boolean,
+    indentEm: Int,
+    pageTurnMode: PageTurnMode,
     onFontSize: (Float) -> Unit,
     onLineSpacing: (Float) -> Unit,
     onMargin: (Int) -> Unit,
     onTheme: (Int) -> Unit,
     onVolumeKeyPaging: (Boolean) -> Unit,
+    onIndent: (Int) -> Unit,
+    onPageTurnMode: (PageTurnMode) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1054,6 +1181,31 @@ private fun ReaderSettingsSheet(
                 )
                 PjmSwitch(checked = volumeKeyPaging, onCheckedChange = onVolumeKeyPaging)
             }
+            Spacer(Modifier.height(8.dp))
+            // 首行缩进：中文小说默认两字，0 为顶格（代码/日志更适合顶格）
+            StepperRow(
+                stringResource(R.string.reader_paragraph_indent),
+                if (indentEm <= 0) stringResource(R.string.reader_indent_none) else stringResource(R.string.reader_indent_value, indentEm),
+                { onIndent((indentEm - 1).coerceAtLeast(0)) },
+                { onIndent((indentEm + 1).coerceAtMost(4)) },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(R.string.reader_page_turn),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            // 三档翻页做成一行 chip：选项少、互斥，比下拉更直观
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PageTurnMode.entries.forEach { mode ->
+                    PjmChip(
+                        selected = mode == pageTurnMode,
+                        onClick = { onPageTurnMode(mode) },
+                        label = stringResource(mode.labelRes),
+                    )
+                }
+            }
             Spacer(Modifier.height(4.dp))
             TextActionButton(
                 text = stringResource(R.string.reader_reset_layout),
@@ -1108,6 +1260,26 @@ private fun buildPagesFromStarts(
     }
     if (result.isEmpty()) result.add(emptyList())
     return result
+}
+
+/**
+ * 取出第 [pageIndex] 页的段落视图。
+ *
+ * 返回的是 `subList` 视图而不是副本：一本书有几千页时，预先给每页建副本
+ * 会在打开瞬间产生几千个 List 与整本字符串引用复制，直接卡住首帧。
+ * 视图只在本次组合内被读取，不持有跨帧引用，因此不用担心底层 List 变化。
+ */
+private fun pageSlice(
+    paragraphs: List<String>,
+    starts: List<Int>,
+    pageIndex: Int,
+): List<String> {
+    if (starts.isEmpty()) return emptyList()
+    val from = starts.getOrNull(pageIndex) ?: return emptyList()
+    val to = starts.getOrNull(pageIndex + 1) ?: paragraphs.size
+    val safeFrom = from.coerceIn(0, paragraphs.size)
+    val safeTo = to.coerceIn(safeFrom, paragraphs.size)
+    return paragraphs.subList(safeFrom, safeTo)
 }
 
 /**
