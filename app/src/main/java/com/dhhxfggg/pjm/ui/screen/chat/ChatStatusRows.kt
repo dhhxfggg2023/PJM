@@ -1,0 +1,116 @@
+package com.dhhxfggg.pjm.ui.screen.chat
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.IconPack
+
+/**
+ * 「模型正在思考」的三点动画（自绘，不引第三方动效库）。
+ *
+ * 为什么自己画：项目里所有动效都是自绘的（进度条、页面滑入），
+ * 混一个第三方动效库进来会带来一整套新的风格与体积。
+ */
+@Composable
+internal fun ThinkingBubble() {
+    val transition = rememberInfiniteTransition(label = "chat-thinking")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(min = 52.dp),
+            shape =
+                RoundedCornerShape(
+                    topStart = 4.dp,
+                    topEnd = 16.dp,
+                    bottomEnd = 16.dp,
+                    bottomStart = 16.dp,
+                ),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+            border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(3) { index ->
+                    val alpha by transition.animateFloat(
+                        initialValue = 0.25f,
+                        targetValue = 1f,
+                        animationSpec =
+                            infiniteRepeatable(
+                                // 三个点错开相位：一起呼吸会像整体在闪，不像依次跳动
+                                animation = tween(durationMillis = 600, delayMillis = index * 200),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                        label = "dot-$index",
+                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 出错行：图标 + 原因。失败与「不可用」分开表达（见 ChatViewModel 的注释）。 */
+@Composable
+internal fun ErrorRow(
+    error: String,
+    iconPack: IconPack,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.inner)
+                .background(scheme.errorContainer.copy(alpha = 0.55f))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = iconPack.stateWarning,
+            contentDescription = null,
+            tint = scheme.error,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = error,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onErrorContainer,
+        )
+    }
+}

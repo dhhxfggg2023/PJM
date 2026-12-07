@@ -37,6 +37,17 @@ import com.dhhxfggg.pjm.R
  * 「能用」优先于「输入法理论上不收词」，后者用户无法感知也无法验证，
  * 而前者是每天都会撞上的硬墙。
  *
+ * ### 关于 VisualTransformation 的弃用警告（有意忽略）
+ * 编译时会警告 `VisualTransformation` 与 `PasswordVisualTransformation` 已弃用，
+ * 建议改用 `BasicSecureTextField`。**这里刻意不改**：
+ * `BasicSecureTextField` 内部把输入类型设回 `KeyboardType.Password`
+ * （见 foundation 里 `KeyboardOptions.SecureTextField`），也就是又回到上面那个
+ * 让第三方输入法换「安全键盘」的源头 —— 正好是这次要修的问题本身。
+ *
+ * 换句话说：官方的替代方案在安全语义上更"正确"，但会把用户重新推回
+ * 「口令只能手打」的困境。在能粘贴和"输入法不学习"之间，这个应用选择前者。
+ * 等 Compose 提供一个「可粘贴的 secure field」时再迁移。
+ *
  * ### 强度条
  * 强度只是粗略提示，按长度与字符种类给出，不追求精确评分：
  * 少于 6 位为弱，8 位以上且同时含数字与字母为强，10 位以上直接满分。

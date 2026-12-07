@@ -32,7 +32,7 @@ import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
  * AI 助手设置页 —— **总线页**，不是编辑页。
  *
  * ### 三个入口，三个所有者
- *  - **模型服务** → [AiProvidersScreen]（多份档案，各自有地址/模型/Key）
+ *  - **模型服务** → [com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersScreen]（多份档案，各自有地址/模型/Key）
  *  - **人格**     → [AiPersonasScreen]（多份人格，各自有风格/硬规则）
  *  - 授权范围     → 本页直接管（只有两个开关，不值得单独一页）
  *

@@ -3,10 +3,7 @@
     <string name="app_name">PJM</string>
 
     <!-- Actions -->
-    <string name="action_clear_cache">Clear cache</string>
     <string name="action_select_all">Select all</string>
-    <string name="action_batch_select">Select</string>
-    <string name="action_export_short">Export</string>
     <string name="action_share">Share</string>
     <string name="toast_share_packed">Too many files; packed into one container for sharing</string>
     <string name="action_open">Open</string>
@@ -18,13 +15,10 @@
     <string name="action_pack_and_encrypt">🔒 Pack &amp; Obfuscate</string>
     <string name="action_extract_now">Extract now</string>
     <string name="action_close">Close</string>
-    <string name="action_shred_now">Shred now</string>
-    <string name="action_grant_now">Grant now</string>
     <string name="action_skip_permission">Continue with local cabinet only</string>
     <string name="action_open_settings">Go to settings</string>
     <string name="action_dismiss">Dismiss</string>
     <string name="action_repair_now">Repair now</string>
-    <string name="action_confirm_cleanup">Confirm cleanup</string>
     <string name="action_import_bili_now">Import now</string>
     <string name="action_import_bili_merged_now">Import now</string>
 
@@ -35,16 +29,12 @@
     <string name="shortcut_cabinet_long">Open cabinet to view restored files</string>
 
     <!-- Status & Progress -->
-    <string name="status_ready">Ready</string>
     <string name="status_processing">Processing files…</string>
     <string name="status_storing">Storing…</string>
     <string name="status_encrypting">Obfuscating…</string>
     <string name="status_decrypting">Decrypting: %1$s</string>
-    <string name="status_storing_with_progress">Storing (%1$d%%)</string>
     <string name="status_encrypt_success">Obfuscation complete</string>
-    <string name="status_cache_cleared">Cache cleared</string>
     <string name="status_export_success">Assets exported successfully</string>
-    <string name="status_processing_split_volume">Processing obfuscated split volume: %1$s</string>
     <string name="status_ingesting_file">Ingesting: %1$s</string>
     <string name="status_updating_index">Updating index…</string>
     <string name="status_all_tasks_complete">All tasks complete</string>
@@ -80,23 +70,15 @@
     <string name="status_verifying_fingerprints">Verifying fingerprints…</string>
 
     <!-- Errors -->
-    <string name="error_encrypt_failed">Obfuscation failed: %1$s</string>
-    <string name="error_decrypt_failed">Decryption failed: %1$s</string>
-    <string name="error_open_file_failed">Unable to open file: %1$s</string>
-    <string name="error_delete_failed">Deletion failed: %1$s</string>
     <string name="toast_batch_delete_failed">Delete failed. Files are still intact and kept in the cabinet; please retry</string>
-    <string name="error_export_failed">Export failed: %1$s</string>
     <string name="error_read_failed">Read failed</string>
     <string name="error_processing_failed">Processing failed: %1$s</string>
     <string name="error_insufficient_storage_extract">Insufficient storage for extraction pre-processing</string>
     <string name="error_unsupported_preview">Preview not supported for this file type</string>
     <string name="error_media_load_failed">Unable to load media content</string>
     <string name="error_export_failed_simple">Export failed</string>
-    <string name="error_password_empty">Password cannot be empty</string>
 
     <!-- File Explorer & Selection -->
-    <string name="empty_folder">Folder empty or inaccessible</string>
-    <string name="selected_count">%1$d items selected</string>
     <string name="share_to_pjm">Share to PJM</string>
     <string name="cat_pjm_display">PJM Obfuscated Packages</string>
     <string name="cat_images_display">Image cabinet</string>
@@ -113,8 +95,6 @@
 
     <!-- Dialogs -->
     <string name="dialog_delete_title">Confirm deletion</string>
-    <string name="toast_file_deleted">File deleted</string>
-    <string name="toast_batch_processed">%1$d files processed</string>
     <string name="toast_original_files_deleted">Original files cleaned successfully</string>
     <string name="dialog_title_encrypted_archive">Password-Protected archive</string>
     <string name="notice_saved_password_title">Unlocked with a saved password</string>
@@ -140,8 +120,6 @@
     <string name="dialog_delete_msg_discovery">Are you sure you want to permanently remove this item?</string>
     <string name="dialog_title_details">Details</string>
     <string name="dialog_title_shred_confirm">Security shred confirm</string>
-    <string name="dialog_delete_msg_single">Are you sure you want to permanently shred this item?</string>
-    <string name="dialog_delete_msg_batch">Are you sure you want to shred the selected %1$d files?</string>
     <string name="toast_ingest_summary">Import complete: %1$d imported · %2$d skipped</string>
     <string name="toast_ingest_summary_failed">Import complete: %1$d imported · %2$d skipped · %3$d failed</string>
     <string name="toast_encrypt_volumes">Obfuscation complete: %1$d volumes generated</string>
@@ -157,12 +135,10 @@
     <string name="dialog_msg_bili_merged_found_count">Found %1$d video files (incl. subfolders), please select:</string>
 
     <!-- Settings -->
-    <string name="setting_category_automation_cabinet">Automation &amp; Storage</string>
     <string name="setting_auto_delete_original">Auto-delete originals</string>
     <string name="setting_auto_delete_original_desc">Originals vanish once moved to cabinet (Needs permission)</string>
     <string name="action_store_and_classify">📥 Store &amp; Classify</string>
     <string name="settings_title">Personalization &amp; Assets</string>
-    <string name="settings_cat_appearance">Personalization</string>
     <string name="settings_label_theme">Display theme</string>
     <string name="theme_system">System default</string>
     <string name="theme_light">Light mode</string>
@@ -174,14 +150,8 @@
     <string name="dialog_title_factory_reset_confirm">Factory reset</string>
     <string name="dialog_msg_factory_reset_confirm">This resets all personalization settings (theme, background, auto-delete, etc.). Your stored files are not affected. Continue?</string>
     <string name="action_confirm_reset">Reset</string>
-    <string name="toast_settings_reset">Settings reset to factory defaults</string>
     <string name="settings_title_bg_opacity">Background opacity</string>
-    <string name="settings_title_custom_font">Custom app font</string>
-    <string name="settings_desc_font_enabled">Custom font currently enabled</string>
-    <string name="settings_desc_font_disabled">Select a .ttf font file</string>
-    <string name="settings_title_clear_font">Clear custom font</string>
     <string name="settings_title_ui_scale">Global UI Scale</string>
-    <string name="settings_cat_assets">Asset management</string>
     <string name="settings_label_grid_columns">Grid columns</string>
     <string name="settings_title_auto_extract">Auto-extract archives</string>
     <string name="settings_desc_auto_extract">Auto-extract and classify ZIP/7z/RAR upon ingestion</string>
@@ -200,32 +170,19 @@
     <string name="status_random_pick">Picking random photos from the cabinet…</string>
     <string name="toast_random_pick_empty">No photos available in the PJM image cabinet</string>
     <string name="toast_random_pick_done">%1$d photos obfuscated into PJM cabinet</string>
-    <string name="settings_title_bili_import">Bilibili Video Import</string>
-    <string name="settings_desc_bili_import">Merge Bili cache fragments and import to cabinet</string>
     <string name="settings_title_bili_merged_import">Import merged videos</string>
     <string name="settings_desc_bili_merged_import">Pick a folder to store merged video files (incl. subfolders) into Bili Videos category</string>
-    <string name="setting_bili_merged_auto_delete">Delete source after importing merged videos</string>
-    <string name="setting_bili_merged_auto_delete_desc">Physically delete source video files after storing to cabinet</string>
     <string name="settings_title_bili_auto_delete">Delete source files after import</string>
     <string name="settings_desc_bili_auto_delete">Physically delete the original cache/source files after Bilibili videos are imported</string>
     <string name="toast_operation_in_progress">Operation in progress, please wait</string>
-    <string name="shizuku_title">Shizuku Privileged Access</string>
-    <string name="shizuku_desc_not_installed">Shizuku not installed. Tap to install (requires wireless debugging)</string>
-    <string name="shizuku_desc_not_running">Shizuku not running. Tap to open and start the service</string>
-    <string name="shizuku_desc_no_permission">Shizuku running. Tap to grant PJM access</string>
-    <string name="shizuku_desc_ready">Shizuku ready. Bili cache accessible</string>
     <string name="settings_title_clean_duplicates">Clean duplicate items</string>
     <string name="settings_desc_clean_duplicates">Remove identical copies via fingerprinting</string>
     <string name="settings_title_integrity_check">Cabinet integrity check</string>
     <string name="settings_desc_integrity_check">Verify file existence and fingerprints</string>
-    <string name="settings_cat_system">System &amp; Maintenance</string>
     <string name="settings_title_clear_cache_all">Clear Cache &amp; Temp Files</string>
-    <string name="settings_desc_clear_cache_all">Only clears temp cache; keeps thumbnails, perceptual fingerprints &amp; grayscale</string>
     <string name="toast_system_cleaned">System cleanup complete</string>
     <string name="settings_title_export_logs">Export diagnostic logs</string>
     <string name="settings_title_factory_reset">Factory reset</string>
-    <string name="toast_custom_font_applied">Font applied. Restart recommended for best effect.</string>
-    <string name="toast_font_load_failed">Font load failed</string>
     <string name="toast_no_duplicates">No duplicates found in cabinet</string>
     <string name="toast_bili_merged_empty">No video files found in selected directory</string>
 
@@ -237,8 +194,6 @@
     <string name="label_selected_count">%1$d items selected</string>
     <string name="label_enter_password">Enter password</string>
     <string name="label_reclaimable_space">Reclaimable space: %1$s</string>
-    <string name="label_seek_forward">Fast forward +5%</string>
-    <string name="label_seek_backward">Rewind -5%</string>
 
     <!-- Messages -->
     <string name="msg_integrity_ok">System OK. All files are intact.</string>
@@ -249,7 +204,6 @@
     <string name="msg_integrity_unchecked">%1$d more files have no fingerprint yet and were not checked.</string>
     <string name="msg_integrity_unchecked_only">%1$d files have no fingerprint yet and were not checked; their integrity is unknown.</string>
     <string name="msg_integrity_unchecked_advice">This is not corruption: these files simply have no content hash yet. Run "Clear duplicates" once to compute fingerprints, then check again.</string>
-    <string name="msg_duplicates_found">Scan complete. Found %1$d redundant copies (incl. original/thumbnail perceptual matching).</string>
     <string name="msg_duplicates_cleanup_info">Compare side-by-side before deleting. Recommended deletions are checked by default; uncheck to keep.</string>
     <string name="label_duplicate_group">Group %1$d · %2$d items</string>
     <string name="label_recommended_keep">Recommended keep: %1$s</string>
@@ -264,7 +218,6 @@
     <string name="strength_strong_desc">Very secure password</string>
 
     <!-- Permissions -->
-    <string name="permission_title">Permission request</string>
     <string name="permission_header">"God mode" access required</string>
     <string name="permission_msg_1">To enable full-disk asset harvesting, physical shredding, and cross-app cache merging (e.g. Bilibili), PJM requires the highest level of system file access.</string>
     <string name="permission_msg_2">Click the button below to go to system settings and enable "Allow access to all files". This is the foundation of PJM\'s industrial-grade operation.</string>
@@ -292,20 +245,14 @@
     <string name="settings_title_ai">AI assistant</string>
     <string name="settings_desc_ai_not_configured">Service URL and model name not set</string>
     <string name="settings_desc_ai_configured">%1$s</string>
-    <string name="ai_group_service">Service</string>
-    <string name="ai_group_credential">Credential</string>
     <string name="ai_label_base_url">Service URL</string>
     <string name="ai_desc_base_url">Base URL of an OpenAI-compatible API, e.g. https://api.deepseek.com</string>
-    <string name="ai_label_model">Model name</string>
-    <string name="ai_desc_model">e.g. deepseek-chat, gpt-4o-mini</string>
     <string name="ai_label_api_key">API key</string>
     <string name="ai_desc_api_key">Encrypted with AndroidKeyStore; may be left empty for local models (Ollama)</string>
     <string name="ai_action_save_api_key">Save key</string>
     <string name="ai_action_clear_api_key">Clear key</string>
     <string name="ai_key_saved">API key saved</string>
-    <string name="ai_key_cleared">API key cleared</string>
     <string name="ai_key_save_failed">Could not save the API key</string>
-    <string name="ai_key_not_available">Device keystore unavailable, cannot store the API key safely</string>
     <string name="ai_group_permission">Permissions</string>
     <string name="ai_desc_permission_intro">AI can do as much as you can, except every category needs your nod. A category you turn off does not exist; an enabled one still asks before each run.</string>
     <string name="ai_allow_read_meta">Read the cabinet listing</string>
@@ -320,8 +267,6 @@
     <string name="ai_desc_allow_delete">Removes entries from the cabinet. Requires confirming the file name.</string>
     <string name="ai_allow_system">System-level actions</string>
     <string name="ai_desc_allow_system">Backup, export and cache cleanup — actions that cross app boundaries.</string>
-    <string name="ai_group_approval">Pending requests</string>
-    <string name="ai_desc_approval_intro">AI asks here before anything with side effects. It shows up even when you leave the chat.</string>
     <string name="ai_approval_title">AI wants to run a step</string>
     <string name="ai_approval_action_class">Action category: %1$s</string>
     <string name="ai_approval_arguments">Arguments it will pass</string>
@@ -349,7 +294,6 @@
     <string name="ai_personas_label_rules">Hard constraints</string>
     <string name="ai_personas_desc_rules">One per line. For example: do not suggest deleting files.</string>
     <string name="ai_personas_saved">Persona saved</string>
-    <string name="ai_personas_save_failed">Could not save the persona</string>
     <string name="ai_personas_is_default_desc">This is the default persona: every conversation without its own persona uses it.</string>
     <string name="ai_personas_not_default_desc">This persona is saved, but it only applies when it is the default or a conversation picks it.</string>
     <string name="ai_personas_delete">Delete this persona</string>
@@ -360,7 +304,6 @@
     <string name="chat_persona_follow_default">Follow default</string>
     <string name="chat_persona_dialog_title">Persona for this conversation</string>
     <string name="chat_persona_dialog_desc">Applies to this conversation only; other conversations keep their own. Change the default under Settings → AI assistant → Personas.</string>
-    <string name="chat_persona_applied">Persona changed for this conversation</string>
     <string name="ai_desc_history">Conversations are stored in plain text on this device and excluded from cloud backup</string>
     <string name="ai_action_clear_history">Clear all conversation history</string>
     <string name="ai_clear_history_confirm_title">Clear all conversation history</string>
@@ -512,7 +455,6 @@
     <!-- Archive extraction -->
     <string name="status_archive_failed">Extraction failed, stored as a plain file instead: %1$s</string>
     <!-- App takeover (MediaStore watcher: newly saved files are obfuscated into the cabinet, then the original is deleted) -->
-    <string name="settings_cat_app_takeover">App takeover</string>
     <string name="settings_title_app_takeover">Take over saved media</string>
     <string name="settings_desc_app_takeover_summary">%1$d app(s) taken over</string>
     <string name="settings_desc_app_takeover_off">No apps taken over</string>
@@ -548,14 +490,10 @@
     <string name="takeover_query_failed_text">Could not read the gallery index, so takeover is paused (nothing is skipped; it resumes from the last position).</string>
     <string name="takeover_permission_restricted_title">App takeover is limited</string>
     <string name="takeover_permission_restricted_text">Missing all-files access, so newly saved files may not be readable</string>
-    <string name="takeover_permission_restricted_bigtext">Takeover is running, but without all-files access and without a privileged service the system refuses to read new files from the gallery. Tap this notification to grant access; files already in the cabinet are unaffected.</string>
     <string name="takeover_service_text_restricted">Takeover is limited: %1$d app(s) pending, open PJM to grant all-files access</string>
-    <string name="takeover_failure_bigtext">The files are safely stored in PJM. Tap this notification to retry deleting the originals, or delete them from your gallery manually.</string>
     <string name="action_open_with_system">Open with a system app</string>
-    <string name="viewer_text_empty">(empty file)</string>
     <string name="viewer_text_paginating">Paginating…</string>
     <string name="audio_sleep_timer">Sleep timer</string>
-    <string name="viewer_text_truncated">Large file — showing the first 3 MB only</string>
     <string name="cat_texts_display">Text</string>
 <string name="settings_group_ai">AI</string>
     <string name="settings_group_general">General</string>
@@ -578,7 +516,6 @@
     <string name="takeover_switch_title">Enable app takeover</string>
     <string name="takeover_switch_desc">Receive files saved by the selected apps in the background</string>
     <string name="takeover_switch_off_hint">Off: PJM no longer stays in the background and will not ask for battery-optimization permission. Your app list is kept and applies again next time; revoke system-side grants manually if you want them gone.</string>
-    <string name="takeover_picker_managed">Taken over</string>
     <string name="takeover_background_title">Background running</string>
     <string name="takeover_status_battery_ok">Battery optimization: allowed</string>
     <string name="takeover_status_battery_off">Battery optimization: not allowed (tap “Allow background running” below)</string>
@@ -590,8 +527,6 @@
     <string name="takeover_status_verdict_bad">Background has stopped: the last scan was %1$d minutes ago, so the switch has not taken effect or the app was killed by the system.</string>
     <string name="takeover_status_verdict_none">No background scan yet: open the app once so the service starts, then check again.</string>
     <string name="takeover_status_hint">Some systems do not expose their power/background switches to apps, so this page judges by the actual scan heartbeat: once “last scan” stays within 3 minutes and no new interruption appears, it is working.</string>
-    <string name="takeover_background_ok">Battery optimization is allowed, but that is often not enough: some systems add separate background-power limits and still freeze the process when the screen is locked. Set PJM to “allow background running / high background power” in the system battery settings below. Swiping PJM out of recents can also stop it — lock its card.</string>
-    <string name="takeover_background_off">System battery optimization does not allow PJM to run in the background yet. After the screen is locked for a while the process gets frozen and takeover stops (it only catches up when you open PJM).</string>
     <string name="takeover_background_allow">Allow background running</string>
     <string name="takeover_background_allow_desc">Choose “Allow” in the system dialog</string>
     <string name="takeover_background_battery_page">System battery settings</string>
@@ -710,14 +645,8 @@
     <string name="cd_toggle_portrait">Switch to portrait</string>
     <string name="cd_toggle_fullscreen">Switch to fullscreen</string>
     <string name="audio_default_title">PJM audio</string>
-    <string name="cd_shuffle">Shuffle</string>
-    <string name="player_shuffle_short">Shuffle</string>
     <string name="cd_previous">Previous</string>
     <string name="cd_next">Next</string>
-    <string name="cd_repeat_one">Repeat one</string>
-    <string name="cd_repeat_all">Repeat all</string>
-    <string name="player_repeat_one_short">One</string>
-    <string name="player_repeat_all_short">All</string>
     <!-- Audio play modes (single four-state enum cycled by one button): sequential / repeat all / repeat one / shuffle -->
     <string name="play_mode_sequential">Sequential</string>
     <string name="play_mode_repeat_all">Repeat all</string>
@@ -739,8 +668,6 @@
     <string name="reader_theme_contrast">High contrast</string>
     <string name="reader_cd_toc">Contents &amp; bookmarks</string>
     <string name="reader_cd_settings">Reading settings</string>
-    <string name="reader_bookmarked">Bookmarked</string>
-    <string name="reader_bookmark">Bookmark</string>
     <string name="reader_add_bookmark">Add bookmark</string>
     <string name="reader_remove_bookmark">Remove bookmark</string>
     <string name="reader_bookmarks_empty">No bookmarks yet. Tap the bookmark icon at the top right to save this page and pick it up later.</string>
@@ -777,24 +704,18 @@
     <string name="cd_increase">Increase</string>
     <string name="ai_providers_title">Model services</string>
     <string name="ai_providers_add">Add service</string>
-    <string name="ai_providers_edit">Edit</string>
     <string name="ai_providers_in_use">In use</string>
     <string name="ai_providers_set_active">Set as current</string>
     <string name="ai_providers_enable">Enable</string>
-    <string name="ai_providers_disable">Disable</string>
     <string name="ai_providers_empty_title">No AI service configured</string>
     <string name="ai_providers_empty_desc">Pick a service from the presets and enter your API key to start chatting.</string>
     <string name="ai_providers_pick_preset">Choose a service</string>
-    <string name="ai_providers_edit_title">Edit service</string>
     <string name="ai_providers_label_name">Display name</string>
     <string name="ai_providers_no_model">No model set</string>
     <string name="ai_providers_no_url">No service URL set</string>
     <string name="ai_providers_no_key">No API key</string>
     <string name="ai_providers_no_key_needed">Local model, no API key needed</string>
     <string name="ai_providers_fetch_models">Fetch model list</string>
-    <string name="ai_providers_fetching">Fetching…</string>
-    <string name="ai_providers_models_empty">No models fetched, type one manually</string>
-    <string name="ai_providers_models_failed">Fetch failed, type one manually</string>
     <string name="ai_providers_models_failed_hint">Fetch failed: the service may not support /models, or the URL/key is wrong. You can type the model name directly.</string>
     <string name="ai_providers_detect_unauthorized">Server returned %1$d: the key is invalid or not saved yet. Fill in the key and fetch again.</string>
     <string name="ai_providers_detect_not_found">Server returned 404: the URL may be missing /v1, or this service has no /models endpoint.</string>
@@ -810,7 +731,6 @@
     <string name="ai_providers_get_key">Get an API key from the provider</string>
     <string name="ai_providers_cannot_open_browser">No browser available to open the link</string>
     <string name="ai_providers_test">Test connection</string>
-    <string name="ai_providers_more">More actions</string>
     <string name="ai_providers_test_ok">Connection works</string>
     <string name="ai_providers_test_ok_desc">The service replied. Here is what the model actually said:</string>
     <string name="ai_providers_test_fail">Cannot connect</string>
@@ -819,14 +739,9 @@
     <string name="ai_providers_detecting">Detecting available models…</string>
     <string name="ai_providers_detect_failed">Could not detect models — check the URL or key</string>
     <string name="ai_providers_retry_detect">Detect again</string>
-    <string name="ai_providers_models">Models</string>
-    <string name="ai_providers_models_count">%1$d models</string>
-    <string name="ai_providers_current_model">Current model</string>
-    <string name="ai_providers_pick_model">Choose a model</string>
     <string name="ai_providers_reasoning">Reasoning effort</string>
     <string name="ai_providers_reasoning_off">Not specified</string>
     <string name="ai_providers_reasoning_hint">Leave it as “Not specified” to use the server default. Supported levels vary by model; picking an unsupported level makes the call fail.</string>
-    <string name="ai_providers_reasoning_prefix">Reasoning · %1$s</string>
     <string name="ai_reasoning_none">None</string>
     <string name="ai_reasoning_low">Low</string>
     <string name="ai_reasoning_medium">Medium</string>
@@ -840,8 +755,6 @@
     <string name="ai_providers_section_actions">Actions</string>
     <string name="ai_providers_key_set">Saved</string>
     <string name="ai_providers_key_unset">Not saved</string>
-    <string name="ai_providers_edit_key">Enter API key</string>
-    <string name="ai_providers_change_key">Change API key</string>
     <string name="ai_providers_delete">Delete this service</string>
     <string name="ai_providers_switch_confirm">Set as current</string>
     <string name="ai_providers_disabled">Disabled</string>

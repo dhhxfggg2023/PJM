@@ -23,12 +23,12 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.BottomNavBar
 import com.dhhxfggg.pjm.ui.screen.AppBackupScreen
 import com.dhhxfggg.pjm.ui.screen.CabinetHeatmapScreen
-import com.dhhxfggg.pjm.ui.screen.ChatScreen
-import com.dhhxfggg.pjm.ui.screen.DiscoveryScreen
-import com.dhhxfggg.pjm.ui.screen.FileViewerScreen
 import com.dhhxfggg.pjm.ui.screen.MainScreen
 import com.dhhxfggg.pjm.ui.screen.MediaDetailScreen
 import com.dhhxfggg.pjm.ui.screen.SettingsScreen
+import com.dhhxfggg.pjm.ui.screen.chat.ChatScreen
+import com.dhhxfggg.pjm.ui.screen.discovery.DiscoveryScreen
+import com.dhhxfggg.pjm.ui.screen.viewer.FileViewerScreen
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**

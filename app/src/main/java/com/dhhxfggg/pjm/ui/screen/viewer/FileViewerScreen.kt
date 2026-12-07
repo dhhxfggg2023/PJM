@@ -1,26 +1,19 @@
-package com.dhhxfggg.pjm.ui.screen
+package com.dhhxfggg.pjm.ui.screen.viewer
 
-import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,45 +21,26 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.composables.icons.lucide.ArrowLeft
-import com.composables.icons.lucide.CheckCheck
-import com.composables.icons.lucide.Download
-import com.composables.icons.lucide.LayoutGrid
-import com.composables.icons.lucide.LayoutList
-import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Pencil
-import com.composables.icons.lucide.Square
-import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
-import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.ShareUtils
-import com.dhhxfggg.pjm.ui.component.FileCard
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
-import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmRenameDialog
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
-import com.dhhxfggg.pjm.ui.component.SelectableFileCard
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
@@ -75,16 +49,20 @@ import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * 单个分类下的文件库页面：浏览、多选批处理与视图切换。
  *
  * 本页没有搜索功能：资源柜内文件统一以 UUID 命名，按文件名搜索没有意义；
  * 需要按名字查找请使用 `PjmFileBrowser`（浏览外部目录时文件名才可读）。
+ *
+ * 本文件只保留状态管理与布局编排；拆出去的纯 UI 块：
+ * - [FileViewerTopBar]（顶栏与多选操作栏）
+ * - [DateHeader] / [FileViewerGridCell] / [FileViewerListCell]（条目渲染）
+ * - [QuickScrollScrubber]（右侧快速滚动条）
+ * - `openFile` / `shareFiles` / `isViewerSupported` / `gridIndexAt` / `listIndexAt`（无状态动作）
  *
  * @param category 分类键（如 images、videos）
  * @param sizeMin 下界（含）。null 表示不按大小过滤，即普通文件库；
@@ -100,7 +78,7 @@ import java.io.File
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun FileViewerScreen(
+internal fun FileViewerScreen(
     category: String,
     sizeMin: Long? = null,
     sizeMax: Long? = null,
@@ -263,174 +241,73 @@ fun FileViewerScreen(
 
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            when {
-                                uiState.isBatchMode -> stringResource(R.string.title_batch_mode)
-                                sizeRangeLabel != null ->
-                                    stringResource(R.string.size_filter_title, categoryDisplayName, sizeRangeLabel)
-                                else -> categoryDisplayName
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        if (uiState.isBatchMode) {
-                            Text(
-                                text = stringResource(R.string.label_selected_count, selected.size),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+            FileViewerTopBar(
+                categoryDisplayName = categoryDisplayName,
+                sizeRangeLabel = sizeRangeLabel,
+                isBatchMode = uiState.isBatchMode,
+                selectedCount = selected.size,
+                items = flattenedItems,
+                singleSelectedFile = selectedFiles.singleOrNull(),
+                showExportAction =
+                    category == CabinetManager.CAT_IMAGES ||
+                        category == CabinetManager.CAT_VIDEOS ||
+                        category == CabinetManager.CAT_AUDIOS ||
+                        category == CabinetManager.CAT_BILI_VIDEOS,
+                showClearSizeFilter = sizeRangeLabel != null && onClearSizeFilter != null,
+                isGridView = settings.fileViewMode == "grid",
+                iconPack = iconPack,
+                onBack = onBack,
+                onExitBatchMode = {
+                    fileViewModel.setBatchMode(false)
+                    selected = emptySet()
+                },
+                onSelectAll = { files -> selected = files.mapTo(HashSet()) { it.relativePath } },
+                onRename = { renameTarget = it },
+                onShare = {
+                    // 分享到外部：用规范化显示名（PJM_入库时间.ext）生成可分享文件，磁盘原件不动
+                    scope.launch {
+                        val namedFiles =
+                            withContext(Dispatchers.IO) {
+                                selectedFiles.map { FileUtils.obtainNamedShareFile(context, it) }
+                            }
+                        shareFiles(context, namedFiles, shareFilesMsg)
                     }
                 },
-                navigationIcon = {
-                    // 返回/退出多选是顶栏图标按钮，统一走 PjmIconButton（命中区 48dp 由组件负责）。
-                    PjmIconButton(
-                        icon = if (uiState.isBatchMode) Lucide.X else Lucide.ArrowLeft,
-                        contentDescription = stringResource(if (uiState.isBatchMode) R.string.action_close else R.string.action_back),
-                        onClick = {
-                            if (uiState.isBatchMode) {
-                                fileViewModel.setBatchMode(false)
+                onExport = {
+                    scope.launch(Dispatchers.IO) {
+                        var count = 0
+                        selectedFiles.forEach {
+                            // 导出到相册：文件名统一为规范显示名（PJM_入库时间.ext）
+                            val named = FileUtils.obtainNamedShareFile(context, it)
+                            if (FileUtils.exportToPublicDirectory(
+                                    context,
+                                    named,
+                                    FileUtils.normalizedDisplayName(it),
+                                )
+                            ) {
+                                count++
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            // 必须区分全部失败与部分成功：统计了成功数却不使用，会连全部失败都提示「成功导出」。
+                            val message =
+                                when {
+                                    count == 0 -> exportFailedMsg
+                                    count < selectedFiles.size ->
+                                        String.format(java.util.Locale.US, exportPartialTemplate, count, selectedFiles.size)
+                                    else -> exportSuccessMsg
+                                }
+                            AppNoticeBus.success(title = message)
+                            if (count > 0) {
                                 selected = emptySet()
-                            } else {
-                                onBack()
+                                fileViewModel.setBatchMode(false)
                             }
-                        },
-                    )
-                },
-                actions = {
-                    if (uiState.isBatchMode) {
-                        val allFilteredFiles =
-                            remember(flattenedItems) {
-                                flattenedItems
-                                    .asSequence()
-                                    .filterIsInstance<FileListItem.FileItem>()
-                                    .map { it.entity }
-                                    .toList()
-                            }
-                        val isAllSelected = (selected.size == allFilteredFiles.size) && allFilteredFiles.isNotEmpty()
-                        PjmIconButton(
-                            icon = if (isAllSelected) Lucide.Square else Lucide.CheckCheck,
-                            contentDescription = stringResource(R.string.action_select_all),
-                            onClick = {
-                                if (isAllSelected) {
-                                    selected = emptySet()
-                                    fileViewModel.setBatchMode(false)
-                                } else {
-                                    selected = allFilteredFiles.mapTo(HashSet()) { it.relativePath }
-                                }
-                            },
-                        )
-                        Spacer(Modifier.width(6.dp))
-
-                        // 重命名只对「单选 + 非图片」出现：图片显示名固定是入库时间，改了也没意义。
-                        // selected 会随 rememberSaveable 跨进程重建，而 flattenedItems 在数据库重新发流时
-                        // 会短暂为空；只判断 selected.size == 1 就取首个元素，会在列表还没回来时越界崩溃，
-                        // 因此用 singleOrNull 兜住。
-                        val singleSelected = selectedFiles.singleOrNull()
-                        if (singleSelected != null && !singleSelected.isImage) {
-                            PjmIconButton(
-                                icon = Lucide.Pencil,
-                                contentDescription = stringResource(R.string.action_rename),
-                                onClick = { renameTarget = singleSelected },
-                            )
-                            Spacer(Modifier.width(6.dp))
                         }
-
-                        PjmIconButton(
-                            icon = iconPack.actionShare,
-                            contentDescription = stringResource(R.string.action_share),
-                            onClick = {
-                                // 分享到外部：用规范化显示名（PJM_入库时间.ext）生成可分享文件，磁盘原件不动
-                                scope.launch {
-                                    val namedFiles =
-                                        withContext(Dispatchers.IO) {
-                                            selectedFiles.map { FileUtils.obtainNamedShareFile(context, it) }
-                                        }
-                                    shareFiles(context, namedFiles, shareFilesMsg)
-                                }
-                            },
-                        )
-                        Spacer(Modifier.width(6.dp))
-
-                        if ((category == CabinetManager.CAT_IMAGES) ||
-                            (category == CabinetManager.CAT_VIDEOS) ||
-                            (category == CabinetManager.CAT_AUDIOS) ||
-                            (category == CabinetManager.CAT_BILI_VIDEOS)
-                        ) {
-                            PjmIconButton(
-                                icon = Lucide.Download,
-                                contentDescription = stringResource(R.string.action_export_to_gallery),
-                                onClick = {
-                                    scope.launch(Dispatchers.IO) {
-                                        var count = 0
-                                        selectedFiles.forEach {
-                                            // 导出到相册：文件名统一为规范显示名（PJM_入库时间.ext）
-                                            val named = FileUtils.obtainNamedShareFile(context, it)
-                                            if (FileUtils.exportToPublicDirectory(
-                                                    context,
-                                                    named,
-                                                    FileUtils.normalizedDisplayName(it),
-                                                )
-                                            ) {
-                                                count++
-                                            }
-                                        }
-                                        withContext(Dispatchers.Main) {
-                                            // 必须区分全部失败与部分成功：统计了成功数却不使用，会连全部失败都提示「成功导出」。
-                                            val message =
-                                                when {
-                                                    count == 0 -> exportFailedMsg
-                                                    count < selectedFiles.size ->
-                                                        String.format(java.util.Locale.US, exportPartialTemplate, count, selectedFiles.size)
-                                                    else -> exportSuccessMsg
-                                                }
-                                            AppNoticeBus.success(title = message)
-                                            if (count > 0) {
-                                                selected = emptySet()
-                                                fileViewModel.setBatchMode(false)
-                                            }
-                                        }
-                                    }
-                                },
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-
-                        PjmIconButton(
-                            icon = iconPack.actionDelete,
-                            contentDescription = stringResource(R.string.action_delete),
-                            danger = true,
-                            onClick = { showBatchDeleteConfirmDialog = true },
-                        )
-                    } else {
-                        // 带大小筛选进来时给一个「清除筛选」：清掉后就是普通的整个分类列表，
-                        // 不用退回去再重新进一次文件库。
-                        if (sizeRangeLabel != null && onClearSizeFilter != null) {
-                            PjmIconButton(
-                                icon = Lucide.X,
-                                contentDescription = stringResource(R.string.size_filter_clear),
-                                onClick = onClearSizeFilter,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        PjmIconButton(
-                            icon = if (settings.fileViewMode == "grid") Lucide.LayoutList else Lucide.LayoutGrid,
-                            contentDescription =
-                                stringResource(
-                                    if (settings.fileViewMode == "grid") {
-                                        R.string.cd_switch_to_list
-                                    } else {
-                                        R.string.cd_switch_to_grid
-                                    },
-                                ),
-                            onClick = { settingsViewModel.toggleViewMode() },
-                        )
-                        // 多选统一由长按进入，不再额外放一个重复的按钮
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                onDelete = { showBatchDeleteConfirmDialog = true },
+                onClearSizeFilter = { onClearSizeFilter?.invoke() },
+                onToggleViewMode = { settingsViewModel.toggleViewMode() },
             )
         },
         containerColor = Color.Transparent,
@@ -577,45 +454,33 @@ fun FileViewerScreen(
                         ) { _, item ->
                             when (item) {
                                 is FileListItem.Header -> DateHeader(item.date)
-                                is FileListItem.FileItem -> {
-                                    val isSelected = item.entity.relativePath in selected
-                                    if (uiState.isBatchMode) {
-                                        SelectableFileCard(
-                                            fileEntity = item.entity,
-                                            isSelected = isSelected,
-                                            imageOnly = true,
-                                            gridSpanCount = settings.gridSpanCount,
-                                            onClick = { toggleSelection(item.entity) },
-                                            modifier = Modifier.aspectRatio(1f),
-                                        )
-                                    } else {
-                                        FileCard(
-                                            fileEntity = item.entity,
-                                            imageOnly = true,
-                                            gridSpanCount = settings.gridSpanCount,
-                                            onClick = {
-                                                if (item.entity.extension == "pjm") {
-                                                    fileForDetails = item.entity
-                                                } else if (isViewerSupported(item.entity)) {
-                                                    onNavigateToMediaDetail(item.entity.relativePath)
-                                                } else {
-                                                    scope.launch { openFile(context, item.entity) }
+                                is FileListItem.FileItem ->
+                                    FileViewerGridCell(
+                                        entity = item.entity,
+                                        isSelected = item.entity.relativePath in selected,
+                                        isBatchMode = uiState.isBatchMode,
+                                        gridSpanCount = settings.gridSpanCount,
+                                        onClick = {
+                                            if (uiState.isBatchMode) {
+                                                toggleSelection(item.entity)
+                                            } else if (item.entity.extension == "pjm") {
+                                                fileForDetails = item.entity
+                                            } else if (isViewerSupported(item.entity)) {
+                                                onNavigateToMediaDetail(item.entity.relativePath)
+                                            } else {
+                                                scope.launch { openFile(context, item.entity) }
+                                            }
+                                        },
+                                        // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
+                                        onLongClick = {
+                                            if (!uiState.isBatchMode) {
+                                                fileViewModel.setBatchMode(true)
+                                                if (item.entity.relativePath !in selected) {
+                                                    selected = selected + item.entity.relativePath
                                                 }
-                                            },
-                                            isSelected = false,
-                                            modifier = Modifier.aspectRatio(1f),
-                                            // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
-                                            onLongClick = {
-                                                if (!uiState.isBatchMode) {
-                                                    fileViewModel.setBatchMode(true)
-                                                    if (item.entity.relativePath !in selected) {
-                                                        selected = selected + item.entity.relativePath
-                                                    }
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
+                                            }
+                                        },
+                                    )
                             }
                         }
                         item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(bottomPadding + 32.dp)) }
@@ -695,11 +560,10 @@ fun FileViewerScreen(
                         ) { _, item ->
                             when (item) {
                                 is FileListItem.Header -> DateHeader(item.date)
-                                is FileListItem.FileItem -> {
-                                    val isSelected = item.entity.relativePath in selected
-                                    FileCard(
-                                        fileEntity = item.entity,
-                                        isSelected = isSelected,
+                                is FileListItem.FileItem ->
+                                    FileViewerListCell(
+                                        entity = item.entity,
+                                        isSelected = item.entity.relativePath in selected,
                                         // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
                                         onLongClick = {
                                             if (!uiState.isBatchMode) {
@@ -721,7 +585,6 @@ fun FileViewerScreen(
                                             }
                                         },
                                     )
-                                }
                             }
                         }
                         item { Spacer(Modifier.height(bottomPadding + 32.dp)) }
@@ -791,13 +654,13 @@ fun FileViewerScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     stringResource(R.string.label_file_size, FileUtils.formatFileSize(entity.size)),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (entity.extension == "pjm") {
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = stringResource(R.string.msg_pjm_archive_info),
                         color = MaterialTheme.colorScheme.primary,
@@ -847,255 +710,3 @@ fun FileViewerScreen(
         )
     }
 }
-
-/**
- * 拖动滑块时显示的日期标签：取目标位置所在文件（或所在日期分组）的日期。
- */
-private fun scrubLabelAt(
-    items: List<FileListItem>,
-    fraction: Float,
-): String {
-    if (items.isEmpty()) return ""
-    val index = ((items.size - 1) * fraction).toInt().coerceIn(0, items.lastIndex)
-    for (i in index downTo 0) {
-        when (val item = items[i]) {
-            is FileListItem.FileItem -> return FileUtils.formatFileTime(item.entity.lastModified).substringBefore(' ')
-            is FileListItem.Header -> return item.date.substringBefore(' ')
-        }
-    }
-    return ""
-}
-
-/** 哪些类型交给应用内查看器（其余走系统应用） */
-private fun isViewerSupported(entity: FileEntity): Boolean =
-    entity.isImage ||
-        FileUtils.isVideoFile(entity.name) ||
-        FileUtils.isAudioFile(entity.name) ||
-        FileUtils.isTextFile(entity.name)
-
-/**
- * 按日期分组的表头。
- *
- * @param date 已格式化的日期文本
- */
-@Composable
-fun DateHeader(date: String) {
-    Text(
-        text = date,
-        modifier =
-            Modifier
-                .padding(vertical = 12.dp, horizontal = 4.dp)
-                .fillMaxWidth(),
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-    )
-}
-
-/**
- * 快速滚动滑条：右侧细轨道 + 可拖动滑块。
- *
- * 三段式行为：
- * 1. 平时完全隐藏（alpha 0、不接管触摸），不挡列表、不误触；
- * 2. 列表一开始滚动就淡入，停手约 0.9 秒后淡出；
- * 3. 只有从滑块本身开始拖才会移动 —— 点轨道其它位置不会把进度「跳」过去。
- */
-@Composable
-private fun BoxScope.QuickScrollScrubber(
-    totalItems: Int,
-    scrollActive: Boolean,
-    scrollFraction: () -> Float,
-    onScrubToFraction: (Float) -> Unit,
-    scrubLabel: (Float) -> String = { "" },
-) {
-    if (totalItems <= 1) return
-    var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableStateOf(0f) }
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(scrollActive, dragging) {
-        if (scrollActive || dragging) {
-            shown = true
-        } else {
-            delay(900)
-            shown = false
-        }
-    }
-    val alpha by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(160),
-        label = "quickScrollAlpha",
-    )
-    // 组合期不在 lambda 里直读 layoutInfo：滚动时它每帧都变，会把滑轨每帧重组。
-    // 用 derivedStateOf 按「算出来的比例」去重，只有比例真的变了才重组；
-    // scrollFraction 由调用方每帧重建 lambda，所以用 rememberUpdatedState 保持最新。
-    val currentScrollFraction = rememberUpdatedState(scrollFraction)
-    val liveFraction by remember {
-        derivedStateOf { currentScrollFraction.value().coerceIn(0f, 1f) }
-    }
-    val thumbHeight = 48.dp
-    // 隐藏时彻底不挂手势，触摸直接落到下面的列表上
-    val gestureModifier =
-        if (!shown) {
-            Modifier
-        } else {
-            Modifier.pointerInput(totalItems) {
-                val thumbPx = thumbHeight.toPx()
-                val slopPx = 16.dp.toPx()
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        val current = scrollFraction().coerceIn(0f, 1f)
-                        val top = (size.height - thumbPx) * current
-                        // 命中滑块（含容差）才进入拖动
-                        if (offset.y >= top - slopPx && offset.y <= top + thumbPx + slopPx) {
-                            dragging = true
-                            dragFraction = current
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        if (dragging) {
-                            change.consume()
-                            dragFraction = (change.position.y / size.height).coerceIn(0f, 1f)
-                            onScrubToFraction(dragFraction)
-                        }
-                    },
-                    onDragEnd = { dragging = false },
-                    onDragCancel = { dragging = false },
-                )
-            }
-        }
-    BoxWithConstraints(
-        modifier =
-            Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .width(26.dp)
-                .alpha(alpha)
-                .then(gestureModifier),
-    ) {
-        val fraction = if (dragging) dragFraction else liveFraction
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .width(3.dp)
-                .align(Alignment.Center)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.outline.copy(alpha = if (dragging) 0.45f else 0.28f)),
-        )
-        Box(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(horizontal = 5.dp)
-                .offset(y = (maxHeight - thumbHeight) * fraction)
-                .width(16.dp)
-                .height(thumbHeight)
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
-        )
-        // 拖动时旁边冒一个小气泡，告诉你现在滑到哪一段时间了；松手立刻消失
-        if (dragging) {
-            val label = scrubLabel(fraction)
-            if (label.isNotEmpty()) {
-                Surface(
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(
-                                // 气泡贴近滑条左侧，字号 14sp，保证单行可读
-                                x = (-40).dp,
-                                y =
-                                    ((maxHeight - thumbHeight) * fraction)
-                                        .coerceIn(0.dp, (maxHeight - 40.dp).coerceAtLeast(0.dp)),
-                            )
-                            // 必须用 requiredWidthIn：气泡挂在 26dp 宽的滑条里，普通 widthIn 会被父约束
-                            // 压到只剩几十 dp，只够显示一个字
-                            .requiredWidthIn(max = 160.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
-                    shadowElevation = 4.dp,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * 用系统应用打开文件。
- *
- * 先用规范化显示名生成可分享文件（硬链接零拷贝，小文件走复制），
- * 外部应用看到的是规范名，磁盘原件不动。
- */
-private suspend fun openFile(
-    context: Context,
-    fileEntity: FileEntity,
-) {
-    // obtainNamedShareFile 会遍历 cacheDir 并有最多 256MB 的复制兜底，
-    // 在 onClick（主线程）直接调用时大文件会 ANR，因此放到 IO 线程。
-    val file =
-        withContext(Dispatchers.IO) { FileUtils.obtainNamedShareFile(context, fileEntity) }
-    withContext(Dispatchers.Main) { FileUtils.openFileWithSystemApp(context, file) }
-}
-
-/**
- * 通过系统分享面板分享已解析成命名文件的条目。
- *
- * MIME 由 [ShareUtils] 依据真实文件类型推导（图片走图片大类通配，而非全通配）。
- * 用全通配类型会让 QQ、微信把多选图片当成「文件」而不是图片发送。
- *
- * @param shareFiles 已生成的可分享文件
- */
-private fun shareFiles(
-    context: Context,
-    files: List<File>,
-    chooserTitle: String,
-    packFiles: (List<File>) -> File? = { null },
-) {
-    if (files.isEmpty()) return
-    val (chooser, packed) =
-        ShareUtils.createShareChooserWithPacking(context, files, chooserTitle, packFiles)
-    if (packed) {
-        AppNoticeBus.info(title = context.getString(R.string.toast_share_packed))
-    } else {
-        val (_, failed) = ShareUtils.toShareUris(context, files)
-        if (failed.isNotEmpty()) {
-            AppNoticeBus.warning(title = context.getString(R.string.toast_share_partial_failed, failed.size))
-        }
-    }
-    if (chooser == null) {
-        AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
-        return
-    }
-    runCatching { context.startActivity(chooser) }
-        .onFailure {
-            PjmLogger.e("FileViewer", "No activity to handle share", it)
-            AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
-        }
-}
-
-/** 网格模式：触点坐标 → 条目下标（跨表头/空白返回 null） */
-private fun gridIndexAt(
-    state: LazyGridState,
-    position: Offset,
-): Int? =
-    state.layoutInfo.visibleItemsInfo
-        .firstOrNull { item ->
-            position.x >= item.offset.x &&
-                position.x <= item.offset.x + item.size.width &&
-                position.y >= item.offset.y &&
-                position.y <= item.offset.y + item.size.height
-        }?.index
-
-/** 列表模式：触点坐标 → 条目下标（LazyListItemInfo 只有纵向偏移） */
-private fun listIndexAt(
-    state: androidx.compose.foundation.lazy.LazyListState,
-    position: Offset,
-): Int? =
-    state.layoutInfo.visibleItemsInfo
-        .firstOrNull { item ->
-            position.y >= item.offset && position.y <= item.offset + item.size
-        }?.index

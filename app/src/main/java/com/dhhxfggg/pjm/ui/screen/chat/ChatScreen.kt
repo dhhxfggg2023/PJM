@@ -1,0 +1,357 @@
+package com.dhhxfggg.pjm.ui.screen.chat
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.ui.component.PjmEmptyState
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.rememberIconPack
+import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+import kotlinx.coroutines.launch
+
+/**
+ * 聊天页。
+ *
+ * 状态全在 [ChatViewModel.UiState] 里；界面只负责把状态画出来。
+ * 每个状态都有对应的界面（方案 §11.3），**不靠 Toast 说话**：
+ * 未配置 / 空 / 生成中 / 成功 / 不可用 / 失败 各自可辨。
+ */
+@Composable
+fun ChatScreen(
+    bottomPadding: Dp = 0.dp,
+    onOpenSettings: () -> Unit = {},
+    viewModel: ChatViewModel = hiltViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    // 流式正文单独一个流：token 到达只重组这一处
+    val streaming by viewModel.streaming.collectAsStateWithLifecycle()
+    val iconPack = rememberIconPack()
+    val listState = rememberLazyListState()
+    var showSessionList by remember { mutableStateOf(false) }
+    var showPersonaPicker by remember { mutableStateOf(false) }
+
+    // 回到聊天页时重读一次配置：用户可能刚在设置页换了服务或换了模型。
+    // VM 是 hiltViewModel()（作用域到导航条目），切 Tab 回来时**不会**重建 ——
+    // 只靠 init 里那次 refresh 的话，顶栏会一直显示上一个模型。
+    androidx.lifecycle.compose.LifecycleResumeEffect(viewModel) {
+        viewModel.refresh()
+        onPauseOrDispose { }
+    }
+
+    // 输入框内容提到这一层：示例卡点击时要**填入**输入框，
+    // 而不是直接发出去 —— 用户看到一句示例就自动发出去，
+    // 会觉得应用替自己说了话。
+    var inputText by remember { mutableStateOf("") }
+
+    // 贴底判定：用户正在看底部时才自动跟着滚
+    val atBottom by remember {
+        derivedStateOf {
+            val last =
+                listState.layoutInfo.visibleItemsInfo
+                    .lastOrNull()
+                    ?.index ?: 0
+            val total = listState.layoutInfo.totalItemsCount
+            last >= total - 1
+        }
+    }
+
+    // 新消息到达时滚到底：用户只关心最后一条。
+    // 但**只在贴底时**滚 —— 用户往上翻看历史时，不该被强行拽回底部。
+    //
+    // 目标索引是**列表的最后一项**，不是「消息的条数 - 1」：
+    // 列表尾部还可能有正在流式的那一条、思考指示器、错误行。
+    // 只按消息数算，流式时会停在最后一条**已完成**的消息上，
+    // 正在生成的内容反而在屏幕外 —— 用户看到的是「卡住了」。
+    LaunchedEffect(state.messages.size, streaming.isNotEmpty(), state.isBusy, state.error) {
+        if (state.messages.isNotEmpty() && atBottom) {
+            val lastIndex =
+                listState.layoutInfo.totalItemsCount - 1
+            if (lastIndex >= 0) {
+                listState.animateScrollToItem(lastIndex)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding),
+    ) {
+        ChatTopBar(
+            iconPack = iconPack,
+            modelLabel = state.modelLabel,
+            providerLabel = state.providerLabel,
+            personaLabel = state.personaLabel,
+            onNewSession = viewModel::newSession,
+            onOpenSessions = { showSessionList = true },
+            onOpenPersonas = { showPersonaPicker = true },
+        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                // 未配置 AI 服务：给明确出口，而不是让人对着禁用输入框发呆
+                !state.configured ->
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                        PjmEmptyState(
+                            icon = iconPack.stateWarning,
+                            title = stringResource(R.string.chat_not_configured_title),
+                            description = stringResource(R.string.chat_not_configured_desc),
+                            actionLabel = stringResource(R.string.chat_go_settings),
+                            actionIcon = iconPack.settings,
+                            onAction = onOpenSettings,
+                        )
+                    }
+
+                // 配置齐了但服务不可用：原因各不同，一律引导去设置
+                state.unavailable != null ->
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                        PjmEmptyState(
+                            icon = iconPack.stateWarning,
+                            title = stringResource(R.string.chat_unavailable_title),
+                            description = state.unavailable,
+                            actionLabel = stringResource(R.string.chat_go_settings),
+                            actionIcon = iconPack.settings,
+                            onAction = onOpenSettings,
+                        )
+                    }
+
+                // 已配置但还没有对话：给示例问题，别让人自己想第一句
+                state.isEmpty ->
+                    EmptyChatPrompts(iconPack = iconPack, onPick = { inputText = it })
+
+                else ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val copyCode = rememberCopyAction()
+                        // 连续的同名工具回执合成一组显示。
+                        //
+                        // ### 为什么必须合
+                        // 模型排查问题时会把同一个工具连着调很多次
+                        // （换个 keyword、换个行数再查一遍）。实测一次排查
+                        // 连出 10 行一模一样的「工具 read_app_log 的结果」——
+                        // 每行都只是一个可展开的壳，整屏被这些壳占满，
+                        // 真正的答案被顶到屏幕外。
+                        //
+                        // 合成一组后：一行「工具 read_app_log ×10」，点开是 10 段原始输出。
+                        // 信息一条没少，但视觉上只占一行。
+                        val displayItems = remember(state.messages) { groupToolRuns(state.messages) }
+                        // 最后一条**助手**消息（不是最后一条消息：尾部可能有工具回执）。
+                        // 实时用量只该挂在它身上，不能挂到历史回答上。
+                        val lastAssistantId =
+                            remember(state.messages) {
+                                state.messages.lastOrNull { it.role == ChatViewModel.ROLE_ASSISTANT }?.id
+                            }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
+                            contentPadding = PaddingValues(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(
+                                items = displayItems,
+                                key = { it.key },
+                                // contentType 让 Compose 知道哪些项可以复用：
+                                // 结构不同的项不能复用（否则会把用户气泡的约束套到模型消息上）。
+                                contentType = { it.contentType },
+                            ) { item ->
+                                when (item) {
+                                    is ChatDisplayItem.Single ->
+                                        MessageBubble(
+                                            message = item.message,
+                                            iconPack = iconPack,
+                                            liveUsage = state.lastUsage,
+                                            liveRounds = state.lastRounds,
+                                            lastAssistantId = lastAssistantId,
+                                            onRegenerate = viewModel::regenerate,
+                                            onCopyCode = copyCode,
+                                        )
+
+                                    is ChatDisplayItem.ToolGroup ->
+                                        ToolResultGroup(
+                                            messages = item.messages,
+                                            iconPack = iconPack,
+                                        )
+                                }
+                            }
+                            if (streaming.isNotEmpty()) {
+                                item(key = "streaming", contentType = "streaming") {
+                                    StreamingBubble(text = streaming, onCopyCode = copyCode)
+                                }
+                            }
+                            if (state.isBusy && streaming.isEmpty()) {
+                                item(key = "thinking", contentType = "thinking") { ThinkingBubble() }
+                            }
+                            state.error?.let { error ->
+                                item(key = "error", contentType = "error") {
+                                    ErrorRow(error = error, iconPack = iconPack)
+                                }
+                            }
+                        }
+
+                        // 「回到底部」：用户往上翻了才出现
+                        if (!atBottom) {
+                            val scope = rememberCoroutineScope()
+                            ScrollToBottomButton(
+                                iconPack = iconPack,
+                                onClick = {
+                                    scope.launch {
+                                        val lastIndex = listState.layoutInfo.totalItemsCount - 1
+                                        if (lastIndex >= 0) {
+                                            listState.animateScrollToItem(lastIndex)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                            )
+                        }
+                    }
+            }
+        }
+
+        ChatInputBar(
+            enabled = state.configured && !state.isBusy,
+            busy = state.isBusy,
+            text = inputText,
+            onTextChange = { inputText = it },
+            iconPack = iconPack,
+            onSend = viewModel::send,
+            onStop = viewModel::stop,
+        )
+    }
+
+    if (showSessionList) {
+        ChatSessionDialog(
+            sessions = sessions,
+            currentSessionId = state.sessionId,
+            iconPack = iconPack,
+            onOpen = viewModel::openSession,
+            onDelete = viewModel::deleteSession,
+            onClearAll = viewModel::clearAll,
+            onDismiss = { showSessionList = false },
+        )
+    }
+
+    if (showPersonaPicker) {
+        PersonaPickerDialog(
+            book = state.personaBook,
+            sessionPersonaId = state.sessionPersonaId,
+            iconPack = iconPack,
+            onPick = { personaId ->
+                viewModel.setSessionPersona(personaId)
+                showPersonaPicker = false
+            },
+            onDismiss = { showPersonaPicker = false },
+        )
+    }
+}
+
+/**
+ * 顶栏：标题 + 当前模型与人格 + 会话列表入口 + 新建会话。
+ *
+ * ### 为什么标题下面要写当前模型
+ * 「现在是哪个模型在回答」是聊天页最该回答的问题之一，而它原来在任何地方都看不到 ——
+ * 用户切换服务、切换模型、思考强度之后，界面上**没有任何反馈**，
+ * 只有回答风格变了。真出了问题（选错模型、选了个嵌入模型）也没法当场发现。
+ *
+ * 放成标题下的**小字副标题**而不是独占一行：它是常驻信息，
+ * 占一整行会把聊天内容顶下去；小字在扫视时能读到，又不会抢戏。
+ *
+ * ### 人格为什么也在副标题里，而且可点
+ * 人格是**最容易忘记自己设过什么**的配置：设完之后界面上没有任何痕迹，
+ * 用户只会觉得「这个 AI 今天说话怪怪的」。写进副标题是让它常驻可见；
+ * 点一下就切换到另一个，不用跑进设置页 —— 换人格是**对话级**的操作，
+ * 离开聊天页去改，回来上下文还得重新找。
+ */
+@Composable
+internal fun ChatTopBar(
+    iconPack: IconPack,
+    modelLabel: String,
+    providerLabel: String,
+    personaLabel: String,
+    onNewSession: () -> Unit,
+    onOpenSessions: () -> Unit,
+    onOpenPersonas: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                // 状态栏高度必须让出来：ChatScreen 自己不画 Scaffold，
+                // 没有这行标题就会画到状态栏底下，被时间和电量图标压住
+                // （实测就是这样，「聊天」两个字和「16:05」叠在一起）。
+                .statusBarsPadding()
+                .padding(start = PjmSpacing.ScreenGutter, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.chat_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            if (modelLabel.isNotBlank()) {
+                // 单行 + 省略：模型名可能很长（`codearts/deepseek-v4.1-flash-1017`），
+                // 换行会把顶栏撑高，顶掉第一条消息。
+                Text(
+                    text = if (providerLabel.isNotBlank()) "$providerLabel · $modelLabel" else modelLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // 人格 chip：点开切换。
+        // 用 chip 而不是再放一个图标按钮 —— 顶栏右侧已经有两个图标，
+        // 第三个会挤成一条；而人格是「当前状态」，与那两个「动作」不是一类东西。
+        //
+        // 名字为空时显示「未命名」而**不是隐藏整块**：人格没起名是很常见的情形
+        // （直接写风格就开始用），隐藏掉等于用户切了人格却看不到任何痕迹。
+        PersonaChip(
+            label = personaLabel.ifBlank { stringResource(R.string.ai_personas_untitled) },
+            iconPack = iconPack,
+            onClick = onOpenPersonas,
+        )
+        Spacer(Modifier.width(4.dp))
+        PjmIconButton(
+            icon = iconPack.actionMore,
+            contentDescription = stringResource(R.string.ai_action_sessions),
+            onClick = onOpenSessions,
+        )
+        PjmIconButton(
+            icon = iconPack.actionNewChat,
+            contentDescription = stringResource(R.string.chat_new_session),
+            onClick = onNewSession,
+        )
+    }
+}

@@ -56,7 +56,7 @@ import com.dhhxfggg.pjm.ui.viewmodel.AiPersonasViewModel
 /**
  * 人格管理页的**层内导航状态**，由设置页持有。
  *
- * 与 [AiProvidersNavState] 完全同构：本页不画顶栏，顶栏标题与返回键交给父级，
+ * 与 [com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersNavState] 完全同构：本页不画顶栏，顶栏标题与返回键交给父级，
  * 否则屏幕上会出现两个返回箭头。
  *
  * @property detailId 正在编辑的人格 id；null 表示在列表层

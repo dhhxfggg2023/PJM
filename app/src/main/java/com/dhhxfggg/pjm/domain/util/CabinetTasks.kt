@@ -196,7 +196,7 @@ object CabinetTasks {
      * 广播缓存清除，并同时清掉常驻的分类列表缓存。
      *
      * 缓存失效动作由上层通过 [onCacheInvalidate] 回调注入（#32）：
-     * domain 层直接调用 data 层��� [CategoryListCache] 是分层倒置 ——
+     * domain 层直接调用 data 层的 [CategoryListCache] 是分层倒置 ——
      * domain 不该知道 data 层有哪个缓存实现。
      */
     fun notifyCacheCleared() {

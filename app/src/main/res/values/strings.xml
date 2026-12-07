@@ -3,10 +3,7 @@
     <string name="app_name">PJM</string>
 
     <!-- Actions -->
-    <string name="action_clear_cache">清空缓存</string>
     <string name="action_select_all">全选</string>
-    <string name="action_batch_select">批量选择</string>
-    <string name="action_export_short">导出</string>
     <string name="action_share">分享</string>
     <string name="toast_share_packed">文件过多，已打包成一个容器分享</string>
     <string name="action_open">打开</string>
@@ -18,13 +15,10 @@
     <string name="action_pack_and_encrypt">🔒 打包并混淆</string>
     <string name="action_extract_now">立即提取</string>
     <string name="action_close">关闭</string>
-    <string name="action_shred_now">立即粉碎</string>
-    <string name="action_grant_now">立即授权</string>
     <string name="action_skip_permission">暂不授予，仅使用本地资源柜</string>
     <string name="action_open_settings">前往系统设置确认权限</string>
     <string name="action_dismiss">知道了</string>
     <string name="action_repair_now">立即修复</string>
-    <string name="action_confirm_cleanup">确认清理</string>
     <string name="action_import_bili_now">立即合并入库</string>
     <string name="action_import_bili_merged_now">立即入库</string>
 
@@ -35,16 +29,12 @@
     <string name="shortcut_cabinet_long">打开文件柜查看已还原文件</string>
 
     <!-- Status & Progress -->
-    <string name="status_ready">就绪</string>
     <string name="status_processing">正在处理文件…</string>
     <string name="status_storing">正在存放…</string>
     <string name="status_encrypting">正在混淆…</string>
     <string name="status_decrypting">正在解密: %1$s</string>
-    <string name="status_storing_with_progress">正在存放 (%1$d%%)</string>
     <string name="status_encrypt_success">混淆完成</string>
-    <string name="status_cache_cleared">缓存已清空</string>
     <string name="status_export_success">成功导出资源</string>
-    <string name="status_processing_split_volume">正在处理混淆分卷: %1$s</string>
     <string name="status_ingesting_file">正在入库: %1$s</string>
     <string name="status_updating_index">正在更新索引…</string>
     <string name="status_all_tasks_complete">任务全部完成</string>
@@ -80,28 +70,18 @@
     <string name="status_verifying_fingerprints">正在校验指纹…</string>
 
     <!-- Errors -->
-    <string name="error_encrypt_failed">混淆失败: %1$s</string>
-    <string name="error_decrypt_failed">解密失败: %1$s</string>
-    <string name="error_open_file_failed">无法打开文件: %1$s</string>
-    <string name="error_delete_failed">删除失败: %1$s</string>
     <string name="toast_batch_delete_failed">删除失败，文件仍完整保留在库中，请重试</string>
-    <string name="error_export_failed">导出失败: %1$s</string>
     <string name="error_read_failed">读取失败</string>
     <string name="error_processing_failed">处理失败: %1$s</string>
     <string name="error_insufficient_storage_extract">磁盘空间不足以进行解压预处理</string>
     <string name="error_unsupported_preview">不支持在应用内查看此类型</string>
     <string name="action_open_with_system">用系统应用打开</string>
-    <string name="viewer_text_empty">（空文件）</string>
     <string name="viewer_text_paginating">正在排版…</string>
     <string name="audio_sleep_timer">定时关闭</string>
-    <string name="viewer_text_truncated">文件较大，只显示前 3MB</string>
     <string name="error_media_load_failed">无法加载媒体内容</string>
     <string name="error_export_failed_simple">导出失败</string>
-    <string name="error_password_empty">密码不能为空</string>
 
     <!-- File Explorer & Selection -->
-    <string name="empty_folder">文件夹为空或无法访问</string>
-    <string name="selected_count">已选择 %1$d 项</string>
     <string name="share_to_pjm">分享到 PJM</string>
     <string name="cat_pjm_display">PJM 混淆包</string>
     <string name="cat_images_display">图片库</string>
@@ -119,8 +99,6 @@
 
     <!-- Dialogs -->
     <string name="dialog_delete_title">确认删除</string>
-    <string name="toast_file_deleted">文件已删除</string>
-    <string name="toast_batch_processed">已处理 %1$d 个文件</string>
     <string name="toast_original_files_deleted">原文件已成功清理</string>
     <string name="dialog_title_encrypted_archive">加密归档</string>
     <string name="dialog_msg_password_required">文件 %1$s 已加密，请输入密码：</string>
@@ -146,8 +124,6 @@
     <string name="dialog_delete_msg_discovery">确定要永久移除这项资源吗？</string>
     <string name="dialog_title_details">详情</string>
     <string name="dialog_title_shred_confirm">安全粉碎确认</string>
-    <string name="dialog_delete_msg_single">确定要永久抹除此项资源吗？</string>
-    <string name="dialog_delete_msg_batch">确定要抹除选中的 %1$d 个文件吗？</string>
     <string name="toast_ingest_summary">导入完成：成功 %1$d · 跳过 %2$d</string>
     <string name="toast_ingest_summary_failed">导入完成：成功 %1$d · 跳过 %2$d · 失败 %3$d</string>
     <string name="toast_encrypt_volumes">混淆完成：生成 %1$d 个分卷</string>
@@ -163,7 +139,6 @@
     <string name="dialog_msg_bili_merged_found_count">发现 %1$d 个视频文件（含子文件夹），请选择：</string>
 
     <!-- Settings -->
-    <string name="setting_category_automation_cabinet">自动化与存放</string>
     <string name="setting_auto_delete_original">存放后自动清理原图</string>
     <string name="setting_auto_delete_original_desc">进入资源柜，原件即消失（需系统授权）</string>
     <string name="action_store_and_classify">📥 存放并自动分类</string>
@@ -179,7 +154,6 @@
     <string name="audio_app_volume">应用内音量</string>
     <string name="settings_group_content">内容与导入</string>
     <string name="settings_group_data">数据与维护</string>
-    <string name="settings_cat_appearance">个性化外观</string>
     <string name="settings_label_theme">显示主题</string>
     <string name="theme_system">系统默认</string>
     <string name="theme_light">明亮模式</string>
@@ -191,14 +165,8 @@
     <string name="dialog_title_factory_reset_confirm">恢复出厂设置</string>
     <string name="dialog_msg_factory_reset_confirm">将重置所有个性化设置（主题、背景、自动删除等），不影响已存文件。确定继续？</string>
     <string name="action_confirm_reset">确认重置</string>
-    <string name="toast_settings_reset">已恢复出厂设置</string>
     <string name="settings_title_bg_opacity">背景亮度</string>
-    <string name="settings_title_custom_font">自定义应用字体</string>
-    <string name="settings_desc_font_enabled">当前已启用自定义字体</string>
-    <string name="settings_desc_font_disabled">选择 .ttf 字体文件</string>
-    <string name="settings_title_clear_font">清除自定义字体</string>
     <string name="settings_title_ui_scale">全局 UI 缩放</string>
-    <string name="settings_cat_assets">资产深度管理</string>
     <string name="settings_label_grid_columns">文件柜宫格列数</string>
     <string name="settings_title_auto_extract">压缩包自动提取入库</string>
     <string name="settings_desc_auto_extract">存入 ZIP/7z/RAR 时自动将其解压并分类存储</string>
@@ -217,32 +185,19 @@
     <string name="status_random_pick">正在从图片库随机抽取图片…</string>
     <string name="toast_random_pick_empty">图片库中暂无可用图片</string>
     <string name="toast_random_pick_done">已随机混淆 %1$d 张图片到 PJM 库</string>
-    <string name="settings_title_bili_import">Bilibili 视频导入</string>
-    <string name="settings_desc_bili_import">扫描并合并 B站 离线缓存</string>
     <string name="settings_title_bili_merged_import">导入已合并视频</string>
     <string name="settings_desc_bili_merged_import">选择目录，将其中（含子文件夹）的已合并视频文件存入 B站视频分类</string>
-    <string name="setting_bili_merged_auto_delete">导入已合并视频后删除源文件</string>
-    <string name="setting_bili_merged_auto_delete_desc">存入保险柜后，物理删除源目录中的视频文件</string>
     <string name="settings_title_bili_auto_delete">导入后自动删除源文件</string>
     <string name="settings_desc_bili_auto_delete">B站视频导入成功后，物理删除原始缓存/源文件</string>
     <string name="toast_operation_in_progress">操作进行中，请稍候</string>
-    <string name="shizuku_title">Shizuku 特权访问</string>
-    <string name="shizuku_desc_not_installed">未安装 Shizuku，点击前往安装（需配合无线调试）</string>
-    <string name="shizuku_desc_not_running">Shizuku 未启动，点击打开 Shizuku 并启动服务</string>
-    <string name="shizuku_desc_no_permission">Shizuku 已运行，点击授予 PJM 访问权限</string>
-    <string name="shizuku_desc_ready">Shizuku 已就绪，B站 缓存可直接访问</string>
     <string name="settings_title_clean_duplicates">清理重复内容</string>
     <string name="settings_desc_clean_duplicates">扫描并移除库内完全一致的冗余文件</string>
     <string name="settings_title_integrity_check">完整性校验</string>
     <string name="settings_desc_integrity_check">验证库内文件是否损坏或丢失</string>
-    <string name="settings_cat_system">系统与维护</string>
     <string name="settings_title_clear_cache_all">清理缓存与临时文件</string>
-    <string name="settings_desc_clear_cache_all">仅清理临时缓存，保留缩略图、感知指纹与灰度缓存</string>
     <string name="toast_system_cleaned">系统清理完成</string>
     <string name="settings_title_export_logs">导出诊断日志</string>
     <string name="settings_title_factory_reset">恢复出厂设置</string>
-    <string name="toast_custom_font_applied">自定义字体已应用，建议重启App以获得最佳效果</string>
-    <string name="toast_font_load_failed">字体加载失败</string>
     <string name="toast_no_duplicates">库内未发现内容重复项</string>
     <string name="toast_bili_merged_empty">未在选定目录识别到视频文件</string>
 
@@ -254,8 +209,6 @@
     <string name="label_selected_count">已选中 %1$d 项</string>
     <string name="label_enter_password">输入解压/访问密码</string>
     <string name="label_reclaimable_space">可回收空间: %1$s</string>
-    <string name="label_seek_forward">快进 +5%</string>
-    <string name="label_seek_backward">后退 -5%</string>
 
     <!-- Messages -->
     <string name="msg_integrity_ok">系统一切正常，所有文件完整。</string>
@@ -266,7 +219,6 @@
     <string name="msg_integrity_unchecked">另有 %1$d 个文件尚未建立指纹，未参与本次校验。</string>
     <string name="msg_integrity_unchecked_only">%1$d 个文件尚未建立指纹，未参与校验，不能据此判断完整性。</string>
     <string name="msg_integrity_unchecked_advice">这不算损坏：这些文件只是还没算过内容指纹。可先“清除重复内容”完成指纹计算后再自检。</string>
-    <string name="msg_duplicates_found">扫描完成，发现 %1$d 个冗余副本（含原图/缩略图感知查重）。</string>
     <string name="msg_duplicates_cleanup_info">左右对比确认无误后再删除。默认勾选建议删除项，取消勾选可保留。</string>
     <string name="label_duplicate_group">第 %1$d 组 · %2$d 张</string>
     <string name="label_recommended_keep">推荐保留：%1$s</string>
@@ -281,7 +233,6 @@
     <string name="strength_strong_desc">密码非常安全</string>
 
     <!-- Permissions -->
-    <string name="permission_title">权限申请</string>
     <string name="permission_header">需要文件访问权限</string>
     <string name="permission_msg_1">为了管理哔哩哔哩缓存并执行深度清理，应用需要获得“允许访问所有文件”权限。</string>
     <string name="permission_msg_2">请在接下来的设置页面中开启此权限，否则部分核心功能将无法运行。</string>
@@ -309,20 +260,14 @@
     <string name="settings_title_ai">AI 助手</string>
     <string name="settings_desc_ai_not_configured">未配置服务地址与模型名</string>
     <string name="settings_desc_ai_configured">%1$s</string>
-    <string name="ai_group_service">服务</string>
-    <string name="ai_group_credential">凭据</string>
     <string name="ai_label_base_url">服务地址</string>
     <string name="ai_desc_base_url">OpenAI 兼容接口的地址，例如 https://api.deepseek.com</string>
-    <string name="ai_label_model">模型名</string>
-    <string name="ai_desc_model">例如 deepseek-chat、gpt-4o-mini</string>
     <string name="ai_label_api_key">API Key</string>
     <string name="ai_desc_api_key">用 AndroidKeyStore 加密保存；本机模型（Ollama）可留空</string>
     <string name="ai_action_save_api_key">保存 Key</string>
     <string name="ai_action_clear_api_key">清除 Key</string>
     <string name="ai_key_saved">API Key 已保存</string>
-    <string name="ai_key_cleared">API Key 已清除</string>
     <string name="ai_key_save_failed">API Key 保存失败</string>
-    <string name="ai_key_not_available">设备密钥库不可用，无法安全保存 API Key</string>
     <string name="ai_group_permission">授权范围</string>
     <string name="ai_desc_permission_intro">AI 能做的事和你能做的一样多，区别是每一类都要你点头。关掉的类别等于不存在；开着的类别每次执行前会弹卡片问你。</string>
     <string name="ai_allow_read_meta">读取资源柜清单</string>
@@ -337,8 +282,6 @@
     <string name="ai_desc_allow_delete">从资源柜删条目。会要求核对文件名才放行。</string>
     <string name="ai_allow_system">系统级操作</string>
     <string name="ai_desc_allow_system">备份、导出、清理缓存这类跨应用动作。</string>
-    <string name="ai_group_approval">待批准的请求</string>
-    <string name="ai_desc_approval_intro">AI 想做有副作用的操作时会在这里问你。离开聊天页也照样会弹。</string>
     <string name="ai_approval_title">AI 想执行一步操作</string>
     <string name="ai_approval_action_class">动作类别：%1$s</string>
     <string name="ai_approval_arguments">将要传入的参数</string>
@@ -366,7 +309,6 @@
     <string name="ai_personas_label_rules">硬性约束</string>
     <string name="ai_personas_desc_rules">一行一条。例如：不要给出删除文件的建议。</string>
     <string name="ai_personas_saved">人格已保存</string>
-    <string name="ai_personas_save_failed">人格保存失败</string>
     <string name="ai_personas_is_default_desc">这是默认人格：所有没有单独指定人格的对话都用它。</string>
     <string name="ai_personas_not_default_desc">这份人格已保存，但只有设为默认、或某个对话单独选中它时才会生效。</string>
     <string name="ai_personas_delete">删除这份人格</string>
@@ -377,7 +319,6 @@
     <string name="chat_persona_follow_default">跟随默认</string>
     <string name="chat_persona_dialog_title">这个对话用哪份人格</string>
     <string name="chat_persona_dialog_desc">只影响这个对话，其它对话各用各的。默认人格在「设置 → AI 助手 → 人格」里改。</string>
-    <string name="chat_persona_applied">已切换这个对话的人格</string>
     <string name="ai_desc_history">对话记录明文存在本机，不参与云备份</string>
     <string name="ai_action_clear_history">清除全部对话记录</string>
     <string name="ai_clear_history_confirm_title">清除全部对话记录</string>
@@ -535,7 +476,6 @@
     <!-- 压缩包解压 -->
     <string name="status_archive_failed">压缩包解压失败，已按原文件存入：%1$s</string>
     <!-- 应用接管（MediaStore 观察者：新保存的文件自动混淆入库并删除原文件） -->
-    <string name="settings_cat_app_takeover">应用接管</string>
     <string name="settings_title_app_takeover">接管保存到相册</string>
     <string name="settings_desc_app_takeover_summary">已接管 %1$d 个应用</string>
     <string name="settings_desc_app_takeover_off">未接管任何应用</string>
@@ -559,7 +499,6 @@
     <string name="takeover_picker_hint">勾选后点底部按钮添加。只显示未接管的应用。</string>
     <string name="takeover_picker_loading">正在读取应用列表…</string>
     <string name="takeover_picker_empty">没有可添加的应用</string>
-    <string name="takeover_picker_managed">已接管</string>
     <string name="takeover_picker_add">添加选中 (%1$d)</string>
     <string name="cabinet_channel_service">PJM 资源柜</string>
     <string name="cabinet_channel_service_desc">入库与混淆任务的进度通知（常驻，静音）</string>
@@ -576,9 +515,7 @@
     <string name="takeover_query_failed_text">无法读取相册索引，接管已暂停推进（不会跳过文件，恢复后从上次位置继续）。</string>
     <string name="takeover_permission_restricted_title">应用接管受限</string>
     <string name="takeover_permission_restricted_text">缺少「所有文件访问」权限，新保存的文件可能读不出来</string>
-    <string name="takeover_permission_restricted_bigtext">接管正在运行，但没有「所有文件访问」权限也没有特权服务，读取相册里的新文件会被系统拒绝。点开此通知去开启权限；已入库的文件不受影响。</string>
     <string name="takeover_service_text_restricted">接管受限：%1$d 个应用待接管，点开 PJM 开启「所有文件访问」</string>
-    <string name="takeover_failure_bigtext">文件已经安全存进 PJM。点开此通知可重新尝试删除相册里的原文件；也可以在系统相册里手动删除。</string>
     <string name="takeover_background_title">后台运行</string>
     <string name="takeover_status_battery_ok">电池优化：已允许</string>
     <string name="takeover_status_battery_off">电池优化：未允许（点下面「允许后台运行」）</string>
@@ -590,8 +527,6 @@
     <string name="takeover_status_verdict_bad">后台已经停了：最近一次扫描在 %1$d 分钟前，说明开关还没生效，或被系统清理杀了。</string>
     <string name="takeover_status_verdict_none">还没有后台扫描记录：打开一次 App 让服务跑起来后再看。</string>
     <string name="takeover_status_hint">部分系统的省电 / 后台开关没有开放给第三方读取，所以这里用实际扫描心跳判断：改完设置后，只要「最近扫描」一直在 3 分钟内、且不再出现新的「系统中断」，就说明已经生效。</string>
-    <string name="takeover_background_ok">电池优化已允许，但这通常还不够：部分系统还有单独的「后台耗电 / 智能省电」限制，锁屏后仍会冻结后台进程。请在下面的系统电池设置里把 PJM 设为「允许后台运行 / 后台高耗电」。划掉最近任务也可能直接停止 PJM，建议锁定卡片。</string>
-    <string name="takeover_background_off">系统「电池优化」还没允许 PJM 后台运行。锁屏一段时间后系统会冻结后台进程，接管会停下来（只有打开 PJM 才补上）。</string>
     <string name="takeover_background_allow">允许后台运行</string>
     <string name="takeover_background_allow_desc">在系统弹窗里选择「允许」</string>
     <string name="takeover_background_battery_page">系统电池设置</string>
@@ -715,14 +650,8 @@
     <string name="cd_toggle_portrait">切换竖屏</string>
     <string name="cd_toggle_fullscreen">切换全屏</string>
     <string name="audio_default_title">PJM 音频</string>
-    <string name="cd_shuffle">随机播放</string>
-    <string name="player_shuffle_short">随机</string>
     <string name="cd_previous">上一首</string>
     <string name="cd_next">下一首</string>
-    <string name="cd_repeat_one">单曲循环</string>
-    <string name="cd_repeat_all">列表循环</string>
-    <string name="player_repeat_one_short">单曲</string>
-    <string name="player_repeat_all_short">循环</string>
     <!-- 音频播放模式（四态单一枚举，一个按钮轮换）：顺序 / 列表循环 / 单曲循环 / 随机 -->
     <string name="play_mode_sequential">顺序播放</string>
     <string name="play_mode_repeat_all">列表循环</string>
@@ -744,8 +673,6 @@
     <string name="reader_theme_contrast">高对比</string>
     <string name="reader_cd_toc">目录与书签</string>
     <string name="reader_cd_settings">阅读设置</string>
-    <string name="reader_bookmarked">已书签</string>
-    <string name="reader_bookmark">书签</string>
     <string name="reader_add_bookmark">标记书签</string>
     <string name="reader_remove_bookmark">取消书签</string>
     <string name="reader_bookmarks_empty">还没有书签。点右上角书签图标，把当前页加入书签，下次从这里继续。</string>
@@ -783,24 +710,18 @@
     <string name="cd_increase">增大</string>
     <string name="ai_providers_title">模型服务</string>
     <string name="ai_providers_add">添加服务</string>
-    <string name="ai_providers_edit">编辑</string>
     <string name="ai_providers_in_use">使用中</string>
     <string name="ai_providers_set_active">设为当前</string>
     <string name="ai_providers_enable">启用</string>
-    <string name="ai_providers_disable">停用</string>
     <string name="ai_providers_empty_title">还没有配置 AI 服务</string>
     <string name="ai_providers_empty_desc">从预设里选一个服务，填上 API Key 就能开始对话。</string>
     <string name="ai_providers_pick_preset">选择服务</string>
-    <string name="ai_providers_edit_title">编辑服务</string>
     <string name="ai_providers_label_name">显示名称</string>
     <string name="ai_providers_no_model">未设置模型名</string>
     <string name="ai_providers_no_url">未设置服务地址</string>
     <string name="ai_providers_no_key">未填写 API Key</string>
     <string name="ai_providers_no_key_needed">本机模型，无需 API Key</string>
     <string name="ai_providers_fetch_models">拉取模型列表</string>
-    <string name="ai_providers_fetching">拉取中…</string>
-    <string name="ai_providers_models_empty">没有拉到模型，可手动输入</string>
-    <string name="ai_providers_models_failed">拉取失败，可手动输入</string>
     <string name="ai_providers_models_failed_hint">拉取失败：服务可能不支持 /models 接口，或地址/Key 不对。可以直接手动输入模型名。</string>
     <!-- 识别失败的分档提示：每一条都告诉用户下一步该做什么，而不是「失败了」 -->
     <string name="ai_providers_detect_unauthorized">服务返回 %1$d：Key 无效或还没保存。填好 Key 再点「拉取模型列表」。</string>
@@ -817,7 +738,6 @@
     <string name="ai_providers_get_key">去服务商网站获取 API Key</string>
     <string name="ai_providers_cannot_open_browser">没有找到可打开链接的浏览器</string>
     <string name="ai_providers_test">测试连通性</string>
-    <string name="ai_providers_more">更多操作</string>
     <string name="ai_providers_test_ok">连通正常</string>
     <string name="ai_providers_test_ok_desc">服务已响应，下面是模型的实际回话：</string>
     <string name="ai_providers_test_fail">连不通</string>
@@ -827,14 +747,9 @@
     <string name="ai_providers_detecting">正在识别可用模型…</string>
     <string name="ai_providers_detect_failed">没能识别模型，请检查地址或 Key</string>
     <string name="ai_providers_retry_detect">重新识别</string>
-    <string name="ai_providers_models">模型</string>
-    <string name="ai_providers_models_count">%1$d 个模型</string>
-    <string name="ai_providers_current_model">当前模型</string>
-    <string name="ai_providers_pick_model">选择模型</string>
     <string name="ai_providers_reasoning">思考强度</string>
     <string name="ai_providers_reasoning_off">不指定</string>
     <string name="ai_providers_reasoning_hint">留「不指定」时使用服务端默认。不同模型支持档位不同，选了不支持的档位会调用失败。</string>
-    <string name="ai_providers_reasoning_prefix">思考强度 · %1$s</string>
     <string name="ai_reasoning_none">无</string>
     <string name="ai_reasoning_low">低</string>
     <string name="ai_reasoning_medium">中</string>
@@ -848,8 +763,6 @@
     <string name="ai_providers_section_actions">操作</string>
     <string name="ai_providers_key_set">已保存</string>
     <string name="ai_providers_key_unset">未保存</string>
-    <string name="ai_providers_edit_key">填写 API Key</string>
-    <string name="ai_providers_change_key">更换 API Key</string>
     <string name="ai_providers_delete">删除这个服务</string>
     <string name="ai_providers_switch_confirm">设为当前使用</string>
     <string name="ai_providers_disabled">已停用</string>

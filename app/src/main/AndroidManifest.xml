@@ -85,7 +85,12 @@
 
         <service android:name=".domain.service.CabinetService" android:enabled="true" android:exported="false" android:foregroundServiceType="dataSync" />
 
-        <!-- 媒体播放服务（Media3）：给系统媒体控件、锁屏与蓝牙键用 -->
+        <!-- 媒体播放服务（Media3）：给系统媒体控件、锁屏与蓝牙键用。
+             exported="true" 是 Media3 的**硬性要求** —— 系统媒体控件、锁屏、
+             蓝牙耳机按键都要能绑定到这个服务；设成 false 则彻底失联。
+             lint 的 ExportedService 警告在此处不必处理：访问控制在 onGetSession
+             里做（MediaSessionTrust.isTrustedController 校验 controllerInfo，
+             只放行系统与白名单包），有 MediaSessionTrustDeviceTest 守着。 -->
         <service
             android:name=".domain.service.AudioPlaybackService"
             android:exported="true"

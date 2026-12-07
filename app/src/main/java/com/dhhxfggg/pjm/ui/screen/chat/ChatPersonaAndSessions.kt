@@ -1,0 +1,398 @@
+package com.dhhxfggg.pjm.ui.screen.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.data.model.ChatSessionEntity
+import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
+import com.dhhxfggg.pjm.ui.component.DangerActionButton
+import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.rememberIconPack
+
+/**
+ * 顶栏上的人格标签。
+ */
+@Composable
+internal fun PersonaChip(
+    label: String,
+    iconPack: IconPack,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = AppShapes.pill,
+        color = scheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = iconPack.persona,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 切换这个对话的人格。
+ *
+ * ### 只有一份人格时不显示弹窗
+ * 那时唯一的选择是「跟随默认」，而当前生效的也正是它 ——
+ * 弹窗里只有一个已选中的选项，纯属多余。（入口本身会被上层隐藏。）
+ *
+ * ### 「跟随默认」为什么单独一行
+ * 它是**不指定**，与「指定某一份」是两种语义：默认人格以后改了，
+ * 跟随的对话跟着变，指定过的不会。混在一起用户没法表达这个区别。
+ */
+@Composable
+internal fun PersonaPickerDialog(
+    book: AiPersonaBook,
+    sessionPersonaId: String?,
+    iconPack: IconPack,
+    onPick: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.chat_persona_dialog_title),
+        confirmButton = {
+            TextActionButton(text = stringResource(R.string.ai_cancel), onClick = onDismiss)
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.chat_persona_dialog_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                item(key = "follow") {
+                    PersonaOptionRow(
+                        icon = iconPack.persona,
+                        title = stringResource(R.string.chat_persona_follow_default),
+                        // 把「默认者是谁」写出来：否则选了「跟随默认」之后
+                        // 用户不知道实际生效的是哪一份。
+                        subtitle =
+                            book.resolve(null).let {
+                                it.name.ifBlank { it.persona.trim() }.ifBlank {
+                                    stringResource(R.string.ai_personas_untitled)
+                                }
+                            },
+                        selected = sessionPersonaId == null,
+                        onClick = { onPick(null) },
+                    )
+                }
+                items(book.personas, key = { it.id }) { persona ->
+                    PersonaOptionRow(
+                        icon = iconPack.persona,
+                        title = persona.name.ifBlank { stringResource(R.string.ai_personas_untitled) },
+                        subtitle = persona.persona.trim().ifBlank { null },
+                        trailing =
+                            if (persona.id == book.defaultId) {
+                                stringResource(R.string.ai_personas_default)
+                            } else {
+                                null
+                            },
+                        selected = persona.id == sessionPersonaId,
+                        onClick = { onPick(persona.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 人格弹窗里的一行 */
+@Composable
+internal fun PersonaOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    trailing: String? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.inner)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(17.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) scheme.primary else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (trailing != null) {
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        if (selected) {
+            Icon(
+                imageVector = rememberIconPack().actionCheck,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 会话列表弹窗。
+ *
+ * 聊天记录明文存在本机，所以「删一个会话」与「清空全部」都属于不可逆操作 ——
+ * 「清空全部」必须二次确认，删单个会话只删自己刚点的那个，风险面小。
+ */
+@Composable
+internal fun ChatSessionDialog(
+    sessions: List<ChatSessionEntity>,
+    currentSessionId: String?,
+    iconPack: IconPack,
+    onOpen: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.ai_action_sessions),
+        confirmButton = {
+            TextActionButton(text = stringResource(R.string.ai_cancel), onClick = onDismiss)
+        },
+        dismissButton = {
+            if (sessions.isNotEmpty()) {
+                DangerActionButton(
+                    text = stringResource(R.string.ai_action_clear_history),
+                    onClick = { showClearConfirm = true },
+                )
+            }
+        },
+    ) {
+        if (sessions.isEmpty()) {
+            Text(
+                text = stringResource(R.string.ai_no_session),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(sessions, key = { it.id }) { session ->
+                    SessionRow(
+                        title = session.title,
+                        updatedAt = session.updatedAt,
+                        active = session.id == currentSessionId,
+                        iconPack = iconPack,
+                        onClick = {
+                            onOpen(session.id)
+                            onDismiss()
+                        },
+                        onDelete = { onDelete(session.id) },
+                    )
+                }
+            }
+        }
+    }
+
+    // 清空全部：二次确认
+    if (showClearConfirm) {
+        PjmAeroDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = stringResource(R.string.ai_clear_history_confirm_title),
+            confirmButton = {
+                DangerActionButton(
+                    text = stringResource(R.string.ai_clear_history_confirm),
+                    onClick = {
+                        showClearConfirm = false
+                        onClearAll()
+                        onDismiss()
+                    },
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = { showClearConfirm = false },
+                )
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.ai_clear_history_confirm_desc, sessions.size),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+/**
+ * 会话列表里的一行：标题 + 时间 + 删除。
+ *
+ * ### 为什么必须带时间
+ * 会话标题取的是第一句话，而用户经常用同一句话开好几个会话
+ *（实测就有三个都叫「资源柜里现在有哪些文件？」）——
+ * 只显示标题的话，列表上是三行**一模一样**的字，根本不知道自己点哪个。
+ * 带上「什么时候聊的」立刻能分辨。
+ *
+ * ### 为什么删除按钮是灰的、且不占满高
+ * 原来用了 `danger = true` 的实心红图标，一行一个，三个红垃圾桶排在列表右侧 ——
+ * **比会话标题本身更吸引视线**，看起来像一个删除面板。
+ * 删除是低频动作，不该抢标题的位置；留灰、只在按下时有反馈即可。
+ */
+@Composable
+internal fun SessionRow(
+    title: String,
+    updatedAt: Long,
+    active: Boolean,
+    iconPack: IconPack,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.inner)
+                .background(if (active) scheme.primaryContainer.copy(alpha = 0.45f) else scheme.surface.copy(alpha = 0.7f))
+                .clickable(onClick = onClick)
+                .padding(start = 14.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (active) scheme.onPrimaryContainer else scheme.onSurface,
+                maxLines = 1,
+            )
+            Text(
+                text = formatSessionTime(updatedAt),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+            )
+        }
+        PjmIconButton(
+            icon = iconPack.actionDelete,
+            contentDescription = stringResource(R.string.action_delete),
+            onClick = onDelete,
+        )
+    }
+}
+
+/**
+ * 会话时间：今天只给时刻，更早给日期。
+ *
+ * 不引 `java.time` 的格式化器：这里只需要「今天 / 昨天 / 月-日」三档，
+ * 手写比拖一个 Formatter 进来更省，也不会因为系统语言变化出现半中半英。
+ */
+internal fun formatSessionTime(millis: Long): String {
+    if (millis <= 0L) return ""
+    val now = java.util.Calendar.getInstance()
+    val then =
+        java.util.Calendar
+            .getInstance()
+            .apply { timeInMillis = millis }
+    val hour = then.get(java.util.Calendar.HOUR_OF_DAY)
+    val minute = then.get(java.util.Calendar.MINUTE)
+    val hhmm = "%02d:%02d".format(hour, minute)
+    if (isSameDay(now, then)) return "今天 $hhmm"
+    now.add(java.util.Calendar.DAY_OF_YEAR, -1)
+    if (isSameDay(now, then)) return "昨天 $hhmm"
+    return "%d-%02d-%02d".format(
+        then.get(java.util.Calendar.YEAR),
+        then.get(java.util.Calendar.MONTH) + 1,
+        then.get(java.util.Calendar.DAY_OF_MONTH),
+    )
+}
+
+/** 两个时刻是否落在同一天 */
+internal fun isSameDay(
+    a: java.util.Calendar,
+    b: java.util.Calendar,
+): Boolean =
+    a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
+        a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)

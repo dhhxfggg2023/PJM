@@ -54,7 +54,7 @@ enum class AiReasoningEffort(
         /**
          * 默认**不发送**这个参数。
          *
-         * 不传时服务端用自己���默认值 —— 那是最不会出错的选择。
+         * 不传时服务端用自己的默认值 —— 那是最不会出错的选择。
          */
         val DEFAULT: AiReasoningEffort? = null
 

@@ -263,6 +263,12 @@ class SettingsManager
                     }
             }
             // 清完后写回一次性迁移标志：恢复出厂设置不应让历史迁移重跑。
+            //
+            // 这里**必须用 commit() 而不是 apply()**，lint 的 ApplySharedPref 警告在此处是误报：
+            // apply() 是异步写盘，调用后立刻返回 —— 用户点完"重置"紧接着强杀进程，
+            // 清空可能永远没落盘，下次启动还是旧设置；或者清空落了、这个迁移标志没落，
+            // 历史迁移会在已被清空的库上重跑一次。
+            // 重置是低频的破坏性操作，多等几毫秒换"确定生效"是对的。
             if (textsMigrated) {
                 miscPrefs.edit().putBoolean("texts_category_migrated", true).commit()
             }
