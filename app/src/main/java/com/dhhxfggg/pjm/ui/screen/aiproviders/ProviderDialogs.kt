@@ -96,13 +96,27 @@ internal fun ReasoningDialog(
                         onClick = { onPick(null) },
                     )
                 }
-                items(model.supportedEfforts, key = { it.wire }) { effort ->
+                // 服务端没声明档位时（OpenAI / DeepSeek 官方接口都不声明），
+                // 退回**完整档位表**让用户自己选。
+                // 旧实现只列 supportedEfforts，而官方接口的 /models 只回 {"id":...} ——
+                // 于是对话框里永远只有「不指定」一项，用户以为这功能坏了。
+                // 代价是选到不支持的档位可能 400，所以下面那段提示必须说清楚。
+                val efforts = model.supportedEfforts.ifEmpty { AiReasoningEffort.entries }
+                items(efforts, key = { it.wire }) { effort ->
                     ReasoningOption(
                         label = effortLabel(effort),
                         selected = model.reasoningEffort == effort,
                         onClick = { onPick(effort) },
                     )
                 }
+            }
+            if (model.supportedEfforts.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.ai_providers_reasoning_undeclared),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
             }
         }
     }

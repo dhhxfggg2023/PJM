@@ -64,7 +64,7 @@ abstract class AppDatabase : RoomDatabase() {
          * 注解拿它当值（编译期常量，KSP 读得到），测试也直接引用它。
          * 不存在「忘了同步」的可能。
          */
-        const val VERSION: Int = 23
+        const val VERSION: Int = 24
 
         /**
          * v9 → v10：新增浏览历史表，供发现页做「没看过优先」。
@@ -358,6 +358,49 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /**
+         * v23 → v24：files 表新增 `perceptualHash`，把视频感知指纹从 `contentHash` 里拆出来。
+         *
+         * ### 为什么要拆
+         * 这一列曾是**一列两义**：普通文件存 MD5，视频查重后存 `fp:时长|宽|高|dHash`。
+         * 两个写入方抢同一列，谁最后写谁赢：
+         *  - 查重跑一遍 → 视频的 MD5 被覆盖成感知指纹；
+         *  - 完整性校验再也找不到可比对的 MD5 → 视频全进「未参与校验」；
+         *  - 用户点「补建指纹」→ MD5 写回去；
+         *  - 下次查重又把 MD5 覆盖掉……
+         * 于是「N 个文件缺指纹」这个数字**永远不收敛**，补建多少次都会重新长出来。
+         *
+         * 拆开之后语义固定：`contentHash` 只存 MD5（完整性校验与字节级查重的唯一依据），
+         * `perceptualHash` 只存视频感知指纹。两边互不覆盖。
+         *
+         * ### 老数据怎么搬
+         * 把 `contentHash` 里带 `fp:` 前缀的值搬进新列，**并把 contentHash 置空**
+         * （那本来就不是 MD5，留着会被当成损坏去比对）。
+         * 置空后这些视频回到「MD5 未建立」，由后台补齐或用户手动「补建指纹」补上 ——
+         * 这是如实的「未校验」，不是假装完整。
+         *
+         * 不带前缀的老视频值无法区分是 MD5 还是早期无前缀感知指纹，
+         * 一律**当作 MD5 保留**：若它其实是感知指纹，下一轮查重会因「大小/mtime 对得上」
+         * 而复用它并写进 perceptualHash；即便被当成 MD5 参与一次完整性比对，
+         * 最坏结果是报一条「内容不一致」，用户可据此重查 —— 不会误删任何文件。
+         */
+        private val MIGRATION_23_24 =
+            object : Migration(23, 24) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `files` ADD COLUMN `perceptualHash` TEXT")
+                    // 先搬值再清空：顺序反了就搬不到了
+                    db.execSQL(
+                        "UPDATE `files` SET `perceptualHash` = `contentHash` " +
+                            "WHERE `contentHash` LIKE 'fp:%'",
+                    )
+                    db.execSQL("UPDATE `files` SET `contentHash` = NULL WHERE `contentHash` LIKE 'fp:%'")
+                    // 新列参与视频查重的分组查询
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_files_perceptualHash` ON `files` (`perceptualHash`)",
+                    )
+                }
+            }
+
+        /**
          * 显式迁移注册表。
          */
         val MIGRATIONS: Array<Migration> =
@@ -376,6 +419,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
     }
 }

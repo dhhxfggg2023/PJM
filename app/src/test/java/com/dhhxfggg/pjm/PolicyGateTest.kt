@@ -55,18 +55,20 @@ class PolicyGateTest {
     }
 
     @Test
-    fun readContent_isSilentWhenUserTurnsItOn() {
-        val gate = PolicyGate(AgentPolicy(allowReadContent = true))
-        val decision = gate.decide(FakeTool("read_app_log", AiActionClass.READ_CONTENT))
-        assertTrue(decision is PolicyGate.Decision.Allowed)
+    fun readMeta_isRejectedWhenUserTurnsReadOff() {
+        // 关掉的开关等于「不给这条路」，不是「每次都问」——
+        // 否则界面上开关的语义就混了。
+        val gate = PolicyGate(AgentPolicy(allowRead = false))
+        val decision = gate.decide(FakeTool("list_cabinet", AiActionClass.READ_META))
+        assertTrue(decision is PolicyGate.Decision.Rejected)
     }
 
     @Test
-    fun readMeta_isRejectedWhenUserTurnsItOff() {
-        // 关掉的开关等于「不给这条路」，不是「每次都问」——
-        // 否则界面上两个开关语义就混了。
-        val gate = PolicyGate(AgentPolicy(allowReadMeta = false))
-        val decision = gate.decide(FakeTool("list_cabinet", AiActionClass.READ_META))
+    fun readContent_isRejectedWhenUserTurnsReadOff() {
+        // 「读」是一个开关管两件事：元数据与正文。关掉之后正文也读不到 ——
+        // 否则关了一半（清单能读、正文能读），用户以为关掉了隐私口子。
+        val gate = PolicyGate(AgentPolicy(allowRead = false))
+        val decision = gate.decide(FakeTool("read_app_log", AiActionClass.READ_CONTENT))
         assertTrue(decision is PolicyGate.Decision.Rejected)
     }
 
@@ -85,42 +87,40 @@ class PolicyGateTest {
         }
     }
 
+    /**
+     * 「改」与「删」是两个开关：关掉「改」不能连带把「删」也关掉，反之亦然。
+     *
+     * 这正是合并开关时最容易写错的地方 —— 两类动作被归进同一个 `when` 分支后，
+     * 一个开关就同时管了两件后果完全不同的事。
+     */
     @Test
-    fun mutatingActions_areRejectedWhenTheirSwitchIsOff() {
-        // 关掉 = 不存在这条路。模型收到拒绝理由后应当改用别的方式。
-        val gate =
-            PolicyGate(
-                AgentPolicy(
-                    allowSettings = false,
-                    allowWriteContent = false,
-                    allowDelete = false,
-                    allowSystem = false,
-                ),
-            )
-        listOf(
-            AiActionClass.WRITE_CONTENT,
-            AiActionClass.DELETE,
-            AiActionClass.SETTINGS,
-            AiActionClass.SYSTEM,
-        ).forEach { actionClass ->
-            val decision = gate.decide(FakeTool("x", actionClass))
-            assertTrue("$actionClass 关掉后必须被拒绝", decision is PolicyGate.Decision.Rejected)
-        }
+    fun modifyAndDelete_areIndependentSwitches() {
+        val modifyOff = PolicyGate(AgentPolicy(allowModify = false))
+        assertTrue(
+            "关掉「改」后改设置必须被拒",
+            modifyOff.decide(FakeTool("x", AiActionClass.SETTINGS)) is PolicyGate.Decision.Rejected,
+        )
+        assertTrue(
+            "关掉「改」不该影响「删」—— 删是另一档",
+            modifyOff.decide(FakeTool("x", AiActionClass.DELETE)) is PolicyGate.Decision.NeedsApproval,
+        )
+
+        val deleteOff = PolicyGate(AgentPolicy(allowDelete = false))
+        assertTrue(
+            "关掉「删」后删除必须被拒",
+            deleteOff.decide(FakeTool("x", AiActionClass.DELETE)) is PolicyGate.Decision.Rejected,
+        )
+        assertTrue(
+            "关掉「删」不该影响「改」",
+            deleteOff.decide(FakeTool("x", AiActionClass.WRITE_CONTENT)) is PolicyGate.Decision.NeedsApproval,
+        )
     }
 
     @Test
     fun sendOut_isAlwaysRejected() {
         // 外发不挂开关：它需要的是每次明示目标主机，不是一个布尔值。
         // 把全部开关打开也必须仍然被拒 —— 这条是注入防护的底线。
-        val everythingOn =
-            AgentPolicy(
-                allowReadMeta = true,
-                allowReadContent = true,
-                allowSettings = true,
-                allowWriteContent = true,
-                allowDelete = true,
-                allowSystem = true,
-            )
+        val everythingOn = AgentPolicy(allowRead = true, allowModify = true, allowDelete = true)
         val gate = PolicyGate(everythingOn)
         val decision = gate.decide(FakeTool("send_mail", AiActionClass.SEND_OUT))
         assertTrue(decision is PolicyGate.Decision.Rejected)
@@ -167,20 +167,22 @@ class PolicyGateTest {
 
     @Test
     fun policyDefaults_matchTheProductDecision() {
-        // 默认「窄」：元数据静默可读、内容要问、变更类都要问、外发恒定拒绝。
+        // 默认三档全开，但「开」不等于免检：除元数据外都要逐次批准，外发恒定拒绝。
         val policy = AgentPolicy()
-        assertEquals(true, policy.allowReadMeta)
-        assertEquals(false, policy.allowReadContent)
-        assertEquals(false, policy.allows(AiActionClass.SEND_OUT))
+        assertTrue(policy.allowRead)
+        assertTrue(policy.allowModify)
+        assertTrue(policy.allowDelete)
+        assertFalse(policy.allows(AiActionClass.SEND_OUT))
     }
 
     @Test
     fun allows_mapsActionClassesToSwitches() {
-        val policy = AgentPolicy(allowReadMeta = true, allowReadContent = false, allowDelete = false)
+        val policy = AgentPolicy(allowRead = true, allowModify = false, allowDelete = false)
         assertTrue(policy.allows(AiActionClass.READ_META))
         // 「允许」包含「需要批准」这一档 —— 它是可做的，只是要先问人。
         assertTrue(policy.allows(AiActionClass.READ_CONTENT))
         assertTrue(!policy.allows(AiActionClass.DELETE))
+        assertTrue(!policy.allows(AiActionClass.SETTINGS))
         assertTrue(!policy.allows(AiActionClass.SEND_OUT))
     }
 

@@ -26,6 +26,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.domain.util.FingerprintBackfill
 import com.dhhxfggg.pjm.domain.util.FrameMonitor
 import com.dhhxfggg.pjm.domain.util.IntegritySweeper
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -273,6 +274,20 @@ class MainApplication :
                     settingsManager.setPjmNamingMigrationDone(true)
                 }
             }.onFailure { e -> PjmLogger.w("MainApplication", "PJM 命名迁移跳过: ${e.message}") }
+        }
+
+        // 后台增量补齐内容指纹：完整性校验只对「有 MD5」的文件下结论，
+        // 没有指纹的条目一律报「未参与校验」。老版本所有入库路径都写 null，
+        // 于是这个数字只增不减 —— 用户被要求定期手动点「补建指纹」来维护索引，
+        // 这不是一个正常 App 该有的行为。
+        // 现在入库路径已经顺手算好 MD5（见 CabinetManager.digestFileToEntity），
+        // 这里兜住历史数据与算失败的部分：空闲时慢速推进、断点续跑、只写一列、不删文件。
+        applicationScope.launch(CabinetManager.PjmDispatchers.IO) {
+            if (isUnitTest) return@launch
+            runCatching {
+                val entry = EntryPointAccessors.fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
+                FingerprintBackfill.start(this@MainApplication, entry.fileDao())
+            }.onFailure { e -> PjmLogger.w("MainApplication", "指纹补齐跳过: ${e.message}") }
         }
 
         // 一次性清理：应用内数据库备份功能已移除（用户确认不再需要备份），

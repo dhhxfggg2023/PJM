@@ -32,11 +32,9 @@ private val Context.aiPolicyDataStore by preferencesDataStore(
 )
 
 /**
- * 约束范围的持久化。
+ * 授权范围的持久化。
  *
- * 第一阶段只有两个开关：
- *  - 允许 AI 读资源柜元数据（默认开）
- *  - 允许 AI 读应用日志（默认关 —— 日志里有文件名与绝对路径）
+ * 三个开关（读 / 改 / 删），见 [AgentPolicy] 的分组说明。
  *
  * 用独立文件而不是应用的设置库：AI 配置的读写时机跟界面设置不同，
  * 混在一起会让「恢复出厂设置」把 AI 配置一起清掉。
@@ -53,12 +51,9 @@ class AgentPolicyStore
         val policy: Flow<AgentPolicy> =
             dataStore.data.map { prefs ->
                 AgentPolicy(
-                    allowReadMeta = prefs[KEY_ALLOW_READ_META] ?: true,
-                    allowReadContent = prefs[KEY_ALLOW_READ_CONTENT] ?: false,
-                    allowSettings = prefs[KEY_ALLOW_SETTINGS] ?: true,
-                    allowWriteContent = prefs[KEY_ALLOW_WRITE] ?: true,
-                    allowDelete = prefs[KEY_ALLOW_DELETE] ?: true,
-                    allowSystem = prefs[KEY_ALLOW_SYSTEM] ?: true,
+                    allowRead = prefs[KEY_ALLOW_READ] ?: legacyAny(prefs, KEY_LEGACY_READ, default = true),
+                    allowModify = prefs[KEY_ALLOW_MODIFY] ?: legacyAny(prefs, KEY_LEGACY_MODIFY, default = true),
+                    allowDelete = prefs[KEY_ALLOW_DELETE] ?: legacyAny(prefs, KEY_LEGACY_DELETE, default = true),
                 )
             }
 
@@ -68,21 +63,51 @@ class AgentPolicyStore
         /** 保存策略 */
         suspend fun save(policy: AgentPolicy) {
             dataStore.edit { prefs ->
-                prefs[KEY_ALLOW_READ_META] = policy.allowReadMeta
-                prefs[KEY_ALLOW_READ_CONTENT] = policy.allowReadContent
-                prefs[KEY_ALLOW_SETTINGS] = policy.allowSettings
-                prefs[KEY_ALLOW_WRITE] = policy.allowWriteContent
+                prefs[KEY_ALLOW_READ] = policy.allowRead
+                prefs[KEY_ALLOW_MODIFY] = policy.allowModify
                 prefs[KEY_ALLOW_DELETE] = policy.allowDelete
-                prefs[KEY_ALLOW_SYSTEM] = policy.allowSystem
+                // 六个旧键写完后清掉：读的一侧只认新键，
+                // 留着只会让后来人以为它们还有效
+                (KEY_LEGACY_READ + KEY_LEGACY_MODIFY + KEY_LEGACY_DELETE).forEach { prefs.remove(it) }
             }
         }
 
         companion object {
-            private val KEY_ALLOW_READ_META = booleanPreferencesKey("allow_read_meta")
-            private val KEY_ALLOW_READ_CONTENT = booleanPreferencesKey("allow_read_content")
-            private val KEY_ALLOW_SETTINGS = booleanPreferencesKey("allow_settings")
-            private val KEY_ALLOW_WRITE = booleanPreferencesKey("allow_write_content")
+            private val KEY_ALLOW_READ = booleanPreferencesKey("allow_read")
+            private val KEY_ALLOW_MODIFY = booleanPreferencesKey("allow_modify")
             private val KEY_ALLOW_DELETE = booleanPreferencesKey("allow_delete")
-            private val KEY_ALLOW_SYSTEM = booleanPreferencesKey("allow_system")
+
+            /**
+             * v1 的六个细分开关，按新分组归类。
+             *
+             * 合并规则：**任一为开就算开**。
+             * 原来默认全开，若按「全开才算开」合并，一个只关过「改设置」的用户
+             * 升级后会发现读内容也被一起关掉了 —— 凭升级改用户设置，不能这么干。
+             */
+            private val KEY_LEGACY_READ =
+                listOf(
+                    booleanPreferencesKey("allow_read_meta"),
+                    booleanPreferencesKey("allow_read_content"),
+                )
+            private val KEY_LEGACY_MODIFY =
+                listOf(
+                    booleanPreferencesKey("allow_settings"),
+                    booleanPreferencesKey("allow_write_content"),
+                )
+            private val KEY_LEGACY_DELETE =
+                listOf(
+                    booleanPreferencesKey("allow_delete"),
+                    booleanPreferencesKey("allow_system"),
+                )
+
+            /** 旧键里任一为开即为开；一个都没写过则回落到默认值 */
+            private fun legacyAny(
+                prefs: androidx.datastore.preferences.core.Preferences,
+                keys: List<androidx.datastore.preferences.core.Preferences.Key<Boolean>>,
+                default: Boolean,
+            ): Boolean {
+                val written = keys.mapNotNull { prefs[it] }
+                return if (written.isEmpty()) default else written.any { it }
+            }
         }
     }

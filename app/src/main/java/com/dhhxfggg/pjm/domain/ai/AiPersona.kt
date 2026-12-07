@@ -38,16 +38,17 @@ private val Context.aiPersonaDataStore by preferencesDataStore(
 /**
  * 一份人格。
  *
- * ### 两栏原则 —— 这是安全的关键
+ * ### 只有一个提示词字段
+ * 曾经分成「说话风格」与「硬性约束」两栏，理由是后者「要编译进闸门、不能进提示词」。
+ * 那个理由从未落地：闸门（[com.dhhxfggg.pjm.domain.ai.gate.PolicyGate]）读的是
+ * [com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy] 里按**动作类别**开的权限开关，
+ * 从头到尾没有读过人格里的任何一条规则 —— 两栏最终都只是拼进 system prompt 的同一段文字。
  *
- * | 栏 | 内容 | 作用点 |
- * |---|---|---|
- * | **人格** | 语气、风格、偏好 | 拼进 system prompt |
- * | **硬规则** | 「永远不要删除分类 X」 | **编译进闸门**，不是提示词 |
+ * 于是两栏只剩坏处：用户要在两个框里写同一件事、还得自己判断该写哪个框，
+ * 而拆开写并不改变模型收到的内容。合成一段提示词，想写什么就写什么。
  *
- * 写进提示词的「不许删」只是模型「知道」，闸门照样放行；
- * 编译进闸门才是真的拦住。所以这两栏**不能混在一起**：
- * 人格随便改，硬规则只能通过带审批的界面改。
+ * 真正「必须拦住」的操作由闸门的权限开关保证，与提示词无关 ——
+ * 那才是确定性规则该待的地方。
  *
  * ### 为什么是「多份人格」而不是「一份人格」
  * 只用一份时，用户想换一种说话方式就只能把原来的覆盖掉 ——
@@ -56,22 +57,19 @@ private val Context.aiPersonaDataStore by preferencesDataStore(
  *
  * @property id 唯一标识（生成时给）；[DEFAULT_ID] 保留给「出厂那一份」
  * @property name 用户起的名（列表里靠它区分）
- * @property persona 人格描述，进 system prompt
- * @property hardRules 硬规则，**不进 prompt**，只作为闸门的依据与界面提示
+ * @property prompt 提示词：说话风格与约束都写在这里，整段进 system prompt
  */
 data class AiPersona(
     val id: String = DEFAULT_ID,
     val name: String = "",
-    /** 人格：语气与风格，进 system prompt */
-    val persona: String = "",
-    /** 硬规则：每条一句 */
-    val hardRules: List<String> = emptyList(),
+    /** 提示词：说话风格与约束写在同一段里，整段拼进 system prompt */
+    val prompt: String = "",
 ) {
     /** 列表里显示的名字；没起名时退回「未命名」由界面兜底 */
     val displayName: String get() = name.trim()
 
     /** 是不是「什么都没有」的空人格 */
-    val isBlank: Boolean get() = persona.isBlank() && hardRules.isEmpty()
+    val isBlank: Boolean get() = prompt.isBlank()
 
     companion object {
         /** 出厂那一份人格的 id；老版本的单人格就迁到这里 */
@@ -247,15 +245,7 @@ object AiPersonaCodec {
                             buildJsonObject {
                                 put("id", JsonPrimitive(persona.id))
                                 put("name", JsonPrimitive(persona.name))
-                                put("persona", JsonPrimitive(persona.persona))
-                                if (persona.hardRules.isNotEmpty()) {
-                                    put(
-                                        "hardRules",
-                                        buildJsonArray {
-                                            persona.hardRules.forEach { add(JsonPrimitive(it)) }
-                                        },
-                                    )
-                                }
+                                put("prompt", JsonPrimitive(persona.prompt))
                             },
                         )
                     }
@@ -285,19 +275,39 @@ object AiPersonaCodec {
         return AiPersonaBook(personas = personas, defaultId = defaultId)
     }
 
-    /** 解码一份人格；坏的返回 null（跳过它，保住其余的） */
+    /**
+     * 解码一份人格；坏的返回 null（跳过它，保住其余的）。
+     *
+     * ### 老数据必须合并进一个字段
+     * 旧格式有 `persona`（风格）与 `hardRules`（约束，字符串数组）两个字段。
+     * 现在只有 `prompt` 一个 —— 解码时把两者合起来，用户写过的字一个都不丢。
+     * 约束是逐条列的，合并时保留成条目（`- xxx`），否则原本一句行规则
+     * 会变成一段连在一起的话，读起来不再是清单。
+     */
     private fun decodePersona(element: JsonElement): AiPersona? {
         val obj = element as? JsonObject ?: return null
         val id = obj.str("id")?.takeIf { it.isNotBlank() } ?: return null
-        val rules =
-            (obj["hardRules"] as? JsonArray)
-                ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty) }
-                .orEmpty()
+        // 新格式优先；没有就退回旧的两栏并合并
+        val prompt =
+            obj.str("prompt")?.takeIf { it.isNotBlank() }
+                ?: run {
+                    val style = obj.str("persona").orEmpty().trim()
+                    val rules =
+                        (obj["hardRules"] as? JsonArray)
+                            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty) }
+                            .orEmpty()
+                    buildString {
+                        if (style.isNotEmpty()) append(style)
+                        if (rules.isNotEmpty()) {
+                            if (isNotEmpty()) append("\n\n")
+                            rules.forEach { append("- ").append(it).append('\n') }
+                        }
+                    }.trim()
+                }
         return AiPersona(
             id = id,
             name = obj.str("name").orEmpty(),
-            persona = obj.str("persona").orEmpty(),
-            hardRules = rules,
+            prompt = prompt,
         )
     }
 
@@ -313,8 +323,16 @@ object AiPersonaCodec {
         val trimmed = persona.trim()
         val parsed = rules.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
         if (trimmed.isEmpty() && parsed.isEmpty()) return AiPersonaBook.INITIAL
+        val prompt =
+            buildString {
+                if (trimmed.isNotEmpty()) append(trimmed)
+                if (parsed.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n\n")
+                    parsed.forEach { append("- ").append(it).append('\n') }
+                }
+            }.trim()
         return AiPersonaBook(
-            personas = listOf(AiPersona(id = AiPersona.DEFAULT_ID, name = "", persona = trimmed, hardRules = parsed)),
+            personas = listOf(AiPersona(id = AiPersona.DEFAULT_ID, name = "", prompt = prompt)),
             defaultId = AiPersona.DEFAULT_ID,
         )
     }
@@ -326,11 +344,10 @@ object AiPersonaCodec {
 }
 
 /**
- * 把人格与硬规则拼进 system prompt。
+ * 把人格拼进 system prompt。
  *
- * ### 顺序有讲究
- * 规则（硬约束）放在人格**之后** —— 提示词里越靠后的内容越容易被遵守。
- * 而且人格放在最前面，让模型先确立语气，再叠加约束。
+ * 只有一段文字，直接接在基础指令后面，不再分「说话风格 / 硬性约束」两个小节 ——
+ * 那两栏本来就是同一份提示词，拆开只会让用户不知道该往哪个框里写。
  */
 object PersonaComposer {
     /**
@@ -343,18 +360,8 @@ object PersonaComposer {
         base: String,
         persona: AiPersona,
     ): String {
-        val sb = StringBuilder(base)
-        if (persona.persona.isNotBlank()) {
-            sb.append("\n\n## 说话风格\n")
-            sb.append(persona.persona.trim())
-        }
-        if (persona.hardRules.isNotEmpty()) {
-            sb.append("\n\n## 硬性约束（必须遵守）\n")
-            persona.hardRules.forEach { rule ->
-                sb.append("- ").append(rule.trim()).append('\n')
-            }
-            sb.append("这些约束优先于上面的说话风格。")
-        }
-        return sb.toString()
+        val prompt = persona.prompt.trim()
+        if (prompt.isEmpty()) return base
+        return base + "\n\n## 说话风格与约束\n" + prompt
     }
 }

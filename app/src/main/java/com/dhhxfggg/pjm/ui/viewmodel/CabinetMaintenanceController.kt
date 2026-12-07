@@ -9,7 +9,9 @@ import com.dhhxfggg.pjm.domain.util.*
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -235,6 +237,121 @@ class CabinetMaintenanceController(
                 onResult(null)
             } finally {
                 CabinetManager.endOperation(CabinetManager.TASK_INTEGRITY)
+            }
+        }
+    }
+
+    /**
+     * 「立即修复」：重建索引，然后**自动重新校验**并把剩余问题报回来。
+     *
+     * 重建索引只能修「文件还在、索引丢了」这一类；文件真的被删掉的情况它修不了。
+     * 修完必须再查一次，用户才知道「我点了修复，到底好了没有」。
+     * 否则弹窗关闭后界面毫无变化，用户只能猜 —— 「不完整但没有真实解决办法」
+     * 说的就是这件事。
+     *
+     * @param onResult 重新校验的结果；null 表示校验没跑成
+     */
+    fun syncDatabaseThenRecheck(onResult: (Map<String, List<FileEntity>>?) -> Unit) {
+        syncDatabase()
+        // 重建索引是异步的（内部自己起协程、自己占任务锁）。这里轮询等它跑完，
+        // 而不是直接重查：直接重查会和重建索引抢同一批文件，且校验跑在旧索引上。
+        scope.launch {
+            // 最多等 3 分钟。重建索引要读几千个文件，但「等到天荒地老」也不行 ——
+            // 超时就如实报「校验未完成」，不假装成功。
+            val deadline = System.currentTimeMillis() + 3 * 60 * 1000L
+            while (CabinetManager.activeTasks.value.any { it.taskId == CabinetManager.TASK_SYNC && it.isActive }) {
+                if (System.currentTimeMillis() > deadline) {
+                    PjmLogger.w("CabinetMaintenance", "重建索引超时，跳过重新校验")
+                    onResult(null)
+                    return@launch
+                }
+                delay(200.milliseconds)
+            }
+            // 索引刚写完，稍等一拍让数据库事务落盘，避免校验读到中间态
+            delay(300.milliseconds)
+            checkIntegrity(onResult)
+        }
+    }
+
+    /**
+     * 为「未校验（unchecked）」的条目补算 MD5 指纹，让它们下次能被真正校验。
+     *
+     * ### 为什么需要这个动作
+     * 完整性校验里 `unchecked` 桶装的是「`contentHash` 为 null」这一类 ——
+     * 从没算过 MD5，一个字节都没校验。旧界面只显示一句「N 个条目未参与比对」，
+     * 连一个能点的按钮都没有，用户看到「不完整」却完全无从下手。
+     *
+     * ### 为什么这个动作以前点了也没用
+     * 两个 bug 叠在一起：
+     * 1. 视频的 MD5 被查重覆盖成感知指纹（一列两义，见 [FileEntity.perceptualHash]），
+     *    算上去下一轮查重又抹掉；
+     * 2. `isHashComparable` 按文件名把视频整体排除，补算出来的 MD5 根本不参与比对。
+     * 两者现在都修了：这一列只存 MD5，视频也参与字节级校验。
+     *
+     * 「读取失败」那类补算时同样可能失败，那就保持原状（下次再试），不假装成功。
+     *
+     * @param onDone 完成后回调（成功补算的条数、失败的条数）；失败项保持原状
+     */
+    fun computeMissingHashes(onDone: (ok: Int, failed: Int) -> Unit) {
+        scope.launch {
+            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_SYNC)) {
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
+                onDone(0, 0)
+                return@launch
+            }
+            var ok = 0
+            var failed = 0
+            try {
+                val all = mutableListOf<FileEntity>()
+                CabinetManager.CATEGORIES.forEach { cat ->
+                    currentCoroutineContext().ensureActive()
+                    all.addAll(fileDao.getFilesByCategoryOnce(cat))
+                }
+                // 只处理真正缺 MD5 的。已经是 MD5 的跳过，不重复读盘；
+                // 存着感知指纹（历史数据）的也算缺 —— 它的 contentHash 不是 MD5。
+                val targets = all.filter { !IntegritySweeper.isHashComparable(it.contentHash) }
+                if (targets.isEmpty()) {
+                    onDone(0, 0)
+                    return@launch
+                }
+                targets.forEachIndexed { index, entity ->
+                    currentCoroutineContext().ensureActive()
+                    CabinetManager.updateProgress(
+                        index.toFloat() / targets.size,
+                        app.getString(R.string.status_computing_fingerprints, index, targets.size),
+                        taskId = CabinetManager.TASK_SYNC,
+                    )
+                    val file = runCatching { CabinetManager.getFileFromEntity(app, entity) }.getOrNull()
+                    if (file == null || !file.exists() || !file.isFile) {
+                        failed++
+                        return@forEachIndexed
+                    }
+                    val hash = runCatching { CabinetScanner.calculateHash(file) }.getOrNull()
+                    if (hash == null) {
+                        // 读失败（文件被占用 / IO 错误）：保持原状，下次还能再试
+                        failed++
+                    } else {
+                        // 只写 contentHash 一列，perceptualHash 原样保留。
+                        // 定向 UPDATE 而非整行 upsert：算指纹期间用户可能已经删了这个文件，
+                        // upsert 会把刚删掉的行重新插回去，变成「有行、无文件」的幽灵条目。
+                        runCatching { fileDao.updateContentHash(entity.relativePath, hash) }
+                            .onSuccess { ok++ }
+                            .onFailure { failed++ }
+                    }
+                }
+                CabinetManager.updateProgress(1f, app.getString(R.string.status_sync_complete), taskId = CabinetManager.TASK_SYNC)
+                delay(800.milliseconds)
+                CabinetManager.clearProgress(CabinetManager.TASK_SYNC)
+                if (targets.isNotEmpty()) CabinetManager.triggerRefresh()
+                onDone(ok, failed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                PjmLogger.e("CabinetMaintenance", "补算指纹失败: ${e.javaClass.simpleName}", e as? Exception)
+                CabinetManager.clearProgress(CabinetManager.TASK_SYNC)
+                onDone(ok, failed)
+            } finally {
+                CabinetManager.endOperation(CabinetManager.TASK_SYNC)
             }
         }
     }

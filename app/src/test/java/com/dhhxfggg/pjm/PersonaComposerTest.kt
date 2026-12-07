@@ -3,76 +3,56 @@ package com.dhhxfggg.pjm
 import com.dhhxfggg.pjm.domain.ai.AiPersona
 import com.dhhxfggg.pjm.domain.ai.PersonaComposer
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 人格与硬规则的**拼装**契约测试。
+ * 人格拼装进 system prompt 的契约测试。
  *
- * ### 为什么这组断言必须有
+ * ### 从「两栏」改成一栏之后
+ * 曾经分成「说话风格」与「硬性约束」两栏，理由是后者要编译进闸门。
+ * 但闸门读的是 [com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy] 里按动作类别开的权限开关，
+ * 从未读过人格内容 —— 两栏最终都只是拼进同一段提示词。合成一栏后：
  *
- * 两栏分开是有安全含义的：
- *  - 人格 → 拼进 system prompt，模型「知道」；
- *  - 硬规则 → 目前也拼进 prompt，但**将来**要编译进闸门。
- *
- * 所以「硬规则必须在人格**之后**」这条顺序不能被改 ——
- * 提示词里越靠后的内容越被遵守，规则放前面会被后面的语气偏好稀释。
- *
- * 另一个不能破的：**人格不能覆盖规则**。
+ *  - 用户的文字必须**原样**进 prompt，不能被改写或吞掉（他写的「不要删 X」得留着）；
+ *  - 空人格**什么都不加**，基础指令一个字不动（否则每轮都白付一段 token）；
+ *  - 拼装是纯函数，同样的输入永远同样的输出。
  */
 class PersonaComposerTest {
     @Test
     fun emptyPersona_leavesBaseUnchanged() {
         val base = "基础指令"
-        val composed = PersonaComposer.compose(base, AiPersona())
-        assertEquals(base, composed)
+        assertEquals(base, PersonaComposer.compose(base, AiPersona()))
+    }
+
+    @Test
+    fun blankPrompt_isNotAdded() {
+        assertEquals("基础指令", PersonaComposer.compose("基础指令", AiPersona(prompt = "   ")))
     }
 
     @Test
     fun persona_isAppendedAfterBase() {
-        val composed = PersonaComposer.compose("基础指令", AiPersona(persona = "简短直接"))
-        assertTrue(composed.startsWith("基础指令"))
+        val composed = PersonaComposer.compose("基础指令", AiPersona(prompt = "简短直接"))
+        assertTrue("基础指令必须完整保留在最前面", composed.startsWith("基础指令"))
         assertTrue(composed.contains("简短直接"))
     }
 
+    /**
+     * 用户写的约束必须原样进 prompt。
+     *
+     * 这是「约束只写在提示词里」这个选择的直接后果：模型会不会遵守取决于
+     * 这句话有没有被送进去，所以一个字都不能丢。
+     */
     @Test
-    fun hardRules_comeAfterPersona() {
-        val composed =
-            PersonaComposer.compose(
-                base = "基础指令",
-                persona = AiPersona(persona = "简短直接", hardRules = listOf("不要建议删除文件")),
-            )
-        val personaAt = composed.indexOf("简短直接")
-        val ruleAt = composed.indexOf("不要建议删除文件")
-        assertTrue(personaAt >= 0)
-        assertTrue(ruleAt >= 0)
-        // 规则必须在人格**之后**
-        assertTrue("硬规则必须排在人格之后", ruleAt > personaAt)
+    fun promptTextIsPreservedVerbatim() {
+        val text = "说话简短直接。\n- 不要建议删除文件\n- 不要编造内容"
+        val composed = PersonaComposer.compose("基础指令", AiPersona(prompt = text))
+        assertTrue("用户写的每一行都必须原样出现", composed.contains(text))
     }
 
     @Test
-    fun hardRules_areMarkedAsBinding() {
-        val composed =
-            PersonaComposer.compose(
-                base = "基础指令",
-                persona = AiPersona(hardRules = listOf("规则一", "规则二")),
-            )
-        assertTrue(composed.contains("规则一"))
-        assertTrue(composed.contains("规则二"))
-        // 必须明说规则优先于风格 —— 否则模型会把风格当成更高优先级
-        assertTrue(composed.contains("优先"))
-    }
-
-    @Test
-    fun blankPersona_isNotAdded() {
-        val composed = PersonaComposer.compose("基础指令", AiPersona(persona = "   "))
-        assertEquals("基础指令", composed)
-    }
-
-    @Test
-    fun emptyRuleList_addsNoRuleSection() {
-        val composed = PersonaComposer.compose("基础指令", AiPersona(persona = "简短直接"))
-        assertFalse(composed.contains("硬性约束"))
+    fun multilinePrompt_keepsSectionHeader() {
+        val composed = PersonaComposer.compose("基础指令", AiPersona(prompt = "先给结论，再给理由"))
+        assertTrue("必须有一个小节标题把人格与基础指令分开", composed.contains("## 说话风格与约束"))
     }
 }

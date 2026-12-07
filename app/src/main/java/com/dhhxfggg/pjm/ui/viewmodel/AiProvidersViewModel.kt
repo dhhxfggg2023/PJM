@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.ui.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhhxfggg.pjm.domain.ai.AiBalanceQuery
 import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
 import com.dhhxfggg.pjm.domain.ai.AiDiscoveredModel
 import com.dhhxfggg.pjm.domain.ai.AiModelCatalog
@@ -54,6 +55,7 @@ class AiProvidersViewModel
         private val providerStore: AiProviderStore,
         private val modelCatalog: AiModelCatalog,
         private val tester: AiProviderTester,
+        private val balanceQuery: AiBalanceQuery,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -80,6 +82,41 @@ class AiProvidersViewModel
                 }
             }
         }
+
+        /**
+         * 查一份档案的账户余额。
+         *
+         * ### 为什么要用户主动点
+         * 余额是附加信息，不是聊天必需的。自动查会在每次进详情页时多发一个请求，
+         * 而多数服务根本不支持这个接口 —— 每次都试一遍纯属浪费。
+         * 所以只在「支持的服务」上给一个按钮，用户想知道才点。
+         *
+         * ### 失败不弹错误
+         * 网络不通、Key 过期、服务端改接口都会拿不到余额，这里只是不显示。
+         * 余额拿不到不影响聊天，弹一个错误框反而让用户以为配置坏了。
+         */
+        fun refreshBalance(profile: AiProviderProfile) {
+            if (!balanceQuery.supports(profile.presetId)) return
+            viewModelScope.launch {
+                _state.update { it.copy(balanceLoadingFor = profile.id) }
+                val key = AiCredentialStore.loadForProfile(context.applicationContext, profile.id)
+                val balance =
+                    if (key.isNullOrBlank()) {
+                        null
+                    } else {
+                        balanceQuery.fetch(profile.baseUrl, key)
+                    }
+                _state.update {
+                    it.copy(
+                        balanceLoadingFor = null,
+                        balanceOf = if (balance == null) it.balanceOf - profile.id else it.balanceOf + (profile.id to balance),
+                    )
+                }
+            }
+        }
+
+        /** 这个档案的服务是否支持查余额（界面据此决定要不要显示那一行） */
+        fun supportsBalance(profile: AiProviderProfile): Boolean = balanceQuery.supports(profile.presetId)
 
         /**
          * 从预设新建一份档案，并**立刻自动识别模型**。
@@ -382,6 +419,10 @@ class AiProvidersViewModel
             val testingId: String? = null,
             /** 自检结果 */
             val testResult: AiProviderTester.TestResult? = null,
+            /** 各档案的余额查询结果；键是档案 id，null 值表示查过但拿不到 */
+            val balanceOf: Map<String, AiBalanceQuery.Balance> = emptyMap(),
+            /** 正在查余额的档案 id */
+            val balanceLoadingFor: String? = null,
             /** 是否已读完 */
             val loaded: Boolean = false,
         ) {

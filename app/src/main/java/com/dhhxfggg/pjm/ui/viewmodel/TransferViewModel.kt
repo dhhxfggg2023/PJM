@@ -793,12 +793,14 @@ class TransferViewModel
             }
             // 取回的文件没有内容指纹：跨设备查重与完整性抽查都要等下一次扫描才覆盖到这批文件（#162）。
             // 这里补算一次 MD5，异步进行、不阻塞导入进度。
+            // 用定向 UPDATE 而非整行 upsert：算指纹期间用户可能已经删了这个文件，
+            // upsert 会把刚删掉的行重新插回去，留下打不开的幽灵条目。
             val finalFile = final
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching {
                     val hash = CabinetManager.calculateHash(finalFile)
                     if (hash != null) {
-                        fileDao.upsertLocked(entity.copy(contentHash = hash))
+                        fileDao.updateContentHash(entity.relativePath, hash)
                     }
                 }.onFailure {
                     PjmLogger.w("TransferViewModel", "取回文件补算指纹失败: " + finalFile.name)

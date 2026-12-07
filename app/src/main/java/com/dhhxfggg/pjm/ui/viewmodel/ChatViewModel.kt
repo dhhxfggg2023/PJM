@@ -130,7 +130,7 @@ class ChatViewModel
             personaId: String?,
         ): String {
             val persona = book.resolve(personaId)
-            return persona.name.ifBlank { persona.persona.trim().take(12) }
+            return persona.name.ifBlank { persona.prompt.trim().take(12) }
         }
 
         /** 打开一个已有会话 */

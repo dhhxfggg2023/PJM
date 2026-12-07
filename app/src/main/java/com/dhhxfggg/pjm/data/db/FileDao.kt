@@ -80,6 +80,45 @@ interface FileDao {
         name: String,
     )
 
+    /**
+     * 回写查重算出的两条指纹 + 磁盘事实（size / lastModified）。
+     *
+     * ### 为什么必须同步写 size 与 lastModified
+     * 库里这一对值是「库里那份指纹对应的是哪一份磁盘内容」的凭据。
+     * 只回写哈希而不对齐它们，「大小与 mtime 都没变才可复用」的条件永远不成立，
+     * 下一轮查重会把全部嫌疑文件重读一遍算 MD5 —— 修掉误删的代价变成「每次查重都全量重算」。
+     *
+     * ### 为什么是定向 UPDATE 而不是整行 upsert
+     * 查重要跑很久，这段时间里用户可能已经把某些文件删了。
+     * 整行 upsert 会把刚删掉的行重新插回去，变成「有行、无文件」的幽灵条目；
+     * UPDATE 命中 0 行就什么也不做，正是我们要的语义。也不整行覆盖，
+     * 免得把期间改过的 name / importedAt 写回旧值。
+     */
+    @Query(
+        "UPDATE files SET contentHash = :contentHash, perceptualHash = :perceptualHash, " +
+            "size = :size, lastModified = :lastModified WHERE relativePath = :relativePath",
+    )
+    suspend fun updateHashesAndDiskFacts(
+        relativePath: String,
+        contentHash: String?,
+        perceptualHash: String?,
+        size: Long,
+        lastModified: Long,
+    )
+
+    /**
+     * 只回写内容指纹（MD5）。
+     *
+     * 指纹是**异步**补算的（后台补齐、补建指纹按钮）。用整行 upsert 回写时，
+     * 算指纹期间被删掉的行会被重新插回去 —— 变成打不开的幽灵条目。
+     * UPDATE 命中 0 行则什么都不做。
+     */
+    @Query("UPDATE files SET contentHash = :hash WHERE relativePath = :relativePath")
+    suspend fun updateContentHash(
+        relativePath: String,
+        hash: String,
+    )
+
     /** 只改分类标签，不动磁盘路径（relativePath 才是定位依据） */
     @Query("UPDATE files SET category = :category WHERE relativePath = :relativePath")
     suspend fun updateCategory(

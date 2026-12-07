@@ -17,6 +17,8 @@ import androidx.room.PrimaryKey
         Index(value = ["relativePath"], unique = true),
         Index(value = ["category"]),
         Index(value = ["contentHash"]),
+        // 视频查重按感知指纹分组；与 contentHash 分列后单独建索引
+        Index(value = ["perceptualHash"]),
         Index(value = ["lastModified"]),
         // 分类页是 WHERE category=? ORDER BY lastModified DESC，复合索引直接出顺序，免去整分类排序
         Index(value = ["category", "lastModified"]),
@@ -38,6 +40,16 @@ data class FileEntity(
     val isImage: Boolean, // 快捷识别是否为图片
     val extension: String, // 后缀名
     val contentHash: String?, // MD5 指纹 (延迟计算，用于去重)
+    // 视频感知指纹（`fp:时长|宽|高|dHash`），只给视频查重用。
+    //
+    // ### 为什么必须与 contentHash 分列
+    // 这一列曾与 contentHash 共用：查重算完视频感知指纹后**覆盖**掉 MD5，
+    // 完整性校验随即再也找不到可比对的 MD5（视频全都变成「未校验」）；
+    // 「补建指纹」又把 MD5 写回去，下一轮查重再覆盖成感知指纹 —— 两个写入方
+    // 抢同一列，谁最后写谁赢，于是「永远有文件没指纹」且点多少次补建都不会收敛。
+    //
+    // 现在语义固定：contentHash 只存 MD5，perceptualHash 只存视频感知指纹。
+    val perceptualHash: String? = null,
     // 入库时间（毫秒）：与 lastModified（文件自身时间）分开记，命名与统计只用这一列
     val importedAt: Long = 0,
     // 入库日（本地时区，自 1970-01-01 起的天数）：写入时就算好，热力图按天聚合/

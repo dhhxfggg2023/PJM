@@ -14,6 +14,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.*
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.*
 import java.util.concurrent.Executors
 
@@ -224,6 +226,16 @@ object CabinetManager {
      *
      * 先写 cacheDir 下的临时文件再 rename，失败路径会清理临时文件与已落盘的半截目标，
      * 保证磁盘上不出现「不在数据库里的孤儿文件」。
+     *
+     * ### 为什么入库时就顺手算 MD5
+     * 旧实现在所有入库路径都写 `contentHash = null`，只靠「从电脑取回」那一条异步补算。
+     * 后果是**每次入库都新建一个没有指纹的文件**：完整性校验永远把它们报成
+     * 「未参与校验」，用户看到的问题数量只会随使用不断增长，而补建指纹的动作
+     * 又因为「视频不算」的规则永远收敛不了。
+     *
+     * 现在数据本来就在手上（刚写下去的字节），单遍流式算 MD5 边写边摘要，
+     * 不需要再读一遍磁盘。失败（IO 异常等）只留 null，不影响入库本身 ——
+     * 指纹是「可以后补」的属性，不能因为算不出指纹就拒收文件。
      */
     suspend fun digestFileToEntity(
         context: Context,
@@ -240,6 +252,8 @@ object CabinetManager {
             val tempFile = File(context.cacheDir, "digest_${UUID.randomUUID()}.tmp")
             // 已知大小必须先查空间：入库直接写盘，超大分享文件或恶意 .pjm 条目会把 filesDir 写满
             if (expectedSize > 0) ensureDiskSpace(context, expectedSize)
+            // 边写边算的 MD5：数据经过一次就不再回读
+            val digest = MessageDigest.getInstance("MD5")
             try {
                 FileOutputStream(tempFile).use { fos ->
                     if (expectedSize > 0) {
@@ -252,15 +266,27 @@ object CabinetManager {
                         // FileChannel.transferTo 不保证一次传完，可能只传一部分就返回。
                         // 必须循环传输并校验总长度：只调一次会把短传后的长度当作真实内容固化，
                         // GB 级合并视频会静默损坏。任何短传都抛异常走失败回滚。
+                        // transferTo 走内核零拷贝，不经过用户态缓冲，没法同时喂给摘要器 ——
+                        // 这条路改成普通的读-写循环，代价是多一次内核往返，换来入库即有指纹。
                         val srcChannel = inputStream.channel
                         val srcSize = srcChannel.size()
-                        var pos = 0L
-                        while (pos < srcSize) {
-                            val n = srcChannel.transferTo(pos, srcSize - pos, fos.channel)
-                            if (n <= 0) throw IOException("transferTo stalled at " + pos + " / " + srcSize)
-                            pos += n
+                        // 复用全局 1MB 缓冲池，而不是每次 allocate 一个新的
+                        val raw = acquireBuffer()
+                        val buffer = ByteBuffer.wrap(raw)
+                        try {
+                            var pos = 0L
+                            while (pos < srcSize) {
+                                buffer.clear()
+                                val n = srcChannel.read(buffer, pos)
+                                if (n <= 0) throw IOException("channel read stalled at " + pos + " / " + srcSize)
+                                digest.update(raw, 0, n)
+                                fos.write(raw, 0, n)
+                                pos += n
+                            }
+                            if (pos != srcSize) throw IOException("short write: " + pos + " / " + srcSize)
+                        } finally {
+                            releaseBuffer(raw)
                         }
-                        if (pos != srcSize) throw IOException("transferTo short write: " + pos + " / " + srcSize)
                     } else {
                         val buffer = acquireBuffer()
                         try {
@@ -268,6 +294,7 @@ object CabinetManager {
                             var writtenTotal = 0L
                             var nextDiskCheck = 16L * 1024 * 1024
                             while (inputStream.read(buffer).also { n = it } != -1) {
+                                digest.update(buffer, 0, n)
                                 fos.write(buffer, 0, n)
                                 writtenTotal += n
                                 // 长度未知的流（ZIP 条目、分享 URI）边写边查剩余空间：
@@ -336,7 +363,10 @@ object CabinetManager {
                         lastModified = targetFile.lastModified(),
                         isImage = FileUtils.isImageFile(fileName),
                         extension = FileUtils.getFileExtension(fileName),
-                        contentHash = null,
+                        // 入库即有指纹：data 刚流过一次，摘要已经算好（见上面 digest 的说明）。
+                        // 失败路径（改造前的老版本写入的行、异常中断）仍可能为 null，
+                        // 由后台的指纹补齐与设置页的「补建指纹」兜底。
+                        contentHash = runCatching { CabinetScanner.toHex(digest.digest()) }.getOrNull(),
                         importedAt = importedAt,
                         // 入库日与入库时间同源写入：热力图只读这一列，漏写会让新文件掉进 1970 分组
                         importedDay = FileEntity.importedDayOf(importedAt, importedAt),
@@ -638,10 +668,12 @@ object CabinetManager {
                     // 老版本入库时这一列写的是 importedAt，重建索引正好把它纠正回来。
                     val lastModified = f.lastModified()
                     val old = previous[relativePath]
-                    val carriedHash =
-                        old?.contentHash?.takeIf {
-                            old.size == size && old.lastModified == lastModified
-                        }
+                    // 「文件没变过」只有一条依据：大小与 mtime 都对得上。
+                    // 两条指纹各自判断、各自沿用 —— 任何一条变了就重算那一条，
+                    // 但绝不清掉另一条（旧实现是同一列，一次查重就把 MD5 抹成感知指纹）。
+                    val unchanged = old != null && old.size == size && old.lastModified == lastModified
+                    val carriedHash = old?.contentHash?.takeIf { unchanged }
+                    val carriedPerceptual = old?.perceptualHash?.takeIf { unchanged }
                     categoryEntities.add(
                         FileEntity(
                             relativePath = relativePath,
@@ -655,6 +687,7 @@ object CabinetManager {
                             isImage = FileUtils.isImageFile(f.name),
                             extension = FileUtils.getFileExtension(f.name),
                             contentHash = carriedHash,
+                            perceptualHash = carriedPerceptual,
                             // 入库时间同理：丢失只能退回文件时间，图片的 PJM_ 时间命名也会跟着漂移
                             importedAt = old?.importedAt ?: 0L,
                             // 入库日每次同步都按同一规则重算：importedAt 为 0 的老行退回文件时间，

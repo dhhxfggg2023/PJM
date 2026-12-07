@@ -179,6 +179,32 @@ class SettingsViewModel
 
         fun checkIntegrity(onResult: (Map<String, List<FileEntity>>?) -> Unit) = maintenance.checkIntegrity(onResult)
 
+        /**
+         * 完整性自检发现问题后的「修复」：重建索引 **并自动重新校验**。
+         *
+         * ### 为什么需要这个组合动作
+         * 旧实现里弹窗的「立即修复」直接调 [syncDatabase]，用户点完就什么都不发生了：
+         * 重建索引只修「库里登记的文件与磁盘不一致」这一类问题（文件其实还在，
+         * 只是索引丢了），它**修不了文件真的丢了**的情况 —— 而后者才是用户看到
+         * 「N 个文件缺失」时的第一反应。点一次按钮、界面无变化，用户只能猜。
+         *
+         * 现在：修完自动再查一次，把「还剩多少问题」如实报回来。修不好的继续显示，
+         * 让用户知道这是重建索引解决不了的（文件确实不在了，需要重新导入）。
+         *
+         * @param onResult 重新校验的结果；null 表示校验没跑成（任务占用/读取失败）
+         */
+        fun repairAndRecheckIntegrity(onResult: (Map<String, List<FileEntity>>?) -> Unit) {
+            maintenance.syncDatabaseThenRecheck(onResult)
+        }
+
+        /**
+         * 给「未校验」的条目补算 MD5 指纹，让它们下次能真正参与完整性比对。
+         *
+         * 没有这个动作时，用户看到「N 个条目未参与比对」只能干看着 ——
+         * 界面只给一句话，连按钮都没有，等于「报告了问题但没有解法」。
+         */
+        fun computeMissingHashes(onDone: (ok: Int, failed: Int) -> Unit) = maintenance.computeMissingHashes(onDone)
+
         // ---------------- 门面转发：随机抽取 ----------------
 
         /** 随机抽图并打包成 .pjm，见 [RandomPickController.randomPickAndEncrypt] */

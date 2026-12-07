@@ -90,16 +90,15 @@ class AiPersonasViewModel
         }
 
         /**
-         * 改一份人格的正文（名字 / 风格 / 硬规则）。
+         * 改一份人格（名字 / 提示词）。
          *
-         * 三者一起写：这是**同一次编辑**的三个字段，
-         * 分三次写会出现「名字存了、正文没存」的中间态。
+         * 两个字段一起写：这是**同一次编辑**，
+         * 分两次写会出现「名字存了、正文没存」的中间态。
          */
         fun saveBody(
             id: String,
             name: String,
-            persona: String,
-            hardRules: List<String>,
+            prompt: String,
         ) {
             viewModelScope.launch {
                 val next =
@@ -110,8 +109,7 @@ class AiPersonasViewModel
                                     if (existing.id == id) {
                                         existing.copy(
                                             name = name.trim(),
-                                            persona = persona.trim(),
-                                            hardRules = hardRules.map { it.trim() }.filter { it.isNotEmpty() },
+                                            prompt = prompt.trim(),
                                         )
                                     } else {
                                         existing

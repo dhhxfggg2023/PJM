@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.AiBalanceQuery
 import com.dhhxfggg.pjm.domain.ai.AiModelEntry
 import com.dhhxfggg.pjm.domain.ai.AiProviderPresets
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
@@ -87,6 +88,10 @@ internal fun ProviderDetailPage(
     onClearKey: () -> Unit,
     onTest: () -> Unit,
     onDelete: () -> Unit,
+    balance: AiBalanceQuery.Balance? = null,
+    balanceLoading: Boolean = false,
+    supportsBalance: Boolean = false,
+    onRefreshBalance: () -> Unit = {},
 ) {
     var showKeyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -120,6 +125,10 @@ internal fun ProviderDetailPage(
         CredentialSection(
             profile = profile,
             hasKey = hasKey,
+            balance = balance,
+            balanceLoading = balanceLoading,
+            supportsBalance = supportsBalance,
+            onRefreshBalance = onRefreshBalance,
             onEditKey = { showKeyDialog = true },
         )
         ActionsSection(
@@ -425,6 +434,10 @@ private fun CredentialSection(
     profile: AiProviderProfile,
     hasKey: Boolean,
     onEditKey: () -> Unit,
+    balance: AiBalanceQuery.Balance?,
+    balanceLoading: Boolean,
+    supportsBalance: Boolean,
+    onRefreshBalance: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val iconPack = rememberIconPack()
@@ -472,6 +485,53 @@ private fun CredentialSection(
                 tint = scheme.onSurfaceVariant.copy(alpha = 0.35f),
                 modifier = Modifier.size(18.dp),
             )
+        }
+        // 余额：只有服务端真的提供这个接口时才显示（见 AiBalanceQuery）。
+        // 不假装支持 —— 查不到的余额不显示，比显示一个猜的数字好。
+        if (supportsBalance) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = hasKey && !balanceLoading, onClick = onRefreshBalance)
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = iconPack.setStorage,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.ai_label_balance),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            when {
+                                balanceLoading -> stringResource(R.string.ai_balance_loading)
+                                balance != null -> balance.summary
+                                !hasKey -> stringResource(R.string.ai_balance_need_key)
+                                else -> stringResource(R.string.ai_balance_tap)
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color =
+                            if (balance != null && !balance.available) {
+                                scheme.error
+                            } else {
+                                scheme.onSurfaceVariant
+                            },
+                    )
+                }
+                if (balanceLoading) {
+                    PjmCircularProgress(size = 16.dp, strokeWidth = 2.dp)
+                }
+            }
         }
     }
 }

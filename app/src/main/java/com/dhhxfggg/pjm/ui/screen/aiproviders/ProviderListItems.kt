@@ -99,13 +99,17 @@ internal fun ProviderCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (isActive) {
-                        Spacer(Modifier.width(8.dp))
-                        Badge(stringResource(R.string.ai_providers_in_use), scheme.primary)
-                    }
+                    // 两个标记互斥，不能同时出现。
+                    // 旧实现是两个独立的 if：一份「当前使用中」的档案被停用后，
+                    // 「使用中」和「已停用」会并排挂在同一行 —— 一个说在用、一个说停了，
+                    // 用户完全不知道到底哪个是真的。
+                    // 事实是：停用了就不再是「正在用」，所以停用优先。
                     if (!profile.enabled) {
                         Spacer(Modifier.width(8.dp))
                         Badge(stringResource(R.string.ai_providers_disabled), scheme.onSurfaceVariant)
+                    } else if (isActive) {
+                        Spacer(Modifier.width(8.dp))
+                        Badge(stringResource(R.string.ai_providers_in_use), scheme.primary)
                     }
                 }
                 Spacer(Modifier.height(3.dp))

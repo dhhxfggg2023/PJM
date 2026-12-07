@@ -240,8 +240,6 @@ fun SettingsScreen(
     val exportFailedMsg = stringResource(R.string.error_export_failed_simple)
     val authGrantedMsg = stringResource(R.string.toast_auth_granted)
     val authGrantedSessionMsg = stringResource(R.string.toast_auth_granted_session)
-    val clearingCacheMsg = stringResource(R.string.status_clearing_cache)
-    val clearingLogsMsg = stringResource(R.string.status_clearing_logs)
     val logsClearedMsg = stringResource(R.string.status_logs_cleared)
     val resettingMsg = stringResource(R.string.status_resetting)
     val resetDoneMsg = stringResource(R.string.status_reset_done)
@@ -567,13 +565,12 @@ fun SettingsScreen(
                                         // 同一任务防连点，不同任务可并发
                                         if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_CACHE)) return@launch
                                         try {
-                                            // 顶部横幅：与其它功能一致的完成提示
-                                            CabinetManager.updateProgress(
-                                                0.5f,
-                                                clearingCacheMsg,
-                                                taskId = CabinetManager.TASK_CLEAR_CACHE,
-                                            )
-                                            // 清除缓存只清临时的 cacheDir 内容，绝不碰 filesDir 下的半永久缓存：
+                                            // 清缓存是**秒级短任务**，不该走进度卡：
+                                            // 进度卡是为「入库/查重/传输」这类长任务准备的，
+                                            // 它和提示条都挂在 TopCenter，短任务两边同时出现
+                                            // 就是用户看到的「两个重叠的通知」。
+                                            // 这里只留一条完成提示（下面的 AppNoticeBus）。
+                                            // 清缓存只清临时的 cacheDir 内容，绝不碰 filesDir 下的半永久缓存：
                                             //   · thumbnails/（视频、图片缩略图）
                                             //   · pjm_thumbnail_cache/（Coil 磁盘缓存）
                                             //   · image_fingerprints/（感知指纹 .txt 与灰度 .g32）
@@ -620,13 +617,13 @@ fun SettingsScreen(
                                                 loader.memoryCache?.clear()
                                                 loader.diskCache?.clear()
                                             }
-                                            CabinetManager.updateProgress(1f, systemCleanedMsg, taskId = CabinetManager.TASK_CLEAR_CACHE)
+                                            // 只发一条提示，不再同时挂进度卡（见上面第 571 行的说明）。
+                                            // maintenanceRefresh++ 触发诊断页重算占用 —— 必须放在
+                                            // 主线程上下文里，且要在缓存真正删完之后。
                                             withContext(Dispatchers.Main) {
                                                 AppNoticeBus.success(title = systemCleanedMsg)
                                                 maintenanceRefresh++
                                             }
-                                            delay(1200)
-                                            CabinetManager.clearProgress(CabinetManager.TASK_CLEAR_CACHE)
                                         } finally {
                                             CabinetManager.endOperation(CabinetManager.TASK_CLEAR_CACHE)
                                         }
@@ -637,24 +634,13 @@ fun SettingsScreen(
                                         // 同一任务防连点，不同任务可并发
                                         if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_LOGS)) return@launch
                                         try {
-                                            // 清除日志（与清除缓存分离）
-                                            CabinetManager.updateProgress(
-                                                0.5f,
-                                                clearingLogsMsg,
-                                                taskId = CabinetManager.TASK_CLEAR_LOGS,
-                                            )
+                                            // 与清缓存同理：清日志也是秒级短任务，
+                                            // 只发一条提示，不挂进度卡（否则和提示条在 TopCenter 重叠）。
                                             PjmLogger.clear()
-                                            CabinetManager.updateProgress(
-                                                1f,
-                                                logsClearedMsg,
-                                                taskId = CabinetManager.TASK_CLEAR_LOGS,
-                                            )
                                             withContext(Dispatchers.Main) {
                                                 AppNoticeBus.success(title = logsClearedMsg)
                                                 maintenanceRefresh++
                                             }
-                                            delay(1200)
-                                            CabinetManager.clearProgress(CabinetManager.TASK_CLEAR_LOGS)
                                         } finally {
                                             CabinetManager.endOperation(CabinetManager.TASK_CLEAR_LOGS)
                                         }
@@ -1052,29 +1038,100 @@ fun SettingsScreen(
         val missing = results["missing"] ?: emptyList()
         val corrupted = results["corrupted"] ?: emptyList()
         val unchecked = results["unchecked"] ?: emptyList()
+        // 磁盘上有、索引里没有的文件：只有「重建索引」能修
+        val orphans = results["orphans"] ?: emptyList()
+        val brokenIndex = missing.isNotEmpty() || orphans.isNotEmpty()
         // 结论只有在「确实比过了」时才算没有问题：未覆盖项也要计入判断，
         // 否则库里一条指纹都没算时 missing/corrupted 为空，会误报「系统一切正常」。
-        val nothingWrong = missing.isEmpty() && corrupted.isEmpty() && unchecked.isEmpty()
+        val nothingWrong = missing.isEmpty() && corrupted.isEmpty() && unchecked.isEmpty() && orphans.isEmpty()
         PjmAeroDialog(
             onDismissRequest = { integrityResults = null },
             title = stringResource(R.string.dialog_title_integrity_results),
             confirmButton = {
-                // 只有 missing/corrupted 才是「修复」能处理的；unchecked 只是没算指纹，
-                // syncDatabase 只重建索引不会计算指纹，给unchecked-only显示「立即修复」会误导。
-                if (missing.isEmpty() && corrupted.isEmpty()) {
-                    TextActionButton(
-                        text = stringResource(R.string.action_dismiss),
-                        onClick = { integrityResults = null },
-                    )
-                } else {
-                    // 「立即修复」是这个弹窗唯一的前进动作
-                    PrimaryActionButton(
-                        text = stringResource(R.string.action_repair_now),
-                        onClick = {
-                            integrityResults = null
-                            settingsViewModel.syncDatabase()
-                        },
-                    )
+                // 按「哪个动作真能解决当前问题」来选主按钮，而不是一律给「知道了」：
+                // 1) 索引与磁盘不一致（有行没文件 / 有文件没行）→ 「立即修复」（重建索引 + 自动重查）
+                // 2) 只有未建指纹                 → 「补建指纹」（补完自动重查）
+                // 3) 只有损坏                     → 重建索引修不了，如实告知需重新导入
+                // 4) 都没问题                     → 「知道了」
+                //
+                // 旧实现只区分「有问题/没问题」，未建指纹落进「知道了」，
+                // 用户看到「N 个文件未参与校验」却一个能点的办法都没有 ——
+                // 这就是「报告了问题但没有解法」。而「立即修复」修完不重查，
+                // 界面毫无变化，用户只能猜。
+                when {
+                    brokenIndex ->
+                        PrimaryActionButton(
+                            text = stringResource(R.string.action_repair_now),
+                            onClick = {
+                                integrityResults = null
+                                settingsViewModel.repairAndRecheckIntegrity { recheck ->
+                                    if (recheck == null) {
+                                        integrityCheckFailed = true
+                                    } else {
+                                        integrityCheckFailed = false
+                                        integrityResults = recheck
+                                    }
+                                }
+                            },
+                        )
+                    corrupted.isNotEmpty() ->
+                        PrimaryActionButton(
+                            text = stringResource(R.string.action_compute_fingerprints),
+                            onClick = {
+                                integrityResults = null
+                                settingsViewModel.computeMissingHashes { ok, failed ->
+                                    val text =
+                                        if (failed > 0) {
+                                            context.resources.getString(R.string.toast_fingerprints_partial, ok, failed)
+                                        } else {
+                                            context.resources.getString(R.string.toast_fingerprints_done, ok)
+                                        }
+                                    AppNoticeBus.success(title = text)
+                                    settingsViewModel.checkIntegrity { recheck ->
+                                        if (recheck == null) {
+                                            integrityCheckFailed = true
+                                        } else {
+                                            integrityCheckFailed = false
+                                            integrityResults = recheck
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    unchecked.isNotEmpty() ->
+                        PrimaryActionButton(
+                            text = stringResource(R.string.action_compute_fingerprints),
+                            onClick = {
+                                integrityResults = null
+                                settingsViewModel.computeMissingHashes { ok, failed ->
+                                    // 文案在点击回调里用 context 读：这里不是组合期，
+                                    // 不能用 stringResource。context.resources 取当前配置的字符串，
+                                    // 与界面语言一致（本轮不涉及切换语言的即时刷新，够用）。
+                                    val text =
+                                        if (failed > 0) {
+                                            context.resources.getString(R.string.toast_fingerprints_partial, ok, failed)
+                                        } else {
+                                            context.resources.getString(R.string.toast_fingerprints_done, ok)
+                                        }
+                                    AppNoticeBus.success(title = text)
+                                    // 补完立刻重查：让用户直接看到「还有多少没覆盖」，
+                                    // 而不是自己去再点一次「检查完整性」。
+                                    settingsViewModel.checkIntegrity { recheck ->
+                                        if (recheck == null) {
+                                            integrityCheckFailed = true
+                                        } else {
+                                            integrityCheckFailed = false
+                                            integrityResults = recheck
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    else ->
+                        TextActionButton(
+                            text = stringResource(R.string.action_dismiss),
+                            onClick = { integrityResults = null },
+                        )
                 }
             },
             dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { integrityResults = null }) },
@@ -1082,6 +1139,12 @@ fun SettingsScreen(
             Column {
                 when {
                     !nothingWrong -> {
+                        if (orphans.isNotEmpty()) {
+                            Text(
+                                stringResource(R.string.msg_integrity_orphans, orphans.size),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         if (missing.isNotEmpty()) {
                             Text(
                                 stringResource(R.string.msg_integrity_missing, missing.size),
@@ -1095,7 +1158,15 @@ fun SettingsScreen(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text(stringResource(R.string.msg_integrity_advice), style = MaterialTheme.typography.bodySmall)
+                        // 文案按实际存在的问题给，不再一句通用建议糊过去
+                        Text(
+                            when {
+                                brokenIndex -> stringResource(R.string.msg_integrity_advice_index)
+                                corrupted.isNotEmpty() -> stringResource(R.string.msg_integrity_advice_corrupted)
+                                else -> stringResource(R.string.msg_integrity_advice)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         // 未比对的条目与真正的问题并列说明：用户要能一眼看出「结论只覆盖了一部分」
                         if (unchecked.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))
@@ -1103,12 +1174,8 @@ fun SettingsScreen(
                                 stringResource(R.string.msg_integrity_unchecked, unchecked.size),
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            Text(stringResource(R.string.msg_integrity_unchecked_advice), style = MaterialTheme.typography.bodySmall)
                         }
-                    }
-                    unchecked.isNotEmpty() -> {
-                        Text(stringResource(R.string.msg_integrity_unchecked_only, unchecked.size))
-                        Spacer(Modifier.height(8.dp))
-                        Text(stringResource(R.string.msg_integrity_unchecked_advice), style = MaterialTheme.typography.bodySmall)
                     }
                     else -> Text(stringResource(R.string.msg_integrity_ok))
                 }

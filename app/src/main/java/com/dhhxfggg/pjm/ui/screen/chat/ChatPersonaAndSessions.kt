@@ -122,7 +122,7 @@ internal fun PersonaPickerDialog(
                         // 用户不知道实际生效的是哪一份。
                         subtitle =
                             book.resolve(null).let {
-                                it.name.ifBlank { it.persona.trim() }.ifBlank {
+                                it.name.ifBlank { it.prompt.trim().take(12) }.ifBlank {
                                     stringResource(R.string.ai_personas_untitled)
                                 }
                             },
@@ -134,7 +134,7 @@ internal fun PersonaPickerDialog(
                     PersonaOptionRow(
                         icon = iconPack.persona,
                         title = persona.name.ifBlank { stringResource(R.string.ai_personas_untitled) },
-                        subtitle = persona.persona.trim().ifBlank { null },
+                        subtitle = persona.prompt.trim().ifBlank { null },
                         trailing =
                             if (persona.id == book.defaultId) {
                                 stringResource(R.string.ai_personas_default)
@@ -232,6 +232,10 @@ internal fun ChatSessionDialog(
     onDismiss: () -> Unit,
 ) {
     var showClearConfirm by remember { mutableStateOf(false) }
+    // 待删除的那条会话：点删除图标先落到这里，弹二次确认。
+    // 旧实现点一下就真删了 —— 会话是用户的聊天记录，删掉无法恢复，
+    // 而删除图标就在每一行右侧，误触一次就永久丢失。
+    var pendingDelete by remember { mutableStateOf<ChatSessionEntity?>(null) }
 
     PjmAeroDialog(
         onDismissRequest = onDismiss,
@@ -269,10 +273,39 @@ internal fun ChatSessionDialog(
                             onOpen(session.id)
                             onDismiss()
                         },
-                        onDelete = { onDelete(session.id) },
+                        onDelete = { pendingDelete = session },
                     )
                 }
             }
+        }
+    }
+
+    // 删单条会话：二次确认（不可恢复）
+    pendingDelete?.let { target ->
+        PjmAeroDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = stringResource(R.string.chat_delete_confirm_title),
+            confirmButton = {
+                DangerActionButton(
+                    text = stringResource(R.string.chat_delete_confirm_action),
+                    onClick = {
+                        pendingDelete = null
+                        onDelete(target.id)
+                    },
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = { pendingDelete = null },
+                )
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.chat_delete_confirm_desc, target.title),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 

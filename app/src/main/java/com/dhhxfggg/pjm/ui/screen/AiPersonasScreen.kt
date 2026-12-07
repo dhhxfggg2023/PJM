@@ -111,7 +111,7 @@ internal fun AiPersonasScreen(
             persona = detail,
             isDefault = detail.id == state.book.defaultId,
             canDelete = state.book.personas.size > 1,
-            onSaveBody = { name, text, rules -> viewModel.saveBody(detail.id, name, text, rules) },
+            onSaveBody = { name, text -> viewModel.saveBody(detail.id, name, text) },
             onMakeDefault = { viewModel.setDefault(detail.id) },
             onDelete = {
                 viewModel.delete(detail.id) { ok ->
@@ -253,7 +253,7 @@ private fun PersonaCard(
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text =
-                        persona.persona.trim().ifBlank {
+                        persona.prompt.trim().ifBlank {
                             stringResource(R.string.ai_personas_no_style)
                         },
                     style = MaterialTheme.typography.bodyMedium,
@@ -261,14 +261,6 @@ private fun PersonaCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (persona.hardRules.isNotEmpty()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = stringResource(R.string.ai_personas_rule_count, persona.hardRules.size),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    )
-                }
             }
             // 右侧只留「设为默认」这唯一不用看细节就能做的决定 —— 与模型服务页同理。
             if (!isDefault) {
@@ -347,9 +339,13 @@ private fun PersonaBadge(text: String) {
 /**
  * 一份人格的详情与编辑。
  *
+ * ### 只有一个提示词输入框
+ * 曾经分成「说话风格」与「硬性约束」两个框，理由是后者「要进闸门、不能进提示词」。
+ * 但闸门读的是设置里的动作类别权限开关，从没读过人格内容 —— 两栏最终都只是
+ * 拼进 system prompt 的文字。合成一个框：想写什么就写什么，不用再纠结放哪个框。
+ *
  * ### 为什么没有「保存」按钮以外的操作
- * 名字、人格、硬规则三类内容都保存到同一份人格里，用**一个**保存按钮：
- * 张三类都改完之后一次性写，比三个按钮分别写少两次磁盘写，
+ * 名字与提示词一起保存：一次编辑一次写，比两个按钮分别写少一次磁盘写，
  * 也不会出现「名字存了、正文没存」的半成品状态。
  */
 @Composable
@@ -357,25 +353,21 @@ private fun PersonaDetailPage(
     persona: AiPersona,
     isDefault: Boolean,
     canDelete: Boolean,
-    onSaveBody: (String, String, List<String>) -> Unit,
+    onSaveBody: (String, String) -> Unit,
     onMakeDefault: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val iconPack = rememberIconPack()
     val scheme = MaterialTheme.colorScheme
     var name by remember(persona.id, persona.name) { mutableStateOf(persona.name) }
-    var body by remember(persona.id, persona.persona) { mutableStateOf(persona.persona) }
-    var rules by remember(persona.id, persona.hardRules) {
-        mutableStateOf(persona.hardRules.joinToString("\n"))
-    }
+    var body by remember(persona.id, persona.prompt) { mutableStateOf(persona.prompt) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val savedMsg = stringResource(R.string.ai_personas_saved)
 
     // 有没有改动过：没改动就禁用「保存」，点一下什么都不会发生的按钮
     // 比没有按钮更让人困惑。
-    val parsedRules = remember(rules) { rules.split('\n').map { it.trim() }.filter { it.isNotEmpty() } }
-    val dirty = name.trim() != persona.name || body != persona.persona || parsedRules != persona.hardRules
+    val dirty = name.trim() != persona.name || body.trim() != persona.prompt
 
     Column(
         modifier =
@@ -403,19 +395,8 @@ private fun PersonaDetailPage(
                     label = stringResource(R.string.ai_personas_label_style),
                     supportingText = stringResource(R.string.ai_personas_desc_style),
                     singleLine = false,
-                    minLines = 5,
-                    maxLines = 12,
-                )
-                Spacer(Modifier.height(10.dp))
-                PjmTextField(
-                    value = rules,
-                    onValueChange = { rules = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = stringResource(R.string.ai_personas_label_rules),
-                    supportingText = stringResource(R.string.ai_personas_desc_rules),
-                    singleLine = false,
-                    minLines = 2,
-                    maxLines = 8,
+                    minLines = 6,
+                    maxLines = 16,
                 )
                 Spacer(Modifier.height(12.dp))
                 PrimaryActionButton(
@@ -423,7 +404,7 @@ private fun PersonaDetailPage(
                     enabled = dirty,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
-                        onSaveBody(name.trim(), body, parsedRules)
+                        onSaveBody(name.trim(), body)
                         AppNoticeBus.info(title = savedMsg)
                     },
                 )

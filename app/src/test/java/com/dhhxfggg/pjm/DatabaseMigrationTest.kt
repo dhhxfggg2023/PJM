@@ -137,6 +137,81 @@ class DatabaseMigrationTest {
     }
 
     /**
+     * v23 → v24：把挤在 `contentHash` 里的视频感知指纹搬进新列 `perceptualHash`。
+     *
+     * ### 这条迁移要防的是「补建指纹永远不收敛」
+     * 旧实现 `contentHash` 一列两义：普通文件存 MD5，视频查重后存 `fp:...` 感知指纹。
+     * 两个写入方抢同一列 —— 查重把 MD5 覆盖成感知指纹，完整性校验就再也找不到可比的 MD5，
+     * 用户点「补建指纹」写回 MD5，下一轮查重又覆盖掉。数字永远不降。
+     *
+     * 迁移必须做到三件事，且顺序不能错：
+     * 1. 加列；
+     * 2. 把 `fp:` 开头的值**复制**进新列；
+     * 3. 把 `contentHash` 里的这些值**清空**（它们不是 MD5，留着会被当成损坏去比对）。
+     *
+     * 先清空再复制的实现会搬不到任何值，所以顺序本身也要测。
+     */
+    @Test
+    fun migration23To24_splitsPerceptualHashOutOfContentHash() {
+        val raw = db.openHelper.writableDatabase
+        // 降回 v23 形态：没有 perceptualHash 列
+        raw.execSQL("DROP TABLE IF EXISTS `files_v23`")
+        raw.execSQL(
+            "CREATE TABLE `files_v23` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`relativePath` TEXT NOT NULL, `name` TEXT NOT NULL, `size` INTEGER NOT NULL, " +
+                "`category` TEXT NOT NULL, `lastModified` INTEGER NOT NULL, `isImage` INTEGER NOT NULL, " +
+                "`extension` TEXT NOT NULL, `contentHash` TEXT, `importedAt` INTEGER NOT NULL, " +
+                "`importedDay` INTEGER NOT NULL)",
+        )
+        raw.execSQL(
+            "INSERT INTO `files_v23` (relativePath, name, size, category, lastModified, isImage, extension, contentHash, importedAt, importedDay) VALUES " +
+                "('videos/clip.mp4', 'clip.mp4', 100, 'videos', 5, 0, 'mp4', 'fp:12|1920|1080|0101', 1, 1), " +
+                "('images/pic.jpg', 'pic.jpg', 200, 'images', 6, 1, 'jpg', 'd41d8cd98f00b204e9800998ecf8427e', 2, 2), " +
+                "('videos/nohash.mp4', 'nohash.mp4', 300, 'videos', 7, 0, 'mp4', NULL, 3, 3)",
+        )
+        raw.execSQL("DROP TABLE `files`")
+        raw.execSQL("ALTER TABLE `files_v23` RENAME TO `files`")
+
+        val migration = AppDatabase.MIGRATIONS.first { it.endVersion == 24 }
+        migration.migrate(raw)
+
+        raw
+            .query("SELECT relativePath, contentHash, perceptualHash FROM files ORDER BY relativePath")
+            .use { cursor ->
+                // 1) 视频：感知指纹被搬走，contentHash 清空（它不是 MD5）
+                assertTrue(cursor.moveToFirst())
+                assertEquals("images/pic.jpg", cursor.getString(0))
+                assertEquals(
+                    "普通文件的 MD5 必须原样保留",
+                    "d41d8cd98f00b204e9800998ecf8427e",
+                    cursor.getString(1),
+                )
+                assertTrue("普通文件不该有感知指纹", cursor.isNull(2))
+
+                // 2) 没有指纹的视频：两列都该是 NULL
+                assertTrue(cursor.moveToNext())
+                assertEquals("videos/clip.mp4", cursor.getString(0))
+                assertTrue("感知指纹不是 MD5，迁移后 contentHash 必须为空", cursor.isNull(1))
+                assertEquals(
+                    "感知指纹必须原样搬进新列",
+                    "fp:12|1920|1080|0101",
+                    cursor.getString(2),
+                )
+
+                // 3) 本来就没有指纹的：保持两列皆空
+                assertTrue(cursor.moveToNext())
+                assertEquals("videos/nohash.mp4", cursor.getString(0))
+                assertTrue(cursor.isNull(1))
+                assertTrue(cursor.isNull(2))
+            }
+
+        assertTrue(
+            "perceptualHash 索引必须存在（视频查重按它分组）",
+            indexExists(raw, "index_files_perceptualHash"),
+        )
+    }
+
+    /**
      * v20 → v21：聊天消息表新增四列 token 用量，且**老行为 0 而不是 NULL**。
      *
      * ### 为什么 0 与 NULL 的区别要钉住

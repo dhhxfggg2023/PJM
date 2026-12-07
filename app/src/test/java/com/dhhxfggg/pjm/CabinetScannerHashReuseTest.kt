@@ -42,7 +42,7 @@ class CabinetScannerHashReuseTest {
         assertEquals(
             "文件大小与修改时间都没变，可以复用旧 MD5",
             "d41d8cd98f00b204e9800998ecf8427e",
-            CabinetScanner.reusableContentHash(e, actualSize = 123L, actualLastModified = 1_700_000_000_000L, requirePerceptual = false),
+            CabinetScanner.reusableContentHash(e, actualSize = 123L, actualLastModified = 1_700_000_000_000L),
         )
     }
 
@@ -53,7 +53,7 @@ class CabinetScannerHashReuseTest {
         val e = entity(hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", size = 123L, lastModified = 1_700_000_000_000L)
         assertNull(
             "内容被替换（mtime 变化）后绝不能再拿旧 MD5 判重，否则会误删文件",
-            CabinetScanner.reusableContentHash(e, actualSize = 123L, actualLastModified = 1_700_000_999_000L, requirePerceptual = false),
+            CabinetScanner.reusableContentHash(e, actualSize = 123L, actualLastModified = 1_700_000_999_000L),
         )
     }
 
@@ -62,19 +62,23 @@ class CabinetScannerHashReuseTest {
         val e = entity(hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", size = 123L, lastModified = 1_700_000_000_000L)
         assertNull(
             "大小变化说明文件被改写，必须重算",
-            CabinetScanner.reusableContentHash(e, actualSize = 456L, actualLastModified = 1_700_000_000_000L, requirePerceptual = false),
+            CabinetScanner.reusableContentHash(e, actualSize = 456L, actualLastModified = 1_700_000_000_000L),
         )
     }
 
     @Test
     fun missingHash_returnsNull() {
         val e = entity(hash = null, size = 10L, lastModified = 1L)
-        assertNull(CabinetScanner.reusableContentHash(e, actualSize = 10L, actualLastModified = 1L, requirePerceptual = false))
+        assertNull(CabinetScanner.reusableContentHash(e, actualSize = 10L, actualLastModified = 1L))
     }
 
+    /**
+     * 历史数据里被挤进 contentHash 的感知指纹（带 `fp:` 前缀）不是 MD5，
+     * 绝不能拿去按字节比对，否则视频全都会被判成「已损坏」。
+     */
     @Test
-    fun perceptualAndMd5AreNotInterchangeable() {
-        val videoFp =
+    fun perceptualValueInContentHash_mustNotBeReusedAsMd5() {
+        val polluted =
             entity(
                 hash = CabinetScanner.VIDEO_FP_PREFIX + "12|1920|1080|0101010101010101",
                 size = 100L,
@@ -82,22 +86,44 @@ class CabinetScannerHashReuseTest {
                 name = "clip.mp4",
                 category = CabinetCategories.CAT_VIDEOS,
             )
-        // 感知指纹不能被当成 MD5 复用
         assertNull(
-            "视频感知指纹与 MD5 语义不同，不能混用",
-            CabinetScanner.reusableContentHash(videoFp, actualSize = 100L, actualLastModified = 5L, requirePerceptual = false),
+            "contentHash 里的感知指纹不是 MD5，必须重算",
+            CabinetScanner.reusableContentHash(polluted, actualSize = 100L, actualLastModified = 5L),
         )
-        // 反过来，MD5 也不能被当成视频指纹复用
-        val md5OnVideo = entity(hash = "cccccccccccccccccccccccccccccccc", size = 100L, lastModified = 5L, name = "clip.mp4", category = CabinetCategories.CAT_VIDEOS)
+    }
+
+    /**
+     * 感知指纹与 MD5 现在是**两列**，各自独立复用，互不影响。
+     *
+     * 这正是「永远有文件缺指纹」的总根源：改造前两者共用一列，
+     * 查重写感知指纹就把 MD5 抹掉，补建写回 MD5 又被下一轮查重抹掉。
+     */
+    @Test
+    fun perceptualAndMd5AreIndependentColumns() {
+        val video =
+            entity(hash = null, size = 100L, lastModified = 5L, name = "clip.mp4", category = CabinetCategories.CAT_VIDEOS)
+                .copy(perceptualHash = CabinetScanner.VIDEO_FP_PREFIX + "12|1920|1080|0101010101010101")
+
+        // 没有 MD5：完整性校验明确报「未建立指纹」（而不是拿感知指纹去比）
         assertNull(
-            "无前缀的历史值在视频通道里必须重算",
-            CabinetScanner.reusableContentHash(md5OnVideo, actualSize = 100L, actualLastModified = 5L, requirePerceptual = true),
+            "只有感知指纹时没有可比的 MD5",
+            CabinetScanner.reusableContentHash(video, actualSize = 100L, actualLastModified = 5L),
         )
-        // 正确类型的感知指纹可以复用
+        // 感知指纹本身可以复用：未变化的视频不必每轮重新抽帧
         assertEquals(
             "未变化的视频可复用感知指纹",
             CabinetScanner.VIDEO_FP_PREFIX + "12|1920|1080|0101010101010101",
-            CabinetScanner.reusableContentHash(videoFp, actualSize = 100L, actualLastModified = 5L, requirePerceptual = true),
+            CabinetScanner.reusablePerceptualHash(video, actualSize = 100L, actualLastModified = 5L),
+        )
+        // 文件变过：两条都不能复用
+        assertNull(CabinetScanner.reusablePerceptualHash(video, actualSize = 999L, actualLastModified = 5L))
+
+        // 反过来：有 MD5 的视频照样能按字节校验（旧规则按文件名排除视频，是第二个 bug）
+        val withMd5 = video.copy(contentHash = "cccccccccccccccccccccccccccccccc")
+        assertEquals(
+            "有 MD5 的视频可以按字节校验与复用",
+            "cccccccccccccccccccccccccccccccc",
+            CabinetScanner.reusableContentHash(withMd5, actualSize = 100L, actualLastModified = 5L),
         )
     }
 }

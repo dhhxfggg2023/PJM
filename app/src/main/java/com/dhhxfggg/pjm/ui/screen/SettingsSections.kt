@@ -1109,20 +1109,25 @@ internal fun MaintenanceSettings(
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_diagnostics)) {
             val ctx = LocalContext.current
-            // 鏄剧ず鍚勮嚜褰撳墠鍗犵敤锛氱紦瀛?= 涓存椂鏂囦欢 + 闃呰鍣ㄥ垎椤电紦瀛橈紱鏃ュ織 = files/logs銆?
-            // 鍙粺璁°€岀偣涓€涓嬭兘琚竻鎺夈€嶇殑閮ㄥ垎锛涚缉鐣ュ浘锛坒ilesDir/thumbnails銆乫ilesDir/pjm_thumbnail_cache锛?
-            // 涓嶅湪鍏跺垪锛屼篃涓嶄細琚€屾竻闄ょ紦瀛樸€嶅垹闄?鈥斺€?瀹冧滑鐢?ThumbnailCache 璺熼殢婧愭枃浠讹紝
-            // 婧愭枃浠跺垹鎺夋椂鍚屾鍒犻櫎锛屼笉闇€瑕佺敤鎴锋墜鍔ㄦ竻鐞嗐€?
-            // 缁熻鍙湪 refreshToken 鍙樺寲鏃剁畻涓€娆★細姣?2 绉掗€掑綊閬嶅巻 cacheDir 涓?logs 骞堕噸缁勶紝
-            // 鍙璁剧疆椤靛湪灞忎笂灏变細鎸佺画鎶㈠崰 IO銆?
-            val cacheBytes by
-                produceState(0L, refreshToken) {
-                    value = withContext(Dispatchers.IO) { dirSizeBytes(ctx.cacheDir) }
-                }
-            val logBytes by
-                produceState(0L, refreshToken) {
-                    value = withContext(Dispatchers.IO) { dirSizeBytes(File(ctx.filesDir, "logs")) }
-                }
+            // 显示各自当前占用：缓存 = 临时文件 + 阅读器分页缓存；日志 = files/logs。
+            // 只统计「点一下能被清掉」的部分；缩略图（filesDir/thumbnails、filesDir/pjm_thumbnail_cache）
+            // 不在其列，也不会被「清除缓存」删除 —— 它们由 ThumbnailCache 跟随源文件，
+            // 源文件删掉时同步删除，不需要用户手动清理。
+            //
+            // ### 为什么用 LaunchedEffect 而不是 produceState(key)
+            // 旧实现是 `produceState(0L, refreshToken)`。清理完成后 refreshToken 确实变了，
+            // 但清理那一刻 Coil 的 diskCache.clear() 与 File.deleteRecursively 是异步生效的，
+            // 立刻统计会读到「还没删完」的旧大小，界面看起来没更新 —— 用户报的
+            // 「实际占用缓存并没有实时显示」就是这个。
+            // 现在：refreshToken 变化后先等一下让文件系统稳定，再算，并把结果写进 state。
+            var cacheBytes by remember { mutableStateOf(0L) }
+            var logBytes by remember { mutableStateOf(0L) }
+            LaunchedEffect(refreshToken) {
+                // 首次进入立刻算；清理后重算时多等一拍，避免读到删了一半的中间态。
+                if (refreshToken > 0) delay(150)
+                cacheBytes = withContext(Dispatchers.IO) { dirSizeBytes(ctx.cacheDir) }
+                logBytes = withContext(Dispatchers.IO) { dirSizeBytes(File(ctx.filesDir, "logs")) }
+            }
             // 娓呴櫎缂撳瓨涓庢竻闄ゆ棩蹇楁槸涓や釜鐙珛鍏ュ彛锛屼簰涓嶇壍杩?
             SettingsButton(
                 icon = Lucide.Brush,

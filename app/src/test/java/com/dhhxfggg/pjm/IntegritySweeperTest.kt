@@ -82,13 +82,17 @@ class IntegritySweeperTest {
     @Test
     fun isHashComparable_matchesManualCheckRules() {
         // 正常 MD5 → 可比对
-        assertTrue(IntegritySweeper.isHashComparable("d41d8cd98f00b204e9800998ecf8427e", "a.jpg"))
+        assertTrue(IntegritySweeper.isHashComparable("d41d8cd98f00b204e9800998ecf8427e"))
         // null → 未计算，不能当成"通过"
-        assertFalse(IntegritySweeper.isHashComparable(null, "a.jpg"))
+        assertFalse(IntegritySweeper.isHashComparable(null))
         // 感知指纹 → 与 MD5 不可比
-        assertFalse(IntegritySweeper.isHashComparable("fp:12|1920|1080|abcd", "a.jpg"))
-        // 视频 → 一律不按 MD5 比对（历史上曾写入无前缀的感知指纹）
-        assertFalse(IntegritySweeper.isHashComparable("d41d8cd98f00b204e9800998ecf8427e", "a.mp4"))
+        assertFalse(IntegritySweeper.isHashComparable("fp:12|1920|1080|abcd"))
+        // 视频**也**要能比对：旧规则按文件名排除视频，导致补建出来的 MD5 永远用不上，
+        // 用户点多少次「补建指纹」都减不掉「未参与校验」的数字 —— 不收敛的假解法。
+        assertTrue(
+            "视频有 MD5 时必须参与字节级校验",
+            IntegritySweeper.isHashComparable("d41d8cd98f00b204e9800998ecf8427e"),
+        )
     }
 
     /** 抽查复用 CabinetScanner 的前缀常量 —— 抄字面量会漂移，这里把它钉住 */
@@ -256,5 +260,80 @@ class IntegritySweeperTest {
 
             assertTrue("手动检查不得把读失败判为损坏", result["corrupted"].isNullOrEmpty())
             assertTrue("文件存在，不应判为丢失", result["missing"].isNullOrEmpty())
+        }
+
+    /**
+     * 回归：磁盘上有、库里没有的文件必须被报出来（「数据库不存在」那一类）。
+     *
+     * 旧实现只遍历库内行，因此**从未入索引的文件永远发现不了** ——
+     * 用户看到分类里少了文件，点「检查完整性」却报「系统一切正常」，
+     * 因为那些文件根本不在它的视野里。这正是「报告了问题却没有解法」的反面：
+     * 问题根本没被报告。
+     */
+    @Test
+    fun manualIntegrityCheck_reportsFilesMissingFromDatabase() =
+        runBlocking {
+            // 只往磁盘写文件，**不**写数据库行
+            val dir = CabinetManager.getCategoryDir(context, "images").apply { mkdirs() }
+            File(dir, "ghost.jpg").writeBytes(ByteArray(512) { it.toByte() })
+
+            val result = CabinetScanner.checkIntegrity(context, fileDao) {}
+
+            val orphans = result["orphans"].orEmpty()
+            assertEquals("磁盘上有、库里没有的文件必须被单独报出", 1, orphans.size)
+            assertTrue(
+                "报出的应是那个孤儿文件",
+                orphans.first().relativePath.endsWith("ghost.jpg"),
+            )
+            // 它不该被误算成「丢失」（文件明明在）或「损坏」
+            assertTrue("孤儿文件不是丢失", result["missing"].isNullOrEmpty())
+            assertTrue("孤儿文件不是损坏", result["corrupted"].isNullOrEmpty())
+        }
+
+    /**
+     * 回归：`orphans` 桶不能把正常入库的文件也算进去（否则永远报「索引缺失」）。
+     */
+    @Test
+    fun manualIntegrityCheck_doesNotReportIndexedFilesAsOrphans() =
+        runBlocking {
+            val good = putFile("indexed.jpg", ByteArray(256) { it.toByte() })
+            fileDao.upsertAll(listOf(good))
+
+            val result = CabinetScanner.checkIntegrity(context, fileDao) {}
+
+            assertTrue(
+                "已入库的文件不是孤儿",
+                result["orphans"].orEmpty().none { it.relativePath == good.relativePath },
+            )
+        }
+
+    /**
+     * 回归：视频**有 MD5 时**必须参与字节级校验。
+     *
+     * 旧规则按文件名把视频整体排除在 MD5 比对之外，于是「补建指纹」补出来的 MD5
+     * 永远用不上 —— 用户点多少次，弹窗里的「未参与校验」都不会减少。
+     */
+    @Test
+    fun manualIntegrityCheck_verifiesVideosThatHaveMd5() =
+        runBlocking {
+            val video = putFile("clip.mp4", ByteArray(1024) { it.toByte() }, category = "videos")
+            fileDao.upsertAll(listOf(video))
+
+            val result = CabinetScanner.checkIntegrity(context, fileDao) {}
+
+            assertTrue(
+                "有 MD5 的视频不能被算成「未参与校验」",
+                result["unchecked"].orEmpty().none { it.relativePath == video.relativePath },
+            )
+            assertTrue("内容没变，不应判为损坏", result["corrupted"].isNullOrEmpty())
+
+            // 把内容改坏，视频也该被查出来
+            CabinetManager.getFileFromEntity(context, video).writeBytes(ByteArray(1024) { 0x5A })
+            val after = CabinetScanner.checkIntegrity(context, fileDao) {}
+            assertEquals(
+                "视频内容变了必须判为损坏",
+                1,
+                after["corrupted"].orEmpty().count { it.relativePath == video.relativePath },
+            )
         }
 }

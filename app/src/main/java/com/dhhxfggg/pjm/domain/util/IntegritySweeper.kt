@@ -70,20 +70,24 @@ object IntegritySweeper {
     /**
      * 判定一条 [com.dhhxfggg.pjm.data.model.FileEntity.contentHash] 能否用于字节级比对。
      *
-     * 只有确定是 MD5 的记录才能比对：
-     * - null：尚未计算，无从比对；跳过表示未检查，不能当成通过
-     * - fp: 前缀：视频感知指纹，与 MD5 不可比
-     * - 视频文件：历史数据可能写入无前缀的感知指纹，一律不按 MD5 比对
+     * 只要这一列存着 MD5 就能比，**包括视频**。
+     *
+     * ### 曾经按文件名排除视频，为什么必须去掉
+     * 旧规则是「视频文件一律不按 MD5 比对」，理由是视频大、逐字节读代价高。
+     * 代价是：视频永远进 `unchecked` 桶，而 `unchecked` 的补救动作（补建指纹）
+     * 写的正是 MD5 —— 写完了仍被这条规则挡住，仍然判为「不可比」。
+     * 于是用户点「补建指纹」任意多次，弹窗里的「N 个未参与校验」一个都不减少，
+     * 按钮永远不收敛，等于给了个看起来能点、实际无效的解法。
+     *
+     * 视频恰恰是最容易损坏、最需要校验的类型。校验代价由发起方决定：
+     * 手动检查是用户主动点的（有进度条、可取消），后台抽查每轮只取 500 个。
      *
      * 规则只在此处定义，`CabinetScanner.checkIntegrity` 复用同一判定，避免两处漂移。
      */
-    fun isHashComparable(
-        contentHash: String?,
-        fileName: String,
-    ): Boolean {
+    fun isHashComparable(contentHash: String?): Boolean {
         if (contentHash == null) return false
-        if (contentHash.startsWith(CabinetScanner.VIDEO_FP_PREFIX)) return false
-        return !FileUtils.isVideoFile(fileName)
+        // 迁移前历史数据可能把感知指纹挤进了这一列；那不是 MD5，比了必然「全部损坏」
+        return !contentHash.startsWith(CabinetScanner.VIDEO_FP_PREFIX)
     }
 
     /**
@@ -189,7 +193,7 @@ object IntegritySweeper {
                         problems += "${entity.name} ｜ 文件已丢失"
                         return@forEach
                     }
-                    if (isHashComparable(entity.contentHash, entity.name)) {
+                    if (isHashComparable(entity.contentHash)) {
                         val actual = CabinetScanner.calculateHash(file)
                         when {
                             // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
@@ -204,8 +208,9 @@ object IntegritySweeper {
                             }
                         }
                     } else {
-                        // 没有可比的指纹（contentHash 为 null 或存的是感知指纹）：
-                        // 本轮没有对它做任何结论，不能计入「已抽查」
+                        // 没有可比的指纹（contentHash 为 null）：本轮没有对它做任何结论，
+                        // 不能计入「已抽查」。视频若有感知指纹也算「未按字节校验」——
+                        // 感知指纹只证明内容特征相似，不证明一字节没坏。
                         noFingerprint++
                     }
                 }

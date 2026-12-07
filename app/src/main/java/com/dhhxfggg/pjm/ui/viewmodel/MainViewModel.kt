@@ -201,28 +201,47 @@ class MainViewModel
                 CabinetManager.CATEGORIES.forEach { category ->
                     // 图片与视频可以直接作封面；文本、音频、PJM 容器、其他没有缩略图，
                     // 从图片库随机抽一张来借，首页才不会是一排灰色图标。
-                    val source =
-                        if (category == CabinetManager.CAT_IMAGES ||
+                    val canRenderOwnCover =
+                        category == CabinetManager.CAT_IMAGES ||
                             category == CabinetManager.CAT_VIDEOS ||
                             category == CabinetManager.CAT_BILI_VIDEOS
-                        ) {
-                            category
-                        } else {
-                            CabinetManager.CAT_IMAGES
-                        }
                     // 借图的分类（文本、音频、容器、其他）底层都查「图片」库，
                     // 直接用同一个 daySeed 会让借来的封面全是同一张；
                     // 把当前分类混进种子，各分类借到不同的图，同一天内各自稳定。
                     val seed = daySeed?.let { it * 131 + category.hashCode() }
-                    val cached = CategoryListCache.get(source)
-                    covers[category] =
-                        if (cached != null) {
-                            pickCoverFromCache(cached, category, seed)
+                    val own =
+                        if (canRenderOwnCover) {
+                            pickFromCategory(category, seed)
                         } else {
-                            repository.getCoverFile(source, seed)
+                            null
                         }
+                    // 自己有内容就用自己那张；**空分类也去图片库借一张**。
+                    // 旧实现只在「分类天生不能当封面」时才借，于是视频分类一旦是空的
+                    // 就什么都不显示 —— 而空分类恰恰是首页最显眼的位置
+                    // （「这里还没东西」和一排灰色图标，观感差得远）。
+                    // 图片库自己为空时借不到，那就是真的没有可显示的图，返回 null。
+                    covers[category] =
+                        own
+                            ?: if (category == CabinetManager.CAT_IMAGES) {
+                                null
+                            } else {
+                                pickFromCategory(CabinetManager.CAT_IMAGES, seed)
+                            }
                 }
                 _categoryCovers.value = covers
+            }
+        }
+
+        /** 从某个分类里取一张封面；缓存命中优先，未命中才走仓库 */
+        private suspend fun pickFromCategory(
+            category: String,
+            seed: Int?,
+        ): FileEntity? {
+            val cached = CategoryListCache.get(category)
+            return if (cached != null) {
+                pickCoverFromCache(cached, category, seed)
+            } else {
+                repository.getCoverFile(category, seed)
             }
         }
 

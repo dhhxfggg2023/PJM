@@ -152,7 +152,7 @@ class DuplicateStaleHashTest {
             assertEquals(
                 "磁盘事实对齐后，复用判定应成立",
                 after.contentHash,
-                CabinetScanner.reusableContentHash(after, diskFile.length(), diskFile.lastModified(), requirePerceptual = false),
+                CabinetScanner.reusableContentHash(after, diskFile.length(), diskFile.lastModified()),
             )
         }
 }

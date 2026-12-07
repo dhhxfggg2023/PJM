@@ -12,6 +12,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -48,61 +49,80 @@ class AiSettingsViewModel
         val state: StateFlow<UiState> = _state.asStateFlow()
 
         init {
-            load()
+            observe()
         }
 
-        /** 读配置 */
-        fun load() {
+        /**
+         * 订阅三份配置的**变化流**，而不是启动时读一次快照。
+         *
+         * ### 为什么不能只 load() 一次
+         * 本页的说明文字（「当前默认人格是哪份」、服务摘要、会话数）都来自别的页面：
+         * 用户在「管理人格」里改了默认人格、或在「模型服务」里换了档，返回本页时
+         * 那些小字必须跟着变。读一次快照的话，它们会永远停在
+         * **进入本页那一刻的值** —— 界面看起来正常，但写的是旧事实。
+         *
+         * DataStore 的 `data` 是热流，每次写盘都会重新发射，订阅它天然拿到最新值。
+         * 模型服务摘要用 `combine`：它是「档案列表 + 当前指针」两个流的合成，
+         * 少订阅任何一个都会在「只切了指针」时显示旧名字。
+         */
+        private fun observe() {
             viewModelScope.launch {
-                val policy = policyStore.load()
-                val personaBook = personaStore.load()
-                val sessions = chatService.sessions().size
-                val active = providerStore.loadActive()
-                _state.update {
-                    it.copy(
-                        policy = policy,
-                        personaBook = personaBook,
-                        // 用服务端给的**好看名字**（`label`）而不是请求体里那份 id：
-                        // 网关的 id 常是 `codearts/deepseek-v4.1-flash-1017` 这种长串。
-                        providerSummary =
-                            active?.let { profile ->
-                                "${profile.displayName} · ${profile.currentModel?.label ?: profile.currentModelName}"
-                            },
-                        sessionCount = sessions,
-                        loaded = true,
-                    )
+                // 人格书：改默认、改名、增删都会重新发射
+                personaStore.book.collect { book ->
+                    _state.update { it.copy(personaBook = book, loaded = true) }
                 }
+            }
+            viewModelScope.launch {
+                // 授权范围：每个开关的写入都落在这份 DataStore 上
+                policyStore.policy.collect { policy ->
+                    _state.update { it.copy(policy = policy) }
+                }
+            }
+            viewModelScope.launch {
+                // 服务摘要 = 档案列表 × 当前指针
+                combine(providerStore.profiles, providerStore.activeId) { all, id ->
+                    // 用服务端给的**好看名字**（`label`）而不是请求体里那份 id：
+                    // 网关的 id 常是 `codearts/deepseek-v4.1-flash-1017` 这种长串。
+                    // 指针可能指向已删除/停用的档案，回退规则与 [AiProviderStore.loadActive] 一致。
+                    val active =
+                        all.firstOrNull { it.id == id && it.enabled && it.isComplete }
+                            ?: all.firstOrNull { it.enabled && it.isComplete }
+                    active?.let { profile ->
+                        "${profile.displayName} · ${profile.currentModel?.label ?: profile.currentModelName}"
+                    }
+                }.collect { summary ->
+                    _state.update { it.copy(providerSummary = summary) }
+                }
+            }
+            viewModelScope.launch {
+                refreshSessionCount()
             }
         }
 
-        /** 改「允许读取资源柜清单」 */
-        fun setAllowReadMeta(allow: Boolean) {
-            updatePolicy { it.copy(allowReadMeta = allow) }
+        /** 刷新对话会话数（清除历史后要重读） */
+        private suspend fun refreshSessionCount() {
+            val sessions = runCatching { chatService.sessions().size }.getOrDefault(0)
+            _state.update { it.copy(sessionCount = sessions, loaded = true) }
         }
 
-        /** 改「允许读取文件内容与日志」 */
-        fun setAllowReadContent(allow: Boolean) {
-            updatePolicy { it.copy(allowReadContent = allow) }
+        /** 重新读一次会话数（清空历史后由界面调用，或本页自身更新） */
+        fun load() {
+            viewModelScope.launch { refreshSessionCount() }
         }
 
-        /** 改「允许修改应用设置」 */
-        fun setAllowSettings(allow: Boolean) {
-            updatePolicy { it.copy(allowSettings = allow) }
+        /** 改「允许读取文件与日志」 */
+        fun setAllowRead(allow: Boolean) {
+            updatePolicy { it.copy(allowRead = allow) }
         }
 
-        /** 改「允许写入与改名」 */
-        fun setAllowWriteContent(allow: Boolean) {
-            updatePolicy { it.copy(allowWriteContent = allow) }
+        /** 改「允许修改数据」 */
+        fun setAllowModify(allow: Boolean) {
+            updatePolicy { it.copy(allowModify = allow) }
         }
 
-        /** 改「允许删除文件」 */
+        /** 改「允许删除与系统操作」 */
         fun setAllowDelete(allow: Boolean) {
             updatePolicy { it.copy(allowDelete = allow) }
-        }
-
-        /** 改「允许系统级操作」 */
-        fun setAllowSystem(allow: Boolean) {
-            updatePolicy { it.copy(allowSystem = allow) }
         }
 
         /**
@@ -115,7 +135,7 @@ class AiSettingsViewModel
             viewModelScope.launch {
                 runCatching { chatService.clearAll() }
                     .onSuccess {
-                        _state.update { it.copy(sessionCount = 0) }
+                        refreshSessionCount()
                         onDone(true)
                     }.onFailure { onDone(false) }
             }

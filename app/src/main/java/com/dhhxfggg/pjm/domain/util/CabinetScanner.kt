@@ -47,26 +47,38 @@ object CabinetScanner {
     private fun isPerceptualFingerprint(hash: String?): Boolean = hash != null && hash.startsWith(VIDEO_FP_PREFIX)
 
     /**
-     * 判断库内已有的 contentHash 能否直接复用，还是必须重算。
+     * 判断库内已有的 contentHash（MD5）能否直接复用，还是必须重算。
      *
      * 依据只有一条：**文件自入库以来确实没变过**（大小与修改时间都一致）。
      * 少了这道校验，磁盘文件被替换后仍会拿过期哈希去分组，把内容不同的文件判成重复，
      * 而查重结果默认勾选删除，等于直接删用户数据。
-     *
-     * @param requirePerceptual 视频走感知指纹（fp: 前缀），与非视频的 MD5 不可混用；
-     *   传 true 时只有带前缀的值才算可复用，避免把历史遗留的无前缀指纹当 MD5 用。
      */
     internal fun reusableContentHash(
         entity: FileEntity,
         actualSize: Long,
         actualLastModified: Long,
-        requirePerceptual: Boolean,
     ): String? {
         val stored = entity.contentHash ?: return null
-        if (requirePerceptual != (isPerceptualFingerprint(stored))) {
-            // requirePerceptual=true 却存着 MD5，或反之：两者语义不同，一律重算
-            return null
-        }
+        // 历史数据可能把感知指纹挤进了这一列（见 [VIDEO_FP_PREFIX] 的说明）：
+        // 那不是 MD5，拿去按字节比对会把健康文件全判成损坏
+        if (isPerceptualFingerprint(stored)) return null
+        val unchanged = actualSize == entity.size && actualLastModified == entity.lastModified
+        return stored.takeIf { unchanged }
+    }
+
+    /**
+     * 判断视频感知指纹能否复用。
+     *
+     * 与 [reusableContentHash] 同一套依据（大小与 mtime 都没变才作数）：
+     * 视频在磁盘上被换掉后，旧感知指纹会指向另一段内容，
+     * 拿它分组会把两个不同视频判成重复并预勾选删除。
+     */
+    internal fun reusablePerceptualHash(
+        entity: FileEntity,
+        actualSize: Long,
+        actualLastModified: Long,
+    ): String? {
+        val stored = entity.perceptualHash ?: return null
         val unchanged = actualSize == entity.size && actualLastModified == entity.lastModified
         return stored.takeIf { unchanged }
     }
@@ -74,9 +86,14 @@ object CabinetScanner {
     /**
      * 完整性检查。
      *
-     * @return 固定三个桶：`missing`（磁盘上已不存在）、`corrupted`（MD5 与库内记录不符）、
-     *   `unchecked`（没有可比对的指纹，或本次读取失败）。三者互斥，
-     *   调用方必须把 unchecked 单独告知用户 —— 只报告前两项会让「尚未建立指纹」误读成「全部完整」。
+     * @return 固定四个桶，互斥且口径明确：
+     *   - `missing`：库里有行、磁盘上没有（文件真的没了）
+     *   - `corrupted`：MD5 与库内记录不符（内容损坏）
+     *   - `unchecked`：库里有行但没建立 MD5（本轮无从比对，**不等于完好**）
+     *   - `orphans`：磁盘上有文件、库里没有对应行（索引缺了它，列表里看不到）
+     *
+     * `unchecked` 必须单独告知用户：只报告前两项会让「尚未建立指纹」被误读成「全部完整」。
+     * `orphans` 同理 —— 它才是「数据库不存在」的那一类，只有重建索引能修。
      */
     suspend fun checkIntegrity(
         context: Context,
@@ -93,8 +110,8 @@ object CabinetScanner {
             }
             val missing = mutableListOf<FileEntity>()
             val corrupted = mutableListOf<FileEntity>()
-            // 没参与比对的记录：contentHash 为 null（指纹尚未建立），或存的是感知指纹
-            // （视频 fp: 前缀，与 MD5 不可比）。它们一个字节都没校验，却被旧实现算进「全部完整」，
+            // 没参与比对的记录：contentHash 为 null（MD5 指纹尚未建立）。
+            // 它们一个字节都没校验，却被旧实现算进「全部完整」，
             // 于是「系统一切正常」实际只代表「剩下的那些文件正常」—— 用户以为查过了，
             // 真损坏时反而毫无提示。这里单独成桶，由界面如实告知未覆盖的范围。
             val unchecked = mutableListOf<FileEntity>()
@@ -113,10 +130,12 @@ object CabinetScanner {
                 val f = CabinetManager.getFileFromEntity(context, e)
                 val hash = e.contentHash
                 // 只对「确定是 MD5」的记录做字节级校验。
-                // 判定规则（null 尚未计算 / fp: 前缀的感知指纹 / 视频文件都不按 MD5 比对）
-                // 由 [IntegritySweeper.isHashComparable] 单独定义，这里直接复用：
-                // 规则抄成两份迟早会漂移，漂移后「设置页手动检查」与「后台抽查」会给出互相矛盾的结论。
-                val md5Comparable = IntegritySweeper.isHashComparable(hash, e.name)
+                // 判定规则（null 尚未计算 / fp: 前缀的感知指纹）由 [IntegritySweeper.isHashComparable]
+                // 单独定义，这里直接复用：规则抄成两份迟早会漂移，漂移后「设置页手动检查」
+                // 与「后台抽查」会给出互相矛盾的结论。
+                // 视频**也在**比对范围内：旧规则按文件名排除视频，导致补建出来的 MD5
+                // 永远用不上，用户点多少次「补建指纹」都收敛不了。
+                val md5Comparable = IntegritySweeper.isHashComparable(hash)
                 when {
                     !f.exists() -> missing.add(e)
                     md5Comparable -> {
@@ -134,7 +153,50 @@ object CabinetScanner {
             }
             // "unchecked" 与另外两个桶同型（列表），调用方用 size 即得数量，
             // 不需要把返回类型改成别的结构 —— 现有调用方（含测试）按 key 取值的方式保持不变。
-            mapOf("missing" to missing, "corrupted" to corrupted, "unchecked" to unchecked)
+            //
+            // 第 4 个桶：磁盘上的孤儿文件（有文件、库里没有行）。
+            // 这是「数据库里不存在」的那一类问题的**唯一**检测入口：
+            // 只遍历库内行永远发现不了从未入索引的文件，而它们恰恰是
+            // 「重建索引/找回文件」能真正修好的那一类。代价是每个分类一次 listFiles，
+            // 与全量同步一个量级，用户主动点「检查完整性」时才付这个代价。
+            val knownPaths = all.mapTo(HashSet(all.size * 2)) { it.relativePath }
+            val orphans = mutableListOf<FileEntity>()
+            CabinetManager.CATEGORIES.forEach { cat ->
+                currentCoroutineContext().ensureActive()
+                val dir = runCatching { CabinetManager.getCategoryDir(context, cat) }.getOrNull() ?: return@forEach
+                // 列举失败不能当成「没有孤儿」：那会把真实的不一致静默吞掉。
+                // 这里只跳过该分类，其它分类照常检查。
+                dir.listFiles()?.forEach { f ->
+                    if (!f.isFile || CabinetManager.isTransientFile(f)) return@forEach
+                    val rel =
+                        runCatching { CabinetManager.getRelativePath(context, f) }.getOrNull()
+                            ?: return@forEach
+                    if (rel !in knownPaths) {
+                        // 用磁盘事实构造一个「占位实体」，只为了把它报给用户：
+                        // 它还没有 id（未入库），relativePath 是唯一可靠字段。
+                        orphans.add(
+                            FileEntity(
+                                relativePath = rel,
+                                name = f.name,
+                                size = f.length(),
+                                category = cat,
+                                lastModified = f.lastModified(),
+                                isImage = FileUtils.isImageFile(f.name),
+                                extension = FileUtils.getFileExtension(f.name),
+                                contentHash = null,
+                                importedAt = f.lastModified(),
+                                importedDay = FileEntity.importedDayOf(0L, f.lastModified()),
+                            ),
+                        )
+                    }
+                }
+            }
+            mapOf(
+                "missing" to missing,
+                "corrupted" to corrupted,
+                "unchecked" to unchecked,
+                "orphans" to orphans,
+            )
         }
 
     /**
@@ -192,12 +254,21 @@ object CabinetScanner {
                     .mapNotNull { it.contentHash }
                     .groupingBy { it }
                     .eachCount()
+            // 感知指纹单独统计：它与 MD5 分属两列，混在一起统计会让「MD5 与视频指纹撞值」
+            // 这种不可能发生的事影响候选选取
+            val perceptualCounts =
+                allFiles
+                    .mapNotNull { it.perceptualHash }
+                    .groupingBy { it }
+                    .eachCount()
             val candidates =
                 allFiles.filter { e ->
                     val sharedBySize = (sizeCounts[e.size] ?: 0) > 1
                     val storedHash = e.contentHash
                     val sharedByHash = storedHash != null && (hashCounts[storedHash] ?: 0) > 1
-                    sharedBySize || sharedByHash
+                    val storedFp = e.perceptualHash
+                    val sharedByFp = storedFp != null && (perceptualCounts[storedFp] ?: 0) > 1
+                    sharedBySize || sharedByHash || sharedByFp
                 }
             // 没有候选就没有任何行需要核对，本轮直接结束：
             // 顺带避开「除以 0 个候选」算出 NaN 进度
@@ -225,22 +296,22 @@ object CabinetScanner {
                 // 指纹必须带 [VIDEO_FP_PREFIX] 前缀与 MD5 区分，否则完整性检查会拿 MD5 与指纹串比对，
                 // 把跑过查重的视频全部误报为已损坏。
                 val isVideo = FileUtils.isVideoFile(entity.name)
-                // 能否复用库里已存的指纹：大小与修改时间都与索引一致才算「文件没变过」。
+                // 能否复用库里已存的 MD5：大小与修改时间都与索引一致才算「文件没变过」。
                 // 复用成功本身就是一次核对 —— 库里那份指纹对应的正是当前磁盘内容，
                 // 因此这一行可以进入本轮的重复分组。
                 // 判定用**算哈希之前**的那次取样（sizeBeforeHash / mtimeBeforeHash）：
                 // 与下面的 changedDuringHash 判定同源，少一次 stat，也不会出现
                 // 「取样时还是旧大小、判定时已是新大小」这种自相矛盾的中间状态。
-                val reusable = reusableContentHash(entity, sizeBeforeHash, mtimeBeforeHash, requirePerceptual = isVideo)
-                val hash =
+                val reusable = reusableContentHash(entity, sizeBeforeHash, mtimeBeforeHash)
+                // MD5 总是要有的：完整性校验、字节级查重都只认这一列。
+                // 旧实现在视频分支里用感知指纹**覆盖**了 contentHash —— 那是本次
+                // 「永远有文件缺指纹」的总根源：一次查重就能把视频的 MD5 抹掉，
+                // 补建指纹再写回来，下一轮查重又抹掉，谁最后写谁赢，永不收敛。
+                // 现在两列各存各的：视频也保留 MD5。
+                val md5 =
                     if (reusable != null) {
-                        // 复用成功：库里那份指纹对应的正是当前磁盘内容（大小与 mtime 都没变），
-                        // 本轮不必重算，视频也不必再抽一遍帧。
+                        // 复用成功：库里那份指纹对应的正是当前磁盘内容，本轮不必重算。
                         reusable
-                    } else if (isVideo) {
-                        // 视频指纹（取元数据、抽帧、算 dHash）开销大：只有文件变过或从未建过指纹
-                        // 才真的抽帧，否则一律走上面的复用分支。
-                        calculateVideoFingerprint(file)?.let { VIDEO_FP_PREFIX + it }
                     } else {
                         // 旧实现直接 entity.contentHash ?: calculateHash(file)，完全不校验文件是否被替换。
                         // 磁盘文件被换掉（迁移恢复、外部写入、全量同步没覆盖到的路径）而索引还留着旧 MD5 时，
@@ -248,6 +319,17 @@ object CabinetScanner {
                         // 而 recommendedDelete 默认勾选除最大文件外的全部成员 —— 用户点一下确认就真的删错文件。
                         // 复用条件必须与视频分支一致：大小与修改时间都对得上，才认为文件没变。
                         calculateHash(file)
+                    }
+                // 视频额外算一份感知指纹，**写进它自己那一列**。
+                // 重封装会改变字节内容，内容相同的视频用 MD5 永远查不出，因此视频查重
+                // 必须靠感知指纹（时长、分辨率、关键帧 dHash）。它不再覆盖 MD5。
+                val perceptual =
+                    if (!isVideo) {
+                        null
+                    } else {
+                        val reusableFp = reusablePerceptualHash(entity, sizeBeforeHash, mtimeBeforeHash)
+                        // 抽帧开销大：只有文件变过或从未建过指纹才真的抽帧
+                        reusableFp ?: calculateVideoFingerprint(file)?.let { VIDEO_FP_PREFIX + it }
                     }
                 // 与其余写入点一致走 upsertLocked，避免与全量同步的整库替换竞态；
                 // 同时更新内存副本，供下方分组直接使用，省掉第二次全库读取。
@@ -279,36 +361,37 @@ object CabinetScanner {
                 // size/lastModified 同样不能在没有指纹时单独回写：这一对「磁盘事实」
                 // 正是判断库里指纹是否仍然对应当前内容的凭据，
                 // 只更新 mtime 会让下一轮误以为旧指纹还有效。
-                val hashChanged = hash != null && hash != entity.contentHash
+                val hashChanged =
+                    (md5 != null && md5 != entity.contentHash) ||
+                        (perceptual != null && perceptual != entity.perceptualHash)
                 val diskFactsChanged = actualSize != entity.size || actualLastModified != entity.lastModified
                 val needsWriteback =
-                    hash != null &&
+                    (md5 != null || perceptual != null) &&
                         !changedDuringHash &&
                         (hashChanged || diskFactsChanged)
                 if (needsWriteback) {
+                    // 只覆盖本轮真正算出来的那一列，另一列保持库里的原值：
+                    // 算 MD5 时读失败（md5 为 null）绝不能把已有的感知指纹一起清掉，反之亦然。
                     val updated =
                         entity.copy(
-                            contentHash = hash,
+                            contentHash = md5 ?: entity.contentHash,
+                            perceptualHash = perceptual ?: entity.perceptualHash,
                             size = actualSize,
                             lastModified = actualLastModified,
                         )
                     pendingHashes.add(updated)
                     indexByPath[entity.relativePath]?.let { idx -> allFiles[idx] = updated }
                     if (pendingHashes.size >= HASH_FLUSH_BATCH) {
-                        fileDao.upsertAllLocked(pendingHashes.toList())
-                        pendingHashes.clear()
+                        flushHashes(fileDao, pendingHashes)
                     }
                 }
                 // 本轮亲自核对过指纹（算出来或复用成功）且核对期间文件没被改写，
                 // 这一行才有资格进入末尾的重复分组。
-                if (hash != null && !changedDuringHash) {
+                if ((md5 != null || perceptual != null) && !changedDuringHash) {
                     verifiedPaths.add(entity.relativePath)
                 }
             }
-            if (pendingHashes.isNotEmpty()) {
-                fileDao.upsertAllLocked(pendingHashes.toList())
-                pendingHashes.clear()
-            }
+            if (pendingHashes.isNotEmpty()) flushHashes(fileDao, pendingHashes)
             val finalFiles = allFiles
             // 返回分组结构：组内含全部成员（含保留的原图）与建议删除集，
             // 供界面双图对比后由用户自行勾选删除
@@ -317,28 +400,38 @@ object CabinetScanner {
             // 库里存着的哈希可能来自上一轮、来自别的写入方，或对应的内容早已在磁盘上变了。
             // 拿它分组就会把一个独一无二的文件塞进 recommendedDelete 的预勾选集 ——
             // 用户在「清理重复」里点一次确认，就删掉了并不重复的文件。
-            finalFiles
-                .filter { it.relativePath in verifiedPaths && it.contentHash != null }
+            val verified = finalFiles.filter { it.relativePath in verifiedPaths }
+            // ① 字节级重复（MD5 相同）：组内内容逐字节一致，可预勾选删除。
+            verified
+                .filter { it.contentHash != null }
                 .groupBy { it.contentHash }
                 .values
                 .forEach { group ->
                     if (group.size > 1) {
                         val sorted = group.sortedBy { it.lastModified }
-                        // 视频组（感知指纹）一律不预勾选：视频只比对时长、分辨率与第 1 秒关键帧 dHash，
-                        // 没有图片那样的像素二次验证；同源重封装能命中，但时长与分辨率相同、首帧相似的
-                        // 不同视频也会被归为一组，预勾选会诱导误删。
-                        // MD5 组是字节级完全一致，保留预勾选。
-                        val groupHash = group.first().contentHash.orEmpty()
-                        val isPerceptual = isPerceptualFingerprint(groupHash)
                         result.add(
                             DuplicateGroup(
                                 members = sorted,
-                                recommendedDelete =
-                                    if (isPerceptual) {
-                                        emptySet()
-                                    } else {
-                                        sorted.drop(1).map { it.relativePath }.toSet()
-                                    },
+                                // 字节级完全一致：保留最旧的一份，其余预勾选
+                                recommendedDelete = sorted.drop(1).map { it.relativePath }.toSet(),
+                            ),
+                        )
+                    }
+                }
+            // ② 视频感知重复（感知指纹相同）：一律不预勾选。
+            // 视频只比对时长、分辨率与第 1 秒关键帧 dHash，没有图片那样的像素二次验证；
+            // 同源重封装能命中，但时长与分辨率相同、首帧相似的不同视频也会被归为一组，
+            // 预勾选会诱导误删。
+            verified
+                .filter { it.perceptualHash != null }
+                .groupBy { it.perceptualHash }
+                .values
+                .forEach { group ->
+                    if (group.size > 1) {
+                        result.add(
+                            DuplicateGroup(
+                                members = group.sortedBy { it.lastModified },
+                                recommendedDelete = emptySet(),
                             ),
                         )
                     }
@@ -576,6 +669,46 @@ object CabinetScanner {
         }
     }
 
+    /** 把 MD5 摘要字节转成 32 位小写十六进制；入库路径与查重路径共用同一个格式化 */
+    internal fun toHex(bytes: ByteArray): String {
+        val hex = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            hex.append(HEX[v ushr 4]).append(HEX[v and 0x0F])
+        }
+        return hex.toString()
+    }
+
+    /**
+     * 把一批算好的指纹与磁盘事实写回库，然后清空待写列表。
+     *
+     * 用定向 UPDATE 而不是整行 upsert：查重要跑很久，这段时间里用户可能已经把某些文件删了。
+     * 整行 upsert 会把刚删掉的行重新插回去 —— 变成「有行、无文件」的幽灵条目；
+     * UPDATE 命中 0 行则什么都不做，正是我们要的语义。也不整行覆盖，
+     * 免得把期间改过的 name / importedAt 写回旧值。
+     *
+     * 同时必须把 size / lastModified 一起写：那一对「磁盘事实」是
+     * 「库里这份指纹对应哪份磁盘内容」的凭据，只写指纹会让复用条件永远不成立，
+     * 下一轮查重又把全部嫌疑文件重读一遍。
+     */
+    private suspend fun flushHashes(
+        fileDao: FileDao,
+        pending: MutableList<FileEntity>,
+    ) {
+        CabinetManager.withDbWriteLock {
+            pending.forEach { e ->
+                fileDao.updateHashesAndDiskFacts(
+                    relativePath = e.relativePath,
+                    contentHash = e.contentHash,
+                    perceptualHash = e.perceptualHash,
+                    size = e.size,
+                    lastModified = e.lastModified,
+                )
+            }
+        }
+        pending.clear()
+    }
+
     /**
      * 计算输入流的 MD5 指纹，供内容级去重比对。
      *
@@ -587,13 +720,7 @@ object CabinetScanner {
         return try {
             var r: Int
             while (input.read(buf).also { r = it } != -1) digest.update(buf, 0, r)
-            val bytes = digest.digest()
-            val hex = StringBuilder(bytes.size * 2)
-            for (b in bytes) {
-                val v = b.toInt() and 0xFF
-                hex.append(HEX[v ushr 4]).append(HEX[v and 0x0F])
-            }
-            hex.toString()
+            toHex(digest.digest())
         } catch (_: Exception) {
             null
         } finally {

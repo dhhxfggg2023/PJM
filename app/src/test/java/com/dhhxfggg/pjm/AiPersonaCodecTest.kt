@@ -37,10 +37,9 @@ class AiPersonaCodecTest {
         AiPersona(
             id = "a",
             name = "简洁助手",
-            persona = "简短直接，不要客套话",
-            hardRules = listOf("不要建议删除文件", "不要编造"),
+            prompt = "简短直接，不要客套话。\n- 不要建议删除文件\n- 不要编造",
         )
-    private val b = AiPersona(id = "b", name = "话痨", persona = "多举例子")
+    private val b = AiPersona(id = "b", name = "话痨", prompt = "多举例子")
 
     @Test
     fun encodeDecode_roundTripsAllFields() {
@@ -50,8 +49,11 @@ class AiPersonaCodecTest {
         assertEquals("b", decoded.defaultId)
         val first = decoded.personas[0]
         assertEquals("简洁助手", first.name)
-        assertEquals("简短直接，不要客套话", first.persona)
-        assertEquals(listOf("不要建议删除文件", "不要编造"), first.hardRules)
+        assertEquals(
+            "提示词必须原样往返，一个字都不能丢",
+            "简短直接，不要客套话。\n- 不要建议删除文件\n- 不要编造",
+            first.prompt,
+        )
     }
 
     @Test
@@ -106,10 +108,10 @@ class AiPersonaCodecTest {
     @Test
     fun fromLegacy_migratesSinglePersona() {
         // v1 只有一份人格 —— 迁进人格库后用户写的字一个都不能丢。
+        // 旧格式的风格与规则两个字段必须合进一个提示词，规则保留成条目。
         val book = AiPersonaCodec.fromLegacy(persona = "简短直接", rules = "规则一\n规则二")
         assertEquals(1, book.personas.size)
-        assertEquals("简短直接", book.personas[0].persona)
-        assertEquals(listOf("规则一", "规则二"), book.personas[0].hardRules)
+        assertEquals("简短直接\n\n- 规则一\n- 规则二", book.personas[0].prompt)
         assertEquals(AiPersona.DEFAULT_ID, book.defaultId)
     }
 
@@ -137,9 +139,9 @@ class AiPersonaCodecTest {
     }
 
     @Test
-    fun isBlank_ignoresWhitespaceOnlyPersona() {
-        assertTrue(AiPersona(id = "x", persona = "   ").isBlank)
-        assertFalse(AiPersona(id = "x", hardRules = listOf("r")).isBlank)
+    fun isBlank_ignoresWhitespaceOnlyPrompt() {
+        assertTrue(AiPersona(id = "x", prompt = "   ").isBlank)
+        assertFalse(AiPersona(id = "x", prompt = "有内容").isBlank)
     }
 }
 
@@ -209,7 +211,7 @@ class AiPersonaStoreMutationTest {
                 current.copy(
                     personas =
                         listOf(
-                            AiPersona(id = "a", name = "Writer", persona = "简短"),
+                            AiPersona(id = "a", name = "Writer", prompt = "简短"),
                             AiPersona(id = "b", name = "长文"),
                         ),
                     defaultId = "a",
@@ -223,7 +225,7 @@ class AiPersonaStoreMutationTest {
             }
             val book = store.load()
             assertEquals("Writer", book.find("a")!!.name)
-            assertEquals("简短", book.find("a")!!.persona)
+            assertEquals("简短", book.find("a")!!.prompt)
             assertEquals("长文改", book.find("b")!!.name)
             assertEquals("a", book.defaultId)
         }
@@ -251,27 +253,20 @@ class AiPersonaStoreMutationTest {
 /**
  * 多份人格下的 system prompt 拼装。
  *
- * 与单人格时代是同一条契约：**硬规则必须排在人格之后**（越靠后越被遵守），
- * 且规则要明说「优先于风格」。换成多份人格只改「用哪一份」，不改拼法。
+ * 换成多份人格只改「用哪一份」，不改拼法：拼进去的永远是**选中那一份**，
+ * 别的份一个字都不能混进来。
  */
 class PersonaComposerMultiTest {
     @Test
     fun composedFromSelectedPersona_onlyContainsThatPersona() {
-        val a = AiPersona(id = "a", persona = "简短直接", hardRules = listOf("规则甲"))
-        val b = AiPersona(id = "b", persona = "多举例子", hardRules = listOf("规则乙"))
+        val a = AiPersona(id = "a", prompt = "简短直接\n- 规则甲")
+        val b = AiPersona(id = "b", prompt = "多举例子\n- 规则乙")
         val book = AiPersonaBook(personas = listOf(a, b), defaultId = "a")
 
         val fromB = PersonaComposer.compose("基础指令", book.resolve("b"))
         assertTrue(fromB.contains("多举例子"))
         assertFalse("必须只用选中的那一份，不能把别人的规则也塞进去", fromB.contains("规则甲"))
         assertTrue(fromB.contains("规则乙"))
-    }
-
-    @Test
-    fun rulesStillComeAfterPersona() {
-        val persona = AiPersona(id = "a", persona = "话少", hardRules = listOf("不要删除"))
-        val composed = PersonaComposer.compose("基础指令", persona)
-        assertTrue(composed.indexOf("不要删除") > composed.indexOf("话少"))
     }
 }
 
@@ -304,7 +299,7 @@ class AiPersonaBlankReuseTest {
 
     @Test
     fun nonBlankPersona_isNotReused() {
-        val existing = listOf(AiPersona(id = "x", persona = "简短直接"))
+        val existing = listOf(AiPersona(id = "x", prompt = "简短直接"))
         assertNull(reusablePersonaOf(existing))
     }
 
@@ -312,8 +307,8 @@ class AiPersonaBlankReuseTest {
     fun allFilled_listHasNoReusableSlot() {
         val existing =
             listOf(
-                AiPersona(id = "a", name = "A", persona = "简短"),
-                AiPersona(id = "b", name = "B", hardRules = listOf("不要删除")),
+                AiPersona(id = "a", name = "A", prompt = "简短"),
+                AiPersona(id = "b", name = "B", prompt = "不要删除"),
             )
         assertNull(reusablePersonaOf(existing))
     }

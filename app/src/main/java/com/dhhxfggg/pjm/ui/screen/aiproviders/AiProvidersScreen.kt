@@ -126,6 +126,11 @@ internal fun AiProvidersScreen(
                 viewModel.delete(detail.id)
                 navState.goBack()
             },
+            // 余额只对真的提供接口的服务显示（当前是 DeepSeek），见 AiBalanceQuery
+            supportsBalance = viewModel.supportsBalance(detail),
+            balance = state.balanceOf[detail.id],
+            balanceLoading = state.balanceLoadingFor == detail.id,
+            onRefreshBalance = { viewModel.refreshBalance(detail) },
         )
     } else {
         ProviderListPage(

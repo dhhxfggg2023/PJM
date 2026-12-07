@@ -100,36 +100,25 @@ internal fun AiSettings(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            // 六个开关，一个动作类别一个。
-            // 「关」= 这条路不存在（模型收到拒绝理由）；「开」= 走得到，但执行前弹卡问人。
-            // 唯一例外是清单读取：它是只读且无副作用，开着就静默返回。
+            // 三个开关，按「最坏能造成什么」分组。
+            // 六个细分开关排在一起时用户判断不出「改设置」和「写数据」的差别 ——
+            // 都是「AI 动我的东西」。开关越多越容易全开（图省事）或全关（怕出事）。
+            //
+            // 「关」= 这条路不存在（模型收到拒绝理由）；
+            // 「开」= 走得到，但除读清单外仍要逐次弹卡问人。
             SettingsSwitch(
                 icon = iconPack.actionOpen,
-                title = stringResource(R.string.ai_allow_read_meta),
-                description = stringResource(R.string.ai_desc_allow_read_meta),
-                checked = state.policy.allowReadMeta,
-                onCheckedChange = viewModel::setAllowReadMeta,
-            )
-            SettingsSwitch(
-                icon = iconPack.setLog,
-                title = stringResource(R.string.ai_allow_read_content),
-                description = stringResource(R.string.ai_desc_allow_read_content),
-                checked = state.policy.allowReadContent,
-                onCheckedChange = viewModel::setAllowReadContent,
-            )
-            SettingsSwitch(
-                icon = iconPack.setTheme,
-                title = stringResource(R.string.ai_allow_settings),
-                description = stringResource(R.string.ai_desc_allow_settings),
-                checked = state.policy.allowSettings,
-                onCheckedChange = viewModel::setAllowSettings,
+                title = stringResource(R.string.ai_allow_read),
+                description = stringResource(R.string.ai_desc_allow_read),
+                checked = state.policy.allowRead,
+                onCheckedChange = viewModel::setAllowRead,
             )
             SettingsSwitch(
                 icon = iconPack.actionRename,
-                title = stringResource(R.string.ai_allow_write_content),
-                description = stringResource(R.string.ai_desc_allow_write_content),
-                checked = state.policy.allowWriteContent,
-                onCheckedChange = viewModel::setAllowWriteContent,
+                title = stringResource(R.string.ai_allow_modify),
+                description = stringResource(R.string.ai_desc_allow_modify),
+                checked = state.policy.allowModify,
+                onCheckedChange = viewModel::setAllowModify,
             )
             SettingsSwitch(
                 icon = iconPack.actionDelete,
@@ -137,13 +126,6 @@ internal fun AiSettings(
                 description = stringResource(R.string.ai_desc_allow_delete),
                 checked = state.policy.allowDelete,
                 onCheckedChange = viewModel::setAllowDelete,
-            )
-            SettingsSwitch(
-                icon = iconPack.setBackup,
-                title = stringResource(R.string.ai_allow_system),
-                description = stringResource(R.string.ai_desc_allow_system),
-                checked = state.policy.allowSystem,
-                onCheckedChange = viewModel::setAllowSystem,
             )
         }
 

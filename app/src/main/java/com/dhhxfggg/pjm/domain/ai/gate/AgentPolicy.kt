@@ -3,65 +3,56 @@ package com.dhhxfggg.pjm.domain.ai.gate
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 
 /**
- * AI 的约束范围：**每一类动作的审批档位**。
+ * AI 的授权范围：**三个开关，按「这件事最坏能造成什么」分组**。
  *
- * ### 核心模型
- * 动作类别不是「能不能做」的开关，而是「要不要问人」的档位。
- * 同一份工具目录挂不同的策略，就得到不同的可用范围 ——
- * 这才是「人能设置约束范围」的实现方式。
+ * ### 为什么从六个并成三个
+ * 曾经一类动作一个开关（读元数据 / 读内容 / 改设置 / 写数据 / 删数据 / 系统操作）。
+ * 六个开关排在一起，普通用户根本判断不出「改设置」和「写数据」对他的实际差别 ——
+ * 它们都是「AI 动我的东西」，也都要逐次批准。开关越多，用户越倾向于
+ * 全部打开（图省事）或全部关掉（怕出事），两种结果都让这套设置失去意义。
  *
- * ### 三档而不是两档
- * - [Verdict.Silent]：静默执行（只读元数据这类无副作用的）
- * - [Verdict.Approval]：执行前必须由用户点一次确认（写入、删除、改设置）
- * - [Verdict.Reject]：拒绝，理由回给模型
+ * 现在按**后果**分三档，每一档回答一个用户真会问自己的问题：
  *
- * ### 开关的语义
- * 每个开关的「开」不代表免检，只代表**这条路存在**：
- * 除 [AiActionClass.READ_META] 外，开着的类别仍然逐次批准。
- * 关掉才是「这条路不存在」—— 模型会收到拒绝理由并改用别的方式。
+ * | 开关 | 覆盖 | 最坏后果 |
+ * |---|---|---|
+ * | [allowRead] | 读元数据、读文件内容与日志 | 隐私：AI 看到你的文件内容 |
+ * | [allowModify] | 改设置、改名与入库 | 可逆：改了能改回来 |
+ * | [allowDelete] | 删除文件、系统级操作 | 不可逆：文件没了 |
+ *
+ * ### 「开」不等于免检
+ * 除读元数据外，开着的类别**仍然逐次弹卡问人**。开关管的是「这条路存不存在」，
+ * 不是「以后都不用问了」—— 后者是用户点「允许」时那一次性的授权。
+ * 关掉才是真的把路封死：模型会收到拒绝理由并改用别的方式。
  *
  * ### 外发不挂开关
- * [AiActionClass.SEND_OUT] 恒定拒绝：它需要的是每次明示目标主机，
+ * [AiActionClass.SEND_OUT] 恒定拒绝：它需要每次明示目标主机，
  * 不是一个可以一直打开的布尔值。
  */
 data class AgentPolicy(
-    /** 允许静默读取元数据（列资源柜：名字、分类、大小、时间） */
-    val allowReadMeta: Boolean = true,
-    /** 是否允许读取内容（文件正文、诊断日志）—— 默认关；开着也要逐次批准 */
-    val allowReadContent: Boolean = false,
-    /** 是否允许设置类动作（换壁纸、主题、缩放）—— 需批准 */
-    val allowSettings: Boolean = true,
-    /** 是否允许写入类动作（改显示名、入库）—— 需批准 */
-    val allowWriteContent: Boolean = true,
-    /** 是否允许删除类动作 —— 需批准，且默认**开启**（因为批准是交互式的） */
+    /** 允许 AI 读你的文件（元数据、正文、日志）—— 默认开，读正文仍需逐次批准 */
+    val allowRead: Boolean = true,
+    /** 允许 AI 改动数据（设置、显示名、入库）—— 默认开，逐次批准 */
+    val allowModify: Boolean = true,
+    /** 允许 AI 删除文件或做系统级操作 —— 默认开，但这是**不可逆**的一档，逐次批准 */
     val allowDelete: Boolean = true,
-    /** 是否允许系统类动作（备份、导出、权限）—— 需批准 */
-    val allowSystem: Boolean = true,
 ) {
     /**
      * 这个策略对某类动作的裁决档位。
      *
-     * 注意语义：[AiActionClass.SEND_OUT] 恒定为拒绝，
-     * 因为它涉及把用户数据发给第三方，不该被一个布尔开关放行 ——
-     * 它需要的是每次明示目标主机。
+     * 读元数据（列资源柜的名字、大小、时间）无副作用，开了就静默放行 ——
+     * 否则每次问「能不能看一眼文件列表」会把交互拖垮。
+     * 其余全部逐次批准：它们的共同点是「改动了用户的东西」，哪怕可逆也该让人看见。
      */
     fun decisionFor(actionClass: AiActionClass): Verdict =
         when (actionClass) {
             AiActionClass.READ_META ->
-                if (allowReadMeta) Verdict.Silent else Verdict.Reject
-            // 内容读取是唯一「开关直接决定要不要问」的类别：
-            // 关着 = 每次都要问（并非禁止），开着 = 静默读。
-            // 这样默认状态下助手仍然能读日志排查问题，只是每次需要人点一下。
+                if (allowRead) Verdict.Silent else Verdict.Reject
             AiActionClass.READ_CONTENT ->
-                if (allowReadContent) Verdict.Silent else Verdict.Approval
-            AiActionClass.SETTINGS ->
-                if (allowSettings) Verdict.Approval else Verdict.Reject
-            AiActionClass.WRITE_CONTENT ->
-                if (allowWriteContent) Verdict.Approval else Verdict.Reject
-            AiActionClass.DELETE ->
+                if (allowRead) Verdict.Approval else Verdict.Reject
+            AiActionClass.SETTINGS, AiActionClass.WRITE_CONTENT ->
+                if (allowModify) Verdict.Approval else Verdict.Reject
+            AiActionClass.DELETE, AiActionClass.SYSTEM ->
                 if (allowDelete) Verdict.Approval else Verdict.Reject
-            AiActionClass.SYSTEM ->
-                if (allowSystem) Verdict.Approval else Verdict.Reject
             AiActionClass.SEND_OUT -> Verdict.Reject
         }
 
