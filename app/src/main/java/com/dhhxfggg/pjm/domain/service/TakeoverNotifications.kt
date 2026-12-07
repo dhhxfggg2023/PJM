@@ -44,12 +44,23 @@ object TakeoverNotifications {
             NotificationChannel(
                 CHANNEL_SERVICE,
                 context.getString(R.string.takeover_channel_service),
-                NotificationManager.IMPORTANCE_LOW,
+                // 从 IMPORTANCE_LOW 降到 IMPORTANCE_MIN。
+                //
+                // MIN 与 LOW 的区别正是用户能感知的那一层：
+                //  - LOW：没有声音、没有横幅，但**仍然占通知栏一行**
+                //  - MIN：不占通知栏（只在系统「通知」设置里留一条记录）
+                //
+                // 接管是纯后台的观察者，用户不需要知道它一直在跑 ——
+                // 它没有任何要他处理的事（出错才走 failure 渠道）。
+                // 所以这一档应该是 MIN。
+                NotificationManager.IMPORTANCE_MIN,
             ).apply {
                 description = context.getString(R.string.takeover_channel_service_desc)
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
+                // 锁屏上也不显示：这是「后台在跑」，不是需要你看的消息
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
             }
         val failureChannel =
             NotificationChannel(

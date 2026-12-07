@@ -131,18 +131,57 @@ fun PjmTextField(
 /**
  * 两套重载共用的配色 —— 一个事实只有一个所有者，
  * 否则两个重载迟早会配色不一致。
+ *
+ * ### 文字颜色必须显式给
+ * `OutlinedTextFieldDefaults.colors()` 只覆盖显式传入的那几项，
+ * **其余全部回落到 Material3 自己的默认值**（取的是 `colorScheme.onSurface` 等）。
+ * 本项目深色配色的 `onSurface` 是 `#E2ECF6`（近白），看起来应该没问题 ——
+ * 但真正的坑是 **disabled 态**：Material 默认 `disabledTextColor = onSurface.copy(alpha = 0.38f)`。
+ * 压在深蓝底 `#0B1420` 上，`#E2ECF6` 再乘 38% 不透明度后几乎融进背景，
+ * 而聊天页在「未配置 AI 服务」时输入框正是 disabled 的 ——
+ * 用户会看到一个空得几乎看不见的框，以为界面坏了。
+ *
+ * 所以这里把文字、placeholder、label、状态色**全部显式指定**，
+ * 不依赖 Material 的任何默认推导。深色下每一项都按本项目的色板给足对比度。
  */
 @Composable
 private fun textFieldColors(scheme: androidx.compose.material3.ColorScheme) =
     OutlinedTextFieldDefaults.colors(
         focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
         unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+        disabledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
         // 未聚焦用「控件边界」档（controlOutline，3.14:1）。
         // 不要降到 outlineVariant（1.32:1）：输入框的标签是浮在边框缺口上的，
         // 边框淡到看不见时，框会碎成几段，用户只能靠一块空白猜哪里能打字。
         unfocusedBorderColor = controlOutline,
         // 已聚焦：主色，明确告诉用户「正在这里输入」
         focusedBorderColor = scheme.primary,
-        // 光标也用主色，与聚焦边框同源
+        // 禁用的边框也要看得见：用户得能认出「这里有个输入框，只是现在不能用」
+        disabledBorderColor = scheme.onSurfaceVariant.copy(alpha = 0.35f),
+        // ---- 文字：正文是主角，永远用最高对比度的 onSurface ----
+        focusedTextColor = scheme.onSurface,
+        unfocusedTextColor = scheme.onSurface,
+        // 禁用态不要用 Material 默认的 38% 透明度（压在深底上看不见）。
+        // 降到 0.62 仍然明显淡于正文，但读得清「这里写着什么」。
+        disabledTextColor = scheme.onSurface.copy(alpha = 0.62f),
+        // ---- placeholder：比正文淡一档，但必须读得清 ----
+        focusedPlaceholderColor = scheme.onSurfaceVariant,
+        unfocusedPlaceholderColor = scheme.onSurfaceVariant,
+        disabledPlaceholderColor = scheme.onSurfaceVariant.copy(alpha = 0.62f),
+        // ---- label：浮动在边框上，用主色/强调色区分聚焦状态 ----
+        focusedLabelColor = scheme.primary,
+        unfocusedLabelColor = scheme.onSurfaceVariant,
+        disabledLabelColor = scheme.onSurfaceVariant.copy(alpha = 0.62f),
+        // ---- 光标与选区 ----
         cursorColor = scheme.primary,
+        // 选区颜色：默认值在深色下对比不足，这里用主色半透明保证可见
+        selectionColors =
+            androidx.compose.foundation.text.selection.TextSelectionColors(
+                handleColor = scheme.primary,
+                backgroundColor = scheme.primary.copy(alpha = 0.32f),
+            ),
+        // 辅助说明文字：错误态用错误色，正常态用次要文字色
+        focusedSupportingTextColor = scheme.onSurfaceVariant,
+        unfocusedSupportingTextColor = scheme.onSurfaceVariant,
+        errorSupportingTextColor = scheme.error,
     )

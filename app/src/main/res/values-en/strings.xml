@@ -484,6 +484,8 @@
     <string name="takeover_picker_loading">Loading installed apps…</string>
     <string name="takeover_picker_empty">No apps available to add</string>
     <string name="takeover_picker_add">Add selected (%1$d)</string>
+    <string name="audio_channel_playback">Now playing</string>
+    <string name="audio_channel_playback_desc">Audio playback controls (pause/resume on the lock screen and in the shade). Silent, no alerts.</string>
     <string name="cabinet_channel_service">PJM Cabinet</string>
     <string name="cabinet_channel_service_desc">Progress for ingest and obfuscation tasks (ongoing, silent)</string>
     <string name="takeover_channel_service">App takeover (running)</string>

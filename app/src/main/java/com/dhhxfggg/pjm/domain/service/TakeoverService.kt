@@ -86,6 +86,21 @@ class TakeoverService : Service() {
     private val scanMutex = Mutex()
     private var lastNotifiedAppCount: Int = -1
 
+    /**
+     * 当前是否处于前台服务态（通知在通知栏上）。
+     *
+     * 接管大部分时间是**空闲**的（用户没在存文件），而前台服务的通知会一直占着通知栏 ——
+     * 那正是用户抱怨的「老是有一个通知」。所以这里按需切换：
+     *  - 空闲：撤下通知，服务降级为普通后台服务（ContentObserver 照常工作）
+     *  - 有扫描：恢复到前台，避免扫描途中被回收
+     *
+     * 误判的代价是不对称的：空闲时多留一会儿前台只是多一条通知（可感知的骚扰），
+     * 忙时误退后台则可能扫描到一半被回收（由 JobService 兜底，但会延迟）。
+     * 所以只在「确实没有任何待处理工作」时才撤离。
+     */
+    @Volatile
+    private var isForeground = false
+
     companion object {
         private const val TAG = "TakeoverService"
 
@@ -148,6 +163,9 @@ class TakeoverService : Service() {
         } else {
             startForeground(TakeoverNotifications.NOTIFICATION_ID_SERVICE, notification)
         }
+        // 平台要求 startForegroundService 之后必须尽快调用 startForeground，否则杀进程。
+        // 所以启动时先立起前台（这一步不能省），等第一轮扫描跑完由 runScan 撤下。
+        isForeground = true
     }
 
     private fun startWatching() {
@@ -270,6 +288,10 @@ class TakeoverService : Service() {
                 stopSelfFromWorker()
                 return 0
             }
+            // 有活要干：先恢复前台，避免这一轮扫描途中被系统回收。
+            // 空闲时这个通知是撤下的（见 enterIdleForegroundState），
+            // 所以「扫描期间才有通知」—— 用户看到通知就知道正在处理文件。
+            enterBusyForegroundState()
             updateServiceNotification(managed.size)
             val outcome = TakeoverScanEngine.scanOnce(this, managedAppDao, takeoverJobDao, fileDao, doSweep)
             if (outcome.budgetExhausted) {
@@ -280,6 +302,11 @@ class TakeoverService : Service() {
                 if (doSweep) sweepFollowup.set(true)
                 scanSignal.trySend(Unit)
                 PjmLogger.i(TAG, "本轮用尽处理预算（已处理 " + outcome.handled + " 个），已排队续跑一轮")
+            } else {
+                // 这一轮干完了，且没有续跑：解除前台、撤下通知。
+                // 放在这里而不是 finally —— 用尽预算要立刻续跑，那时保持前台更省事
+                // （避免「刚撤下又立刻提回前台」的抖动）。
+                enterIdleForegroundState()
             }
             return outcome.handled
         } catch (e: Throwable) {
@@ -342,6 +369,65 @@ class TakeoverService : Service() {
         TakeoverPrefs.setRestricted(this, restricted)
         val manager = getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.notify(TakeoverNotifications.NOTIFICATION_ID_SERVICE, buildServiceNotification(appCount)) }
+    }
+
+    /**
+     * 把通知从通知栏撤下，但**保留服务本身**（降级为普通后台服务）。
+     *
+     * ### 为什么可以这么做
+     * 前台服务的通知是「证明进程在干活」的凭据。接管空闲时（没有正在进行的扫描、
+     * 没有待处理文件）本来就不需要保活到那个程度 ——
+     * 它的两个触发源都不依赖前台身份：
+     *  1. ContentObserver 只要进程活着就能收到回调；
+     *  2. JobScheduler 兜底（[TakeoverJobService]）是**独立**的，即使本服务被回收，
+     *     15 分钟内仍会自己跑一轮扫描。
+     *
+     * 所以空闲时撤离前台是安全的：最坏情况是进程被系统回收，
+     * 由 JobService 在下一轮把它该做的事补上。
+     *
+     * ### 什么时候恢复到前台
+     * 有实际扫描要跑时（见 [markBusy] / [markIdle]）。
+     */
+    private fun enterIdleForegroundState() {
+        if (!isForeground) return
+        isForeground = false
+        runCatching {
+            // REMOVE：把通知从栏里彻底撤掉（DETACH 会保留通知只是解除绑定）
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            PjmLogger.i(TAG, "接管空闲，已撤下常驻通知（服务降级为后台，JobService 兜底）")
+        }
+    }
+
+    /**
+     * 有活要干了：恢复到前台，避免扫描途中被系统回收。
+     *
+     * 注意：Android 12+ 限制「从后台启动前台服务」。这里不是新起服务 ——
+     * 服务已经在跑（可能仍在后台态），`startForeground` 是把它提升回前台，
+     * 只要本进程曾被用户带到前台过就不受该限制约束；
+     * 万一被拒（抛异常）也只是继续在后台跑，扫描本身不受影响。
+     */
+    private fun enterBusyForegroundState() {
+        if (isForeground) return
+        isForeground = true
+        runCatching {
+            val notification = buildServiceNotification(TakeoverPrefs.managedCount(this))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    TakeoverNotifications.NOTIFICATION_ID_SERVICE,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(TakeoverNotifications.NOTIFICATION_ID_SERVICE, notification)
+            }
+        }.onFailure {
+            PjmLogger.w(TAG, "恢复前台失败（继续后台运行）: ${it.javaClass.simpleName}")
+        }
     }
 
     override fun onTimeout(

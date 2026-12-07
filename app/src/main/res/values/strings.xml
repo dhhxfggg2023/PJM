@@ -512,6 +512,8 @@
     <string name="takeover_picker_loading">正在读取应用列表…</string>
     <string name="takeover_picker_empty">没有可添加的应用</string>
     <string name="takeover_picker_add">添加选中 (%1$d)</string>
+    <string name="audio_channel_playback">正在播放</string>
+    <string name="audio_channel_playback_desc">音频播放控制（锁屏与通知栏的暂停/继续），不发声、不提示</string>
     <string name="cabinet_channel_service">PJM 资源柜</string>
     <string name="cabinet_channel_service_desc">入库与混淆任务的进度通知（常驻，静音）</string>
     <string name="takeover_channel_service">应用接管（常驻）</string>
