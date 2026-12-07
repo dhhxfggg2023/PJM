@@ -492,6 +492,8 @@
     <string name="takeover_permission_restricted_text">Missing all-files access, so newly saved files may not be readable</string>
     <string name="action_open_with_system">Open with a system app</string>
     <string name="viewer_text_paginating">Paginating…</string>
+    <string name="reader_layout_remaining">Ready to read — paginating the rest…</string>
+
     <string name="audio_sleep_timer">Sleep timer</string>
     <string name="cat_texts_display">Text</string>
 <string name="settings_group_ai">AI</string>
@@ -779,4 +781,5 @@
     <string name="archive_preview_unsupported">This file type cannot be previewed inside the archive</string>
     <string name="archive_preview_unsupported_hint">Extract it first, then open it with a matching app</string>
     <string name="archive_preview_failed">Could not extract this file: corrupt or unsupported encryption</string>
+    <string name="archive_entry_password_hint">This file is encrypted. The password will be remembered so you are not asked again</string>
 </resources>

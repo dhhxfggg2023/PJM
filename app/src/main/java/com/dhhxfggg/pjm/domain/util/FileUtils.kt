@@ -533,6 +533,27 @@ object FileUtils {
 
     fun isArchiveFile(fileName: String): Boolean = getFileExtension(fileName) in ARCHIVE_EXT
 
+    /**
+     * 是否是**已知**扩展名（属于任一分类，或是容器/压缩包）。
+     *
+     * 供 [FileTypeSniffer] 判断要不要嗅探文件内容：认识的后缀一律按后缀走，
+     * 不认识（`.bin`/`.dat`/无后缀）才值得多读一次文件头。
+     *
+     * 这里刻意包含 [TEXT_EXT] 里那一大批代码/配置后缀：
+     * 它们虽然不会进「文本」分类（见 [getCategory] 之外的分流），
+     * 但确实是已知类型，不该因为「没见过 .kt」就去嗅探一个有名字的正常文件。
+     */
+    fun isKnownExtension(ext: String): Boolean {
+        val lower = ext.lowercase()
+        if (lower.isEmpty()) return false
+        return lower in IMAGE_EXT ||
+            lower in VIDEO_EXT ||
+            lower in AUDIO_EXT ||
+            lower in TEXT_EXT ||
+            lower in ARCHIVE_EXT ||
+            lower == "pjm"
+    }
+
     /** 按扩展名归入资源柜分类 */
     fun getCategory(fileName: String): String {
         val ext = getFileExtension(fileName)

@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.domain.util
 import com.github.junrar.Archive
 import net.lingala.zip4j.ZipFile
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.sevenz.SevenZMethod
 import java.io.File
 import java.io.InputStream
 
@@ -87,7 +88,14 @@ object ArchiveBrowser {
     sealed interface Listing {
         data class Ok(
             val entries: List<ArchiveEntry>,
-            /** 是否加密（加密包在没有密码时列不出条目名） */
+            /**
+             * 是否需要密码才能**读取内容**。
+             *
+             * 注意这不是「能不能列目录」：绝大多数加密包的文件名是明文，
+             * 只有压缩数据/加密头才是密的。所以加密包同样能展开目录树，
+             * 密码只在用户点开具体条目、真正要取字节时才索要。
+             * 只有「连文件名都加密」的包（rar 加密头 / 7z 加密头）才列不出条目。
+             */
             val encrypted: Boolean,
         ) : Listing
 
@@ -132,12 +140,26 @@ object ArchiveBrowser {
         file: File,
         password: String?,
     ): Listing {
+        // **这里不能用 zip.isEncrypted 提前拦截。**
+        //
+        // zip4j 的 isEncrypted 只反映「加密头」（连文件名都加密），而市面上绝大多数
+        // 加密 zip（7-Zip / WinRAR / 各类压缩软件的默认设置）只加密数据、文件名是明文。
+        // 旧实现用 isEncrypted 判定，于是这类最常见的加密包被直接拒绝列目录，
+        // 用户连里面有几个文件都看不到 —— 文件管理器不该是这个行为。
+        //
+        // 现在：能不能列目录由「读中央目录是否抛异常」决定；
+        // 是否加密记在 encrypted 上，密码推迟到真正取字节时才向用户要。
         val zip = if (password != null) ZipFile(file, password.toCharArray()) else ZipFile(file)
-        val encrypted = runCatching { zip.isEncrypted }.getOrDefault(false)
-        // 加密包没给密码：getFileHeaders 会抛异常，这里提前给出可读原因
-        if (encrypted && password.isNullOrEmpty()) return Listing.Failed(REASON_NEED_PASSWORD)
+        val headers =
+            try {
+                zip.getFileHeaders()
+            } catch (e: Exception) {
+                // 连中央目录都读不出来：几乎都是「加密头 + 没密码」
+                if (isPasswordFailure(e)) return Listing.Failed(REASON_NEED_PASSWORD)
+                throw e
+            }
         val entries =
-            zip.getFileHeaders().map { h ->
+            headers.map { h ->
                 ArchiveEntry(
                     path = normalizePath(h.fileName),
                     size = h.uncompressedSize.coerceAtLeast(0L),
@@ -145,7 +167,10 @@ object ArchiveBrowser {
                     isDirectory = h.isDirectory || h.fileName.endsWith("/") || h.fileName.endsWith("\\"),
                 )
             }
-        return Listing.Ok(entries, encrypted)
+        // 文件加密 = 有任一非目录条目 isEncrypted。
+        // 目录条目不算：它们本来就没有需要解密的内容。
+        val anyEncrypted = headers.any { !it.isDirectory && it.isEncrypted }
+        return Listing.Ok(entries, encrypted = anyEncrypted)
     }
 
     private fun list7z(
@@ -154,8 +179,16 @@ object ArchiveBrowser {
     ): Listing {
         val builder = SevenZFile.builder().setFile(file)
         if (!password.isNullOrEmpty()) builder.setPassword(password)
-        val sevenZ = builder.get()
+        val sevenZ =
+            try {
+                builder.get()
+            } catch (e: Exception) {
+                // 7z 的加密头：不提供密码连条目表都读不出来
+                if (isPasswordFailure(e)) return Listing.Failed(REASON_NEED_PASSWORD)
+                throw e
+            }
         return sevenZ.use { archive ->
+            val headerEncrypted = false
             val entries =
                 archive.entries
                     .map { e ->
@@ -165,7 +198,22 @@ object ArchiveBrowser {
                             isDirectory = e.isDirectory,
                         )
                     }.filter { it.path.isNotEmpty() }
-            Listing.Ok(entries, encrypted = entries.isEmpty() && password.isNullOrEmpty())
+            // 7z 的加密标记挂在**条目**上（AES256SHA256 出现在 contentMethods 里）。
+            // 拿不到 methods 时退化成「整包判一次」：宁可多问一次密码，
+            // 也不能让用户点开一个加密条目后收到「解压失败」。
+            val anyEncrypted =
+                if (password.isNullOrEmpty()) {
+                    runCatching {
+                        SevenZFile.builder().setFile(file).get().use { probe ->
+                            probe.entries.any { e ->
+                                e.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true
+                            }
+                        }
+                    }.getOrElse { false }
+                } else {
+                    false
+                }
+            Listing.Ok(entries, encrypted = anyEncrypted && !headerEncrypted)
         }
     }
 
@@ -175,7 +223,13 @@ object ArchiveBrowser {
     ): Listing {
         val archive = if (password != null) Archive(file, password) else Archive(file)
         return archive.use { a ->
-            val headers = a.fileHeaders ?: emptyList()
+            val headers =
+                try {
+                    a.fileHeaders ?: emptyList()
+                } catch (e: Exception) {
+                    if (isPasswordFailure(e)) return Listing.Failed(REASON_NEED_PASSWORD)
+                    throw e
+                }
             val entries =
                 headers.mapNotNull { h ->
                     // junrar 8.x 用 getFileName()；7.x 的 getFileNameString() 已被移除
@@ -186,8 +240,27 @@ object ArchiveBrowser {
                         isDirectory = h.isDirectory,
                     )
                 }
-            Listing.Ok(entries, encrypted = false)
+            // RAR 的加密有两种：加密头（连名字都密）与只加密文件内容。
+            // 后者文件名是明文，能正常列目录，密码等到取字节时再要。
+            val anyEncrypted = headers.any { !it.isDirectory && it.isEncrypted }
+            Listing.Ok(entries, encrypted = anyEncrypted)
         }
+    }
+
+    /**
+     * 判断异常是否属于「需要密码」。
+     *
+     * 三个库的措辞各不相同（zip4j 抛 ZipException("... encrypted ...")、
+     * 7z 抛 PasswordRequiredException、junrar 抛 RarException("password")），
+     * 所以按关键字匹配，且**必须大小写不敏感** —— 否则 "Password" 首字母大写时漏判，
+     * 用户会看到一个「压缩包已损坏」的提示，然后去删掉一个其实完好的包。
+     */
+    private fun isPasswordFailure(e: Throwable): Boolean {
+        val text = (e.javaClass.simpleName + " " + (e.message ?: "")).lowercase()
+        return text.contains("password") ||
+            text.contains("encrypt") ||
+            text.contains("decrypt") ||
+            text.contains("aes")
     }
 
     /**
@@ -241,17 +314,73 @@ object ArchiveBrowser {
     ): ArchiveEntry = ArchiveEntry(path = prefix + name + "/", size = 0L, isDirectory = true)
 
     /**
+     * 解出单个条目，**先试密码本里已保存的密码**。
+     *
+     * 用户成功解开过一次加密包后，不该为同一个包的第二次浏览再输一遍密码。
+     * 顺序：显式密码 → 已保存密码（最近用过的在前）→ 都没有则报告需要密码。
+     *
+     * 命中已保存密码时会通过 [onPasswordHit] 上报，让调用方把该密码挪到队首
+     * （下次更快命中）并告诉用户「用的是保存的密码」—— 否则用户会以为这个包本来就没密码。
+     *
+     * @return 解出结果；同时把实际成功的密码通过 [onPasswordHit] 回传
+     */
+    fun extractEntryWithSavedPassword(
+        archive: File,
+        entryPath: String,
+        target: File,
+        explicitPassword: String?,
+        savedPasswords: List<String>,
+        onPasswordHit: (String) -> Unit = {},
+    ): ExtractResult {
+        if (!explicitPassword.isNullOrEmpty()) {
+            val result = extractEntry(archive, entryPath, target, explicitPassword)
+            if (result == ExtractResult.Ok) onPasswordHit(explicitPassword)
+            return result
+        }
+        // **先试一次不带密码**。
+        //
+        // 这一步不能省：未加密的包直接就能解出来，若先拿密码本里的密码去试，
+        // 会用错密码去开一个根本不需要密码的文件。更糟的是密码本为空时
+        // 旧实现直接返回 Failed —— 于是「没密码的包」被报成「解不出这个文件：
+        // 可能已损坏」（实测就是这么错的，上一版还能正常打开）。
+        val plain = extractEntry(archive, entryPath, target, null)
+        if (plain != ExtractResult.NeedPassword) return plain
+
+        savedPasswords.forEach { candidate ->
+            val result = extractEntry(archive, entryPath, target, candidate)
+            if (result == ExtractResult.Ok) {
+                onPasswordHit(candidate)
+                return result
+            }
+            // 只有「需要密码」才继续试下一个；条目本身不存在/损坏时试更多密码没有意义
+            if (result == ExtractResult.Failed) return result
+        }
+        return ExtractResult.NeedPassword
+    }
+
+    sealed interface ExtractResult {
+        data object Ok : ExtractResult
+
+        /** 密码缺失或错误：界面应提示用户输入/重输，而不是报「文件坏了」 */
+        data object NeedPassword : ExtractResult
+
+        /** 条目不存在、超出大小上限、压缩包损坏等 */
+        data object Failed : ExtractResult
+    }
+
+    /**
      * 把单个条目解到 [target] 文件。
      *
-     * @return 成功为 true；失败或超过 [MAX_ENTRY_BYTES] 为 false（并清理半截文件）
+     * 返回 [ExtractResult.NeedPassword] 时调用方应让用户输密码后重试 ——
+     * 这与「条目损坏」必须区分开：混在一起会让用户对完好的文件失去信心。
      */
     fun extractEntry(
         archive: File,
         entryPath: String,
         target: File,
         password: String? = null,
-    ): Boolean {
-        if (!archive.exists()) return false
+    ): ExtractResult {
+        if (!archive.exists()) return ExtractResult.Failed
         return try {
             val ok =
                 when (archive.extension.lowercase()) {
@@ -263,12 +392,14 @@ object ArchiveBrowser {
             if (!ok) {
                 target.delete()
                 PjmLogger.w(TAG, "解出条目失败或超出上限: $entryPath")
+                ExtractResult.Failed
+            } else {
+                ExtractResult.Ok
             }
-            ok
         } catch (e: Exception) {
             target.delete()
             PjmLogger.w(TAG, "解出条目异常: $entryPath / ${e.javaClass.simpleName}: ${e.message}")
-            false
+            if (isPasswordFailure(e)) ExtractResult.NeedPassword else ExtractResult.Failed
         }
     }
 

@@ -245,10 +245,22 @@ object CabinetManager {
         overrideCategory: String? = null,
     ): PjmResult<FileEntity> =
         withContext(PjmDispatchers.IO) {
-            val category = overrideCategory ?: FileUtils.getCategory(fileName)
+            // 名字不可信时按内容识别真实类型：无后缀/错后缀的图片（聊天软件转存、
+            // 网页另存、手动改名）只看扩展名会一律落进「其他」，图片打不开、视频不能播。
+            //
+            // **放在这里而不是各个调用方**：本函数是「名字 → 实体」的唯一出口，
+            // 分享导入、压缩包条目、容器提取、传输接收全都经过它；
+            // 在调用方各补一份必然漂移（此前就是这么漏掉容器提取那条路径的）。
+            val resolvedName =
+                if (FileTypeSniffer.needsSniff(fileName)) {
+                    sniffName(inputStream, fileName)
+                } else {
+                    fileName
+                }
+            val category = overrideCategory ?: FileUtils.getCategory(resolvedName)
             // 命名与入库时间共用同一个时间戳，图片的物理名与显示名都由它派生
             val importedAt = System.currentTimeMillis()
-            val targetFile = getNextCabinetPath(context, category, fileName, importedAt)
+            val targetFile = getNextCabinetPath(context, category, resolvedName, importedAt)
             val tempFile = File(context.cacheDir, "digest_${UUID.randomUUID()}.tmp")
             // 已知大小必须先查空间：入库直接写盘，超大分享文件或恶意 .pjm 条目会把 filesDir 写满
             if (expectedSize > 0) ensureDiskSpace(context, expectedSize)
@@ -340,13 +352,13 @@ object CabinetManager {
                 val displayName =
                     if (category == CabinetCategories.CAT_AUDIOS) {
                         AudioLabeler.resolve(
-                            rawName = fileName,
+                            rawName = resolvedName,
                             title = AudioLabeler.readTitle(targetFile),
-                            extension = FileUtils.getFileExtension(fileName),
+                            extension = FileUtils.getFileExtension(resolvedName),
                             isMachineName = { FileUtils.isMachineNameText(it) },
                         )
                     } else {
-                        fileName
+                        resolvedName
                     }
 
                 PjmResult.Success(
@@ -361,8 +373,8 @@ object CabinetManager {
                         // 重建索引时该列整体漂移，CacheKeys 派生的缩略图 / 感知指纹缓存键全部作废，
                         // 孤儿清扫把旧缓存删光，于是每次重建索引都要把全库缩略图与指纹重算一遍。
                         lastModified = targetFile.lastModified(),
-                        isImage = FileUtils.isImageFile(fileName),
-                        extension = FileUtils.getFileExtension(fileName),
+                        isImage = FileUtils.isImageFile(resolvedName),
+                        extension = FileUtils.getFileExtension(resolvedName),
                         // 入库即有指纹：data 刚流过一次，摘要已经算好（见上面 digest 的说明）。
                         // 失败路径（改造前的老版本写入的行、异常中断）仍可能为 null，
                         // 由后台的指纹补齐与设置页的「补建指纹」兜底。
@@ -447,6 +459,45 @@ object CabinetManager {
         originalName: String,
         importedAt: Long = System.currentTimeMillis(),
     ): File = CabinetPaths.getNextCabinetPath(context, category, originalName, importedAt)
+
+    /**
+     * 名字不可信时按内容识别真实类型，返回应当使用的文件名。
+     *
+     * 无后缀/错后缀的文件（聊天软件转存、网页另存、手动改名）光看扩展名会一律
+     * 落进「其他」分类，图片打不开、视频不能播。这里读头部若干字节判断真实类型。
+     *
+     * 流有三种情况，都要能正确回退到起点 —— 后面的写入必须拿到**完整**内容：
+     * 1. 支持 mark/reset：mark 后读，再 reset；
+     * 2. `FileInputStream`：不支持 mark，但可以记下 channel 位置、读完后 seek 回去；
+     * 3. 都不行：**不嗅探**。宁可让它留在「其他」，也不能消费掉头部导致文件损坏。
+     */
+    private fun sniffName(
+        inputStream: InputStream,
+        fileName: String,
+    ): String {
+        val head =
+            when {
+                inputStream.markSupported() ->
+                    runCatching {
+                        inputStream.mark(FileTypeSniffer.HEAD_SIZE)
+                        FileTypeSniffer.readHead(inputStream).also { inputStream.reset() }
+                    }.getOrNull()
+                inputStream is FileInputStream ->
+                    runCatching {
+                        val start = inputStream.channel.position()
+                        FileTypeSniffer
+                            .readHead(inputStream)
+                            .also { inputStream.channel.position(start) }
+                    }.getOrNull()
+                else -> null
+            }
+        val sniffed = head?.let { FileTypeSniffer.sniff(it, it.size) } ?: return fileName
+        // 必须改写后缀：分类、isImage 与各查看器的分流全部由后缀派生。
+        // 不改的话文件照样进「其他」，点开仍是空的 —— 嗅探就白做了。
+        val newName = FileTypeSniffer.applyExtension(fileName, sniffed.extension)
+        if (newName != fileName) PjmLogger.i(TAG, "按内容识别类型: $fileName -> $newName")
+        return newName
+    }
 
     suspend fun extractPjmToCabinet(
         context: Context,

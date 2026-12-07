@@ -77,6 +77,7 @@
     <string name="error_unsupported_preview">不支持在应用内查看此类型</string>
     <string name="action_open_with_system">用系统应用打开</string>
     <string name="viewer_text_paginating">正在排版…</string>
+    <string name="reader_layout_remaining">已可阅读，正在排版剩余部分…</string>
     <string name="audio_sleep_timer">定时关闭</string>
     <string name="error_media_load_failed">无法加载媒体内容</string>
     <string name="error_export_failed_simple">导出失败</string>
@@ -792,4 +793,5 @@
     <string name="archive_preview_unsupported">这类文件不能在压缩包里直接预览</string>
     <string name="archive_preview_unsupported_hint">可以先解压出来，再用对应应用打开</string>
     <string name="archive_preview_failed">解不出这个文件：可能已损坏或加密方式不受支持</string>
+    <string name="archive_entry_password_hint">这个文件已加密。输入密码后会自动记住，下次不再询问</string>
 </resources>

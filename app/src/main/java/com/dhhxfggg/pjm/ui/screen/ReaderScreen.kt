@@ -3,6 +3,8 @@ package com.dhhxfggg.pjm.ui.screen
 import android.graphics.Typeface
 import android.text.TextPaint
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -69,6 +73,7 @@ import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
+import com.dhhxfggg.pjm.ui.component.StagedProgressBar
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +125,15 @@ private const val LAYOUT_DEBOUNCE_MS = 150L
 
 /** 工具条自动隐藏延迟 */
 private const val CHROME_HIDE_DELAY_MS = 2800L
+
+/**
+ * 顶栏高度。
+ *
+ * 顶栏是半透明浮层，压在正文之上；正文与**分页高度计算**都必须扣掉这块，
+ * 两处用同一个常量才不会出现「正文透到顶栏下面」或「每页底部空一截」。
+ * 值 = 图标按钮 44dp + 顶栏上下 padding 各 2dp。
+ */
+private val READER_TOP_BAR_HEIGHT = 48.dp
 
 private const val TAG_READER = "Reader"
 
@@ -198,6 +212,12 @@ fun ReaderScreen(
     // 每页起始段落下标：章节跳转、当前章判定都要靠它把「页」映射回「段落」
     var pageStarts by remember(file.absolutePath) { mutableStateOf<List<Int>>(emptyList()) }
     var layoutDone by remember(file.absolutePath) { mutableStateOf(false) }
+    // 排版进度（0~1）。不只是一句「排版中」：几 MB 的书要排一两秒，
+    // 没有百分比的静态提示无法区分「在动」与「卡死」。
+    var layoutProgress by remember(file.absolutePath) { mutableFloatStateOf(0f) }
+    // 首页是否已可读：渐进发布让大书能立刻看到字，但整本仍在后台继续排，
+    // 这两个状态要分开显示，用户才知道「已经能读」和「还在算」。
+    var firstPagesReady by remember(file.absolutePath) { mutableStateOf(false) }
     // 行数缓存跨重排复用：字号/页宽不变但行距变化时，断行结果完全一样，不必从头算
     val lineCache = remember { ReaderLineCache() }
     // 与正文渲染共用同一个测量器：分页高度必须来自真实行盒，不能用「行数 × 行距」的理想公式
@@ -315,14 +335,19 @@ fun ReaderScreen(
         delay(LAYOUT_DEBOUNCE_MS)
         pageCount = null
         layoutDone = false
+        layoutProgress = 0f
+        firstPagesReady = false
 
         val paragraphs = document.paragraphs
         val pageWidth = (viewportWidthPx - with(density) { (marginDp * 2).dp.toPx() }).coerceAtLeast(1f)
-        // 正文可用高度 = 实测高度 − 状态栏 − 上下 padding(8 + 28) − 2dp 余量
+        // 正文可用高度 = 实测高度 − 状态栏 − 顶栏 − 下 padding(28) − 2dp 余量
+        //   顶栏必须扣：它是浮层，正文为它让出了 READER_TOP_BAR_HEIGHT（见渲染处的 padding）。
+        //   这里若不扣，分页会按「整屏都能放字」计算，每页末尾那几行就被顶栏盖住。
         val pageHeight =
             (
                 viewportHeightPx.toFloat() - with(density) { topInsetDp.toPx() } -
-                    with(density) { (8 + 28).dp.toPx() } - with(density) { 2.dp.toPx() }
+                    with(density) { READER_TOP_BAR_HEIGHT.toPx() } -
+                    with(density) { 28.dp.toPx() } - with(density) { 2.dp.toPx() }
             ).coerceAtLeast(1f)
         val gap = with(density) { 4.dp.toPx() }
         val measureWidth = pageWidth.toInt().coerceAtLeast(1)
@@ -372,6 +397,8 @@ fun ReaderScreen(
                 pagerState.scrollToPage(target.coerceIn(0, (cached.size - 1).coerceAtLeast(0)))
             }
             layoutDone = true
+            layoutProgress = 1f
+            firstPagesReady = true
             return@LaunchedEffect
         }
 
@@ -461,7 +488,10 @@ fun ReaderScreen(
                         pageStarts = partialStarts
                         pageCount = partialStarts.size
                         layoutDone = true
+                        // 第一批页已经能读了 —— 用户此刻就可以开始看
+                        firstPagesReady = true
                     }
+                    layoutProgress = (cursor.toFloat() / paragraphs.size).coerceIn(0f, 0.99f)
                     // 让出一帧：渐进发布期间界面要能刷新，不能让 IO 协程独占
                     yield()
                 }
@@ -482,6 +512,7 @@ fun ReaderScreen(
         pageStarts = starts
         pageCount = starts.size.coerceAtLeast(1)
         layoutDone = true
+        layoutProgress = 1f
 
         // 恢复阅读位置优先按整本百分比：换字号后页数会变，只有百分比不会跳错地方
         run {
@@ -609,6 +640,29 @@ fun ReaderScreen(
                     state = pagerState,
                     // 只有「滑动」档允许手指拖动翻页
                     userScrollEnabled = pageTurnMode == PageTurnMode.Slide,
+                    // ### 翻页手感：默认值对阅读器来说太"沉"
+                    //
+                    // Pager 的默认行为是：位移必须超过**页宽的一半**才判定翻页，
+                    // 而且松手后没有惯性滑行 —— 只是弹到最近一页。
+                    // 读小说时翻页是最高频的动作，半页的行程意味着每次都要大幅度挥手指，
+                    // 「费劲」正是这么来的。
+                    //
+                    // 这里做四处调整：
+                    // 1. snapPositionalThreshold 降到 0.18：轻微一划就能翻过去；
+                    // 2. 速度阈值降低，快速轻扫也能触发；
+                    // 3. 用 exponentialDecay 做真实惯性：松手后按甩动速度继续滑行，
+                    //    然后自然吸附到页边界（纸张的"惯性"感）；
+                    // 4. 吸附距离限制为 1 页：避免快速甩动时一翻好几页，跳到读者没准备好的位置。
+                    flingBehavior =
+                        PagerDefaults.flingBehavior(
+                            state = pagerState,
+                            pagerSnapDistance = PagerSnapDistance.atMost(1),
+                            // 低摩擦指数：越小滑得越远。默认 friction 对翻页偏"粘"，
+                            // 0.6 左右的手感接近纸质书甩一页。
+                            decayAnimationSpec = exponentialDecay(frictionMultiplier = 0.6f),
+                            snapAnimationSpec = tween(durationMillis = 260),
+                            snapPositionalThreshold = 0.18f,
+                        ),
                     modifier =
                         Modifier
                             .fillMaxSize()
@@ -666,7 +720,16 @@ fun ReaderScreen(
                                     Modifier
                                         .fillMaxSize()
                                         .statusBarsPadding()
-                                        .padding(start = marginDp.dp, end = marginDp.dp, top = 8.dp, bottom = 28.dp)
+                                        // 顶栏是半透明浮层（压在正文之上），正文必须为它让出高度：
+                                        // 只留 statusBarsPadding 时，正文第一行会**透出到顶栏下面**，
+                                        // 与标题叠在一起（实测表现为「note.txt」和正文首段糊成一团）。
+                                        // 这里按顶栏实际高度（图标 44dp + 上下 2dp padding）预留。
+                                        .padding(
+                                            start = marginDp.dp,
+                                            end = marginDp.dp,
+                                            top = READER_TOP_BAR_HEIGHT,
+                                            bottom = 28.dp,
+                                        )
                                         // 视口高度（padding 之内）
                                         .onSizeChanged { viewportHeight = it.height },
                             ) {
@@ -773,15 +836,37 @@ fun ReaderScreen(
         }
     }
 
+    // 排版进度提示。
+    //
+    // 大书的排版要一两秒，旧实现只有一句静态的「排版中」—— 用户无法区分
+    // 「正在算」和「已经卡死」。这里给真实百分比，并用**分阶段**进度条表示
+    // 「先能读首页 → 再排完整本」这两个阶段：第一阶段完成时页面已经可以正常阅读。
     if (!layoutDone && currentBook != null && pageCount == null) {
-        // 排版进行中：页面底部给一句明确提示，避免只看到页码不动以为卡住
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            Text(
-                text = stringResource(R.string.viewer_text_paginating),
-                color = Color(theme.foreground).copy(alpha = 0.55f),
-                fontSize = 11.sp,
+            Column(
                 modifier = Modifier.padding(bottom = 40.dp),
-            )
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text =
+                        if (firstPagesReady) {
+                            stringResource(R.string.reader_layout_remaining)
+                        } else {
+                            stringResource(R.string.viewer_text_paginating)
+                        },
+                    color = Color(theme.foreground).copy(alpha = 0.55f),
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                StagedProgressBar(
+                    progress = layoutProgress,
+                    // 两段边界：0.5 之前算「出首页」，之后算「排剩余部分」。
+                    // 首页实际排得很快（先发布 120 段），所以前半段几乎瞬时完成 ——
+                    // 用户看到第一段立刻点亮，就知道功能是活的。
+                    stages = remember { listOf(0.5f, 1f) },
+                    modifier = Modifier.width(160.dp),
+                )
+            }
         }
     }
 
@@ -887,11 +972,18 @@ private fun ReaderTopBar(
                 tint = Color.White,
             )
         }
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+        Column(
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+            // 标题与副标题必须显式排布：中文字形比西文高，靠 Text 默认行高时
+            // 两行会贴到一起（实测标题压在副标题上，看起来像两个字符串糊成一团）。
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
             Text(
                 text = title,
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
+                // 显式行高：保证行盒高度不低于字号，避免字形上下超出被下一行遮住
+                lineHeight = 18.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -900,6 +992,7 @@ private fun ReaderTopBar(
                     text = subtitle,
                     color = Color.White.copy(alpha = 0.65f),
                     style = MaterialTheme.typography.labelSmall,
+                    lineHeight = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1333,7 +1426,7 @@ private fun readerCacheKey(
     heightDp: Int,
 ): String =
     listOf(
-        "v7",
+        "v8",
         readerFileKey(file.absolutePath),
         file.length(),
         file.lastModified(),
@@ -1362,7 +1455,7 @@ private fun readerCacheFile(
         sb.append("0123456789abcdef"[v ushr 4])
         sb.append("0123456789abcdef"[v and 0x0F])
     }
-    return File(dir, "v7-" + sb.toString() + ".pag")
+    return File(dir, "v8-" + sb.toString() + ".pag")
 }
 
 /** 只保留当前排版版本的 .pag 缓存，其余版本的文件不会被读取，启动时清掉以免占空间。 */
@@ -1370,7 +1463,7 @@ private fun cleanStalePageCaches(context: android.content.Context) {
     val dir = File(context.cacheDir, "reader_pages")
     if (!dir.isDirectory) return
     dir.listFiles()?.forEach { file ->
-        if (!file.name.startsWith("v7-")) runCatching { file.delete() }
+        if (!file.name.startsWith("v8-")) runCatching { file.delete() }
     }
 }
 

@@ -156,12 +156,12 @@ class ArchiveBrowserTest {
         val dir = tempDir("extract")
         val zip = buildZip(dir, listOf("a.txt", "nested/big.bin"))
         val out = File(dir, "out.txt")
-        assertTrue(ArchiveBrowser.extractEntry(zip, "a.txt", out))
+        assertEquals(ArchiveBrowser.ExtractResult.Ok, ArchiveBrowser.extractEntry(zip, "a.txt", out))
         assertEquals("a.txt", out.readText())
 
         // 解第二个条目：证明每次都是独立按需读，不依赖上一轮状态
         val out2 = File(dir, "out2.bin")
-        assertTrue(ArchiveBrowser.extractEntry(zip, "nested/big.bin", out2))
+        assertEquals(ArchiveBrowser.ExtractResult.Ok, ArchiveBrowser.extractEntry(zip, "nested/big.bin", out2))
         assertEquals("nested/big.bin", out2.readText())
     }
 
@@ -170,21 +170,130 @@ class ArchiveBrowserTest {
         val dir = tempDir("missing")
         val zip = buildZip(dir, listOf("a.txt"))
         val out = File(dir, "nope.txt")
-        assertFalse(ArchiveBrowser.extractEntry(zip, "nope.txt", out))
+        assertEquals(ArchiveBrowser.ExtractResult.Failed, ArchiveBrowser.extractEntry(zip, "nope.txt", out))
         assertFalse("失败必须不留半截文件", out.exists())
     }
 
     @Test
-    fun encryptedZipWithoutPasswordReportsNeedPassword() {
+    fun encryptedZipStillListsEntriesWithoutPassword() {
+        // 关键行为：数据加密的 zip（最常见的那种）文件名是**明文**，
+        // 因此不给密码也必须能列出目录 —— 文件管理器就是这么做的。
+        // 旧实现用 zip4j 的 isEncrypted 提前拦截，直接把这类包拒之门外，
+        // 用户连里面有几个文件都看不到。
+        val zip = buildZip(tempDir("enclist"), listOf("secret.txt", "docs/a.md"), password = "s3cret")
+        val listing = ArchiveBrowser.list(zip)
+        assertTrue("数据加密的 zip 必须仍能列目录，实际=$listing", listing is ArchiveBrowser.Listing.Ok)
+        val ok = listing as ArchiveBrowser.Listing.Ok
+        assertEquals(setOf("secret.txt", "docs/a.md"), ok.entries.map { it.path }.toSet())
+        assertTrue("必须标记为加密，界面据此在点开时索要密码", ok.encrypted)
+    }
+
+    @Test
+    fun encryptedEntryWithoutPasswordReportsNeedPassword() {
         // 「需要密码」与「已损坏」是两条完全不同的用户出路：
         // 前者让用户输密码，后者让用户重下。混在一起等于把用户带错方向。
-        val zip = buildZip(tempDir("enc"), listOf("secret.txt"), password = "s3cret")
-        val listing = ArchiveBrowser.list(zip)
-        assertTrue("加密包无密码必须返回 Failed，实际=$listing", listing is ArchiveBrowser.Listing.Failed)
+        val dir = tempDir("encneed")
+        val zip = buildZip(dir, listOf("secret.txt"), password = "s3cret")
+        val out = File(dir, "secret-out.txt")
+        val result = ArchiveBrowser.extractEntry(zip, "secret.txt", out)
         assertEquals(
-            ArchiveBrowser.REASON_NEED_PASSWORD,
-            (listing as ArchiveBrowser.Listing.Failed).message,
+            "无密码解加密条目必须报告需要密码，实际=$result",
+            ArchiveBrowser.ExtractResult.NeedPassword,
+            result,
         )
+        assertFalse("没解出来就不该留下半截文件", out.exists())
+    }
+
+    @Test
+    fun wrongPasswordAlsoReportsNeedPassword() {
+        val dir = tempDir("encwrong")
+        val zip = buildZip(dir, listOf("secret.txt"), password = "s3cret")
+        val out = File(dir, "out.txt")
+        assertEquals(
+            ArchiveBrowser.ExtractResult.NeedPassword,
+            ArchiveBrowser.extractEntry(zip, "secret.txt", out, password = "wrong"),
+        )
+    }
+
+    @Test
+    fun savedPasswordIsTriedWithoutPrompting() {
+        // 密码本的核心价值：同一个包第二次浏览不该再问一遍密码
+        val dir = tempDir("encsaved")
+        val zip = buildZip(dir, listOf("secret.txt"), password = "s3cret")
+        val out = File(dir, "out.txt")
+        val hits = mutableListOf<String>()
+        val result =
+            ArchiveBrowser.extractEntryWithSavedPassword(
+                archive = zip,
+                entryPath = "secret.txt",
+                target = out,
+                explicitPassword = null,
+                savedPasswords = listOf("other", "s3cret"),
+                onPasswordHit = { hits += it },
+            )
+        assertEquals(ArchiveBrowser.ExtractResult.Ok, result)
+        assertEquals("secret.txt", out.readText())
+        assertEquals("命中后必须上报，界面据此把密码挪到队首", listOf("s3cret"), hits)
+    }
+
+    @Test
+    fun savedPasswordMissFallsBackToNeedPassword() {
+        // 密码本里都是错的时候，要如实报告「需要密码」，而不是「文件坏了」
+        val dir = tempDir("encmiss")
+        val zip = buildZip(dir, listOf("secret.txt"), password = "s3cret")
+        val out = File(dir, "out.txt")
+        val result =
+            ArchiveBrowser.extractEntryWithSavedPassword(
+                archive = zip,
+                entryPath = "secret.txt",
+                target = out,
+                explicitPassword = null,
+                savedPasswords = listOf("a", "b"),
+            )
+        assertEquals(ArchiveBrowser.ExtractResult.NeedPassword, result)
+    }
+
+    @Test
+    fun unencryptedEntryWorksWithEmptyPasswordBook() {
+        // **回归用例**：修复前的 extractEntryWithSavedPassword 在「密码本为空」时
+        // 直接返回 Failed，根本不尝试无密码解压 —— 于是未加密的包被报成
+        // 「解不出这个文件：可能已损坏」。实测就是这样：上一版能打开，加了密码本反而打不开。
+        val dir = tempDir("plainbook")
+        val zip = buildZip(dir, listOf("plain.txt"))
+        val out = File(dir, "out.txt")
+        val result =
+            ArchiveBrowser.extractEntryWithSavedPassword(
+                archive = zip,
+                entryPath = "plain.txt",
+                target = out,
+                explicitPassword = null,
+                savedPasswords = emptyList(),
+            )
+        assertEquals(ArchiveBrowser.ExtractResult.Ok, result)
+        assertEquals("plain.txt", out.readText())
+    }
+
+    @Test
+    fun unencryptedEntryIgnoresWrongSavedPasswords() {
+        // 密码本里有无关的密码时，未加密的条目仍要能直接打开 ——
+        // 不能因为"有密码可试"就先拿错密码去开一个不需要密码的文件
+        val dir = tempDir("plainwithmiss")
+        val zip = buildZip(dir, listOf("plain.txt"))
+        val out = File(dir, "out.txt")
+        var hit: String? = null
+        val result =
+            ArchiveBrowser.extractEntryWithSavedPassword(
+                archive = zip,
+                entryPath = "plain.txt",
+                target = out,
+                explicitPassword = null,
+                savedPasswords = listOf("wrong-a", "wrong-b"),
+                onPasswordHit = { hit = it },
+            )
+        assertEquals(ArchiveBrowser.ExtractResult.Ok, result)
+        assertEquals("plain.txt", out.readText())
+        // 没有用到任何密码，就不得上报命中（否则会把错密码当成有效密码记住）
+        assertEquals(null, hit)
     }
 
     @Test
@@ -195,7 +304,7 @@ class ArchiveBrowserTest {
         assertEquals(listOf("secret.txt"), entries.map { it.path })
 
         val out = File(dir, "secret-out.txt")
-        assertTrue(ArchiveBrowser.extractEntry(zip, "secret.txt", out, password = "s3cret"))
+        assertEquals(ArchiveBrowser.ExtractResult.Ok, ArchiveBrowser.extractEntry(zip, "secret.txt", out, password = "s3cret"))
         assertEquals("secret.txt", out.readText())
     }
 
@@ -210,7 +319,7 @@ class ArchiveBrowserTest {
         assertEquals(listOf("docs", "readme.md"), root.map { it.name })
 
         val out = File(dir, "readme-out.md")
-        assertTrue(ArchiveBrowser.extractEntry(file, "readme.md", out))
+        assertEquals(ArchiveBrowser.ExtractResult.Ok, ArchiveBrowser.extractEntry(file, "readme.md", out))
         assertEquals("hello 7z", out.readText())
     }
 
@@ -277,7 +386,7 @@ class ArchiveBrowserTest {
 
         // 取字节时必须反查到真实条目名（包里存的仍是 `\`），不能拿归一化名直接查
         val out = File(dir, "chapter1.txt")
-        assertTrue("归一化路径必须仍能解出内容", ArchiveBrowser.extractEntry(file, "chapters/chapter1.txt", out))
+        assertEquals("归一化路径必须仍能解出内容", ArchiveBrowser.ExtractResult.Ok, ArchiveBrowser.extractEntry(file, "chapters/chapter1.txt", out))
         assertEquals("chapters\\chapter1.txt", out.readText())
     }
 }
