@@ -72,6 +72,8 @@ import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
 import com.dhhxfggg.pjm.ui.component.rememberAudioInfo
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.screen.viewer.ArchiveBrowserScreen
+import com.dhhxfggg.pjm.ui.screen.viewer.isBrowsableArchive
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
@@ -206,6 +208,13 @@ fun MediaDetailScreen(
             FileUtils.isTextFile(entity.name) ->
                 ReaderScreen(
                     file = file,
+                    title = FileUtils.normalizedDisplayName(entity),
+                    onBack = onBack,
+                )
+            // 压缩包：应用内列目录，图片与文本可直接预览（音视频等给出解压出路）
+            isBrowsableArchive(entity.name) ->
+                ArchiveBrowserScreen(
+                    archive = file,
                     title = FileUtils.normalizedDisplayName(entity),
                     onBack = onBack,
                 )

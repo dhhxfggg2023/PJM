@@ -786,4 +786,10 @@
     <string name="reader_page_turn">翻页方式</string>
     <string name="reader_page_turn_instant">瞬时</string>
     <string name="reader_page_turn_slide">滑动</string>
+    <string name="archive_need_password">这个压缩包已加密，需要密码才能查看内容</string>
+    <string name="archive_password_hint">输入压缩包密码</string>
+    <string name="archive_empty_dir">这个文件夹是空的</string>
+    <string name="archive_preview_unsupported">这类文件不能在压缩包里直接预览</string>
+    <string name="archive_preview_unsupported_hint">可以先解压出来，再用对应应用打开</string>
+    <string name="archive_preview_failed">解不出这个文件：可能已损坏或加密方式不受支持</string>
 </resources>

@@ -18,12 +18,28 @@ import java.io.File
  * 文件库的无状态动作与命中测试：不含任何 Compose 状态，只处理文件与坐标。
  *
  * 哪些类型交给应用内查看器（其余走系统应用）。
+ *
+ * 压缩包也算「可查看」：进去能列目录、图片与文本可直接预览。
+ * 只有 tar/gz/bz2/xz 不在内 —— 那几种没有列目录能力，进去只会是空列表，
+ * 反而误导用户以为包是空的。
  */
 internal fun isViewerSupported(entity: FileEntity): Boolean =
     entity.isImage ||
         FileUtils.isVideoFile(entity.name) ||
         FileUtils.isAudioFile(entity.name) ||
-        FileUtils.isTextFile(entity.name)
+        FileUtils.isTextFile(entity.name) ||
+        isBrowsableArchive(entity.name)
+
+/**
+ * 是否是可应用内浏览的压缩包（zip / 7z / rar）。
+ *
+ * 与 [FileUtils.isArchiveFile] 的区别：那个包含 tar/gz/bz2/xz（用于入库分类），
+ * 这里只认能列目录的三种。
+ */
+internal fun isBrowsableArchive(fileName: String): Boolean {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    return ext == "zip" || ext == "7z" || ext == "rar"
+}
 
 /**
  * 用系统应用打开文件。

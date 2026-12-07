@@ -773,4 +773,10 @@
     <string name="reader_page_turn">Page turn</string>
     <string name="reader_page_turn_instant">Instant</string>
     <string name="reader_page_turn_slide">Slide</string>
+    <string name="archive_need_password">This archive is encrypted and needs a password</string>
+    <string name="archive_password_hint">Enter archive password</string>
+    <string name="archive_empty_dir">This folder is empty</string>
+    <string name="archive_preview_unsupported">This file type cannot be previewed inside the archive</string>
+    <string name="archive_preview_unsupported_hint">Extract it first, then open it with a matching app</string>
+    <string name="archive_preview_failed">Could not extract this file: corrupt or unsupported encryption</string>
 </resources>
