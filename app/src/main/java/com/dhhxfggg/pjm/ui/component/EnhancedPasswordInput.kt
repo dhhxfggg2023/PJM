@@ -19,6 +19,25 @@ import com.dhhxfggg.pjm.R
 /**
  * 带可见性切换与强度提示的密码输入框。
  *
+ * ### 为什么不用 KeyboardType.Password（踩过，别再改回去）
+ * `KeyboardType.Password` 会被 Compose 映射成 `TYPE_TEXT_VARIATION_PASSWORD`
+ * （见 foundation 的 `EditorInfo.android.kt`）。第三方中文输入法看到这个
+ * `inputType` 会换成**「安全键盘」**——那是输入法自己的一块界面，
+ * 没有剪贴板入口、长按也粘不了。
+ *
+ * 而密码、解压口令、API Key 这类内容现实中基本只有复制一条路：由别的程序生成、
+ * 或存在密码管理器里。结果是用户被卡在一个「只能手打、但内容根本打不出来」的框前。
+ *
+ * 所以这里声明 [KeyboardType.Text] + `autoCorrectEnabled = false`，
+ * 输入法按普通文本框处理（正常键盘、能粘贴），同时仍然：
+ * - 用 [PasswordVisualTransformation] 把内容显示成圆点（这是**显示**层，与输入法无关）；
+ * - 关掉自动纠错，避免输入法把口令当作要纠正的词。
+ *
+ * 代价是输入法理论上仍可能把这一栏的内容收进个人词库。这是刻意的取舍：
+ * 「能用」优先于「输入法理论上不收词」，后者用户无法感知也无法验证，
+ * 而前者是每天都会撞上的硬墙。
+ *
+ * ### 强度条
  * 强度只是粗略提示，按长度与字符种类给出，不追求精确评分：
  * 少于 6 位为弱，8 位以上且同时含数字与字母为强，10 位以上直接满分。
  *
@@ -55,12 +74,10 @@ fun EnhancedPasswordInput(
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(R.string.label_enter_password),
             singleLine = true,
-            // 必须声明密码输入类型：VisualTransformation 只改**显示**（圆点），
-            // 不改 IME 看到的 inputType。不声明时输入法把这一栏当普通文本域处理，
-            // 会做联想、会把刚输入的内容**学习进个人词库** —— 一个保管密码的应用不能这样。
+            // 输入类型见类注释：刻意**不**用 KeyboardType.Password。
             keyboardOptions =
                 KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
+                    keyboardType = KeyboardType.Text,
                     autoCorrectEnabled = false,
                 ),
             visualTransformation =

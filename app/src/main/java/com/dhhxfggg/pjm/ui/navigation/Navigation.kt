@@ -226,6 +226,24 @@ fun AppNavHost(
             popExitTransition = {
                 slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
             },
+            // 手势预测性返回必须**单独**声明，否则走的是 Material 的新默认值
+            // （`fadeIn` + `scaleOut(0.7f)`），与上面 popEnter/popExit 的左右滑动完全是两套动画。
+            //
+            // ### 这是 navigation-compose 2.10.2 的破坏性变更
+            // 2.9.8 里预测性返回没有独立参数，而是复用上面那两个 pop 转场，
+            // 所以「拖边缘手势」和「点左上角箭头」看起来是同一个动作。
+            // 2.10.2 新增了 predictivePopEnterTransition / predictivePopExitTransition，
+            // 默认值直接换成 Material 的缩小淡出 —— 于是同一个「返回」有两种观感：
+            // 点按钮是左右滑动，拖手势却是整页缩小淡出。实测截图对比很明显。
+            //
+            // 修法就是让两者指向同一组动画。`slideInto/OutOfContainer` 本身是
+            // 可 seek 的转场，能被手势进度逐帧驱动，所以跟手效果和 pop 完全一致。
+            predictivePopEnterTransition = {
+                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
+            },
+            predictivePopExitTransition = {
+                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
+            },
         ) {
             composable(Screen.Main.route) {
                 MainScreen(

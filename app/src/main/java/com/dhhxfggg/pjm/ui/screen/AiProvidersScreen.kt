@@ -1359,7 +1359,14 @@ private fun ApiKeyDialog(
                 singleLine = true,
                 // 密码级遮蔽：API Key 是凭据，明文显示会被录屏/旁观看到
                 visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                // 刻意不用 KeyboardType.Password：那会让第三方输入法换成「安全键盘」，
+                // 没有剪贴板入口。API Key 只能粘贴，不能用那种键盘。
+                // 遮蔽由上面的 visualTransformation 负责，与输入法无关。
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        autoCorrectEnabled = false,
+                    ),
             )
             if (hasKey) {
                 Text(
