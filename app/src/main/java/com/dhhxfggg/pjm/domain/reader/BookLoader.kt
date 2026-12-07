@@ -38,6 +38,10 @@ object BookLoader {
                 BookFormat.FB2 -> loadFb2(file)
                 BookFormat.HTML -> loadHtml(file)
                 BookFormat.MARKDOWN -> loadMarkdown(file)
+                BookFormat.DOCX -> loadOffice(file, docx = true)
+                BookFormat.ODT -> loadOffice(file, docx = false)
+                BookFormat.RTF -> loadRtf(file)
+                BookFormat.MOBI -> loadMobi(file)
             }
         }.onFailure { PjmLogger.w(TAG, "加载失败: " + file.name, it) }.getOrNull()
     }
@@ -353,6 +357,68 @@ object BookLoader {
             paragraphs = paragraphs,
             chapters = chapters,
             title = chapters.firstOrNull { it.level <= 0 }?.title ?: file.nameWithoutExtension,
+            truncated = file.length() > TEXT_READ_LIMIT_BYTES,
+        )
+    }
+
+    // ---------------- Office（DOCX / ODT） ----------------
+
+    /**
+     * DOCX / ODT：zip 容器 + 一份主体 XML。
+     *
+     * 两者共用 zip 读取与段落模型，只是 XML 方言不同（分别交给 [OfficeText]
+     * 的两个入口），因此合并成一个加载函数、用参数区分。
+     */
+    private fun loadOffice(
+        file: File,
+        docx: Boolean,
+    ): BookDocument? {
+        if (file.length() <= 0L) return null
+        return ZipFile(file).use { zip ->
+            val content = (if (docx) OfficeText.readDocx(zip) else OfficeText.readOdt(zip)) ?: return null
+            if (content.paragraphs.isEmpty()) return null
+            BookDocument(
+                format = if (docx) BookFormat.DOCX else BookFormat.ODT,
+                paragraphs = content.paragraphs,
+                // 没有标题样式时退回正则识别章节，避免目录完全空白
+                chapters = content.chapters.ifEmpty { ChapterDetection.detect(content.paragraphs) },
+                // Office 文件里没有可靠的「书名」，用文件名；
+                // 但文档第一段是标题样式时，它通常就是书名 —— 只在没有标题样式时用文件名。
+                title = content.chapters.firstOrNull { it.level == 0 }?.title ?: file.nameWithoutExtension,
+                truncated = file.length() > TEXT_READ_LIMIT_BYTES,
+            )
+        }
+    }
+
+    // ---------------- RTF ----------------
+
+    private fun loadRtf(file: File): BookDocument? {
+        // RTF 必须按字节解析：代码页（\ansicpg936）声明在文件内部，
+        // 先按 UTF-8 转成 String 会把中文全变成乱码。
+        val bytes = readLimited(file, TEXT_READ_LIMIT_BYTES)
+        val paragraphs = RtfText.toParagraphs(bytes)
+        if (paragraphs.isEmpty()) return null
+        return BookDocument(
+            format = BookFormat.RTF,
+            paragraphs = paragraphs,
+            chapters = ChapterDetection.detect(paragraphs),
+            title = file.nameWithoutExtension,
+            truncated = file.length() > TEXT_READ_LIMIT_BYTES,
+        )
+    }
+
+    // ---------------- MOBI ----------------
+
+    private fun loadMobi(file: File): BookDocument? {
+        val bytes = readLimited(file, TEXT_READ_LIMIT_BYTES)
+        val content = MobiText.read(bytes) ?: return null
+        if (content.paragraphs.isEmpty()) return null
+        return BookDocument(
+            format = BookFormat.MOBI,
+            paragraphs = content.paragraphs,
+            chapters = ChapterDetection.detect(content.paragraphs),
+            title = content.title ?: file.nameWithoutExtension,
+            author = content.author,
             truncated = file.length() > TEXT_READ_LIMIT_BYTES,
         )
     }

@@ -76,6 +76,7 @@
     <string name="error_insufficient_storage_extract">Insufficient storage for extraction pre-processing</string>
     <string name="error_unsupported_preview">Preview not supported for this file type</string>
     <string name="error_media_load_failed">Unable to load media content</string>
+    <string name="error_media_playback_failed">Cannot play this file</string>
     <string name="error_export_failed_simple">Export failed</string>
 
     <!-- File Explorer & Selection -->

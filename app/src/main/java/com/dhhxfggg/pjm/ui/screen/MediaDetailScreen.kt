@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +43,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -101,6 +103,41 @@ private const val LAYOUT_DEBOUNCE_MS = 150L
 
 /** 查看器日志 tag */
 private const val TAG_MEDIA_VIEWER = "MediaDetail"
+
+/**
+ * 把播放器错误翻译成用户能看懂、且**能据此行动**的一句话。
+ *
+ * 直接甩 `PlaybackException` 的 message 没有意义（大多是 `ERROR_CODE_DECODING_FAILED`
+ * 这种开发者措辞）。这里按错误类型分成「换应用能解决」与「文件本身有问题」两类，
+ * 用户才知道下一步该做什么。
+ */
+private fun describePlaybackError(error: PlaybackException): String =
+    when (error.errorCode) {
+        // 解码/解复用失败：多数是手机没有对应的硬解码器（例如某些 RMVB / 冷门编码）
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        -> "这个编码当前设备无法解码，可以用系统播放器或其它应用试试"
+
+        // 容器/文件损坏或截断：换应用也播不了，要用户重新获取文件
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        -> "文件读取失败或已损坏，请确认文件是否完整"
+
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        -> "网络读取失败"
+
+        // 音频输出被其它应用抢占（通话、其它播放器）
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        -> "音频输出启动失败，可能被其它应用占用"
+
+        else -> error.errorCodeName
+    }
 
 /**
  * 统一的文件查看器：图片 / 视频 / 音频 / 文本。
@@ -385,6 +422,28 @@ private fun VideoPage(
     var lastScrubSeekAt by remember { mutableLongStateOf(0L) }
     // 双击跳转的一次性提示（"+10s" / "-10s"），700ms 后自动消失
     var seekHint by remember { mutableStateOf<String?>(null) }
+    // 播放失败原因（null = 正常）。
+    //
+    // 没有这个状态时，遇到不支持的编码/损坏文件用户只看到一片黑：
+    // 播放器静默失败，控制条照常显示、时间不走，看起来像「卡住了」。
+    // 实测这正是「某些格式打不开」最伤人的形态 —— 不知道发生了什么，也不知道能不能换别的应用打开。
+    var playbackError by remember(file.absolutePath) { mutableStateOf<String?>(null) }
+    DisposableEffect(player, file.absolutePath) {
+        val l =
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    playbackError = describePlaybackError(error)
+                    PjmLogger.w(TAG_MEDIA_VIEWER, "视频播放失败: ${file.name} / ${error.errorCodeName}: ${error.message}")
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    // 恢复播放（换源、重试成功）后清掉错误提示
+                    if (playbackState == Player.STATE_READY) playbackError = null
+                }
+            }
+        player.addListener(l)
+        onDispose { player.removeListener(l) }
+    }
 
     // 长按 = 加速（整个画面统一）：按住 2x，按住的同时左右滑动调整倍速（0.5x~8x）。
     // 左半边不放「快速倒退」：横向拖动已经能做同样的事，再叠一个手势只会增加误触。
@@ -595,6 +654,34 @@ private fun VideoPage(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+        // 播放失败：给出可读原因，而不是让用户对着一片黑猜。
+        // 放在画面中央、且不随控制条显隐 —— 失败时用户最需要看到的就是这句话。
+        playbackError?.let { reason ->
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 32.dp)
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = stringResource(R.string.error_media_playback_failed),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = reason,
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
         // 倍速角标只在顶部居中显示一处：两处并行、字号与格式还不一致时，看起来会像两个读数。

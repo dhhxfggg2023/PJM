@@ -13,6 +13,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.svg.SvgDecoder
 import coil3.video.VideoFrameDecoder
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
@@ -123,6 +124,9 @@ class MainApplication :
             }.components {
                 // 添加视频缩略图支持
                 add(VideoFrameDecoder.Factory())
+                // SVG 解码：IMAGE_EXT 里一直声明支持 svg，但没有这个解码器时
+                // SVG 会显示成空白 —— 「声明支持却打不开」比不声明更糟。
+                add(SvgDecoder.Factory())
             }.allowHardware(enable = true)
             .crossfade(enable = false)
             .build()

@@ -60,11 +60,20 @@ fun PjmAeroDialog(
         // WindowManager 调用，SideEffect 每次成功重组都会重跑一遍；
         // 以 window 为 key 后只在窗口实例变化时执行，离开组合时还要把标志清掉，
         // 否则窗口实例被复用时后续对话框会残留背景模糊。
+        //
+        // ### 为什么不再用 FLAG_BLUR_BEHIND
+        // Activity 根 Surface 是 Color.Transparent，窗口后面没有可模糊的内容；
+        // 加上 blurBehindRadius=80 后，主界面在弹窗显示期间被整片渲染成黑色
+        // （实测：从外部 intent 分享进应用时，弹窗正常但背后一片黑，
+        // 关掉弹窗的瞬间主界面才闪一下）。弹窗本身已有 62% 半透明底色，
+        // 视觉上足够把它与下层区分开，不需要窗口级模糊。
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             DisposableEffect(window) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.attributes.blurBehindRadius = 80
+                // 只保证弹窗自身绘制在 Activity 之上、且不使用透明窗口，
+                // 不做背景模糊（见上方说明）。
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes.blurBehindRadius = 0
                 window.setAttributes(window.attributes)
                 onDispose {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)

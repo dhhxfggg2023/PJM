@@ -79,7 +79,12 @@ class FileUtilsTest {
         assertEquals("texts", FileUtils.getCategory("f.json"))
         assertEquals("texts", FileUtils.getCategory("g.log"))
         assertEquals("others", FileUtils.getCategory("noext"))
-        assertEquals("others", FileUtils.getCategory("h.docx"))
+        // Office / 电子书文档已能被阅读器打开，归入「文本」而不是「其他」：
+        // 放在「其他」里用户点不到阅读器，等于加了解析器也白加。
+        assertEquals("texts", FileUtils.getCategory("h.docx"))
+        assertEquals("texts", FileUtils.getCategory("i.odt"))
+        assertEquals("texts", FileUtils.getCategory("j.rtf"))
+        assertEquals("texts", FileUtils.getCategory("k.mobi"))
     }
 
     // ---------- shouldCompress ----------

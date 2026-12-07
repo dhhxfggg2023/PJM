@@ -80,6 +80,7 @@
     <string name="reader_layout_remaining">已可阅读，正在排版剩余部分…</string>
     <string name="audio_sleep_timer">定时关闭</string>
     <string name="error_media_load_failed">无法加载媒体内容</string>
+    <string name="error_media_playback_failed">无法播放这个文件</string>
     <string name="error_export_failed_simple">导出失败</string>
 
     <!-- File Explorer & Selection -->

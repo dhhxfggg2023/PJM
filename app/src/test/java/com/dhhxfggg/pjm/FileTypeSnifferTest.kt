@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.domain.util.FileTypeSniffer
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,8 +65,9 @@ class FileTypeSnifferTest {
     fun detectsHeicFamily() {
         val head = byteArrayOf(0, 0, 0, 0x18) + "ftypheic".toByteArray()
         assertEquals("heic", FileTypeSniffer.sniff(head)?.extension)
+        // AVIF 走独立分支（见 avifIsNotReportedAsHeic）：它比 HEIC 晚三个 API 版本才被支持
         val avif = byteArrayOf(0, 0, 0, 0x18) + "ftypavif".toByteArray()
-        assertEquals("heic", FileTypeSniffer.sniff(avif)?.extension)
+        assertEquals("avif", FileTypeSniffer.sniff(avif)?.extension)
     }
 
     @Test
@@ -75,6 +77,45 @@ class FileTypeSnifferTest {
         assertEquals("mkv", FileTypeSniffer.sniff(bytes(0x1A, 0x45, 0xDF, 0xA3, 0x01))?.extension)
         val avi = "RIFF".toByteArray() + ByteArray(4) + "AVI ".toByteArray()
         assertEquals("avi", FileTypeSniffer.sniff(avi)?.extension)
+        // 补充格式
+        assertEquals("flv", FileTypeSniffer.sniff(bytes(0x46, 0x4C, 0x56, 0x01))?.extension)
+        assertEquals(
+            "wmv",
+            FileTypeSniffer.sniff(bytes(0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11))?.extension,
+        )
+        assertEquals("mpg", FileTypeSniffer.sniff(bytes(0x00, 0x00, 0x01, 0xBA))?.extension)
+    }
+
+    @Test
+    fun avifIsNotReportedAsHeic() {
+        // AVIF 需要 API 31+，HEIC 是 API 28+：混为一谈会让低版本设备以为能开，
+        // 实际只得到一张空白。两者必须分开。
+        val avif = byteArrayOf(0, 0, 0, 0x18) + "ftypavif".toByteArray()
+        assertEquals("avif", FileTypeSniffer.sniff(avif)?.extension)
+        val heic = byteArrayOf(0, 0, 0, 0x18) + "ftypheic".toByteArray()
+        assertEquals("heic", FileTypeSniffer.sniff(heic)?.extension)
+    }
+
+    @Test
+    fun detectsExtraAudioFormats() {
+        assertEquals("amr", FileTypeSniffer.sniff("#!AMR".toByteArray())?.extension)
+        assertEquals("ac3", FileTypeSniffer.sniff(bytes(0x0B, 0x77))?.extension)
+        // OggS 只归到 ogg：音频与视频共用同一个容器头，靠头部无法区分
+        assertEquals("ogg", FileTypeSniffer.sniff("OggS".toByteArray())?.extension)
+    }
+
+    @Test
+    fun newMediaExtensionsAreClassified() {
+        // 加了嗅探还要加分类白名单，否则文件进了「其他」，用户点不到播放器
+        listOf("avif", "jfif", "tif").forEach { ext ->
+            assertTrue("IMAGE_EXT 缺少 $ext", FileUtils.isImageFile("a.$ext"))
+        }
+        listOf("m4v", "3g2", "m2ts", "ogv", "mpg", "vob", "rm").forEach { ext ->
+            assertTrue("VIDEO_EXT 缺少 $ext", FileUtils.isVideoFile("a.$ext"))
+        }
+        listOf("oga", "midi", "ac3", "eac3", "mka").forEach { ext ->
+            assertTrue("AUDIO_EXT 缺少 $ext", FileUtils.isAudioFile("a.$ext"))
+        }
     }
 
     @Test

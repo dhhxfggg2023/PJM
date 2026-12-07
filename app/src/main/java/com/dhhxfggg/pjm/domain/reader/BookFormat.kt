@@ -27,6 +27,33 @@ enum class BookFormat(
     /** Markdown：标题行切章，去掉标记符号 */
     MARKDOWN(setOf("md", "markdown", "mdown"), false),
 
+    /**
+     * Word 文档（.docx）：本质是 zip + `word/document.xml`。
+     *
+     * 不解析完整排版（表格样式、浮动图片、页眉页脚一律不进正文）：
+     * 阅读器要的是「能连续读的文字」，照搬 Word 的版式只会在手机上又挤又乱。
+     * 段落顺序、标题层级、表格行文本这三样保留就够了。
+     */
+    DOCX(setOf("docx"), true),
+
+    /**
+     * OpenDocument 文本（.odt）：zip + `content.xml`，与 DOCX 同一个思路。
+     *
+     * 单列一个格式而不是并进 DOCX：两者 XML 结构完全不同，
+     * 混在一个分支里靠「试着解析哪个成功」会掩盖真正的结构错误。
+     */
+    ODT(setOf("odt"), true),
+
+    /** RTF：纯文本的控制字格式，按 `\par` 分段、按字符集解码 */
+    RTF(setOf("rtf"), false),
+
+    /**
+     * MOBI / PRC（老 Kindle 格式）：PalmDB 容器 + PalmDOC 压缩。
+     *
+     * 只支持**无 DRM** 的包；加密包一律拒绝（读到乱码比明确告知糟糕得多）。
+     */
+    MOBI(setOf("mobi", "prc"), true),
+
     ;
 
     companion object {

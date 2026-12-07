@@ -11,10 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -333,8 +333,28 @@ fun CabinetCategoryCard(
                 AsyncImage(
                     model = coverRequest,
                     contentDescription = null,
-                    modifier = Modifier.matchParentSize().graphicsLayer(alpha = 0.5f),
+                    // 封面只作氛围底纹，存在感必须明显低于文字。
+                    modifier = Modifier.matchParentSize().alpha(0.30f),
                     contentScale = ContentScale.Crop,
+                )
+                // 遮罩：把封面统一压进卡片色调。
+                //
+                // 不能用 glassColor 做遮罩 —— 它本身就是半透明的「玻璃色」，
+                // 叠在封面上几乎不改变亮度，浅色底的图片（白底截图、彩色海报）
+                // 仍会把分类名压成一片糊（实测「图片库」被图片里的白字盖住）。
+                // 这里用一层**偏实**的同色遮罩，既保留封面轮廓，又保证文字始终可读。
+                Box(
+                    modifier =
+                        Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        glassColor.copy(alpha = 0.86f),
+                                        glassColor.copy(alpha = 0.62f),
+                                    ),
+                                ),
+                            ),
                 )
             }
             Row(

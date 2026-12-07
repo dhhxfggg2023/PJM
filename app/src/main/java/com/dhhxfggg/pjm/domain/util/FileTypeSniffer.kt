@@ -122,32 +122,48 @@ object FileTypeSniffer {
         }
         // WEBP：RIFF....WEBP
         if (ascii(0, "RIFF") && ascii(8, "WEBP")) return Sniffed("webp")
-        // HEIC/HEIF/AVIF：....ftyp + brand
+        // HEIC/HEIF/AVIF：....ftyp + brand。
+        // **AVIF 必须单独返回**：它要 API 31+ 才能解码，而 HEIC 是 API 28+；
+        // 把 AVIF 标成 heic 会让低版本设备以为能开，实际只得到一张空白。
         if (ascii(4, "ftyp")) {
             val brand = (0 until 4).map { at(8 + it).toChar() }.joinToString("")
             when (brand) {
+                "avif", "avis" -> return Sniffed("avif")
                 "heic", "heix", "hevc", "heim", "heis", "hevm", "hevs", "mif1", "msf1" -> return Sniffed("heic")
-                "avif", "avis" -> return Sniffed("heic")
             }
         }
         // TIFF：II*\0 或 MM\0*
         if (matches(0x49, 0x49, 0x2A, 0x00) || matches(0x4D, 0x4D, 0x00, 0x2A)) return Sniffed("tiff")
         // ICO：00 00 01 00
         if (matches(0x00, 0x00, 0x01, 0x00)) return Sniffed("ico")
+        // 老 JPEG 后缀没有可辨识的头，靠 EXIF 前的 SOI 已覆盖；此处无需额外分支
 
         // ---- 视频 ----
         // MP4/MOV/M4V：ftyp（前面已排除 HEIC 系）
         if (ascii(4, "ftyp")) {
             val brand = (0 until 4).map { at(8 + it).toChar() }.joinToString("")
             if (brand.startsWith("qt")) return Sniffed("mov")
+            if (brand == "M4V " || brand == "M4VH" || brand == "M4VP") return Sniffed("m4v")
             return Sniffed("mp4")
         }
         // MKV/WebM：EBML 头 1A 45 DF A3
         if (matches(0x1A, 0x45, 0xDF, 0xA3)) return Sniffed("mkv")
         // AVI：RIFF....AVI
         if (ascii(0, "RIFF") && ascii(8, "AVI ")) return Sniffed("avi")
+        // FLV：'FLV' + version
+        if (ascii(0, "FLV") && at(3) == 0x01) return Sniffed("flv")
+        // ASF/WMV：GUID 30 26 B2 75 8E 66 CF 11
+        if (matches(0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11)) return Sniffed("wmv")
+        // MPEG-TS：同步字节 0x47（每 188 字节一个，这里只校验首字节与常见包长）
+        if (at(0) == 0x47 && (at(188) == 0x47 || length <= 188)) return Sniffed("ts")
+        // MPEG-PS：00 00 01 BA
+        if (matches(0x00, 0x00, 0x01, 0xBA)) return Sniffed("mpg")
 
         // ---- 音频 ----
+        // OggS 只表示「Ogg 容器」，音频（Vorbis/Opus）与视频（Theora）共用同一个头。
+        // 想靠头部区分需要解析 page 里的 codec magic；这里统一归到 ogg ——
+        // ExoPlayer 的 OggExtractor 两种都能解，分类上音频库更常见。
+        if (ascii(0, "OggS")) return Sniffed("ogg")
         if (ascii(0, "ID3")) return Sniffed("mp3")
         // MP3 无 ID3 帧同步：FF Ex/Fx，第四位比特排除 AAC(FF F1/F9)
         if (at(0) == 0xFF && (at(1) and 0xE0) == 0xE0) {
@@ -155,10 +171,13 @@ object FileTypeSniffer {
             if (layer != 0) return Sniffed("mp3")
         }
         if (ascii(0, "fLaC")) return Sniffed("flac")
-        if (ascii(0, "OggS")) return Sniffed("ogg")
         if (ascii(0, "RIFF") && ascii(8, "WAVE")) return Sniffed("wav")
         // AAC 裸流：FF F1 / FF F9
         if (at(0) == 0xFF && (at(1) == 0xF1 || at(1) == 0xF9)) return Sniffed("aac")
+        // AMR：'#!AMR'
+        if (ascii(0, "#!AMR")) return Sniffed("amr")
+        // AC-3 / E-AC3：0B 77
+        if (matches(0x0B, 0x77)) return Sniffed("ac3")
 
         // ---- 压缩包 ----
         if (ascii(0, "PK") && (at(2) == 0x03 || at(2) == 0x05 || at(2) == 0x07)) return Sniffed("zip")

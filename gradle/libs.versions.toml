@@ -123,6 +123,9 @@ icons-lucide = { group = "com.composables", name = "icons-lucide-cmp", version.r
 # ---- Coil 3 ----
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-video = { group = "io.coil-kt.coil3", name = "coil-video", version.ref = "coil" }
+# SVG 解码器：IMAGE_EXT 一直声明支持 svg，但没有这个解码器时 SVG 会显示成空白 ——
+# 声明支持却打不开，比不声明更糟。
+coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 
 # ---- JSON ----
