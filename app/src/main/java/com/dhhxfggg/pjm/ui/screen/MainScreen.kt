@@ -61,9 +61,13 @@ fun MainScreen(
 
     val iconPack = rememberIconPack()
 
-    // 0.82 而非更低的 alpha：浅色花纹壁纸下再透一点，卡片与背景就会糊在一起；
-    // 0.82 既保留玻璃质感，内容区又足够清晰。
-    val glassColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+    // 卡片底色。
+    //
+    // 0.82 是「玻璃质感」与「文字可读」之间偏可读的一档：更低会让卡片与背景糊在一起。
+    // 但卡片上还有一层封面图（约 0.30 不透明度）充当底纹，两者叠起来会把底色拉向
+    // 图片的亮度 —— 浅色封面（白底截图、彩色海报）仍会把标题压得发灰。
+    // 因此这里提高到 0.90：保留轻微通透感，同时保证标题与副标题始终有足够对比度。
+    val glassColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
     val glassBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
 
     Scaffold(
@@ -339,10 +343,10 @@ fun CabinetCategoryCard(
                 )
                 // 遮罩：把封面统一压进卡片色调。
                 //
-                // 不能用 glassColor 做遮罩 —— 它本身就是半透明的「玻璃色」，
-                // 叠在封面上几乎不改变亮度，浅色底的图片（白底截图、彩色海报）
-                // 仍会把分类名压成一片糊（实测「图片库」被图片里的白字盖住）。
-                // 这里用一层**偏实**的同色遮罩，既保留封面轮廓，又保证文字始终可读。
+                // 不透明度取**实体** surface（不含 glassColor 自带的 0.90），
+                // 因为 glassColor.copy(alpha = x) 会让两层透明度相乘（0.90 × x），
+                // 实际遮盖力与写的数字完全不符 —— 之前「遮罩几乎不起作用」正是这个原因。
+                // 左侧更实（文字区在这边）、右侧略透（露出一点封面色）。
                 Box(
                     modifier =
                         Modifier
@@ -350,8 +354,8 @@ fun CabinetCategoryCard(
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(
-                                        glassColor.copy(alpha = 0.86f),
-                                        glassColor.copy(alpha = 0.62f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                                     ),
                                 ),
                             ),

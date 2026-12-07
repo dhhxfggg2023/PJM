@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -189,7 +189,14 @@ internal fun MainActivityRoot(
     }
 
     AppTheme(settings = settings) {
-        Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
+        // 根 Surface 必须画不透明底色。
+        //
+        // 之前是 Color.Transparent：各页面自己的 Scaffold 也用透明容器时，
+        // 整棵 Compose 内容树就没有任何不透明底板，弹窗出现时背后会变成纯黑
+        // （实测：从外部 intent 分享进应用，主界面已渲染好，弹窗一出现背后立刻全黑）。
+        // 弹窗是独立 Window，它的 scrim 叠在 Activity 的**窗口**上，
+        // 而不是叠在 Compose 内容上 —— 内容没有底板时透出来的就是窗口的黑色。
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (permissionsGranted || permissionBypassed) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // 终极隐私加固：当处于后台或隐私盾开启时，直接在内容层应用高强度模糊

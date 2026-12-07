@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.ui.component
 
-import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -51,33 +50,53 @@ fun PjmAeroDialog(
 ) {
     Dialog(
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties =
+            DialogProperties(
+                // 关键：**不要**设 usePlatformDefaultWidth = false。
+                //
+                // 那个参数会让弹窗窗口铺满整个屏幕。窗口自身带一层背景，
+                // 铺满后这层背景盖住了 Activity（实测弹窗显示期间弹窗之外整片黑，
+                // 关掉弹窗瞬间主界面才闪回来）。设为默认宽度后窗口只包裹弹窗内容，
+                // 窗口背景的暴露面积随之消失。
+                //
+                // 弹窗宽度由下方 Box 的 fillMaxWidth(0.85f) 控制，不依赖窗口宽度。
+                usePlatformDefaultWidth = true,
+                // 去掉 Compose 自带的半透明黑遮罩：弹窗已有实底，不需要再压一层黑。
+                scrimAlpha = 0f,
+            ),
     ) {
-        // 磨砂设在弹窗自己的 Window 上：作用范围仅随弹窗出现与消失，
-        // 不需要 Activity 级别的开关，也不影响弹窗之外的界面。
+        // 弹窗窗口自身的属性设置。作用范围仅随弹窗出现与消失。
         //
         // 用 DisposableEffect(window) 而不是 SideEffect：设置窗口属性是一次跨进程的
         // WindowManager 调用，SideEffect 每次成功重组都会重跑一遍；
         // 以 window 为 key 后只在窗口实例变化时执行，离开组合时还要把标志清掉，
-        // 否则窗口实例被复用时后续对话框会残留背景模糊。
-        //
-        // ### 为什么不再用 FLAG_BLUR_BEHIND
-        // Activity 根 Surface 是 Color.Transparent，窗口后面没有可模糊的内容；
-        // 加上 blurBehindRadius=80 后，主界面在弹窗显示期间被整片渲染成黑色
-        // （实测：从外部 intent 分享进应用时，弹窗正常但背后一片黑，
-        // 关掉弹窗的瞬间主界面才闪一下）。弹窗本身已有 62% 半透明底色，
-        // 视觉上足够把它与下层区分开，不需要窗口级模糊。
+        // 否则窗口实例被复用时后续对话框会残留属性。
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (window != null) {
             DisposableEffect(window) {
-                // 只保证弹窗自身绘制在 Activity 之上、且不使用透明窗口，
-                // 不做背景模糊（见上方说明）。
-                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.attributes.blurBehindRadius = 0
+                // **必须连同 FLAG_DIM_BEHIND 一起清掉，只把 dimAmount 设 0 不够。**
+                //
+                // 实测 dumpsys 显示弹窗窗口属性是 `fl=DIM_BEHIND`：
+                // dimAmount=0 只是把「变暗程度」设为 0，但 DIM_BEHIND 这个标志仍会让
+                // 窗口系统在该窗口后面铺一层遮罩。本应用 Activity 根 Surface 透明时，
+                // 那层遮罩透出来就是整片黑（弹窗之外全黑、关掉瞬间主界面才闪回来）。
+                //
+                // 顺带清掉 FLAG_BLUR_BEHIND：没有可模糊的内容时它同样渲染成黑色，
+                // 且 blurBehindRadius 需要 API 31（minSdk 24），这里干脆不再设置它。
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                        WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+                )
+                window.attributes.dimAmount = 0f
+                // 弹窗窗口自身背景也置透明：内容自己画圆角与底色
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
                 window.setAttributes(window.attributes)
                 onDispose {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    window.attributes.blurBehindRadius = 0
+                    window.clearFlags(
+                        WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                            WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+                    )
+                    window.attributes.dimAmount = 0f
                     window.setAttributes(window.attributes)
                 }
             }
@@ -92,12 +111,21 @@ fun PjmAeroDialog(
                     .wrapContentHeight()
                     .clip(MaterialTheme.shapes.extraLarge),
         ) {
-            // 背景层留出透明度，窗口级磨砂才能透出后面的界面
+            // 背景层接近不透明。
+            //
+            // 这里原先是 alpha=0.62，理由是「窗口级磨砂可以透出后面的界面」——
+            // 但 Activity 根 Surface 是 Color.Transparent，弹窗后面并没有界面，
+            // 透出来的是纯黑：白色 surface 与黑色一混合，底色变成中灰（约 #9E9E9E），
+            // 而正文用的是 onSurface（近黑）—— 深字压在中灰上对比度只剩 3:1 左右，
+            // 字与色块糊在一起（实测分享确认框就是这样）。
+            //
+            // 现在既没有窗口磨砂、背后也没有内容，半透明只带来对比度损失，
+            // 因此改为接近不透明，让文字回到正常可读的对比度。
             Box(
                 modifier =
                     Modifier
                         .matchParentSize()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)),
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)),
             )
 
             // 内容层限高：大字体或大缩放时超出部分改为滚动，不撑破弹窗
