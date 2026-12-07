@@ -34,7 +34,7 @@ import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
         ChatSessionEntity::class,
         ChatMessageEntity::class,
     ],
-    version = 23,
+    version = AppDatabase.VERSION,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -50,6 +50,22 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
 
     companion object {
+        /**
+         * 数据库版本号的**唯一来源**。
+         *
+         * ### 为什么要有这个常量（真机 CI 换来的）
+         * `@Database` 注解是 `AnnotationRetention.BINARY`（`RetentionPolicy.CLASS`），
+         * **运行期反射读不到**。测试里写
+         * `AppDatabase::class.java.getAnnotation(Database::class.java).version`
+         * 拿到的是 null，字段初始化当场 NPE —— 6 条迁移测试一条都没真正执行，
+         * 全在构造阶段就挂了，而本地只跑 JVM 单测，所以一直没发现。
+         *
+         * 现在注解和测试共用这一个常量：改版本号只需改这里，
+         * 注解拿它当值（编译期常量，KSP 读得到），测试也直接引用它。
+         * 不存在「忘了同步」的可能。
+         */
+        const val VERSION: Int = 23
+
         /**
          * v9 → v10：新增浏览历史表，供发现页做「没看过优先」。
          * 只建表与索引，不改动 files 表。

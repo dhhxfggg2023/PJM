@@ -37,17 +37,22 @@ class DatabaseMigrationTest {
         )
 
     /**
-     * 目标版本：**从 [AppDatabase] 的注解里读**，不再手抄。
+     * 目标版本：直接用 [AppDatabase.VERSION]，不再反射读注解。
      *
-     * 原来这里写死 `16`，而 AppDatabase.version 是另一处独立维护的常量。
-     * 升到 17 而忘了改这里，迁移测试仍然只校验到 v16 ——
-     * 新写的迁移**一次都不会被执行**，而测试照样绿。
-     * 这种「测试自己声明自己通过」是最危险的假绿：schema 错了、迁移错了，CI 全都看不见。
+     * ### 这里曾经用反射读注解，结果整批测试一条都没跑过
+     * 旧实现是
+     * `AppDatabase::class.java.getAnnotation(Database::class.java).version`。
+     * 但 `@Database` 是 `AnnotationRetention.BINARY`（`RetentionPolicy.CLASS`），
+     * **运行期反射读不到** —— `getAnnotation` 返回 null，字段初始化当场 NPE。
+     * 于是 6 条迁移测试全都在构造阶段就失败，一条断言都没执行过。
      *
-     * 从注解派生之后，两处永远是同一个值，不存在「忘了改」的可能。
+     * 本地只跑 JVM 单测（`testDebugUnitTest`），这些 `androidTest` 碰不到，
+     * 直到 CI 的模拟器作业才暴露出来。
+     *
+     * 现在版本号只有 [AppDatabase.VERSION] 一个来源，注解也用它，
+     * 所以「升了版本忘了改测试」这件事不再可能发生。
      */
-    private val latestVersion: Int =
-        AppDatabase::class.java.getAnnotation(androidx.room.Database::class.java).version
+    private val latestVersion: Int = AppDatabase.VERSION
 
     @Test
     fun migrate9ToLatest_keepsDataAndAddsAllTables() {
