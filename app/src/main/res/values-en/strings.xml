@@ -202,6 +202,7 @@
     <string name="msg_integrity_corrupted">Corrupted files: %1$d</string>
     <string name="msg_integrity_advice">Use "Repair now" to rebuild the index and re-verify. If the file was actually deleted from disk, rebuilding cannot bring it back — it must be re-imported.</string>
     <string name="msg_integrity_orphans">Index gaps: %1$d files exist on disk but have no database record, so they are not listed.</string>
+    <string name="msg_integrity_advice_missing_only">These files are genuinely gone from disk. Rebuilding the index can only drop their rows — it cannot bring the content back, so they must be re-imported.</string>
     <string name="msg_integrity_advice_index">The index does not match the disk. "Repair now" rebuilds the index from disk and re-verifies; those files will reappear in the list and their contents are not modified.</string>
     <string name="msg_integrity_advice_corrupted">The file contents no longer match the fingerprint recorded at import, which suggests storage corruption. Rebuilding the index cannot fix the content itself — these files must be re-imported.</string>
     <string name="msg_integrity_unchecked">%1$d more files have no fingerprint yet and were not checked.</string>

@@ -1040,7 +1040,11 @@ fun SettingsScreen(
         val unchecked = results["unchecked"] ?: emptyList()
         // 磁盘上有、索引里没有的文件：只有「重建索引」能修
         val orphans = results["orphans"] ?: emptyList()
-        val brokenIndex = missing.isNotEmpty() || orphans.isNotEmpty()
+        // 「重建索引能修好」的只有一类：磁盘上有文件、库里没有行（orphans）。
+        // missing 是文件真的没了 —— 重建索引只会把那条索引清掉，文件回不来。
+        // 旧实现把两者并成一个 brokenIndex，于是「丢失 3 个」也提示
+        // 「点立即修复，文件会重新出现」，那是空头承诺。
+        val fixableByRebuild = orphans.isNotEmpty()
         // 结论只有在「确实比过了」时才算没有问题：未覆盖项也要计入判断，
         // 否则库里一条指纹都没算时 missing/corrupted 为空，会误报「系统一切正常」。
         val nothingWrong = missing.isEmpty() && corrupted.isEmpty() && unchecked.isEmpty() && orphans.isEmpty()
@@ -1049,17 +1053,22 @@ fun SettingsScreen(
             title = stringResource(R.string.dialog_title_integrity_results),
             confirmButton = {
                 // 按「哪个动作真能解决当前问题」来选主按钮，而不是一律给「知道了」：
-                // 1) 索引与磁盘不一致（有行没文件 / 有文件没行）→ 「立即修复」（重建索引 + 自动重查）
-                // 2) 只有未建指纹                 → 「补建指纹」（补完自动重查）
-                // 3) 只有损坏                     → 重建索引修不了，如实告知需重新导入
-                // 4) 都没问题                     → 「知道了」
+                // 1) 有文件没入索引（orphans）  → 「立即修复」（重建索引 + 自动重查）
+                // 2) 有未建指纹（unchecked）    → 「补建指纹」（补完自动重查）
+                // 3) 只有损坏/丢失             → 重建索引修不了，如实告知需重新导入
+                // 4) 都没问题                  → 「知道了」
+                //
+                // 注意 orphans 与 unchecked 的先后：orphans 意味着「列表里根本看不到这个文件」，
+                // 比「看得到但没校验」更严重，所以排前面。两者同时存在时先修索引 ——
+                // 重建索引不会清掉指纹（fullSyncDatabase 会沿用未变化文件的 contentHash），
+                // 所以先后顺序不会让补建白做。
                 //
                 // 旧实现只区分「有问题/没问题」，未建指纹落进「知道了」，
                 // 用户看到「N 个文件未参与校验」却一个能点的办法都没有 ——
                 // 这就是「报告了问题但没有解法」。而「立即修复」修完不重查，
                 // 界面毫无变化，用户只能猜。
                 when {
-                    brokenIndex ->
+                    fixableByRebuild ->
                         PrimaryActionButton(
                             text = stringResource(R.string.action_repair_now),
                             onClick = {
@@ -1070,30 +1079,6 @@ fun SettingsScreen(
                                     } else {
                                         integrityCheckFailed = false
                                         integrityResults = recheck
-                                    }
-                                }
-                            },
-                        )
-                    corrupted.isNotEmpty() ->
-                        PrimaryActionButton(
-                            text = stringResource(R.string.action_compute_fingerprints),
-                            onClick = {
-                                integrityResults = null
-                                settingsViewModel.computeMissingHashes { ok, failed ->
-                                    val text =
-                                        if (failed > 0) {
-                                            context.resources.getString(R.string.toast_fingerprints_partial, ok, failed)
-                                        } else {
-                                            context.resources.getString(R.string.toast_fingerprints_done, ok)
-                                        }
-                                    AppNoticeBus.success(title = text)
-                                    settingsViewModel.checkIntegrity { recheck ->
-                                        if (recheck == null) {
-                                            integrityCheckFailed = true
-                                        } else {
-                                            integrityCheckFailed = false
-                                            integrityResults = recheck
-                                        }
                                     }
                                 }
                             },
@@ -1158,15 +1143,30 @@ fun SettingsScreen(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
-                        // 文案按实际存在的问题给，不再一句通用建议糊过去
-                        Text(
-                            when {
-                                brokenIndex -> stringResource(R.string.msg_integrity_advice_index)
-                                corrupted.isNotEmpty() -> stringResource(R.string.msg_integrity_advice_corrupted)
-                                else -> stringResource(R.string.msg_integrity_advice)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        // 文案按**实际存在的每一类**问题分别给，不挑一条讲。
+                        // 旧实现是 when 选一个分支：同时有「丢失」和「损坏」时只讲索引，
+                        // 损坏那句话永远看不到 —— 而修索引并不能修好损坏的内容，
+                        // 用户点完「立即修复」发现损坏数没变，只能猜为什么。
+                        if (fixableByRebuild) {
+                            Text(
+                                stringResource(R.string.msg_integrity_advice_index),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (corrupted.isNotEmpty()) {
+                            if (fixableByRebuild) Spacer(Modifier.height(6.dp))
+                            Text(
+                                stringResource(R.string.msg_integrity_advice_corrupted),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        // 有丢失、但没有任何一类「能修」的问题：这时才用通用建议
+                        if (!fixableByRebuild && corrupted.isEmpty() && missing.isNotEmpty()) {
+                            Text(
+                                stringResource(R.string.msg_integrity_advice_missing_only),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         // 未比对的条目与真正的问题并列说明：用户要能一眼看出「结论只覆盖了一部分」
                         if (unchecked.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))

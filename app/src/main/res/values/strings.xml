@@ -220,6 +220,7 @@
          现在改为指向弹窗里真实存在的动作（「立即修复」= 重建索引 + 自动重查）。 -->
     <string name="msg_integrity_advice">点「立即修复」会重建索引并重新校验；如果文件确实已从磁盘删除，重建索引也找不回来，需要重新导入。</string>
     <string name="msg_integrity_orphans">索引缺失: %1$d 个文件（磁盘上有，但库里没有记录，列表里看不到）</string>
+    <string name="msg_integrity_advice_missing_only">这些文件确实已从磁盘上消失。重建索引只能清掉它们的索引行，找不回内容 —— 需要重新导入它们。</string>
     <string name="msg_integrity_advice_index">索引与磁盘对不上。点「立即修复」会按磁盘重建索引并重新校验，这些文件会重新出现在列表里，内容不会被改动。</string>
     <string name="msg_integrity_advice_corrupted">文件内容与入库时的指纹不一致，可能是储存介质损坏。重建索引修不了内容本身，需要重新导入这些文件。</string>
     <string name="msg_integrity_unchecked">另有 %1$d 个文件尚未建立内容指纹，未参与本次校验。</string>
