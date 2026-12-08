@@ -203,6 +203,9 @@ class AiProvidersViewModel
                     existingById[discovered.id]?.copy(
                         displayName = discovered.displayName,
                         supportedEfforts = discovered.supportedEfforts,
+                        // 上下文窗口同样按服务端本次声明覆盖：它是「已占用上下文」
+                        // 百分比的分母，过时的值会让占用率算错。
+                        contextWindow = discovered.contextWindow,
                     ) ?: discovered.toEntry()
                 }
             // 服务端这次没列出的旧条目接在后面（保留，不删）

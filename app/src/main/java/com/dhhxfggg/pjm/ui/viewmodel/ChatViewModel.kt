@@ -85,6 +85,8 @@ class ChatViewModel
                         configured = active != null,
                         modelLabel = active?.currentModel?.label ?: active?.currentModelName.orEmpty(),
                         providerLabel = active?.displayName.orEmpty(),
+                        // 上下文窗口随模型走：换模型后占用率的分母要跟着换。
+                        contextWindow = active?.currentModel?.contextWindow,
                         personaBook = book,
                         sessionPersonaId = overrideId,
                         personaLabel = personaLabelOf(book, overrideId),
@@ -141,6 +143,16 @@ class ChatViewModel
                 // 会话自己的人格要一起读出来：顶栏与切换弹窗都靠它。
                 val overrideId = chatService.sessionPersonaId(sessionId)
                 val book = personaStore.load()
+                // 「上一次用量」要从历史里恢复，不能只留在内存里。
+                //
+                // 它驱动输入框下方那行的「上下文占用」——只靠 send 之后的实时值的话，
+                // 用户切走再切回来（或重启应用）这一项就凭空消失，
+                // 而那恰恰是他最想确认「还能聊多久」的时刻。
+                // 取最后一条**带用量**的助手消息：工具回执、用户消息都不带 token。
+                val lastUsageMsg =
+                    messages.lastOrNull {
+                        it.role == ROLE_ASSISTANT && (it.promptTokens > 0 || it.completionTokens > 0)
+                    }
                 _state.update {
                     it.copy(
                         sessionId = sessionId,
@@ -150,6 +162,16 @@ class ChatViewModel
                         personaBook = book,
                         sessionPersonaId = overrideId,
                         personaLabel = personaLabelOf(book, overrideId),
+                        lastUsage =
+                            lastUsageMsg?.let { m ->
+                                AiTokenUsage(
+                                    promptTokens = m.promptTokens,
+                                    completionTokens = m.completionTokens,
+                                    reasoningTokens = m.reasoningTokens,
+                                    cachedTokens = m.cachedTokens,
+                                )
+                            },
+                        lastRounds = lastUsageMsg?.requestRounds?.takeIf { r -> r > 0 } ?: 1,
                     )
                 }
                 clearStreaming()
@@ -164,6 +186,11 @@ class ChatViewModel
                     messages = emptyList(),
                     error = null,
                     unavailable = null,
+                    // 新会话没有任何历史 → 用量与轮数必须一起归零。
+                    // 留着上一个会话的数字会让「上下文占用」继续显示旧值，
+                    // 而那正好是判断「要不要开新会话」的依据 —— 它必须是新的。
+                    lastUsage = null,
+                    lastRounds = 1,
                     // 新会话继承「跟随默认」：人格是有上下文的，
                     // 上一个对话选的临时人格不该自动带到下一个话题里。
                     sessionPersonaId = null,
@@ -398,6 +425,14 @@ class ChatViewModel
             val lastUsage: AiTokenUsage? = null,
             /** 最近一次回答发了几次请求（多步工具调用会 > 1） */
             val lastRounds: Int = 1,
+            /**
+             * 当前模型的上下文窗口（token）；null = 服务端没声明。
+             *
+             * 只用来算输入框下方那行「已占用上下文」的百分比。
+             * 没声明时**不显示百分比**，也不猜一个值 ——
+             * 猜小了会让用户在还很宽裕时就开新会话，猜大了则相反。
+             */
+            val contextWindow: Int? = null,
             /**
              * 这一轮结束后的补充说明（不是错误）。
              *

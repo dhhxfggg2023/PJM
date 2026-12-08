@@ -27,12 +27,16 @@ import kotlinx.serialization.json.buildJsonObject
  * @property displayName 服务端给的好看名字；没有时界面显示 [id]
  * @property supportedEfforts 服务端声明支持的思考档位；空 = 没声明
  * @property reasoningEffort 用户选的思考强度；null 表示**不发送**这个参数
+ * @property contextWindow 服务端声明的上下文窗口（token）；null = 没声明。
+ *   只用来算「已占用上下文」的百分比 —— 没声明就不显示百分比，
+ *   绝不猜一个数字：猜小了会让用户在还很宽裕时就开新会话，猜大了则相反。
  */
 data class AiModelEntry(
     val id: String,
     val displayName: String? = null,
     val supportedEfforts: List<AiReasoningEffort> = emptyList(),
     val reasoningEffort: AiReasoningEffort? = null,
+    val contextWindow: Int? = null,
 ) {
     /** 界面上显示的名字 */
     val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: id
@@ -174,6 +178,11 @@ object AiProviderCodec {
                                         model.reasoningEffort?.let {
                                             put("reasoningEffort", JsonPrimitive(it.wire))
                                         }
+                                        // 上下文窗口同样缓存：它是服务端声明的事实，
+                                        // 不缓存的话每次重启都要重拉一次模型列表才知道占用率。
+                                        model.contextWindow?.takeIf { it > 0 }?.let {
+                                            put("contextWindow", JsonPrimitive(it))
+                                        }
                                     }
                                 },
                             ),
@@ -242,6 +251,11 @@ object AiProviderCodec {
             displayName = obj.str("displayName")?.takeIf { it.isNotBlank() },
             supportedEfforts = efforts,
             reasoningEffort = AiReasoningEffort.fromWire(obj.str("reasoningEffort")),
+            contextWindow =
+                (obj["contextWindow"] as? JsonPrimitive)
+                    ?.content
+                    ?.toIntOrNull()
+                    ?.takeIf { it > 0 },
         )
     }
 

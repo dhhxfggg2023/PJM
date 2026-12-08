@@ -69,12 +69,14 @@ sealed interface ModelFetchResult {
  * @property displayName 给人看的名字；服务端没给时为 null
  * @property supportedEfforts 服务端声明支持的档位；空表示「没声明」（不是「不支持」）
  * @property defaultEffort 服务端声明的默认档位
+ * @property contextWindow 服务端声明的上下文窗口（token）；null = 没声明，界面就不显示占用率
  */
 data class AiDiscoveredModel(
     val id: String,
     val displayName: String? = null,
     val supportedEfforts: List<AiReasoningEffort> = emptyList(),
     val defaultEffort: AiReasoningEffort? = null,
+    val contextWindow: Int? = null,
 ) {
     /** 转成档案里的模型条目 */
     fun toEntry(): AiModelEntry =
@@ -82,6 +84,7 @@ data class AiDiscoveredModel(
             id = id,
             displayName = displayName,
             supportedEfforts = supportedEfforts,
+            contextWindow = contextWindow,
         )
 }
 
@@ -222,6 +225,10 @@ class AiModelCatalog
                 displayName = obj["name"]?.stringOrNull()?.takeIf { it.isNotBlank() },
                 supportedEfforts = efforts,
                 defaultEffort = AiReasoningEffort.fromWire(reasoning?.get("default")?.stringOrNull()),
+                // 上下文窗口是**可选的**富元数据：OpenAI 官方 /models 不返回它，
+                // 只有网关类服务会声明。拿不到就留 null，界面据此不显示占用率 ——
+                // 猜一个数字（比如一律当 8k / 128k）会在长上下文模型上严重误导。
+                contextWindow = obj["context_window"]?.intOrNull()?.takeIf { it > 0 },
             )
         }
 
@@ -232,3 +239,6 @@ class AiModelCatalog
 
 /** 取字符串值；不是字符串时返回 null（而不是抛） */
 private fun JsonElement.stringOrNull(): String? = (this as? JsonPrimitive)?.content
+
+/** 取整数值；不是整数时返回 null（而不是抛） */
+private fun JsonElement.intOrNull(): Int? = (this as? JsonPrimitive)?.content?.toIntOrNull()

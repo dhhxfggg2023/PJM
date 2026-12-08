@@ -784,6 +784,12 @@
     <string name="chat_usage_rounds">×%1$d 轮</string>
     <!-- token 占比：占本次总消耗（输入+输出）的百分比；缓存命中率以输入为分母 -->
     <string name="chat_usage_share">输入 %1$d%% · 输出 %2$d%% · 缓存命中 %3$d%%</string>
+    <!-- 输入框下方的常驻统计行 -->
+    <string name="chat_footer_context">上下文 %1$s / %2$s（%3$d%%）</string>
+    <string name="chat_footer_context_nolimit">上下文 %1$s</string>
+    <string name="chat_footer_rounds">%1$d 轮</string>
+    <string name="chat_footer_hint">累计输入 %1$s · 输出 %2$s · 缓存命中 %3$s</string>
+    <string name="chat_footer_cached_in">累计输入 %1$s（缓存 %2$s）· 输出 %3$s</string>
     <string name="ai_providers_show_models">查看全部 %1$d 个其他模型</string>
     <string name="ai_providers_hide_models">收起其他 %1$d 个模型</string>
     <string name="reader_paragraph_indent">首行缩进</string>

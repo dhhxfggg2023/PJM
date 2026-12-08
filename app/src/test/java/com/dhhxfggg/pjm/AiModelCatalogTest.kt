@@ -89,6 +89,32 @@ class AiModelCatalogTest {
     }
 
     @Test
+    fun parse_readsContextWindow() {
+        // 网关会声明 context_window —— 它是「已占用上下文 %」的分母。
+        // 不解析的话，输入框下方那行只能显示绝对 token 数，
+        // 用户看不出「离上限还有多远」。
+        val body = """{"data":[{"id":"m","context_window":1000000}]}"""
+        assertEquals(1_000_000, catalog.parseModels(body).single().contextWindow)
+    }
+
+    @Test
+    fun parse_absentContextWindowIsNull() {
+        // OpenAI 官方 /models 不返回 context_window。这里是**不知道**，
+        // 不能退化成 0 或某个常见值 —— 那会让占用率显示成一个编造的数字。
+        val body = """{"data":[{"id":"gpt-4o-mini"}]}"""
+        assertNull(catalog.parseModels(body).single().contextWindow)
+    }
+
+    @Test
+    fun parse_nonPositiveContextWindowIsNull() {
+        // 0 / 负数做分母毫无意义；当成「没声明」处理，而不是显示 0% 的分母。
+        val body = """{"data":[{"id":"a","context_window":0},{"id":"b","context_window":-5}]}"""
+        val models = catalog.parseModels(body)
+        assertNull(models[0].contextWindow)
+        assertNull(models[1].contextWindow)
+    }
+
+    @Test
     fun parse_skipsEntriesWithoutId() {
         val body = """{"data":[{"id":"good"},{"object":"model"},{"id":""}]}"""
         assertEquals(listOf("good"), catalog.parseModels(body).map { it.id })

@@ -771,6 +771,11 @@
     <string name="chat_usage_cached">↑%1$d (%2$d cached)</string>
     <string name="chat_usage_rounds">×%1$d rounds</string>
     <string name="chat_usage_share">Input %1$d%% · output %2$d%% · cache hit %3$d%%</string>
+    <string name="chat_footer_context">Context %1$s / %2$s (%3$d%%)</string>
+    <string name="chat_footer_context_nolimit">Context %1$s</string>
+    <string name="chat_footer_rounds">%1$d rounds</string>
+    <string name="chat_footer_hint">Total input %1$s · output %2$s · cache hit %3$s</string>
+    <string name="chat_footer_cached_in">Total input %1$s (%2$s cached) · output %3$s</string>
     <string name="ai_providers_show_models">Show %1$d other models</string>
     <string name="ai_providers_hide_models">Hide %1$d other models</string>
     <string name="reader_paragraph_indent">First-line indent</string>

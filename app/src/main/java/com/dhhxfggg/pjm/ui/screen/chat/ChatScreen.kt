@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
@@ -109,6 +110,18 @@ fun ChatScreen(
         }
     }
 
+    // 本会话累计用量：把各条消息落库的 token 加起来。
+    //
+    // 只依赖 [state.messages] —— 消息列表是唯一的真相来源，切会话、重启后都还在，
+    // 不像「实时用量」那样只对最后一条有效。用 remember 缓存，避免每次重组都重算。
+    val sessionUsage =
+        remember(state.messages) {
+            state.messages.fold(AiTokenUsage.NONE) { acc, msg ->
+                val u = msg.toTokenUsage() ?: return@fold acc
+                acc + u
+            }
+        }
+
     // 键盘这一段只在这里补一次。
     //
     // 边到边之后窗口不再被键盘顶小（`adjustResize` 在 edge-to-edge 下不收缩窗口），
@@ -180,12 +193,6 @@ fun ChatScreen(
                         // 合成一组后：一行「工具 read_app_log ×10」，点开是 10 段原始输出。
                         // 信息一条没少，但视觉上只占一行。
                         val displayItems = remember(state.messages) { groupToolRuns(state.messages) }
-                        // 最后一条**助手**消息（不是最后一条消息：尾部可能有工具回执）。
-                        // 实时用量只该挂在它身上，不能挂到历史回答上。
-                        val lastAssistantId =
-                            remember(state.messages) {
-                                state.messages.lastOrNull { it.role == ChatViewModel.ROLE_ASSISTANT }?.id
-                            }
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
@@ -204,9 +211,6 @@ fun ChatScreen(
                                         MessageBubble(
                                             message = item.message,
                                             iconPack = iconPack,
-                                            liveUsage = state.lastUsage,
-                                            liveRounds = state.lastRounds,
-                                            lastAssistantId = lastAssistantId,
                                             onRegenerate = viewModel::regenerate,
                                             onCopyCode = copyCode,
                                         )
@@ -268,6 +272,16 @@ fun ChatScreen(
             iconPack = iconPack,
             onSend = viewModel::send,
             onStop = viewModel::stop,
+        )
+
+        // 统计行放在输入框**下面**（整个聊天页的最后一行）：
+        // 它是「当前会话的状态栏」，不属于对话内容 —— 压在输入框上方会把
+        // 输入框和消息列表挤开，而贴着底边时视线本来就落在这一带。
+        ChatUsageFooter(
+            contextWindow = state.contextWindow,
+            lastUsage = state.lastUsage,
+            lastRounds = state.lastRounds,
+            totalUsage = sessionUsage,
         )
     }
 

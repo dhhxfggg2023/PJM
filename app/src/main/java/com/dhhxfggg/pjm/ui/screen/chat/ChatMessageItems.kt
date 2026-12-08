@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -70,11 +70,6 @@ import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 internal fun MessageBubble(
     message: ChatMessageEntity,
     iconPack: IconPack,
-    /** 这一轮刚要到的用量（消息刚落库、还没被重新读回时的兜底） */
-    liveUsage: AiTokenUsage? = null,
-    liveRounds: Int = 1,
-    /** 最后一条助手消息的 id：只有它能用 liveUsage 兜底 */
-    lastAssistantId: Long? = null,
     onRegenerate: (Long) -> Unit = {},
     onCopyCode: (String) -> Unit = {},
 ) {
@@ -98,7 +93,7 @@ internal fun MessageBubble(
                             text = message.content,
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).noProcessTextMenu(),
                         )
                     }
                 }
@@ -214,20 +209,12 @@ internal fun MessageBubble(
                         // 正文可选中：长按弹出系统的「选择/全选/复制」菜单，
                         // 用户能像在别的应用里一样只复制回答的一段，而不是整条。
                         // 代码块自己有复制按钮，SelectionContainer 与它不冲突。
-                        SelectionContainer {
+                        SelectionContainer(modifier = Modifier.noProcessTextMenu()) {
                             MarkdownBody(text = message.content, onCopyCode = onCopyCode)
                         }
                         MessageActions(
                             content = message.content,
                             iconPack = iconPack,
-                            // 用量优先取**这条消息自己落库的值** ——
-                            // 它是历史消息的唯一真相，切会话、重启后都还在。
-                            usage =
-                                message.toTokenUsage()
-                                    // 兜底：刚落库的那一刻消息还没读回来时，
-                                    // 用这一轮的实时值，避免短暂地不显示。
-                                    ?: liveUsage?.takeIf { message.id == lastAssistantId },
-                            rounds = message.requestRounds.takeIf { it > 0 } ?: liveRounds,
                             onRegenerate = { onRegenerate(message.id) },
                         )
                     }
@@ -235,6 +222,25 @@ internal fun MessageBubble(
             }
     }
 }
+
+/**
+ * 从长按选词的菜单里去掉系统「处理文本」那一组（朗读、翻译、搜索…）。
+ *
+ * ### 为什么不要它
+ * 「处理文本」（`Intent.ACTION_PROCESS_TEXT`）是**其它应用**注册进菜单的入口：
+ * 系统装了语音朗读引擎，菜单里就多出一条「朗读」。它是外部应用塞进来的，
+ * 和「复制一段话」不是一回事 —— 聊天记录里选中一句话，用户要的就是复制，
+ * 多出来的朗读/搜索/翻译只会把菜单撑长、把真正的两个动作挤到边上。
+ *
+ * ### 为什么按类别整组去掉，而不是只挑「朗读」
+ * 菜单项的文案由**外部应用**决定，中文是「朗读」，英文是「Read aloud」，
+ * 换个朗读引擎又是另一个词 —— 按文案匹配永远漏。
+ * 按 `ProcessTextKey` 这个类别过滤才是稳定判据：这一组整体不带进菜单。
+ */
+private fun Modifier.noProcessTextMenu(): Modifier =
+    filterTextContextMenuComponents { component ->
+        component.key !is androidx.compose.foundation.text.contextmenu.data.ProcessTextKey
+    }
 
 /**
  * 从落库的消息里取 token 用量。
@@ -264,17 +270,16 @@ internal fun ChatMessageEntity.toTokenUsage(): AiTokenUsage? {
  * 复制和重生成是**偶尔**用的操作，平时占位置只会碍眼。
  * 所以整行只留一点透明度的图标，点了才有明确的反馈（提示条）。
  *
- * ### token 用量放在这一行最右边
- * 它和「复制 / 重生成」是同一类东西：都是**这条回答的元信息**，
- * 平时不用看，需要时能找到。放在正文里会打断阅读；
- * 单独一行又太占地方。放在动作行右端、用更小的字号，刚好。
+ * ### 为什么不在这里显示 token 用量
+ * 用量是**整个会话的累计指标**，不是某一条消息的属性。挂在每条回答下面时，
+ * 一屏里会出现好几组互相独立的数字，用户反而看不出「这次对话一共花了多少」。
+ * 它现在统一放在输入框下方的常驻状态行（见 `ChatComposers.kt` 的 `ChatUsageFooter`），
+ * 那里所有数字都只有一份，且随时可见。
  */
 @Composable
 internal fun MessageActions(
     content: String,
     iconPack: IconPack,
-    usage: AiTokenUsage? = null,
-    rounds: Int = 1,
     onRegenerate: (() -> Unit)? = null,
 ) {
     val copy = rememberCopyAction()
@@ -293,94 +298,6 @@ internal fun MessageActions(
                 icon = iconPack.actionRotate,
                 contentDescription = stringResource(R.string.ai_action_regenerate),
                 onClick = onRegenerate,
-            )
-        }
-        if (usage != null) {
-            Spacer(Modifier.weight(1f))
-            UsageBadge(usage = usage, rounds = rounds)
-        }
-    }
-}
-
-/**
- * token 用量标签。
- *
- * ### 为什么显示「输入 + 输出」而不是一个总数
- * 总数看不出问题出在哪。输入巨大说明**历史太长**（该开新会话了），
- * 输出巨大说明模型在长篇大论（可以要求它简短）。两种情况该做的事完全不同。
- *
- * ### 为什么还要显示缓存命中
- * 这是**最省钱**的一项：命中部分通常按 1/10 甚至更低计价。
- * 一次带工具调用的排查，输入动辄上万 token，其中大部分是重复的历史 ——
- * 只看「输入 11736」用户只会觉得贵；标出「其中 9000 命中缓存」才说明
- * 钱花得比看上去少。反过来，命中率为 0 也值得看见（说明这个服务不缓存，
- * 或历史在频繁变化），用户据此可以决定要不要开新会话。
- *
- * 服务端不报缓存字段时（多数网关）就不显示这一项 —— **不估算**。
- *
- * ### 为什么带轮数
- * 一次问答发 9 次请求，用户看到输入 token 是单次的十倍时会以为被坑了。
- * 标出「×9 轮」之后，那些输入是**九段工具结果依次回喂**的结果 ——
- * 这是 agent 的固有成本，不是 bug。不说清楚就成了信任问题。
- */
-@Composable
-internal fun UsageBadge(
-    usage: AiTokenUsage,
-    rounds: Int,
-) {
-    val scheme = MaterialTheme.colorScheme
-    // 分三段拼：输入（含缓存明细）、输出、轮数。缺哪段就不拼哪段，
-    // 而不是用 0 占位 —— 「没有这项数据」和「这项是 0」必须能区分。
-    val parts =
-        buildList {
-            if (usage.hasCache) {
-                add(stringResource(R.string.chat_usage_cached, usage.promptTokens, usage.cachedTokens))
-            } else {
-                add(stringResource(R.string.chat_usage_prompt, usage.promptTokens))
-            }
-            add(stringResource(R.string.chat_usage_completion, usage.completionTokens))
-            if (rounds > 1) add(stringResource(R.string.chat_usage_rounds, rounds))
-        }
-    Column(modifier = Modifier.padding(end = 6.dp)) {
-        Text(
-            text = parts.joinToString(" · "),
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-        )
-        // 占比：输入 / 输出以本次总消耗为分母，缓存命中率以输入为分母。
-        // 不假装知道模型的 context window —— 那需要服务端声明，猜一个只会误导。
-        val total = usage.totalTokens.coerceAtLeast(1)
-        val inputPct = (usage.promptTokens * 100f / total).toInt()
-        val outputPct = (usage.completionTokens * 100f / total).toInt()
-        val cachePct = (usage.cacheHitRate * 100f).toInt()
-        Text(
-            text = stringResource(R.string.chat_usage_share, inputPct, outputPct, cachePct),
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-        )
-        // 三段比例条：缓存（输入子集，最浅）叠在输入段上，输出段用主色。
-        // 宽度按占比分配，肉眼一眼看出「输入多还是输出多」。
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(scheme.outlineVariant.copy(alpha = 0.25f)),
-        ) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxHeight()
-                        .weight(usage.promptTokens.coerceAtLeast(0).toFloat())
-                        .background(scheme.primary.copy(alpha = 0.45f)),
-            )
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxHeight()
-                        .weight(usage.completionTokens.coerceAtLeast(0).toFloat())
-                        .background(scheme.primary),
             )
         }
     }

@@ -113,6 +113,29 @@ class AiProviderCodecTest {
     }
 
     @Test
+    fun encodeDecode_preservesContextWindow() {
+        // 上下文窗口是「已占用上下文 %」的分母，必须缓存：
+        // 不缓存的话每次冷启动都要重拉模型列表才知道分母，
+        // 那段时间里输入框下方那行只能显示绝对值。
+        val profile =
+            sample.copy(
+                models = listOf(AiModelEntry(id = "m", contextWindow = 1_000_000)),
+                currentModelId = "m",
+            )
+        val decoded = AiProviderCodec.decode(AiProviderCodec.encode(listOf(profile)))[0]
+        assertEquals(1_000_000, decoded.models[0].contextWindow)
+    }
+
+    @Test
+    fun encodeDecode_absentContextWindowStaysNull() {
+        // 「服务端没声明」必须与「声明了一个值」区分：
+        // 前者界面只显示绝对值，后者才显示百分比。存成 0 会被当成一个真实的分母。
+        val profile = sample.copy(models = listOf(AiModelEntry("m")), currentModelId = "m")
+        val decoded = AiProviderCodec.decode(AiProviderCodec.encode(listOf(profile)))[0]
+        assertNull(decoded.models[0].contextWindow)
+    }
+
+    @Test
     fun currentModel_resolvesEntryFromList() {
         assertEquals("deepseek-flash", sample.currentModel?.id)
         assertEquals(AiReasoningEffort.LOW, sample.currentModel?.reasoningEffort)
