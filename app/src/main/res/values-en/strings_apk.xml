@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Strings for the APK info page (ApkInfoScreen).
+  Kept in its own file so parallel work never touches strings.xml; keys mirror values/strings_apk.xml.
+-->
+<resources>
+    <string name="apk_info_title">Package info</string>
+    <string name="apk_info_loading">Reading the package…</string>
+
+    <string name="apk_info_package">Package name</string>
+    <string name="apk_info_version_label">Version</string>
+    <string name="apk_info_version">%1$s (%2$d)</string>
+    <string name="apk_info_size">Size</string>
+    <string name="apk_info_min_sdk">Minimum system version</string>
+    <string name="apk_info_target_sdk">Target system version</string>
+    <string name="apk_info_sdk_value">API %1$d</string>
+    <string name="apk_info_unknown">Unknown</string>
+
+    <string name="apk_info_system_app">System app</string>
+    <string name="apk_info_debuggable">Debuggable</string>
+
+    <string name="apk_info_signature">Signing certificate SHA-256</string>
+    <string name="apk_info_signature_none">No signing certificate found</string>
+
+    <string name="apk_info_permissions">Permissions (%1$d)</string>
+    <string name="apk_info_permissions_none">No permissions requested</string>
+
+    <string name="apk_info_install">Install</string>
+    <string name="apk_info_parse_failed">Cannot read this package</string>
+    <string name="apk_info_parse_failed_hint">This file is not a valid package, or it is corrupted. Try opening it with the system installer instead.</string>
+</resources>

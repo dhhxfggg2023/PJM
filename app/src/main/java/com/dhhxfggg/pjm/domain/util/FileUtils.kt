@@ -616,6 +616,23 @@ object FileUtils {
 
     fun isTextFile(fileName: String): Boolean = getFileExtension(fileName) in TEXT_EXT
 
+    /**
+     * PDF 文档。
+     *
+     * 单列一个判定而不是并进 [TEXT_EXT]：PDF 是排版好的二进制文档，
+     * 归进文本分类会被阅读器当成纯文本打开，读出来是乱码。
+     * 它有自己的查看器（按页渲染），分类仍落在「其他」。
+     */
+    fun isPdfFile(fileName: String): Boolean = getFileExtension(fileName) == "pdf"
+
+    /**
+     * Android 安装包。
+     *
+     * 也不并进 [TEXT_EXT]：`.apk` 是 zip 容器，当文本读只会得到二进制垃圾。
+     * 它有自己的信息页（解析清单后展示包名/版本/权限），分类同样落在「其他」。
+     */
+    fun isApkFile(fileName: String): Boolean = getFileExtension(fileName) == "apk"
+
     /** 压缩包扩展名集合：常量而非每次新建（#69）——入库循环里逐文件调用 */
     private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
 
@@ -639,7 +656,9 @@ object FileUtils {
             lower in AUDIO_EXT ||
             lower in TEXT_EXT ||
             lower in ARCHIVE_EXT ||
-            lower == "pjm"
+            lower == "pjm" ||
+            lower == "pdf" ||
+            lower == "apk"
     }
 
     /** 按扩展名归入资源柜分类 */

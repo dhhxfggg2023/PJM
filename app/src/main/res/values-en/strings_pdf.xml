@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Strings for the PDF viewer (PdfViewerScreen).
+  Kept in its own file so parallel work never touches strings.xml; keys mirror values/strings_pdf.xml.
+-->
+<resources>
+    <string name="pdf_loading">Opening the PDF…</string>
+
+    <string name="pdf_load_failed">This PDF cannot be opened</string>
+    <string name="pdf_load_failed_hint">The file may be damaged, or it is not a valid PDF. Try opening it with a system app.</string>
+
+    <string name="pdf_encrypted">This PDF is password-protected</string>
+    <string name="pdf_encrypted_hint">Entering a password is not supported here. Try opening it with a system app.</string>
+
+    <string name="pdf_page_indicator">%1$d / %2$d</string>
+</resources>

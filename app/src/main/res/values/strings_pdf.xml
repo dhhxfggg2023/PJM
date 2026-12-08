@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PDF 阅读器（PdfViewerScreen）专用文案。
+  单独成文件是为了避免和别的功能抢 strings.xml；键名统一 pdf_ 前缀，
+  必须与 values-en/strings_pdf.xml 一一对应（占位符数量也要一致）。
+-->
+<resources>
+    <string name="pdf_loading">正在打开 PDF…</string>
+
+    <string name="pdf_load_failed">这个 PDF 打不开</string>
+    <string name="pdf_load_failed_hint">文件可能已损坏，或者不是有效的 PDF。可以改用系统应用打开。</string>
+
+    <string name="pdf_encrypted">这个 PDF 有密码保护</string>
+    <string name="pdf_encrypted_hint">应用内暂不支持输入密码，可以改用系统应用打开。</string>
+
+    <string name="pdf_page_indicator">%1$d / %2$d</string>
+</resources>

@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -22,7 +21,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -32,21 +30,17 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
-import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmChip
-import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDuplicateCompareDialog
 import com.dhhxfggg.pjm.ui.component.PjmFolderPickerDialog
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
-import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -62,37 +56,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-
-/**
- * 设置页需要的**非组件**单例入口。
- *
- * 为什么要走 EntryPoint 而不是直接 new：
- * [com.dhhxfggg.pjm.domain.ai.AiProviderStore] 持有一个 DataStore 实例，
- * 而 DataStore 对同一文件只允许一个活跃实例 ——
- * 自己 new 一个会造出第二个，当场抛
- * `There are multiple DataStores active for the same file`。
- * 所以必须拿到 Hilt 持有的那一个。
- */
-@dagger.hilt.EntryPoint
-@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
-internal interface SettingsAppEntryPoint {
-    fun aiProviderStore(): AiProviderStore
-}
-
-internal enum class SettingsPage {
-    Appearance,
-    Ingestion,
-    Bilibili,
-    Discovery,
-    BottomTabs,
-    AppsTakeover,
-    Audio,
-    Transfer,
-    Ai,
-    AiProviders,
-    AiPersonas,
-    Maintenance,
-}
 
 /**
  * 设置页。分层组织全部设置项，二级页面以「滑入一层」的方式打开而不是走路由跳转：
@@ -866,322 +829,76 @@ fun SettingsScreen(
         }
     }
 
-    // 检查更新：一个弹窗贯穿「检查中 → 结果」。先显示弹窗（点按钮立刻弹出、里面转圈），
-    // 结果回来再回填到同一个弹窗里。拆成两个弹窗会让窗口一闪一换，视觉上闪两次。
+    // 检查更新：一个弹窗贯穿「检查中 → 结果」两个阶段。
+    // 检查未结束时结果到达只更新状态，不再自动弹窗。
     if (showUpdateDialog) {
-        val result = updateCheckResult
-        PjmAeroDialog(
+        UpdateCheckDialog(
+            checking = isCheckingUpdate,
+            result = updateCheckResult,
             onDismissRequest = {
                 showUpdateDialog = false
-                // 检查尚未结束时结果到达只更新状态，不再自动弹窗
                 if (!isCheckingUpdate) updateCheckResult = null
             },
-            title =
-                when {
-                    isCheckingUpdate -> stringResource(R.string.dialog_title_check_update)
-                    result is UpdateChecker.CheckResult.UpdateAvailable -> stringResource(R.string.dialog_title_update_available)
-                    result is UpdateChecker.CheckResult.UpToDate -> stringResource(R.string.dialog_title_update_uptodate)
-                    else -> stringResource(R.string.dialog_title_update_failed)
-                },
-            icon =
-                if (isCheckingUpdate) {
-                    { PjmCircularProgress(size = 24.dp, strokeWidth = 2.dp) }
-                } else {
-                    null
-                },
-            confirmButton = {
-                when (result) {
-                    null -> Unit
-                    is UpdateChecker.CheckResult.UpdateAvailable ->
-                        // 「下载并安装」是这个弹窗唯一的前进动作
-                        PrimaryActionButton(
-                            text = stringResource(R.string.action_download_install),
-                            onClick = {
-                                showUpdateDialog = false
-                                updateCheckResult = null
-                                // 下载交给进程级的 UpdateController：离开设置页也不会被取消。
-                                // 横幅的「可用更新」状态与设置页检查结果共用同一条数据。
-                                UpdateController.publishAvailable(result)
-                                UpdateController.startDownload(context)
-                            },
-                        )
-
-                    else ->
-                        // 已是最新 / 检查失败：这里只有「知道了」这一个出口
-                        TextActionButton(
-                            text = stringResource(R.string.action_dismiss),
-                            onClick = {
-                                showUpdateDialog = false
-                                updateCheckResult = null
-                            },
-                        )
-                }
+            onDownload = { available ->
+                showUpdateDialog = false
+                updateCheckResult = null
+                // 下载交给进程级的 UpdateController：离开设置页也不会被取消。
+                // 横幅的「可用更新」状态与设置页检查结果共用同一条数据。
+                UpdateController.publishAvailable(available)
+                UpdateController.startDownload(context)
             },
-            dismissButton = {
-                TextActionButton(text = stringResource(R.string.action_cancel), onClick = {
-                    showUpdateDialog = false
-                    updateCheckResult = null
-                })
+            onClose = {
+                showUpdateDialog = false
+                updateCheckResult = null
             },
-        ) {
-            when {
-                isCheckingUpdate ->
-                    Text(stringResource(R.string.dialog_msg_checking_update), style = MaterialTheme.typography.bodyMedium)
-                result is UpdateChecker.CheckResult.UpdateAvailable -> {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(
-                            stringResource(R.string.label_update_current, result.currentVersion),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            stringResource(R.string.label_update_latest, result.latestVersion),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            stringResource(R.string.msg_update_inapp_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (result.releaseNotes.isNotBlank()) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                stringResource(R.string.label_update_release_notes),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                result.releaseNotes,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 8,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                result is UpdateChecker.CheckResult.UpToDate ->
-                    Text(stringResource(R.string.msg_update_uptodate, result.currentVersion), style = MaterialTheme.typography.bodyMedium)
-                result is UpdateChecker.CheckResult.Failed ->
-                    Text(result.message, style = MaterialTheme.typography.bodyMedium)
-                else -> Unit
-            }
-        }
+        )
     }
 
-    // 应用内下载进度弹窗
+    // 应用内下载进度
     updateDownloadProgress?.let { progress ->
-        PjmAeroDialog(
-            onDismissRequest = { },
-            title = stringResource(R.string.dialog_title_downloading),
-            confirmButton = {},
-            dismissButton = {},
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                PjmLinearProgress(progress = progress, modifier = Modifier.fillMaxWidth(), height = 6.dp)
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "${(progress * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    stringResource(R.string.msg_downloading_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        UpdateDownloadProgressDialog(progress = progress)
     }
 
-    // 下载失败/安装引导弹窗
+    // 下载失败/安装引导
     updateDownloadMessage?.let { err ->
-        PjmAeroDialog(
-            onDismissRequest = { UpdateController.consumeMessage() },
-            title = stringResource(R.string.dialog_title_download_failed),
-            confirmButton = {
-                // 兜底出口：打开浏览器手动下载是这条失败链路里唯一的前进动作
-                PrimaryActionButton(
-                    text = stringResource(R.string.action_browser_download),
-                    onClick = {
-                        UpdateController.consumeMessage()
-                        updateCheckResult = null
-                        UpdateChecker.openReleasePage(context)
-                    },
-                )
-            },
-            dismissButton = {
-                TextActionButton(text = stringResource(R.string.action_cancel), onClick = { UpdateController.consumeMessage() })
-            },
-        ) {
-            Text(err, style = MaterialTheme.typography.bodyMedium)
-        }
+        UpdateDownloadFailedDialog(message = err)
     }
 
     if (integrityCheckFailed) {
-        PjmAeroDialog(
-            onDismissRequest = { integrityCheckFailed = false },
-            title = stringResource(R.string.dialog_title_integrity_results),
-            confirmButton = {
-                TextActionButton(
-                    text = stringResource(R.string.action_dismiss),
-                    onClick = { integrityCheckFailed = false },
-                )
-            },
-        ) {
-            Text(stringResource(R.string.msg_integrity_failed), style = MaterialTheme.typography.bodyMedium)
-        }
+        IntegrityFailedDialog(onDismiss = { integrityCheckFailed = false })
     }
     integrityResults?.let { results ->
-        val missing = results["missing"] ?: emptyList()
-        val corrupted = results["corrupted"] ?: emptyList()
-        val unchecked = results["unchecked"] ?: emptyList()
-        // 磁盘上有、索引里没有的文件：只有「重建索引」能修
-        val orphans = results["orphans"] ?: emptyList()
-        // 「重建索引能修好」的只有一类：磁盘上有文件、库里没有行（orphans）。
-        // missing 是文件真的没了 —— 重建索引只会把那条索引清掉，文件回不来。
-        // 两者不能合成一个「索引问题」：那样「丢失 3 个」也会提示
-        // 「点立即修复，文件会重新出现」，那是空头承诺。
-        val fixableByRebuild = orphans.isNotEmpty()
-        // 结论只有在「确实比过了」时才算没有问题：未覆盖项也要计入判断，
-        // 否则库里一条指纹都没算时 missing/corrupted 为空，会误报「系统一切正常」。
-        val nothingWrong = missing.isEmpty() && corrupted.isEmpty() && unchecked.isEmpty() && orphans.isEmpty()
-        PjmAeroDialog(
-            onDismissRequest = { integrityResults = null },
-            title = stringResource(R.string.dialog_title_integrity_results),
-            confirmButton = {
-                // 按「哪个动作真能解决当前问题」来选主按钮，而不是一律给「知道了」：
-                // 1) 有文件没入索引（orphans）  → 「立即修复」（重建索引 + 自动重查）
-                // 2) 有未建指纹（unchecked）    → 「补建指纹」（补完自动重查）
-                // 3) 只有损坏/丢失             → 重建索引修不了，如实告知需重新导入
-                // 4) 都没问题                  → 「知道了」
-                //
-                // 注意 orphans 与 unchecked 的先后：orphans 意味着「列表里根本看不到这个文件」，
-                // 比「看得到但没校验」更严重，所以排前面。两者同时存在时先修索引 ——
-                // 重建索引不会清掉指纹（fullSyncDatabase 会沿用未变化文件的 contentHash），
-                // 所以先后顺序不会让补建白做。
-                //
-                // 只区分「有问题/没问题」不够：未建指纹会落进「知道了」，
-                // 用户看到「N 个文件未参与校验」却一个能点的办法都没有 ——
-                // 这就是「报告了问题但没有解法」。而「立即修复」若修完不重查，
-                // 界面毫无变化，用户只能猜。
-                when {
-                    fixableByRebuild ->
-                        PrimaryActionButton(
-                            text = stringResource(R.string.action_repair_now),
-                            onClick = {
-                                integrityResults = null
-                                settingsViewModel.repairAndRecheckIntegrity { recheck ->
-                                    if (recheck == null) {
-                                        integrityCheckFailed = true
-                                    } else {
-                                        integrityCheckFailed = false
-                                        integrityResults = recheck
-                                    }
-                                }
-                            },
-                        )
-                    unchecked.isNotEmpty() ->
-                        PrimaryActionButton(
-                            text = stringResource(R.string.action_compute_fingerprints),
-                            onClick = {
-                                integrityResults = null
-                                settingsViewModel.computeMissingHashes { ok, failed ->
-                                    // 文案在点击回调里用 context 读：这里不是组合期，
-                                    // 不能用 stringResource。context.resources 取当前配置的字符串，
-                                    // 与界面语言一致（本轮不涉及切换语言的即时刷新，够用）。
-                                    val text =
-                                        if (failed > 0) {
-                                            context.resources.getString(R.string.toast_fingerprints_partial, ok, failed)
-                                        } else {
-                                            context.resources.getString(R.string.toast_fingerprints_done, ok)
-                                        }
-                                    AppNoticeBus.success(title = text)
-                                    // 补完立刻重查：让用户直接看到「还有多少没覆盖」，
-                                    // 而不是自己去再点一次「检查完整性」。
-                                    settingsViewModel.checkIntegrity { recheck ->
-                                        if (recheck == null) {
-                                            integrityCheckFailed = true
-                                        } else {
-                                            integrityCheckFailed = false
-                                            integrityResults = recheck
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                    else ->
-                        TextActionButton(
-                            text = stringResource(R.string.action_dismiss),
-                            onClick = { integrityResults = null },
-                        )
+        IntegrityResultDialog(
+            results = results,
+            onRepair = {
+                integrityResults = null
+                settingsViewModel.repairAndRecheckIntegrity { recheck ->
+                    if (recheck == null) {
+                        integrityCheckFailed = true
+                    } else {
+                        integrityCheckFailed = false
+                        integrityResults = recheck
+                    }
                 }
             },
-            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { integrityResults = null }) },
-        ) {
-            Column {
-                when {
-                    !nothingWrong -> {
-                        if (orphans.isNotEmpty()) {
-                            Text(
-                                stringResource(R.string.msg_integrity_orphans, orphans.size),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        if (missing.isNotEmpty()) {
-                            Text(
-                                stringResource(R.string.msg_integrity_missing, missing.size),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        if (corrupted.isNotEmpty()) {
-                            Text(
-                                stringResource(R.string.msg_integrity_corrupted, corrupted.size),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        // 文案按**实际存在的每一类**问题分别给，不挑一条讲。
-                        // 用 when 选一个分支时，同时有「丢失」和「损坏」就只讲索引，
-                        // 损坏那句话永远看不到 —— 而修索引并不能修好损坏的内容，
-                        // 用户点完「立即修复」发现损坏数没变，只能猜为什么。
-                        if (fixableByRebuild) {
-                            Text(
-                                stringResource(R.string.msg_integrity_advice_index),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        if (corrupted.isNotEmpty()) {
-                            if (fixableByRebuild) Spacer(Modifier.height(6.dp))
-                            Text(
-                                stringResource(R.string.msg_integrity_advice_corrupted),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        // 有丢失、但没有任何一类「能修」的问题：这时才用通用建议
-                        if (!fixableByRebuild && corrupted.isEmpty() && missing.isNotEmpty()) {
-                            Text(
-                                stringResource(R.string.msg_integrity_advice_missing_only),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        // 未比对的条目与真正的问题并列说明：用户要能一眼看出「结论只覆盖了一部分」
-                        if (unchecked.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                stringResource(R.string.msg_integrity_unchecked, unchecked.size),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Text(stringResource(R.string.msg_integrity_unchecked_advice), style = MaterialTheme.typography.bodySmall)
+            onComputeFingerprints = {
+                integrityResults = null
+                settingsViewModel.computeMissingHashes { ok, failed ->
+                    notifyFingerprintsComputed(context, ok, failed)
+                    // 补完立刻重查：让用户直接看到「还有多少没覆盖」，
+                    // 而不是自己去再点一次「检查完整性」。
+                    settingsViewModel.checkIntegrity { recheck ->
+                        if (recheck == null) {
+                            integrityCheckFailed = true
+                        } else {
+                            integrityCheckFailed = false
+                            integrityResults = recheck
                         }
                     }
-                    else -> Text(stringResource(R.string.msg_integrity_ok))
                 }
-            }
-        }
+            },
+            onDismiss = { integrityResults = null },
+        )
     }
 
     val duplicateGroups = uiState.duplicateFiles
@@ -1218,85 +935,3 @@ fun SettingsScreen(
         })
     }
 }
-
-/**
- * 把随机抽取到的源文件交给系统分享。
- *
- * 与「打包成 .pjm」的区别只在最后一步：这里不改动文件字节，接收方拿到的是原始图片。
- * 读权限通过 [ShareUtils]（FileProvider + ClipData）授予，直接传 `file://` 在
- * Android 7+ 会抛 FileUriExposedException。
- *
- * 抽到但已不在磁盘上的会先提示，避免出现「以为发了 N 张、实际少了」的错觉。
- */
-private fun shareRandomPickedFiles(
-    activity: Activity?,
-    filePaths: List<String>,
-    skipped: Int,
-) {
-    if (activity == null || filePaths.isEmpty()) return
-    if (skipped > 0) {
-        AppNoticeBus.info(title = activity.getString(R.string.toast_random_share_skipped, skipped))
-    }
-    val (uris, failed) = ShareUtils.toShareUris(activity, filePaths.map(::File))
-    if (failed.isNotEmpty()) {
-        AppNoticeBus.warning(title = activity.getString(R.string.toast_share_partial_failed, failed.size))
-    }
-    val chooser =
-        ShareUtils.createShareChooser(
-            activity,
-            uris,
-            activity.getString(R.string.chooser_title_share_content),
-        )
-    if (chooser == null) {
-        AppNoticeBus.warning(title = activity.getString(R.string.toast_share_nothing_available))
-        return
-    }
-    runCatching { activity.startActivity(chooser) }
-        .onFailure {
-            PjmLogger.e("SettingsScreen", "No activity to handle share", it)
-            AppNoticeBus.warning(title = activity.getString(R.string.toast_share_nothing_available))
-        }
-}
-
-/**
- * 把用户选中的图片复制成新的背景文件。
- *
- * 失败时**不动旧背景**：只把这次写出来的半截/空文件删掉，由调用方保留旧背景、
- * 给出应用内提示。
- *
- * 单独校验「文件非空」的原因：openInputStream 返回 null、或复制中途失败时，
- * 目标文件可能已经存在却只有 0 字节 —— 把它当成成功写进设置，
- * 用户的背景就变成一张空图。
- *
- * @return null 表示新文件已就位、可以作为新背景；
- *         非 null 表示失败，原因文本可能为空串（失败但没有异常信息）
- */
-private fun copyBackgroundImage(
-    context: Context,
-    source: Uri,
-    target: File,
-): String? =
-    try {
-        val input = context.contentResolver.openInputStream(source)
-        if (input == null) {
-            PjmLogger.w("SettingsScreen", "背景图读取失败：openInputStream 返回 null")
-            target.delete()
-            ""
-        } else {
-            input.use { stream ->
-                target.outputStream().use { output -> stream.copyTo(output) }
-            }
-            if (target.length() > 0L) {
-                null
-            } else {
-                PjmLogger.w("SettingsScreen", "背景图复制结果为空文件：${target.name}")
-                target.delete()
-                ""
-            }
-        }
-    } catch (e: Exception) {
-        PjmLogger.e("SettingsScreen", "Failed to copy background image", e)
-        // 半截文件留着会被当成有效背景，这里一并清掉
-        target.delete()
-        e.message ?: ""
-    }

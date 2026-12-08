@@ -22,12 +22,17 @@ import java.io.File
  * 压缩包也算「可查看」：进去能列目录、图片与文本可直接预览。
  * 只有 tar/gz/bz2/xz 不在内 —— 那几种没有列目录能力，进去只会是空列表，
  * 反而误导用户以为包是空的。
+ *
+ * PDF 与 APK 各有自己的页面：前者按页渲染，后者解析清单展示包名/版本/权限。
+ * 两者都必须在这里放行，否则列表里点不开，只能退回系统应用。
  */
 internal fun isViewerSupported(entity: FileEntity): Boolean =
     entity.isImage ||
         FileUtils.isVideoFile(entity.name) ||
         FileUtils.isAudioFile(entity.name) ||
         FileUtils.isTextFile(entity.name) ||
+        FileUtils.isPdfFile(entity.name) ||
+        FileUtils.isApkFile(entity.name) ||
         isBrowsableArchive(entity.name)
 
 /**

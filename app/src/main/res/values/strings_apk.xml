@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  安装包信息页（ApkInfoScreen）专用文案。
+  单独成文件是为了避免和别的功能抢 strings.xml；键名统一 apk_info_ 前缀，
+  必须与 values-en/strings_apk.xml 一一对应（占位符数量也要一致）。
+-->
+<resources>
+    <string name="apk_info_title">安装包信息</string>
+    <string name="apk_info_loading">正在读取安装包…</string>
+
+    <string name="apk_info_package">包名</string>
+    <string name="apk_info_version_label">版本</string>
+    <string name="apk_info_version">%1$s (%2$d)</string>
+    <string name="apk_info_size">大小</string>
+    <string name="apk_info_min_sdk">最低系统版本</string>
+    <string name="apk_info_target_sdk">目标系统版本</string>
+    <string name="apk_info_sdk_value">API %1$d</string>
+    <string name="apk_info_unknown">未知</string>
+
+    <string name="apk_info_system_app">系统应用</string>
+    <string name="apk_info_debuggable">可调试</string>
+
+    <string name="apk_info_signature">签名证书 SHA-256</string>
+    <string name="apk_info_signature_none">未读取到签名证书</string>
+
+    <string name="apk_info_permissions">权限（%1$d）</string>
+    <string name="apk_info_permissions_none">未申请权限</string>
+
+    <string name="apk_info_install">安装</string>
+    <string name="apk_info_parse_failed">无法读取安装包</string>
+    <string name="apk_info_parse_failed_hint">这个文件不是有效的安装包，或者已经损坏。可以改用系统安装器试试。</string>
+</resources>
