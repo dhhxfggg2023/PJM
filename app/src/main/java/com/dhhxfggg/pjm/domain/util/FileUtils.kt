@@ -62,6 +62,10 @@ object FileUtils {
             "bz2",
             "xz",
             "iso",
+            // 这两个格式内部已经是压缩流（apk 是 zip，pdf 的内容流多为 deflate），
+            // 再压一遍只会白耗 CPU，体积几乎不降。
+            "apk",
+            "pdf",
         )
 
     /**
