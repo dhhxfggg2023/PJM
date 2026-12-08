@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -91,12 +93,14 @@ internal fun MessageBubble(
                         ),
                     color = scheme.primaryContainer,
                 ) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = message.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             }
 
@@ -207,7 +211,12 @@ internal fun MessageBubble(
                     border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant),
                 ) {
                     Column {
-                        MarkdownBody(text = message.content, onCopyCode = onCopyCode)
+                        // 正文可选中：长按弹出系统的「选择/全选/复制」菜单，
+                        // 用户能像在别的应用里一样只复制回答的一段，而不是整条。
+                        // 代码块自己有复制按钮，SelectionContainer 与它不冲突。
+                        SelectionContainer {
+                            MarkdownBody(text = message.content, onCopyCode = onCopyCode)
+                        }
                         MessageActions(
                             content = message.content,
                             iconPack = iconPack,
@@ -332,12 +341,49 @@ internal fun UsageBadge(
             add(stringResource(R.string.chat_usage_completion, usage.completionTokens))
             if (rounds > 1) add(stringResource(R.string.chat_usage_rounds, rounds))
         }
-    Text(
-        text = parts.joinToString(" · "),
-        style = MaterialTheme.typography.labelSmall,
-        color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-        modifier = Modifier.padding(end = 6.dp),
-    )
+    Column(modifier = Modifier.padding(end = 6.dp)) {
+        Text(
+            text = parts.joinToString(" · "),
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+        )
+        // 占比：输入 / 输出以本次总消耗为分母，缓存命中率以输入为分母。
+        // 不假装知道模型的 context window —— 那需要服务端声明，猜一个只会误导。
+        val total = usage.totalTokens.coerceAtLeast(1)
+        val inputPct = (usage.promptTokens * 100f / total).toInt()
+        val outputPct = (usage.completionTokens * 100f / total).toInt()
+        val cachePct = (usage.cacheHitRate * 100f).toInt()
+        Text(
+            text = stringResource(R.string.chat_usage_share, inputPct, outputPct, cachePct),
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+        )
+        // 三段比例条：缓存（输入子集，最浅）叠在输入段上，输出段用主色。
+        // 宽度按占比分配，肉眼一眼看出「输入多还是输出多」。
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(scheme.outlineVariant.copy(alpha = 0.25f)),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .weight(usage.promptTokens.coerceAtLeast(0).toFloat())
+                        .background(scheme.primary.copy(alpha = 0.45f)),
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .weight(usage.completionTokens.coerceAtLeast(0).toFloat())
+                        .background(scheme.primary),
+            )
+        }
+    }
 }
 
 /**

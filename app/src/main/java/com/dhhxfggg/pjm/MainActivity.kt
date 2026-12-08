@@ -110,6 +110,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var deleteResultLauncher: ActivityResultLauncher<IntentSenderRequest>
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 边到边：状态栏那一条由各页面自己用 statusBarsPadding 让位。
+        //
+        // 键盘不靠窗口缩放处理：边到边之后 `windowSoftInputMode=adjustResize` 不再
+        // 收缩窗口（实测键盘弹起时窗口仍是全高），IME 高度只剩 Compose 的
+        // imePadding 一条路可走。因此 IME 那一段**只在聊天页消费一次**，
+        // 别处不再叠加任何键盘留白 —— 同一段高度被消费两次，
+        // 就会在输入框和键盘之间留下一条白带。
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 

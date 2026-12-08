@@ -8,6 +8,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderPresets
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
+import com.dhhxfggg.pjm.domain.ai.sanitizeDelta
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -244,6 +245,23 @@ class AiProviderCodecTest {
  * 认不出的值必须退化成 null（=不发送），不能瞎猜一档 ——
  * 传错档位会被服务端直接 400，而用户看不出是自己选了哪一项导致的。
  */
+class DeltaSanitizeTest {
+    @Test
+    fun literalNull_isDropped() {
+        // 网关在无正文的流块里填字面 "null"：这是聊天里成片 null 的来源，必须丢掉。
+        assertEquals("", sanitizeDelta("null"))
+        assertEquals("", sanitizeDelta("NULL"))
+    }
+
+    @Test
+    fun normalText_isKept() {
+        // 正常正文里出现 "null" 这个词（用户问 JSON 的 null）是合法内容，不能删。
+        assertEquals("null 是 JSON 的空值", sanitizeDelta("null 是 JSON 的空值"))
+        assertEquals("值是 null", sanitizeDelta("值是 null"))
+        assertEquals("普通正文", sanitizeDelta("普通正文"))
+    }
+}
+
 class AiReasoningEffortTest {
     @Test
     fun default_isNotSent() {

@@ -3,7 +3,9 @@ package com.dhhxfggg.pjm.ui.navigation
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -176,10 +178,18 @@ fun AppNavHost(
     val visibleTabs = remember(hiddenTabIds) { NavTabPolicy.visibleTabs(hiddenTabIds) }
     val visibleRoutes = remember(visibleTabs) { visibleTabs.map { it.route }.toSet() }
 
+    // 键盘弹起时底栏必须让位。
+    //
+    // 边到边之后窗口不再被键盘顶小，底部那条页签栏就正好落在输入行与键盘之间 ——
+    // 用户看到的是「输入框和键盘中间隔着一整个底栏」，也就是那条报了很久的白带。
+    // 聊天时不需要页签栏（要换页先收起键盘），把它撤掉，输入行直接压在键盘上沿。
+    val imeVisible = WindowInsets.isImeVisible
+
     val showBottomBar =
-        remember(currentRoute, isDiscoveryFullScreen, visibleRoutes) {
+        remember(currentRoute, isDiscoveryFullScreen, visibleRoutes, imeVisible) {
             (currentRoute in visibleRoutes) &&
-                !(currentRoute == Screen.Discovery.route && isDiscoveryFullScreen)
+                !(currentRoute == Screen.Discovery.route && isDiscoveryFullScreen) &&
+                !imeVisible
         }
 
     // 当前页被收起时回落到主页：否则这一页会变成「没有入口的孤岛」，

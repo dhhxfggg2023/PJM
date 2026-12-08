@@ -665,7 +665,7 @@ class RemoteAiProvider(
             val choices = root["choices"]?.jsonArray ?: return@runCatching emptyWithUsage()
             val first = choices.firstOrNull()?.jsonObject ?: return@runCatching emptyWithUsage()
             val delta = first["delta"]?.jsonObject ?: return@runCatching emptyWithUsage()
-            val content = delta["content"]?.jsonPrimitive?.content.orEmpty()
+            val content = sanitizeDelta(delta["content"]?.jsonPrimitive?.content.orEmpty())
             // 推理过程：各家字段名不同（reasoning_content / reasoning），
             // 都收。取不到就是空，不影响正文。
             val reasoning =
@@ -864,6 +864,21 @@ class RemoteAiProvider(
             )
     }
 }
+
+/**
+ * 清洗流式 delta 的正文增量。
+ *
+ * 有的模型（尤其经中转网关的推理模型）在多轮工具调用后会吐出**字面字符串 "null"**
+ * 的增量（不是 JSON null，是 n-u-l-l 四个字符）。它一旦被拼进正文：
+ *  1. 下一轮会作为历史回喂给模型；
+ *  2. 模型看到自己说过 null，继续照抄，越滚越多——
+ *     聊天里成片的 `nullnullnullnull` 就是这样滚出来的。
+ *
+ * 这里把「整块恰为 null」的增量丢掉，截断这条自我强化的链。
+ * 只丢孤立的一整块：正常正文里出现 "null" 这个词（用户在问 JSON 的 null）
+ * 是合法内容，"null" 不会独占整个 delta，不会被误删。
+ */
+internal fun sanitizeDelta(raw: String): String = if (raw.equals("null", ignoreCase = true)) "" else raw
 
 /**
  * 把 [AiRequest] 装配成 OpenAI 协议的 `messages` 数组。

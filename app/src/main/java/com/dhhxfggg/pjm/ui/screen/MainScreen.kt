@@ -198,6 +198,9 @@ fun StorageUsageModule(
         modifier =
             Modifier
                 .fillMaxWidth()
+                // 长按波纹默认画成矩形，盖在圆角 Card 上就露出四个方角。
+                // 先按 Card 的圆角裁剪，交互反馈才和卡片外形一致。
+                .clip(MaterialTheme.shapes.medium)
                 .combinedClickable(onClick = onRefresh, onLongClick = onLongPress),
         colors = CardDefaults.cardColors(containerColor = glassColor),
         border = androidx.compose.foundation.BorderStroke(0.5.dp, glassBorderColor),

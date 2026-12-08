@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -106,8 +109,20 @@ fun ChatScreen(
         }
     }
 
+    // 键盘这一段只在这里补一次。
+    //
+    // 边到边之后窗口不再被键盘顶小（`adjustResize` 在 edge-to-edge 下不收缩窗口），
+    // 键盘占的高度只能靠 imePadding 让出来。而 ime 的 inset 是从屏幕底沿算起的，
+    // 已经把系统导航条那段算在内 —— 所以键盘弹起时要把 bottomPadding（导航条留白）
+    // 归零，否则同一段高度被补两遍，输入框和键盘之间就又出现一条白带。
+    val imeVisible = WindowInsets.isImeVisible
+
     Column(
-        modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = if (imeVisible) 0.dp else bottomPadding)
+                .imePadding(),
     ) {
         ChatTopBar(
             iconPack = iconPack,

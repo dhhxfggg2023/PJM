@@ -120,6 +120,10 @@ object CabinetScanner {
             var lastProgress = -1f
             var lastReportAt = 0L
             all.forEachIndexed { i, e ->
+                // 取消必须在这里生效：这是整个校验最耗时的循环（每条都要读文件算 MD5），
+                // 只有两端的 ensureActive() 是不够的 —— 取消请求会在主循环里被完全忽略，
+                // 用户按了取消却要等全库算完才看到「已中止」（进度条一直走）。
+                currentCoroutineContext().ensureActive()
                 val progress = i.toFloat() / all.size
                 val nowMs = System.currentTimeMillis()
                 if (progress - lastProgress >= 0.01f || nowMs - lastReportAt >= 200L) {
