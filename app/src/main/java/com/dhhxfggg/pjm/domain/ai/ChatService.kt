@@ -89,22 +89,28 @@ class ChatService
 
         /** 清空全部聊天记录 */
         suspend fun clearAll() {
+            // 先删文件再删行：反过来的话行没了、文件名查不出，图片会永远留在目录里。
             imageStore.clearAll()
-            chatDao.clearMessages()
-            chatDao.clearSessions()
+            chatDao.clearAllChat()
         }
 
         /** 读一张聊天附图；文件名来自 [ChatMessageEntity.imagePath] */
         fun loadImage(name: String): ByteArray? = imageStore.load(name)
 
         /**
-         * 重新生成：删掉某条助手消息及其之后的消息，再用同样的输入再问一次。
+         * 重新生成：用同样的输入再问一次，成功后替换掉原来那条回答。
          *
-         * ### 为什么要「删掉」而不是「追加」
+         * ### 为什么要替换而不是追加
          * 追加的话，同一个问题会在对话里出现两个答案，
          * 而**下一次请求的上下文里会同时带上这两个答案** ——
          * 模型会以为自己已经答过一遍，于是开始「补充说明」而不是重新回答。
-         * 重新生成的语义是「刚才那次不算数」，所以必须先删。
+         * 重新生成的语义是「刚才那次不算数」，所以旧的必须消失。
+         *
+         * ### 为什么删除发生在**成功之后**
+         * 先删再问的话，请求一旦失败（断网、401、服务不可用），原来的回答已经
+         * 被物理删除且无法回滚 —— 用户点一下「重新生成」，反而永久丢掉了上一轮答案。
+         * 所以这里先保留旧回答、把请求的历史截止到目标之前，等新回答真的拿到手，
+         * 才在同一个位置删旧插新。
          *
          * ### 为什么不复用 [send]
          * [send] 会**再插一条用户消息** —— 而那条消息本来就在库里（我们正是从它
@@ -129,8 +135,6 @@ class ChatService
                 messages
                     .filter { it.id < target.id && it.role == ROLE_USER }
                     .lastOrNull() ?: return ChatResult.Failed("找不到对应的提问")
-            // 删掉这条助手消息及其之后的内容
-            chatDao.deleteMessagesFrom(sessionId, target.id)
             // 用户消息还在库里（我们没删它），所以直接问，不再插一条。
             // 文本与图片都要显式带上：那条用户消息在库里记着自己的图，
             // 重生成要发的是**同一张**，而不是重新挑一张。
@@ -140,6 +144,11 @@ class ChatService
                 imageBytes = imageBytes,
                 imageMimeType = imageBytes?.let { guessImageMime(it) },
                 currentText = userMessage.content,
+                // 历史只带到这条提问为止：否则模型会看到那次「不算数」的旧回答，
+                // 于是开始给已有答案做补充，而不是重新回答。
+                beforeId = target.id,
+                // 新回答到手后才删旧尾巴，失败时旧回答原样保留。
+                replaceFrom = target.id,
                 onDelta = onDelta,
                 onReset = onReset,
             )
@@ -202,6 +211,10 @@ class ChatService
          *
          * 与 [send] 的区别：**用户消息已经在库里了**。
          * 拆开是因为「重新生成」要复用同一段逻辑，但不能重复插入那条提问。
+         *
+         * @param beforeId 只用 id 小于它的历史（重新生成时把旧回答排除在外）
+         * @param replaceFrom 非 0 时，新回答落库前先删掉这个 id 及其之后的旧消息。
+         *   「先拿到新回答、再删旧的」是这里的顺序要点：反过来的话请求失败就直接丢数据。
          */
         private suspend fun ask(
             sessionId: String,
@@ -209,6 +222,8 @@ class ChatService
             imageMimeType: String? = null,
             /** 本轮的用户提问；有图时要随图合并成同一条消息 */
             currentText: String? = null,
+            beforeId: Long = 0L,
+            replaceFrom: Long = 0L,
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
         ): ChatResult {
@@ -281,6 +296,7 @@ class ChatService
                                 imageBytes = if (round == 1) imageBytes else null,
                                 imageMimeType = if (round == 1) imageMimeType else null,
                                 currentText = if (round == 1) currentText else null,
+                                beforeId = beforeId,
                             ),
                         onDelta = onDelta,
                         toolsJson = toolsJson,
@@ -306,6 +322,7 @@ class ChatService
                                 usage = usageTotal,
                                 contextUsage = lastUsage,
                                 rounds = rounds,
+                                replaceFrom = replaceFrom,
                             )
                         }
                         // 撤掉本轮正文：它只是「模型要先查再答」的前奏。
@@ -344,7 +361,7 @@ class ChatService
             // **不带 tools** —— 再给工具它就会接着调，永远收不了尾。
             val final =
                 provider.generateStreaming(
-                    request = buildRequest(sessionId, streak),
+                    request = buildRequest(sessionId, streak, beforeId = beforeId),
                     onDelta = onDelta,
                     toolsJson = null,
                 )
@@ -358,6 +375,7 @@ class ChatService
                         usage = usageTotal + final.usage,
                         contextUsage = final.usage,
                         rounds = rounds + 1,
+                        replaceFrom = replaceFrom,
                     )
 
                 is AiResult.Unavailable -> ChatResult.Unavailable(final.reason)
@@ -371,6 +389,9 @@ class ChatService
          * @param usage 本轮**全部**调用的 token 合计（多轮工具调用会累加）
          * @param contextUsage **最后一次**请求的用量，也就是这一轮结束时上下文占了多少
          * @param rounds 本轮一共发了几次请求（用户据此理解「为什么这么多 token」）
+         * @param replaceFrom 非 0 时先删掉这个 id 及其之后的旧消息，再插入新回答。
+         *   「先删后插」必须放在同一个事务里：中间崩掉会留下「旧回答已删、新回答没写」
+         *   的空洞，而这是用户点一次按钮就能触发的路径。
          */
         private suspend fun finish(
             sessionId: String,
@@ -380,30 +401,34 @@ class ChatService
             usage: AiTokenUsage = AiTokenUsage.NONE,
             contextUsage: AiTokenUsage = AiTokenUsage.NONE,
             rounds: Int = 1,
+            replaceFrom: Long = 0L,
         ): ChatResult {
             val content = raw.trim()
             if (content.isNotEmpty()) {
-                chatDao.insertMessage(
-                    ChatMessageEntity(
-                        sessionId = sessionId,
-                        role = ROLE_ASSISTANT,
-                        content = content,
-                        createdAt = System.currentTimeMillis(),
-                        // 推理过程单独存：它是模型的内部草稿，
-                        // 界面上折叠显示，且**不回喂给模型**。
-                        reasoning = reasoning?.trim()?.takeIf { it.isNotEmpty() },
-                        // 用量整轮合计存下来：这是「这一问花了多少」的唯一答案。
-                        // 只在服务端真给过数时才写（[AiTokenUsage.hasData]）——
-                        // 全 0 与「没统计」在界面上要能区分开。
-                        promptTokens = usage.takeIf { it.hasData }?.promptTokens ?: 0,
-                        completionTokens = usage.takeIf { it.hasData }?.completionTokens ?: 0,
-                        reasoningTokens = usage.takeIf { it.hasData }?.reasoningTokens ?: 0,
-                        cachedTokens = usage.takeIf { it.hasData }?.cachedTokens ?: 0,
-                        // 占用量单独一列：合计值把多轮重发的历史都算了进去，
-                        // 用它算占用率会得到远超真实窗口的数字。
-                        contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
-                        requestRounds = rounds,
-                    ),
+                chatDao.replaceMessagesFrom(
+                    sessionId = sessionId,
+                    fromId = replaceFrom,
+                    message =
+                        ChatMessageEntity(
+                            sessionId = sessionId,
+                            role = ROLE_ASSISTANT,
+                            content = content,
+                            createdAt = System.currentTimeMillis(),
+                            // 推理过程单独存：它是模型的内部草稿，
+                            // 界面上折叠显示，且**不回喂给模型**。
+                            reasoning = reasoning?.trim()?.takeIf { it.isNotEmpty() },
+                            // 用量整轮合计存下来：这是「这一问花了多少」的唯一答案。
+                            // 只在服务端真给过数时才写（[AiTokenUsage.hasData]）——
+                            // 全 0 与「没统计」在界面上要能区分开。
+                            promptTokens = usage.takeIf { it.hasData }?.promptTokens ?: 0,
+                            completionTokens = usage.takeIf { it.hasData }?.completionTokens ?: 0,
+                            reasoningTokens = usage.takeIf { it.hasData }?.reasoningTokens ?: 0,
+                            cachedTokens = usage.takeIf { it.hasData }?.cachedTokens ?: 0,
+                            // 占用量单独一列：合计值把多轮重发的历史都算了进去，
+                            // 用它算占用率会得到远超真实窗口的数字。
+                            contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
+                            requestRounds = rounds,
+                        ),
                 )
             } else {
                 // ### 正文为空但**有**推理过程
@@ -416,19 +441,22 @@ class ChatService
                 // 让用户至少能看到模型想了什么，也知道该重试或换档位。
                 val draft = reasoning?.trim().orEmpty()
                 if (draft.isNotEmpty()) {
-                    chatDao.insertMessage(
-                        ChatMessageEntity(
-                            sessionId = sessionId,
-                            role = ROLE_ASSISTANT,
-                            // 正文气泡只放一句说明；推理内容**只**写进 reasoning 字段 ——
-                            // 界面会把它单独渲染成一张折叠卡。
-                            // 若两边都写同一段文字，用户会看到同一段思考出现两遍。
-                            content = NO_ANSWER_PLACEHOLDER,
-                            createdAt = System.currentTimeMillis(),
-                            reasoning = draft,
-                            contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
-                            requestRounds = rounds,
-                        ),
+                    chatDao.replaceMessagesFrom(
+                        sessionId = sessionId,
+                        fromId = replaceFrom,
+                        message =
+                            ChatMessageEntity(
+                                sessionId = sessionId,
+                                role = ROLE_ASSISTANT,
+                                // 正文气泡只放一句说明；推理内容**只**写进 reasoning 字段 ——
+                                // 界面会把它单独渲染成一张折叠卡。
+                                // 若两边都写同一段文字，用户会看到同一段思考出现两遍。
+                                content = NO_ANSWER_PLACEHOLDER,
+                                createdAt = System.currentTimeMillis(),
+                                reasoning = draft,
+                                contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
+                                requestRounds = rounds,
+                            ),
                     )
                     chatDao.touchSession(sessionId, System.currentTimeMillis())
                     return ChatResult.Success(
@@ -439,6 +467,9 @@ class ChatService
                         rounds = rounds,
                     )
                 }
+                // 正文与推理都空：这时**不能**删旧回答。
+                // 旧回答是上一次的成果，而这次什么都没换来 —— 保留它，只报失败。
+                return ChatResult.Failed("服务返回了空内容")
             }
             chatDao.touchSession(sessionId, System.currentTimeMillis())
             return ChatResult.Success(content, endReason, usage = usage, contextUsage = contextUsage, rounds = rounds)
@@ -535,6 +566,8 @@ class ChatService
             imageMimeType: String? = null,
             /** 本轮的用户提问；有图时它必须随图走**同一条**消息 */
             currentText: String? = null,
+            /** 只用 id 小于它的历史；0 = 不限（重新生成时排除旧回答） */
+            beforeId: Long = 0L,
         ): AiRequest {
             // 倒序取最近若干条，再翻回正序：正序是模型需要的方向，
             // 而「最近」只能靠倒序 + LIMIT 取到 —— 正序 + LIMIT 拿到的是最早的。
@@ -542,6 +575,9 @@ class ChatService
                 chatDao
                     .latestMessages(sessionId, HISTORY_FETCH_LIMIT)
                     .asReversed()
+                    // 重新生成时把「不算数」的那段旧内容挡在请求之外。
+                    // 不过滤的话模型会看到上一次的答案，于是开始给它做补充说明。
+                    .filter { beforeId <= 0L || it.id < beforeId }
 
             // 上下文管理：按**轮次**保留最近 N 轮，更早的压成一句摘要。
             val packed =

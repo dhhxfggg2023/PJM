@@ -414,21 +414,16 @@ class RemoteAiProvider(
         fun hasContent(): Boolean = collected.isNotEmpty() || reasoning.isNotEmpty() || finishCalls().isNotEmpty()
 
         /**
-         * 一轮结束时的统一判定：正文、推理、工具提议三者**全空**即为空响应。
+         * 一轮结束时的统一判定：正文、推理、工具提议三者**全空**才算空响应。
          *
-         * `[DONE]`、正常断开、失败三处收尾都走这里，避免三个地方各写一份条件而漂移。
+         * `[DONE]`、正常断开、失败三处收尾都走这里，条件只写一份，不会三处漂移。
          * 全空时**不能**交 [AiResult.Success]：正文是空串的成功结果在上层看来和
          * 「模型回了空话」无法区分，界面既没有回答也没有报错。
          *
-         * @param emptyFailure 三者全空时返回的结果。有更具体原因的分支（HTTP 状态码、
-         *   网络异常）把它传进来，免得统一文案盖掉真正的线索。
+         * @param emptyFailure 三者全空时返回的结果。失败分支手里有更具体的原因
+         *   （HTTP 状态码、网络异常）就传进来，免得统一文案盖掉真正的线索。
          */
-        fun finishResult(emptyFailure: AiResult = AiResult.Failed(EMPTY_RESPONSE_MESSAGE)): AiResult =
-            if (hasContent()) {
-                success()
-            } else {
-                emptyFailure
-            }
+        fun finishResult(emptyFailure: AiResult = AiResult.Failed(EMPTY_RESPONSE_MESSAGE)): AiResult = if (hasContent()) success() else emptyFailure
 
         // 当前这条 SSE 连接。收到 `[DONE]` 后要主动 cancel()：服务端发完 `[DONE]`
         // 未必立刻断开，不关就一直挂到 readTimeout；服务端之后再推事件，
@@ -468,8 +463,10 @@ class RemoteAiProvider(
                             // [DONE] 表示流结束
                             if (data.trim() == DONE_MARKER) {
                                 resumeOnce(continuation, finishResult())
-                                // 恢复之后再关连接：cancel() 会回调 onFailure，
-                                // 而 resumeOnce 已判过 isActive，不会重复恢复。
+                                // 恢复之后再主动关连接：服务端发完 [DONE] 未必立刻断开，
+                                // 不关就一直挂到 readTimeout，之后推的事件还会落到已结束的会话上。
+                                // cancel() 会回调 onFailure，但 resumeOnce 判过 isActive，
+                                // 已经恢复的协程不会被第二次恢复。
                                 activeSource?.cancel()
                                 return
                             }
@@ -494,8 +491,8 @@ class RemoteAiProvider(
                         }
 
                         override fun onClosed(eventSource: EventSource) {
-                            // 服务没发 [DONE] 就断开：已收到的内容仍然算结果
-                            resumeOnce(continuation, finishResult(AiResult.Failed("连接已断开，未收到内容")))
+                            // 服务没发 [DONE] 就断开：已收到的内容仍然算结果，全空则按空响应处理
+                            resumeOnce(continuation, finishResult())
                         }
 
                         override fun onFailure(
@@ -503,6 +500,12 @@ class RemoteAiProvider(
                             t: Throwable?,
                             response: Response?,
                         ) {
+                            // 已经吐过内容：这次错误只是收尾，已收到的一律照常算结果。
+                            // 先返回还能省掉下面读响应体的动作。
+                            if (hasContent()) {
+                                resumeOnce(continuation, success())
+                                return
+                            }
                             // 有响应体就说明是 HTTP 层的拒绝（可能是 4xx），
                             // 而不是网络断了 —— 这一支同样要参与降级判断。
                             val code = response?.code ?: 0
@@ -524,7 +527,7 @@ class RemoteAiProvider(
                                         },
                                     cause = t,
                                 )
-                            // 已经吐过内容时这里会返回成功：这次错误只是收尾。
+                            // 走到这里三者必然全空，交给统一判定保留上面更具体的原因。
                             resumeOnce(continuation, finishResult(failure))
                         }
                     }

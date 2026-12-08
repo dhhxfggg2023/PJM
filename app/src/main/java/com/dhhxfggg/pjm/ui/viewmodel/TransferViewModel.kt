@@ -811,6 +811,9 @@ class TransferViewModel
         override fun onCleared() {
             pollJob?.cancel()
             server.stop()
+            // 快速通道是裸 TCP 长连接，不受 HTTP 超时管辖：
+            // 不显式关掉要等对端断开或进程退出才释放。
+            client.close()
             // 进程被杀不会走这里，但正常的 ViewModel 销毁要删掉令牌，
             // 避免外部私有目录长期残留可访问本服务的凭据。
             deleteTransferToken()

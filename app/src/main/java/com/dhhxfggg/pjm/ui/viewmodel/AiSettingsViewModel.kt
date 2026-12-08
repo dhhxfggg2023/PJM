@@ -176,11 +176,18 @@ class AiSettingsViewModel
             }
         }
 
+        /**
+         * 改一项策略。
+         *
+         * ### 为什么变换要发生在 store 内部
+         * 以界面上的 `policy` 快照为基准、再整份写回，连续两次快速开关会丢更新：
+         * 第一次的写入还没回推到 `_state`，第二次又拿着旧快照覆盖了它 ——
+         * 界面显示与实际策略从此不一致，而用户看不出是哪一步丢的。
+         * 让 store 在写事务里读最新值再变换，两次操作天然串行。
+         */
         private fun updatePolicy(transform: (AgentPolicy) -> AgentPolicy) {
             viewModelScope.launch {
-                val next = transform(_state.value.policy)
-                runCatching { policyStore.save(next) }
-                    .onSuccess { _state.update { it.copy(policy = next) } }
+                runCatching { policyStore.mutate(transform) }
             }
         }
 

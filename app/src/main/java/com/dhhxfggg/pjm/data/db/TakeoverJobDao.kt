@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.dhhxfggg.pjm.data.model.TakeoverJobEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -74,7 +75,12 @@ interface TakeoverJobDao {
      *
      * 两步分开是有意的：插入负责「首次登记的时间」，更新负责「状态与身份」，
      * 合成一个 upsert 就会把 createdAt 一起刷掉。
+     *
+     * 两步必须在**同一个事务**里：中间被并发的删除/清理插进来的话，
+     * 会出现「插入被忽略、更新也落空」或「状态与身份不同步」的中间态，
+     * 账本行停在旧状态上，只能等超时自愈。
      */
+    @Transaction
     suspend fun register(job: TakeoverJobEntity) {
         insertIfAbsent(job)
         updateStatusWithIdentity(

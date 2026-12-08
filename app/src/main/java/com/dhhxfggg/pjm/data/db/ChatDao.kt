@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 
@@ -86,12 +87,32 @@ interface ChatDao {
         limit: Int,
     ): List<ChatMessageEntity>
 
-    /** 删掉某条消息及其之后的消息（重新生成用） */
+    /** 删掉某条消息及其之后的消息 */
     @Query("DELETE FROM chat_messages WHERE sessionId = :sessionId AND id >= :fromId")
     suspend fun deleteMessagesFrom(
         sessionId: String,
         fromId: Long,
     )
+
+    /**
+     * 用 [message] 替换掉 [fromId] 及其之后的旧消息（重新生成用）。
+     *
+     * ### 为什么必须是事务
+     * 删除与插入是一件事：中间崩掉会留下「旧回答已删、新回答没写」的空洞，
+     * 而这条路径是用户点一次按钮就能走到的。
+     *
+     * [fromId] 为 0 时只插入不删除 —— 调用方用它统一两条写入路径
+     * （普通发送没有要替换的旧消息）。
+     */
+    @Transaction
+    suspend fun replaceMessagesFrom(
+        sessionId: String,
+        fromId: Long,
+        message: ChatMessageEntity,
+    ) {
+        if (fromId > 0L) deleteMessagesFrom(sessionId, fromId)
+        insertMessage(message)
+    }
 
     /**
      * 某个会话里所有附图文件名。
@@ -102,10 +123,22 @@ interface ChatDao {
     @Query("SELECT imagePath FROM chat_messages WHERE sessionId = :sessionId AND imagePath IS NOT NULL")
     suspend fun imagePathsOf(sessionId: String): List<String>
 
-    /** 清空全部聊天记录（一键清除用） */
+    /** 清空全部聊天记录 */
     @Query("DELETE FROM chat_messages")
     suspend fun clearMessages()
 
     @Query("DELETE FROM chat_sessions")
     suspend fun clearSessions()
+
+    /**
+     * 一键清除：消息与会话必须一起清。
+     *
+     * 分两步执行时，中间那一刻的库是「会话还在、消息全没了」——
+     * 这期间任何一次界面回读都会看到一个空会话，而它本该整体消失。
+     */
+    @Transaction
+    suspend fun clearAllChat() {
+        clearMessages()
+        clearSessions()
+    }
 }

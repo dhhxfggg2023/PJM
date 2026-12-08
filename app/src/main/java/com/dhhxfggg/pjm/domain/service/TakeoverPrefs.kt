@@ -94,9 +94,12 @@ object TakeoverPrefs {
         context: Context,
         reason: String,
     ) {
-        val count = bootFailureCount(context) + 1
-        prefs(context).edit {
-            putInt(KEY_BOOT_FAIL_COUNT, count)
+        // 自增必须在 edit 事务里读最新值：开机广播与定时任务会并发写，
+        // 「先 getInt 再 putInt(count+1)」的两步写法会丢计数，
+        // 而「连续失败 N 次才提示」的判定就建立在这个计数上。
+        val prefs = prefs(context)
+        prefs.edit {
+            putInt(KEY_BOOT_FAIL_COUNT, prefs.getInt(KEY_BOOT_FAIL_COUNT, 0) + 1)
             putLong(KEY_BOOT_FAIL_AT, System.currentTimeMillis())
             putString(KEY_BOOT_FAIL_REASON, reason.take(200))
         }
@@ -148,9 +151,10 @@ object TakeoverPrefs {
         context: Context,
         gapMs: Long,
     ) {
-        val count = backgroundGapCount(context) + 1
-        prefs(context).edit {
-            putInt(KEY_GAP_COUNT, count)
+        // 同 [recordBootFailure]：自增放在 edit 事务里，避免并发写丢计数。
+        val prefs = prefs(context)
+        prefs.edit {
+            putInt(KEY_GAP_COUNT, prefs.getInt(KEY_GAP_COUNT, 0) + 1)
             putLong(KEY_LAST_GAP_AT, System.currentTimeMillis())
             putLong(KEY_LAST_GAP_MS, gapMs.coerceAtLeast(0L))
         }

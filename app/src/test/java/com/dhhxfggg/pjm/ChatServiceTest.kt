@@ -122,6 +122,24 @@ class ChatServiceTest {
         }
     }
 
+    /** 永远失败的提供方：用来验证「请求失败不能丢旧数据」 */
+    private class FailingProvider : AiProvider {
+        override val id: String = "failing"
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = AiResult.Failed("网络中断")
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult = AiResult.Failed("网络中断")
+    }
+
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
@@ -308,5 +326,44 @@ class ChatServiceTest {
             service.deleteSession(session.id)
             // 记录没了、图还在的话，应用目录会单调增长
             assertTrue("删会话必须一并删掉附图", service.loadImage(name) == null)
+        }
+
+    @Test
+    fun regenerate_keepsTheOldAnswerWhenTheRequestFails() =
+        runBlocking {
+            // 请求失败时**不能**丢掉原来的回答。
+            // 先删再问的话，用户点一下「重新生成」、恰好断网，上一轮答案就永久没了。
+            val failing = FailingProvider()
+            val (service, _) = service(failing)
+            val session = service.createSession("你好")
+            // 先正常存一条问答（用另一个能成功的提供方）
+            val (okService, _) = service(FakeProvider(answers = mutableListOf("原来的答案")))
+            okService.send(session.id, "你好")
+            val assistantId = okService.messages(session.id).last { it.role == "assistant" }.id
+
+            // 用会失败的提供方重生成
+            val result = service.regenerate(session.id, assistantId)
+            assertTrue("这次必须报失败", result is ChatService.ChatResult.Failed)
+            // 旧回答必须原样还在
+            val messages = okService.messages(session.id)
+            assertTrue("失败后旧回答不能被删", messages.any { it.content == "原来的答案" })
+        }
+
+    @Test
+    fun regenerate_replacesOldAnswerOnlyAfterSuccess() =
+        runBlocking {
+            // 成功时旧回答要被替换掉，而不是与新回答并存 ——
+            // 并存会让下一轮上下文里出现两个答案，模型开始做「补充说明」。
+            val provider = FakeProvider(answers = mutableListOf("旧答案", "新答案"))
+            val (service, _) = service(provider)
+            val session = service.createSession("你好")
+            service.send(session.id, "你好")
+            val assistantId = service.messages(session.id).last { it.role == "assistant" }.id
+
+            service.regenerate(session.id, assistantId)
+
+            val answers = service.messages(session.id).filter { it.role == "assistant" }
+            assertEquals("旧答案必须被替换", 1, answers.size)
+            assertEquals("新答案", answers.single().content)
         }
 }

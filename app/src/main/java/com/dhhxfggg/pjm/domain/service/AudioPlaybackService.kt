@@ -297,11 +297,13 @@ class AudioPlaybackService : MediaSessionService() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         scope.cancel()
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        // 先释放会话（它只是控制器，不持有播放器生命周期），
+        // 再单独释放播放器：会话构建失败或两者之间被销毁时，
+        // 「在 mediaSession?.run 里释放 player」那段根本不会执行，
+        // 而 ExoPlayer 持有硬解码器，不释放就只能等 GC。
+        mediaSession?.release()
         mediaSession = null
+        if (::player.isInitialized) runCatching { player.release() }
         super.onDestroy()
     }
 

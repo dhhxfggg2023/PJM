@@ -7,6 +7,7 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.CategoryListCache
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,8 +76,11 @@ class MediaDetailViewModel
                         val cached =
                             CategoryListCache.get(entity.category)
                                 ?: runCatching {
+                                    // 版本号在查询**之前**取：查询期间若发生入库/删除，
+                                    // 这批结果就不该被当成新版本的缓存。
+                                    val version = CabinetTasks.currentDataVersion()
                                     fileDao.getFilesByCategoryOnce(entity.category).also {
-                                        CategoryListCache.put(entity.category, it)
+                                        CategoryListCache.put(entity.category, it, version)
                                     }
                                 }.getOrDefault(emptyList())
                         cached.filter { sibling ->

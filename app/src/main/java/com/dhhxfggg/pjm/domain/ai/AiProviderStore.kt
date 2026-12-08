@@ -152,12 +152,21 @@ class AiProviderStore
          * 指向一份**停用**或**不完整**的档案时拒绝 ——
          * 指针的唯一作用是「告诉调用方该用哪份」，
          * 指错了的表现是聊天时突然用不了，而用户没做过任何操作。
+         *
+         * 校验与写指针在**同一个事务**里：分两步的话，两步之间目标被删除或停用时，
+         * 指针会落到一份不存在/不可用的档案上，只能靠读取侧的回退兜底 ——
+         * 那会让「当前用哪份」在界面上短暂显示错的东西。
          */
         suspend fun setActive(id: String): Boolean {
-            val target = load().firstOrNull { it.id == id } ?: return false
-            if (!target.enabled || !target.isComplete) return false
-            dataStore.edit { prefs -> prefs[KEY_ACTIVE_ID] = id }
-            return true
+            var accepted = false
+            dataStore.edit { prefs ->
+                val target = decodeProfiles(prefs[KEY_PROFILES]).firstOrNull { it.id == id }
+                if (target != null && target.enabled && target.isComplete) {
+                    prefs[KEY_ACTIVE_ID] = id
+                    accepted = true
+                }
+            }
+            return accepted
         }
 
         /** 清掉「当前使用」指针（没有档案可指时用） */

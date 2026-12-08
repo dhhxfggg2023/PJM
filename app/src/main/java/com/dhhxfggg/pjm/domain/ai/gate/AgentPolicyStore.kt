@@ -99,8 +99,34 @@ class AgentPolicyStore
                 prefs[KEY_ALLOW_MODIFY] = policy.allowModify
                 prefs[KEY_ALLOW_DELETE] = policy.allowDelete
                 prefs[KEY_ALLOW_SEARCH] = policy.allowSearch
-                // 六个旧键写完后清掉：读的一侧只认新键，
+                // 旧键写完后清掉：读的一侧只认新键，
                 // 留着只会让后来人以为它们还有效
+                (KEY_LEGACY_READ + KEY_LEGACY_MODIFY + KEY_LEGACY_DELETE).forEach { prefs.remove(it) }
+            }
+        }
+
+        /**
+         * 在写事务内改一项策略。
+         *
+         * ### 为什么不用「读一次 → 变换 → save」
+         * 那是先读后写的两步操作：两次快速开关之间，第一次的写入还没被读回，
+         * 第二次就拿着旧快照把第一次覆盖掉了。这里把「读最新值 + 变换 + 写回」
+         * 放进同一个 [edit] 事务，两次操作天然串行，不会互相吃掉。
+         */
+        suspend fun mutate(transform: (AgentPolicy) -> AgentPolicy) {
+            dataStore.edit { prefs ->
+                val current =
+                    AgentPolicy(
+                        allowRead = prefs[KEY_ALLOW_READ] ?: legacyAny(prefs, KEY_LEGACY_READ, default = true),
+                        allowModify = prefs[KEY_ALLOW_MODIFY] ?: legacyAny(prefs, KEY_LEGACY_MODIFY, default = true),
+                        allowDelete = prefs[KEY_ALLOW_DELETE] ?: legacyAny(prefs, KEY_LEGACY_DELETE, default = true),
+                        allowSearch = prefs[KEY_ALLOW_SEARCH] ?: true,
+                    )
+                val next = transform(current)
+                prefs[KEY_ALLOW_READ] = next.allowRead
+                prefs[KEY_ALLOW_MODIFY] = next.allowModify
+                prefs[KEY_ALLOW_DELETE] = next.allowDelete
+                prefs[KEY_ALLOW_SEARCH] = next.allowSearch
                 (KEY_LEGACY_READ + KEY_LEGACY_MODIFY + KEY_LEGACY_DELETE).forEach { prefs.remove(it) }
             }
         }
@@ -109,7 +135,16 @@ class AgentPolicyStore
             private val KEY_ALWAYS_ALLOWED = stringSetPreferencesKey("always_allowed_tools")
             private val KEY_ALLOW_READ = booleanPreferencesKey("allow_read")
             private val KEY_ALLOW_MODIFY = booleanPreferencesKey("allow_modify")
-            private val KEY_ALLOW_DELETE = booleanPreferencesKey("allow_delete")
+
+            /**
+             * 「允许删除」的键带 v2 后缀。
+             *
+             * v1 就有一个同名的 `allow_delete`，而它是**旧细分开关**之一。
+             * 两个语义共用同一个键名时，[save] 写完新值紧接着清理旧键，
+             * 会把刚写进去的值当场删掉 —— 用户关掉这一项永远不生效。
+             * 带上后缀之后新键与旧键是两个键，迁移逻辑才能各管各的。
+             */
+            private val KEY_ALLOW_DELETE = booleanPreferencesKey("allow_delete_v2")
             private val KEY_ALLOW_SEARCH = booleanPreferencesKey("allow_search")
 
             /**

@@ -328,8 +328,20 @@ class MainActivity : ComponentActivity() {
         takeoverViewModel.markDeletesResolved(uris)
     }
 
+    /**
+     * 兜底删除：系统对话框不可用时由自定义弹窗触发。
+     *
+     * 跑在**应用级**作用域而不是 [lifecycleScope]：
+     * 删除是用户已经确认过的动作，不该因为界面被销毁而中途取消 ——
+     * 取消时已经删成功的文件不会回写账本，设置页会一直显示「N 个原文件删不掉」。
+     */
     private fun performFinalDelete(uris: List<Uri>) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        // 界面可能先被销毁，所以这里只捕获不依赖 Activity 实例的东西：
+        // 应用上下文、已经解析好的文案、以及 ViewModel 的引用。
+        val appContext = applicationContext
+        val successTemplate = getString(R.string.toast_cleaned_originals)
+        val manualMsg = getString(R.string.toast_delete_original_manual)
+        MainApplication.applicationScope.launch(Dispatchers.IO) {
             var deletedCount = 0
             // 只回写**真正删掉**的那些 uri：
             // 只要 deletedCount > 0 就把整批 uris 标成已删除，会连同没删掉的也一起改掉，
@@ -338,16 +350,16 @@ class MainActivity : ComponentActivity() {
             val deletedUris = mutableListOf<Uri>()
             uris.forEach { uri ->
                 try {
-                    val isDoc = android.provider.DocumentsContract.isDocumentUri(this@MainActivity, uri)
+                    val isDoc = android.provider.DocumentsContract.isDocumentUri(appContext, uri)
                     val ok =
                         if (isDoc) {
-                            android.provider.DocumentsContract.deleteDocument(contentResolver, uri)
+                            android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, uri)
                         } else if (uri.scheme == "file") {
                             val path = uri.path
                             path != null && File(path).delete()
                         } else if (uri.scheme == "content") {
                             // 普通 media/content URI：让 provider 自己删（MediaStore 等允许时返回删除行数）
-                            contentResolver.delete(uri, null, null) > 0
+                            appContext.contentResolver.delete(uri, null, null) > 0
                         } else {
                             false
                         }
@@ -363,15 +375,15 @@ class MainActivity : ComponentActivity() {
                 // 自定义弹窗这条回退路径同样要回写账本：用户确实删掉了，
                 // 设置页的「N 个文件删不掉」必须跟着归零，否则界面在说谎。
                 // 只回写成功集合，失败的保持 DELETE_FAILED。
-                markTakeoverDeletesResolved(deletedUris)
+                if (deletedUris.isNotEmpty()) takeoverViewModel.markDeletesResolved(deletedUris)
                 withContext(Dispatchers.Main) {
-                    AppNoticeBus.success(title = getString(R.string.toast_cleaned_originals, deletedCount))
+                    AppNoticeBus.success(title = successTemplate.format(deletedCount))
                 }
             } else {
                 // 普通 content:// 既不是 document 也不是 file 时，这里什么都删不掉。
                 // 必须明确告知用户需要手动删除，否则用户会以为已经删掉了。
                 withContext(Dispatchers.Main) {
-                    AppNoticeBus.warning(title = getString(R.string.toast_delete_original_manual))
+                    AppNoticeBus.warning(title = manualMsg)
                 }
             }
         }

@@ -99,7 +99,11 @@ object TakeoverWatcher {
             val signal = Channel<Unit>(Channel.CONFLATED)
             scanSignal = signal
             registerMediaObserver(app, signal)
-            watchJob =
+            // 先占位再 launch：协程可能在上面的首轮扫描里就失败并调 [stop]，
+            // 那时 stop 会把 watchJob 置空；若赋值发生在 launch 之后，
+            // 这个已结束的 Job 又会被写回来，此后 start 在 watchJob != null 处
+            // 永久早退，观察者再也起不来。
+            val job =
                 MainApplication.applicationScope.launch {
                     PjmLogger.i(TAG, "接管观察者启动（进程内，无系统通知）")
                     // 1) 启动即补扫一轮（含目录深扫）：进程不在时保存的文件要捡回来
@@ -118,6 +122,9 @@ object TakeoverWatcher {
                         }
                     }
                 }
+            // 协程可能已经自己停掉了：这时不要再把引用写回去。
+            // 判断放在锁内，与 stop 的置空互斥。
+            if (job.isActive) watchJob = job
         }
     }
 
@@ -207,6 +214,10 @@ object TakeoverWatcher {
                         fileDao = entry.fileDao(),
                         doSweep = doSweep,
                     )
+                // 记下「上一次真的扫过」的时刻：设置页据此显示后台到底有没有在跑。
+                // 写在扫描之后而不是之前 —— 中途崩溃的那一轮不该被当成已扫过。
+                TakeoverPrefs.markScan(app)
+                TakeoverPrefs.markTick(app)
                 if (outcome.budgetExhausted) {
                     // 本轮用完预算：立刻续跑一轮，而不是等下一次相册变化或 15 分钟心跳。
                     // 只要有一轮用尽预算（含目录深扫）就置位，续跑时一定带上 doSweep=true。

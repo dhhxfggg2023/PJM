@@ -38,15 +38,26 @@ object CategoryListCache {
         return entry.files
     }
 
-    /** 写入分类列表，并顺带清理过期条目 */
+    /**
+     * 写入分类列表，并顺带清理过期条目。
+     *
+     * @param version 这份列表是**在哪个数据版本下查出来的**。
+     *   一次性查询（`getFilesByCategoryOnce`）必须在查询**之前**取版本号再传进来：
+     *   查询完成后才取的话，查询期间发生过入库/删除（版本已 bump）时，
+     *   这批「bump 之前查出的旧列表」会带上新版本号，[get] 判为新鲜 ——
+     *   用户会在一段时间内看到已经删掉的文件，或者看不到刚导入的。
+     *   默认值给当前版本，适用于**观察式**查询（Room 的 Flow）：
+     *   它的每次发射本来就代表「此刻的库状态」。
+     */
     fun put(
         category: String,
         files: List<FileEntity>,
+        version: Long = CabinetTasks.currentDataVersion(),
     ) {
         // 写入时顺带清理全部分类的过期条目：过期条目若只在被 get 命中时移除，
         // 预热后再没人打开的分类会一直把整份列表留在内存里；分类数只有个位数，扫描代价可忽略
         sweep()
-        cache[category] = Entry(System.currentTimeMillis(), CabinetTasks.currentDataVersion(), files)
+        cache[category] = Entry(System.currentTimeMillis(), version, files)
     }
 
     /**

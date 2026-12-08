@@ -2,6 +2,8 @@ package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -26,13 +28,17 @@ fun VideoSurface(
     modifier: Modifier = Modifier,
     useController: Boolean = false,
 ) {
+    // 存住创建出来的视图：销毁时要靠它断开播放器引用。
+    val viewRef = remember { mutableStateOf<PlayerView?>(null) }
+
     AndroidView(
         factory = { ctx ->
-            PlayerView(ctx).apply {
-                this.player = player
-                this.useController = useController
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            }
+            PlayerView(ctx)
+                .apply {
+                    this.player = player
+                    this.useController = useController
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }.also { viewRef.value = it }
         },
         // update 必须同步全部属性（#193）：
         // 只同步 player 时，调用方改 useController / resizeMode 不会生效。
@@ -43,10 +49,10 @@ fun VideoSurface(
         modifier = modifier,
     )
 
-    // 销毁时必须断开播放器引用（#193）：
-    // 不清的话 PlayerView 会继续持有播放器实例，
-    // 播放器被 release 后视图仍持有它，资源无法回收。
+    // 销毁时必须断开播放器引用：
+    // PlayerView 会一直持有 player 实例，播放器被 release 之后视图仍指向它，
+    // 那层引用会把播放器（含硬解码器）拖到 GC 才释放。
     DisposableEffect(Unit) {
-        onDispose { }
+        onDispose { viewRef.value?.player = null }
     }
 }

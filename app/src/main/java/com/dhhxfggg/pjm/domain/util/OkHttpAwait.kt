@@ -14,18 +14,18 @@ import kotlin.coroutines.resumeWithException
  * 把一次 OkHttp 请求接成可取消的挂起函数，供全项目的网络调用复用。
  *
  * ### 为什么不用 `execute()`
- * `execute()` 是阻塞调用，它不读协程的取消状态：协程取消后调用线程仍然卡在
- * 建连或读响应上，一直等到 readTimeout 才返回。取消发生在界面层时，那段等待
+ * `execute()` 是阻塞调用，它不读协程的取消状态：协程被取消后，调用线程仍然卡在
+ * 建立连接或读响应上，要等 readTimeout 才返回。取消发生在界面层时，这段等待
  * 对用户就是「点了没反应」。这里改用 `enqueue` + [suspendCancellableCoroutine]，
- * 并在取消时 `cancel()` 那次调用，取消会真正落到连接上。
+ * 并在取消时 `cancel()` 这次调用，取消会真正落到连接上。
  *
  * ### 返回值由调用方关闭
  * 这里只把 [Response] 交出去，不替调用方读或关响应体 —— 读多少、按什么编码读
  * 由调用方决定。所以**调用方必须**用 `use { }` 包住，例如
  * `client.callAwait(request).use { response -> ... }`，否则响应体与连接不会被释放。
  *
- * 已经拿到响应、但协程在恢复前被取消时，这里会直接关掉该响应：
- * 此时没有调用方能接手它，不关就是连接泄漏。
+ * 已经拿到响应、但协程在恢复前就被取消时，这里会直接关掉该响应：
+ * 此刻没有调用方能接手它，不关就是连接泄漏。
  */
 suspend fun OkHttpClient.callAwait(request: Request): Response =
     suspendCancellableCoroutine { continuation ->
