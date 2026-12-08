@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,9 +51,12 @@ import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.screen.ViewerTopBar
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.coroutines.coroutineContext
 
 /**
  * 渲染宽度的上限。
@@ -96,19 +100,25 @@ internal fun PdfViewerScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    // 打开文档要读文件头，离开组合线程；以路径为 key，重组之间只开一次。
-    val state by
-        produceState<PdfOpenState>(PdfOpenState.Loading, file.absolutePath) {
-            value = PdfOpenState.Loading
-            value = withContext(Dispatchers.IO) { openPdf(file) }
+    var state by remember(file.absolutePath) { mutableStateOf<PdfOpenState>(PdfOpenState.Loading) }
+    LaunchedEffect(file.absolutePath) {
+        // 打开过程用 NonCancellable：`withContext` 在协程被取消时会**丢弃已经算完的结果**，
+        // 而这里的结果持有一个 native 渲染器与一个文件描述符 —— 丢了就再也没人关得掉。
+        // 因此先让它跑完，之后由下面的 isActive 判断该不该交给界面。
+        val opened = withContext(NonCancellable + Dispatchers.IO) { openPdf(file) }
+        if (coroutineContext.isActive) {
+            state = opened
+        } else {
+            // 已经离开这一页：结果没人会用，就地关掉
+            (opened as? PdfOpenState.Ready)?.document?.close()
         }
-    // 文档持有一个 native 句柄与一条线程：离开组合必须关掉，
+    }
+    // 文档持有一个 native 句柄与一条专用线程，必须跟着「当前打开的那一份」释放：
+    // 离开组合、或换了一个文件（ready 变成 null / 新实例）时关闭旧的，
     // 否则每进出一次 PDF 就漏一个句柄，最终任何文件都打不开。
-    DisposableEffect(state) {
-        val current = state
-        onDispose {
-            if (current is PdfOpenState.Ready) current.document.close()
-        }
+    val ready = state as? PdfOpenState.Ready
+    DisposableEffect(ready) {
+        onDispose { ready?.document?.close() }
     }
     val openWithSystemApp: () -> Unit = { FileUtils.openFileWithSystemApp(context, file) }
 
