@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,7 +112,7 @@ internal fun MessageBubble(
                 //
                 // 而且这些内容用户**不需要读**：他要的是模型的结论。
                 // 所以默认收起，想看原始数据再点开。
-                var expanded by remember(message.id) { mutableStateOf(false) }
+                var expanded by rememberSaveable(message.id) { mutableStateOf(false) }
                 val lineCount = remember(message.content) { message.content.count { it == '\n' } + 1 }
                 // 收纳行本身也要有**容器**：纯文字悬在消息流里时，
                 // 它和模型正文的段落长得一样，用户读不出「这是系统回执」。
@@ -352,7 +353,9 @@ internal fun ReasoningBlock(
     iconPack: IconPack,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var expanded by remember { mutableStateOf(false) }
+    // rememberSaveable：这张卡在 LazyColumn 里，滚出屏幕会被回收。
+    // 普通 remember 在回收时丢失展开状态，用户滚回来就发现「思考过程自己合上了」。
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Column(
         modifier =
             Modifier

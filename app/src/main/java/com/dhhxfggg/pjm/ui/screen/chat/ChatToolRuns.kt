@@ -20,7 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,7 +116,12 @@ internal fun ToolResultGroup(
     iconPack: IconPack,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var expanded by remember(messages.first().id) { mutableStateOf(false) }
+    // 用 rememberSaveable 而不是 remember：这张卡在 LazyColumn 里，
+    // 滚出屏幕后会被回收、组合被销毁 —— 普通 remember 会跟着丢掉状态，
+    // 用户滚回来时卡片已经自己折上了（表现为「无缘无故自己关闭」）。
+    // LazyColumn 按 item key 提供了 saveable 容器，所以这里的展开状态
+    // 能跨回收存活，并且只在真的换了这一组（key 变）时才重置。
+    var expanded by rememberSaveable(messages.first().id) { mutableStateOf(false) }
     val toolName = messages.first().toolName.orEmpty()
 
     Column(modifier = Modifier.fillMaxWidth()) {
