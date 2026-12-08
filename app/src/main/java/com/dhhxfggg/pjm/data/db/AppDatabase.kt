@@ -64,7 +64,7 @@ abstract class AppDatabase : RoomDatabase() {
          * 注解拿它当值（编译期常量，KSP 读得到），测试也直接引用它。
          * 不存在「忘了同步」的可能。
          */
-        const val VERSION: Int = 24
+        const val VERSION: Int = 25
 
         /**
          * v9 → v10：新增浏览历史表，供发现页做「没看过优先」。
@@ -401,6 +401,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /**
+         * v24 → v25：聊天消息新增 `contextTokens` 与 `imagePath`。
+         *
+         * `contextTokens` 记的是**最后一次请求**实际喂进去的输入 token，
+         * 与已有的 `promptTokens`（整轮多步调用的合计）是两个数：
+         * 占用量只由最后一次请求决定，拿合计值当占用率会系统性偏高。
+         *
+         * `imagePath` 存用户随消息发出的图片**文件名**。图片本身落在应用私有目录里：
+         * 聊天记录是整段一次读出的，图片塞进同一行会让每次回读都搬运全部图片。
+         * 它让「重新生成」能把同一张图再发一次 —— 来源是系统相册选择器给的临时 URI，
+         * 重进应用后就打不开了，只靠 URI 还原不出这张图。
+         *
+         * 两列老行都是 0 / NULL，语义正好是「没有统计」「没有图」。
+         */
+        private val MIGRATION_24_25 =
+            object : Migration(24, 25) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `contextTokens` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `imagePath` TEXT")
+                }
+            }
+
+        /**
          * 显式迁移注册表。
          */
         val MIGRATIONS: Array<Migration> =
@@ -420,6 +442,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_21_22,
                 MIGRATION_22_23,
                 MIGRATION_23_24,
+                MIGRATION_24_25,
             )
     }
 }

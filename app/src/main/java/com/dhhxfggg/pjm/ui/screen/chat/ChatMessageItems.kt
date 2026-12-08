@@ -29,16 +29,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
@@ -73,6 +76,8 @@ internal fun MessageBubble(
     iconPack: IconPack,
     onRegenerate: (Long) -> Unit = {},
     onCopyCode: (String) -> Unit = {},
+    /** 按文件名读一张聊天附图的字节；库里只存文件名，字节要按需读 */
+    onLoadImage: suspend (String) -> ByteArray? = { null },
 ) {
     val scheme = MaterialTheme.colorScheme
     when (message.role) {
@@ -89,13 +94,43 @@ internal fun MessageBubble(
                         ),
                     color = scheme.primaryContainer,
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = message.content,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).noProcessTextMenu(),
-                        )
+                    Column {
+                        // 图片随消息一起显示：只显示文字的话，用户回头翻历史时
+                        // 会看到「这个问题在问什么？」—— 提问的图才是主体，
+                        // 文字往往只是一句「这是什么」。
+                        //
+                        // 字节按需读（库里只存文件名）：列表里大部分消息的图
+                        // 根本不会被画出来，提前全读进内存纯属浪费。
+                        message.imagePath?.let { name ->
+                            val bytes by produceState<ByteArray?>(initialValue = null, name) {
+                                value = onLoadImage(name)
+                            }
+                            bytes?.let {
+                                AsyncImage(
+                                    model = it,
+                                    contentDescription = stringResource(R.string.chat_image_sent),
+                                    contentScale = ContentScale.Crop,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 220.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                )
+                            }
+                        }
+                        if (message.content.isNotBlank()) {
+                            SelectionContainer {
+                                Text(
+                                    text = message.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = scheme.onPrimaryContainer,
+                                    modifier =
+                                        Modifier
+                                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                                            .noProcessTextMenu(),
+                                )
+                            }
+                        }
                     }
                 }
             }

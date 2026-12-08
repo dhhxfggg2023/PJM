@@ -264,8 +264,8 @@
     <string name="chat_image_pending">待发送的图片</string>
     <string name="chat_image_attached">图片将随下一条消息发出</string>
     <string name="chat_image_remove">撤掉这张图</string>
+    <string name="chat_image_sent">附带的图片</string>
     <string name="chat_image_read_failed">读不出这张图</string>
-    <string name="chat_image_model_unsupported">当前模型不支持看图，换一个多模态模型再试</string>
     <string name="chat_send">发送</string>
     <string name="chat_empty_title">问点什么</string>
     <string name="chat_empty_hint">点一条填进输入框，可以改完再发</string>

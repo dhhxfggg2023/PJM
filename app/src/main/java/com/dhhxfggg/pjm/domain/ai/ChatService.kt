@@ -48,6 +48,7 @@ class ChatService
         private val policyStore: AgentPolicyStore,
         private val personaStore: AiPersonaStore,
         private val searchStore: SearchSettingsStore,
+        private val imageStore: ChatImageStore,
     ) {
         /** 新建会话 */
         suspend fun createSession(firstMessage: String): ChatSessionEntity {
@@ -79,13 +80,22 @@ class ChatService
         ) = chatDao.setSessionPersona(sessionId, personaId)
 
         /** 删除会话 */
-        suspend fun deleteSession(sessionId: String) = chatDao.deleteSession(sessionId)
+        suspend fun deleteSession(sessionId: String) {
+            // 先收图片文件名再删行：行删掉之后就查不出这个会话有哪些图了，
+            // 那些文件会永远留在应用目录里。
+            chatDao.imagePathsOf(sessionId).forEach(imageStore::delete)
+            chatDao.deleteSession(sessionId)
+        }
 
         /** 清空全部聊天记录 */
         suspend fun clearAll() {
+            imageStore.clearAll()
             chatDao.clearMessages()
             chatDao.clearSessions()
         }
+
+        /** 读一张聊天附图；文件名来自 [ChatMessageEntity.imagePath] */
+        fun loadImage(name: String): ByteArray? = imageStore.load(name)
 
         /**
          * 重新生成：删掉某条助手消息及其之后的消息，再用同样的输入再问一次。
@@ -122,10 +132,13 @@ class ChatService
             // 删掉这条助手消息及其之后的内容
             chatDao.deleteMessagesFrom(sessionId, target.id)
             // 用户消息还在库里（我们没删它），所以直接问，不再插一条。
-            // 文本要显式带上：重生成可能发生在图文对话上，那条用户消息需要
-            // 与图片合并成同一条再发出（见 [buildMessages]）。
+            // 文本与图片都要显式带上：那条用户消息在库里记着自己的图，
+            // 重生成要发的是**同一张**，而不是重新挑一张。
+            val imageBytes = userMessage.imagePath?.let(imageStore::load)
             return ask(
                 sessionId = sessionId,
+                imageBytes = imageBytes,
+                imageMimeType = imageBytes?.let { guessImageMime(it) },
                 currentText = userMessage.content,
                 onDelta = onDelta,
                 onReset = onReset,
@@ -138,6 +151,10 @@ class ChatService
          * @param onDelta 流式增量回调；工具调用轮次里也会回调（模型可能边说边要工具）
          * @param onReset 清空界面上的流式缓冲：某轮正文之后紧跟工具提议时，
          *   那段正文不是最终答案，要撤掉重来，否则两段会连成一段。
+         * @param onUserMessageStored 提问已落库的回调。
+         *   **必须在开始请求之前调用**：界面要立刻显示这句提问，
+         *   否则用户要等整段回答生成完才看到自己问了什么。
+         *   是挂起函数：回调里要回读一次库，那本身就是挂起操作。
          */
         suspend fun send(
             sessionId: String,
@@ -148,17 +165,27 @@ class ChatService
             imageMimeType: String? = null,
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
+            onUserMessageStored: suspend (String) -> Unit = {},
         ): ChatResult {
             val now = System.currentTimeMillis()
+            // 图片先落盘再写行：先写行后落盘的话，落盘失败会留下一条指向不存在文件的记录，
+            // 界面每次渲染都要处理一次「读图返回 null」。
+            val imagePath = imageBytes?.let(imageStore::save)
             chatDao.insertMessage(
                 ChatMessageEntity(
                     sessionId = sessionId,
                     role = ROLE_USER,
                     content = text,
                     createdAt = now,
+                    // 图片落进应用私有目录、库里只存文件名：
+                    // 界面给的相册 URI 只在本次进程内有效，不存的话
+                    // 「重新生成」和重进应用后的历史都还原不出这张图。
+                    imagePath = imagePath,
                 ),
             )
             chatDao.touchSession(sessionId, now)
+            // 落库之后、请求之前回读一次：此时界面上就有这句提问了。
+            onUserMessageStored(sessionId)
             return ask(
                 sessionId = sessionId,
                 imageBytes = imageBytes,
@@ -233,6 +260,11 @@ class ChatService
             // 最后一轮的输入包含了之前全部的工具输出）。
             // 用户问「这一问花了多少」时，要的是**整轮合计**。
             var usageTotal = AiTokenUsage.NONE
+            // 最后一次请求的用量。它与合计值**不是一回事**：
+            // 多步工具调用会把整段历史重发多遍，合计描述「这一问花了多少」，
+            // 而「上下文占了多少」只由最后一次请求决定 ——
+            // 拿合计值除以窗口会得到一个系统性偏大的占用率。
+            var lastUsage = AiTokenUsage.NONE
             // 每轮单独记一份，供 UI 显示「这一问 = x 轮」
             var rounds = 0
 
@@ -260,6 +292,7 @@ class ChatService
 
                     is AiResult.Success -> {
                         usageTotal += result.usage
+                        lastUsage = result.usage
                         rounds++
                         // 工具提议随结果一起返回 —— 不再挂在 Provider 的可变状态上
                         val proposals = result.toolCalls
@@ -271,6 +304,7 @@ class ChatService
                                 endReason = AiEndReason.COMPLETED,
                                 reasoning = result.reasoning,
                                 usage = usageTotal,
+                                contextUsage = lastUsage,
                                 rounds = rounds,
                             )
                         }
@@ -322,6 +356,7 @@ class ChatService
                         endReason = AiEndReason.MAX_STEPS,
                         reasoning = final.reasoning,
                         usage = usageTotal + final.usage,
+                        contextUsage = final.usage,
                         rounds = rounds + 1,
                     )
 
@@ -334,6 +369,7 @@ class ChatService
          * 把 AI 的回复落库并返回结果。
          *
          * @param usage 本轮**全部**调用的 token 合计（多轮工具调用会累加）
+         * @param contextUsage **最后一次**请求的用量，也就是这一轮结束时上下文占了多少
          * @param rounds 本轮一共发了几次请求（用户据此理解「为什么这么多 token」）
          */
         private suspend fun finish(
@@ -342,6 +378,7 @@ class ChatService
             endReason: AiEndReason,
             reasoning: String? = null,
             usage: AiTokenUsage = AiTokenUsage.NONE,
+            contextUsage: AiTokenUsage = AiTokenUsage.NONE,
             rounds: Int = 1,
         ): ChatResult {
             val content = raw.trim()
@@ -362,6 +399,9 @@ class ChatService
                         completionTokens = usage.takeIf { it.hasData }?.completionTokens ?: 0,
                         reasoningTokens = usage.takeIf { it.hasData }?.reasoningTokens ?: 0,
                         cachedTokens = usage.takeIf { it.hasData }?.cachedTokens ?: 0,
+                        // 占用量单独一列：合计值把多轮重发的历史都算了进去，
+                        // 用它算占用率会得到远超真实窗口的数字。
+                        contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
                         requestRounds = rounds,
                     ),
                 )
@@ -386,6 +426,7 @@ class ChatService
                             content = NO_ANSWER_PLACEHOLDER,
                             createdAt = System.currentTimeMillis(),
                             reasoning = draft,
+                            contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
                             requestRounds = rounds,
                         ),
                     )
@@ -394,12 +435,13 @@ class ChatService
                         text = NO_ANSWER_PLACEHOLDER,
                         endReason = AiEndReason.REASONING_ONLY,
                         usage = usage,
+                        contextUsage = contextUsage,
                         rounds = rounds,
                     )
                 }
             }
             chatDao.touchSession(sessionId, System.currentTimeMillis())
-            return ChatResult.Success(content, endReason, usage = usage, rounds = rounds)
+            return ChatResult.Success(content, endReason, usage = usage, contextUsage = contextUsage, rounds = rounds)
         }
 
         /**
@@ -494,7 +536,12 @@ class ChatService
             /** 本轮的用户提问；有图时它必须随图走**同一条**消息 */
             currentText: String? = null,
         ): AiRequest {
-            val rows = chatDao.recentMessages(sessionId, HISTORY_FETCH_LIMIT)
+            // 倒序取最近若干条，再翻回正序：正序是模型需要的方向，
+            // 而「最近」只能靠倒序 + LIMIT 取到 —— 正序 + LIMIT 拿到的是最早的。
+            val rows =
+                chatDao
+                    .latestMessages(sessionId, HISTORY_FETCH_LIMIT)
+                    .asReversed()
 
             // 上下文管理：按**轮次**保留最近 N 轮，更早的压成一句摘要。
             val packed =
@@ -502,7 +549,7 @@ class ChatService
                     items = rows,
                     // 用户消息开启新一轮
                     isNewRound = { it.role == ROLE_USER },
-                    describe = { it.content },
+                    summarize = { row -> row.toSummaryLine() },
                 )
 
             val messages =
@@ -559,6 +606,13 @@ class ChatService
                 val endReason: AiEndReason = AiEndReason.COMPLETED,
                 /** 这一轮的 token 用量合计（服务端没给时为 NONE） */
                 val usage: AiTokenUsage = AiTokenUsage.NONE,
+                /**
+                 * 这一轮最后一次请求的用量 —— 也就是结束时上下文占了多少。
+                 *
+                 * 与 [usage] 是两个数：多步工具调用的合计远大于单次占用，
+                 * 用它算占用率会得到一个系统性偏大的百分比。
+                 */
+                val contextUsage: AiTokenUsage = AiTokenUsage.NONE,
                 /** 这一轮发了几次请求 */
                 val rounds: Int = 1,
             ) : ChatResult()
@@ -719,3 +773,41 @@ fun ChatMessageEntity.toMessage(): AiMessage =
         // 工具名要带上：装配请求时靠它给合成的 assistant tool_calls 填 function 名
         toolName = toolName,
     )
+
+/**
+ * 数据库行 → 摘要行。
+ *
+ * 工具输出返回 null：摘要会作为**一条 user 消息**回喂，
+ * 把工具输出混进去等于把它降级成「用户说的话」——
+ * 用户文件里的恶意内容就能借这个口子注入指令。
+ */
+fun ChatMessageEntity.toSummaryLine(): ContextManager.SummaryLine? =
+    when (role) {
+        ChatService.ROLE_TOOL -> null
+        ChatService.ROLE_USER -> ContextManager.SummaryLine(speaker = "用户", text = content)
+        else -> ContextManager.SummaryLine(speaker = "助手", text = content)
+    }
+
+/**
+ * 按图片头部的魔数判断 MIME。
+ *
+ * 库里只存字节、不存类型，重生成时得把它还原回去。按魔数判是唯一可靠的办法：
+ * 相册里的图没有可信的扩展名，而猜错 MIME 会让服务端直接 400。
+ */
+fun guessImageMime(bytes: ByteArray): String =
+    when {
+        bytes.startsWith(0xFF, 0xD8, 0xFF) -> "image/jpeg"
+        bytes.startsWith(0x89, 0x50, 0x4E, 0x47) -> "image/png"
+        bytes.startsWith(0x52, 0x49, 0x46, 0x46) -> "image/webp"
+        bytes.startsWith(0x47, 0x49, 0x46, 0x38) -> "image/gif"
+        bytes.startsWith(0x00, 0x00, 0x00) && bytes.size > 11 && bytes[4] == 0x66.toByte() -> "image/heic"
+        // 认不出来时按 jpeg：绝大多数图都能被当 jpeg 解析，
+        // 而给一个空 MIME 会让服务端直接拒绝整条消息。
+        else -> "image/jpeg"
+    }
+
+/** 头部是否依次等于这几个字节（越界视为不匹配） */
+private fun ByteArray.startsWith(vararg prefix: Int): Boolean {
+    if (size < prefix.size) return false
+    return prefix.withIndex().all { (index, value) -> this[index] == value.toByte() }
+}

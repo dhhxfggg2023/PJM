@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.ui.screen.chat
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -91,12 +93,13 @@ fun ChatScreen(
     // 待发送的图片。存 URI（给预览用）+ 懒读的字节（发请求时才读）——
     // 在这里就把字节读进内存会让大图一直占着内存，而用户可能选完又撤掉。
     var pendingImageUri by remember { mutableStateOf<String?>(null) }
+    // 正在把图读成字节：读图期间挡住第二次发送
+    var readingImage by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // 读图 + 发请求都要挂协程，但触发点在输入条（Composable 的深层），
     // 作用域必须提到这一层 —— 放在 if 分支里只会是那个分支的局部变量。
     val scope = rememberCoroutineScope()
     val readImageFailedMsg = stringResource(R.string.chat_image_read_failed)
-    val unsupportedModelMsg = stringResource(R.string.chat_image_model_unsupported)
 
     val imagePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -127,7 +130,11 @@ fun ChatScreen(
     // 列表尾部还可能有正在流式的那一条、思考指示器、错误行。
     // 只按消息数算，流式时会停在最后一条**已完成**的消息上，
     // 正在生成的内容反而在屏幕外 —— 用户看到的是「卡住了」。
-    LaunchedEffect(state.messages.size, streaming.isNotEmpty(), state.isBusy, state.error) {
+    //
+    // 流式那一段的 key 必须用**长度**而不是「有没有内容」：
+    // 用布尔值时，从「有字」到「更多字」不改变 key，effect 不会重跑，
+    // 长回答生成到一半就停住不再跟到底。
+    LaunchedEffect(state.messages.size, streaming.length, state.isBusy, state.error) {
         if (state.messages.isNotEmpty() && atBottom) {
             val lastIndex =
                 listState.layoutInfo.totalItemsCount - 1
@@ -240,6 +247,7 @@ fun ChatScreen(
                                             iconPack = iconPack,
                                             onRegenerate = viewModel::regenerate,
                                             onCopyCode = copyCode,
+                                            onLoadImage = viewModel::imageOf,
                                         )
 
                                     is ChatDisplayItem.ToolGroup ->
@@ -298,18 +306,27 @@ fun ChatScreen(
             iconPack = iconPack,
             // 发的时候才把图读成字节：读失败（URI 失效、文件被删）要明确告知，
             // 不能静默发一条没有图的文字 —— 用户会以为图发出去了。
+            //
+            // 读图是异步的，这期间输入框已被清空、但待发图还在，
+            // 发送按钮仍然可点 —— 连点两次会把同一张图发两遍。
+            // 所以读图期间先占住这个入口。
             onSend = { payload ->
                 val uri = pendingImageUri
                 if (uri == null) {
                     viewModel.send(payload)
-                } else {
+                } else if (!readingImage) {
+                    readingImage = true
                     scope.launch {
-                        val bytes = withContext(Dispatchers.IO) { readImageBytes(context, uri) }
-                        if (bytes == null) {
-                            AppNoticeBus.warning(title = readImageFailedMsg)
-                        } else {
-                            pendingImageUri = null
-                            viewModel.send(payload, bytes, mimeTypeOf(uri))
+                        try {
+                            val bytes = withContext(Dispatchers.IO) { readImageBytes(context, uri) }
+                            if (bytes == null) {
+                                AppNoticeBus.warning(title = readImageFailedMsg)
+                            } else {
+                                pendingImageUri = null
+                                viewModel.send(payload, bytes, mimeTypeOf(uri))
+                            }
+                        } finally {
+                            readingImage = false
                         }
                     }
                 }
@@ -363,21 +380,75 @@ fun ChatScreen(
 }
 
 /**
- * 把选中的图片读成字节。
+ * 把选中的图片读成字节，并按需缩小。
  *
  * ### 为什么在发送时才读
- * 选图时读进内存会让一张 20MB 的原图一直挂着，而用户完全可能选完就撤掉。
+ * 选图时读进内存会让一张原图一直挂着，而用户完全可能选完就撤掉。
  * 发送才读，读完立刻进请求，生命周期最短。
+ *
+ * ### 为什么要缩
+ * 图片要转成 base64 塞进 JSON 请求体，体积会再涨三分之一；
+ * 一张几 MB 的原图能直接把请求体顶到服务端的体积上限之外，
+ * 而模型看图并不需要原始分辨率。这里按最长边 [MAX_IMAGE_EDGE] 采样解码后
+ * 重新编码成 JPEG，几 MB 的照片通常落到几十到一两百 KB。
+ *
+ * 已经是小图、或解码失败时直接返回原始字节 —— 缩小是优化，不是前提：
+ * 宁可发一张大图，也不该因为缩图失败而让用户发不出去。
  *
  * @return 读不到时返回 null（URI 失效、文件被删、权限被撤）
  */
 internal fun readImageBytes(
     context: android.content.Context,
     uri: String,
-): ByteArray? =
-    runCatching {
-        context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { it.readBytes() }
-    }.getOrNull()
+): ByteArray? {
+    val raw =
+        runCatching {
+            context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { it.readBytes() }
+        }.getOrNull() ?: return null
+    return runCatching { shrinkImage(raw) }.getOrDefault(raw)
+}
+
+/** 按最长边采样解码并重新编码；已经是小图时原样返回 */
+private fun shrinkImage(raw: ByteArray): ByteArray {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+    // 边界读不出来说明不是它能解的画面（比如某些 HEIC）——原样交给服务端判断
+    if (longest <= 0) return raw
+    if (longest <= MAX_IMAGE_EDGE) return raw
+    var sample = 1
+    while (longest / (sample * 2) >= MAX_IMAGE_EDGE) sample *= 2
+    val bitmap =
+        BitmapFactory.decodeByteArray(
+            raw,
+            0,
+            raw.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: return raw
+    val scaled =
+        if (maxOf(bitmap.width, bitmap.height) > MAX_IMAGE_EDGE) {
+            val ratio = MAX_IMAGE_EDGE.toFloat() / maxOf(bitmap.width, bitmap.height)
+            Bitmap
+                .createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                    (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                    true,
+                ).also { bitmap.recycle() }
+        } else {
+            bitmap
+        }
+    val out = java.io.ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+    scaled.recycle()
+    return out.toByteArray()
+}
+
+/** 发图前把最长边缩到这个像素数以内 */
+private const val MAX_IMAGE_EDGE = 1568
+
+/** 重新编码的 JPEG 质量 */
+private const val JPEG_QUALITY = 88
 
 /**
  * 按 URI 猜 MIME。

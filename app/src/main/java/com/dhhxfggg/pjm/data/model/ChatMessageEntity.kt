@@ -29,8 +29,16 @@ import androidx.room.PrimaryKey
  * @property completionTokens 这一轮消耗的输出 token；0 = 服务端没给
  * @property reasoningTokens 输出里的思考 token；0 = 服务端没给
  * @property cachedTokens 输入里命中缓存的部分（**是 [promptTokens] 的子集**）；0 = 没命中或不报
+ * @property contextTokens 最后一次请求实际喂进去的输入 token —— 也就是**上下文占用量**；
+ *   0 = 服务端没给。它与 [promptTokens] 是两个数：多步工具调用会把整段历史重发多遍，
+ *   合计值描述「这一问花了多少」，而占用量只由最后一次请求决定，两者不能互相替代。
  * @property requestRounds 这一轮一共发了几次请求（多步工具调用会 > 1）。
  *   和 token 一起显示，用户才看得懂「为什么一句话这么贵」。
+ * @property imagePath 这条用户消息附图的**文件名**（存在 [com.dhhxfggg.pjm.domain.ai.ChatImageStore]
+ *   管理的目录里），null = 没有图。存文件名而不是图片本身：
+ *   聊天记录是**整段一次读出**的，图片塞进同一行会让每次回读都把全部图片
+ *   重新搬进内存；存成文件则只有真正要显示的那几张会被读到。
+ *   存文件名而不是绝对路径：应用数据目录可能整体搬家，绝对路径会失效。
  */
 @Entity(
     tableName = "chat_messages",
@@ -59,4 +67,6 @@ data class ChatMessageEntity(
     val reasoningTokens: Int = 0,
     val requestRounds: Int = 0,
     val cachedTokens: Int = 0,
+    val contextTokens: Int = 0,
+    val imagePath: String? = null,
 )

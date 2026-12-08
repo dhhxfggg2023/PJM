@@ -12,12 +12,14 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -168,7 +170,9 @@ class ChatViewModel
                         lastUsage =
                             lastUsageMsg?.let { m ->
                                 AiTokenUsage(
-                                    promptTokens = m.promptTokens,
+                                    // 占用量优先取单独那一列；早于这一列存在的旧消息
+                                    // 只能退回合计值 —— 那会偏大，但比显示 0 诚实。
+                                    promptTokens = m.contextTokens.takeIf { it > 0 } ?: m.promptTokens,
                                     completionTokens = m.completionTokens,
                                     reasoningTokens = m.reasoningTokens,
                                     cachedTokens = m.cachedTokens,
@@ -209,6 +213,10 @@ class ChatViewModel
          * ### 为什么流式正文**不**进 [UiState]
          * 见类注释。消息列表与流式正文是两个独立的数据源，
          * 界面各订阅各的。
+         *
+         * ### 忙判断必须在协程外同步完成
+         * 只靠协程里那条 `isBusy = true` 挡不住连点：两次点击都在协程真正开始前
+         * 通过了检查。所以这里先用 [sendJob] 做一次同步占位，协程里只负责收尾。
          */
         fun send(
             text: String,
@@ -218,7 +226,8 @@ class ChatViewModel
             val trimmed = text.trim()
             // 只有图没有字也是合法请求，所以判定条件是「有字或有图」。
             // 但两者都空时直接返回 —— 那是误触。
-            if ((trimmed.isEmpty() && imageBytes == null) || _state.value.isBusy) return
+            if (trimmed.isEmpty() && imageBytes == null) return
+            if (sendJob?.isActive == true || _state.value.isBusy) return
             sendJob =
                 viewModelScope.launch {
                     _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
@@ -239,11 +248,6 @@ class ChatViewModel
                             chatService.setSessionPersona(created.id, pendingPersona)
                         }
                     }
-                    // 立刻回读一次历史：**用户的提问要马上出现在界面上**。
-                    // 等请求结束再回读的话，提问会跟回答一起出现 ——
-                    // 用户看到的是「我问了一句，然后凭空冒出一大段回答」，
-                    // 少了一条提问这件事根本看不出来。
-                    refreshMessages(sessionId)
                     val result =
                         chatService.send(
                             sessionId = sessionId,
@@ -259,6 +263,12 @@ class ChatViewModel
                                 buffer.reset()
                                 _streaming.value = ""
                             },
+                            // 提问一旦落库就通知界面回读 —— 见 [ChatService.send] 的回调说明。
+                            // 用户要**立刻**看到自己那句话；等请求结束再回读的话，
+                            // 提问会跟回答一起出现，用户只看到「凭空冒出一大段回答」。
+                            onUserMessageStored = { storedSessionId ->
+                                refreshMessages(storedSessionId)
+                            },
                         )
                     // 最后一次发布：把缓冲里剩下的全发出去，不能漏尾巴
                     flushStreaming()
@@ -271,18 +281,30 @@ class ChatViewModel
         /**
          * 重新读一次会话里的消息。
          *
-         * 单独抽出来是因为有两个地方需要它：发送后立刻回读（让提问马上出现），
+         * 单独抽出来是因为有两个地方需要它：提问落库后的回读（让它马上出现），
          * 以及请求结束后的回读（让回答入库后出现）。
          */
         private suspend fun refreshMessages(sessionId: String) {
             _state.update { it.copy(messages = chatService.messages(sessionId)) }
         }
 
+        /**
+         * 读一张聊天附图。
+         *
+         * 界面拿到的是文件名，字节要在这里按需读 —— 见 `ChatImageStore` 的说明。
+         * 放到 IO 线程：列表随手一滚会同时要好几张，同步读会卡住主线程。
+         */
+        suspend fun imageOf(name: String): ByteArray? = withContext(Dispatchers.IO) { chatService.loadImage(name) }
+
         /** 处理一次请求的结果：成功重载消息，失败/不可用分别落到对应状态 */
         private suspend fun applyResult(
             result: ChatService.ChatResult,
             sessionId: String,
         ) {
+            // 会话已经切走或删掉了：这段结果属于另一个会话，落到当前界面上会串台。
+            // 典型场景是「生成到一半删掉这个会话」—— 结果晚到一步，
+            // 会把一段回答或一条错误塞进刚新建的空会话里。
+            if (_state.value.sessionId != sessionId) return
             when (result) {
                 is ChatService.ChatResult.Success -> {
                     // 回答已经落库，所以**清掉流式气泡** ——
@@ -296,7 +318,10 @@ class ChatViewModel
                             // 最近一轮的用量：顶栏/尾行显示「这一问花了多少」。
                             // 不累积到会话级 —— 用户问的是「这一问」，
                             // 而历史累计值没法归因到某条回答。
-                            lastUsage = result.usage.takeIf { u -> u.hasData },
+                            //
+                            // 上下文占用取**最后一次请求**的输入量，不是整轮合计：
+                            // 多步工具调用会把历史重发多遍，合计值远大于真实占用。
+                            lastUsage = result.contextUsage.takeIf { u -> u.hasData } ?: result.usage.takeIf { u -> u.hasData },
                             lastRounds = result.rounds,
                             // 推理模型把额度全花在思考上、正文为空时，
                             // 必须明确告诉用户「这不是完整答案」，而不是让他对着
@@ -329,11 +354,11 @@ class ChatViewModel
         /**
          * 重新生成某条助手消息的回答。
          *
-         * @param messageId 要重新生成的助手消息 id
+         * 忙判断与 [send] 同理，必须在协程外同步做掉。
          */
         fun regenerate(messageId: Long) {
             val sessionId = _state.value.sessionId ?: return
-            if (_state.value.isBusy) return
+            if (sendJob?.isActive == true || _state.value.isBusy) return
             sendJob =
                 viewModelScope.launch {
                     _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
@@ -395,6 +420,12 @@ class ChatViewModel
         /** 删除会话 */
         fun deleteSession(sessionId: String) {
             viewModelScope.launch {
+                // 删的正是正在生成的那个会话：先停掉再删。
+                //
+                // 不停的话，请求结束时那条回答的插入会撞上已经被删掉的外键，
+                // 在协程里抛 `SQLiteConstraintException` —— 崩溃点离「点删除」
+                // 隔了几十秒，日志里完全看不出关联。
+                if (_state.value.sessionId == sessionId) stop()
                 chatService.deleteSession(sessionId)
                 if (_state.value.sessionId == sessionId) newSession()
                 _sessions.value = chatService.sessions()
@@ -404,6 +435,8 @@ class ChatViewModel
         /** 清空全部聊天记录 */
         fun clearAll() {
             viewModelScope.launch {
+                // 同上：正在生成时清空，回答落库同样会撞外键。
+                stop()
                 chatService.clearAll()
                 newSession()
                 _sessions.value = chatService.sessions()

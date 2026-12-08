@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
+import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
@@ -12,6 +13,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
+import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
@@ -146,6 +148,7 @@ class ChatServiceTest {
                 policyStore = policyStore,
                 personaStore = AiPersonaStore(context),
                 searchStore = SearchSettingsStore(context),
+                imageStore = ChatImageStore(context),
             )
         return chatService to registry
     }
@@ -226,5 +229,84 @@ class ChatServiceTest {
             assertEquals("list_cabinet", toolMessage.toolName)
             // 原生 tool 消息必须带 toolCallId，否则回喂时部分服务端直接 400
             assertTrue("工具结果必须带调用标识", !toolMessage.toolCallId.isNullOrBlank())
+        }
+
+    @Test
+    fun latestMessages_returnsMostRecentInChronologicalOrder() =
+        runBlocking {
+            // 「最近 N 条」必须是最近的 N 条。正序 + LIMIT 拿到的是最早的那批，
+            // 结果是模型看不到本轮提问，只会接着很久以前的话题聊。
+            val dao = db.chatDao()
+            val session = service().first.createSession("会话")
+            repeat(5) { index ->
+                dao.insertMessage(
+                    ChatMessageEntity(
+                        sessionId = session.id,
+                        role = "user",
+                        content = "第${index + 1}句",
+                        createdAt = index.toLong(),
+                    ),
+                )
+            }
+
+            val latest = dao.latestMessages(session.id, 3)
+            // DAO 本身按倒序返回（SQL 层就是 DESC），翻正序是调用方的事
+            assertEquals(listOf("第5句", "第4句", "第3句"), latest.map { it.content })
+            assertEquals(
+                listOf("第3句", "第4句", "第5句"),
+                latest.asReversed().map { it.content },
+            )
+        }
+
+    @Test
+    fun send_invokesUserMessageCallbackBeforeAsking() =
+        runBlocking {
+            // 提问落库后要立刻回调，界面才能马上显示这句话。
+            // 回调晚于请求的话，用户要等整段回答生成完才看到自己问了什么。
+            val (service, _) = service()
+            val session = service.createSession("你好")
+            var stored = false
+            service.send(
+                sessionId = session.id,
+                text = "你好",
+                onUserMessageStored = { stored = true },
+            )
+            assertTrue("提问落库后必须回调", stored)
+        }
+
+    @Test
+    fun send_storesImageAndRegenerateReusesIt() =
+        runBlocking {
+            // 重生成要发**同一张图**。图片来源是相册选择器给的临时 URI，
+            // 不把字节存下来，重进应用后就再也取不到了。
+            val provider = ToolProposingProvider()
+            val (service, _) = service(provider)
+            val session = service.createSession("看图")
+            val image = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+            service.send(session.id, "这是什么", image, "image/jpeg")
+
+            val userMessage = service.messages(session.id).first { it.role == "user" }
+            assertTrue("用户消息必须记住自己的图", !userMessage.imagePath.isNullOrBlank())
+            assertTrue("图必须真的落了盘", service.loadImage(userMessage.imagePath!!) != null)
+
+            val assistantId = service.messages(session.id).last { it.role == "assistant" }.id
+            service.regenerate(session.id, assistantId)
+            // 重生成后那条图片记录仍指向同一个文件，说明它没有被删
+            assertTrue(service.loadImage(userMessage.imagePath!!) != null)
+        }
+
+    @Test
+    fun deleteSession_removesItsImageFiles() =
+        runBlocking {
+            val (service, _) = service()
+            val session = service.createSession("看图")
+            val image = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 9, 9)
+            service.send(session.id, "看图", image, "image/jpeg")
+            val name = service.messages(session.id).first { it.role == "user" }.imagePath!!
+            assertTrue(service.loadImage(name) != null)
+
+            service.deleteSession(session.id)
+            // 记录没了、图还在的话，应用目录会单调增长
+            assertTrue("删会话必须一并删掉附图", service.loadImage(name) == null)
         }
 }

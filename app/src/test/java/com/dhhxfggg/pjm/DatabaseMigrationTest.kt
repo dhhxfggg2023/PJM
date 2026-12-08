@@ -212,6 +212,50 @@ class DatabaseMigrationTest {
     }
 
     /**
+     * v24 → v25：聊天消息新增 `contextTokens` 与 `imageBytes`，且老行可读。
+     *
+     * ### 为什么这两列必须是「有默认值的加列」
+     * `contextTokens` 是 `Int` 非空，给 NULL 会让 Room 读回时抛异常；
+     * `imageBytes` 是 `ByteArray?`，NULL 正好表示「这条消息没有图」。
+     * 两列都只是新增，不改变任何既有列的含义 —— 老数据迁移后仍然完整。
+     */
+    @Test
+    fun migration24To25_addsContextTokensAndImageBytes() {
+        val raw = db.openHelper.writableDatabase
+        // 降回 v24 形态：没有这两列
+        raw.execSQL("DROP TABLE IF EXISTS `chat_messages_v24`")
+        raw.execSQL(
+            "CREATE TABLE `chat_messages_v24` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`sessionId` TEXT NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `source` TEXT NOT NULL, `toolName` TEXT, " +
+                "`toolCallId` TEXT, `reasoning` TEXT, `promptTokens` INTEGER NOT NULL DEFAULT 0, " +
+                "`completionTokens` INTEGER NOT NULL DEFAULT 0, `reasoningTokens` INTEGER NOT NULL DEFAULT 0, " +
+                "`requestRounds` INTEGER NOT NULL DEFAULT 0, `cachedTokens` INTEGER NOT NULL DEFAULT 0)",
+        )
+        raw.execSQL("DROP TABLE `chat_messages`")
+        raw.execSQL("ALTER TABLE `chat_messages_v24` RENAME TO `chat_messages`")
+        raw.execSQL(
+            "INSERT INTO `chat_messages` (sessionId, role, content, createdAt, source, promptTokens, completionTokens) " +
+                "VALUES ('s1', 'assistant', '老回答', 1700000000000, 'remote', 500, 30)",
+        )
+
+        val migration = AppDatabase.MIGRATIONS.first { it.endVersion == 25 }
+        migration.migrate(raw)
+
+        raw.query("SELECT content, promptTokens, completionTokens, contextTokens, imagePath FROM chat_messages").use { cursor ->
+            assertTrue("老行必须仍然可读", cursor.moveToFirst())
+            assertEquals("老回答", cursor.getString(0))
+            assertEquals("既有用量列不能被改动", 500, cursor.getInt(1))
+            assertEquals(30, cursor.getInt(2))
+            // 老行没有「最后一次请求」这个概念，0 = 不知道，界面据此不显示占用率。
+            // 这一列非空，所以既要等于 0，也不能是 NULL。
+            assertEquals(0, cursor.getInt(3))
+            assertFalse("contextTokens 不能是 NULL", cursor.isNull(3))
+            assertTrue("老行没有图，这一列必须是 NULL", cursor.isNull(4))
+        }
+    }
+
+    /**
      * v20 → v21：聊天消息表新增四列 token 用量，且**老行为 0 而不是 NULL**。
      *
      * ### 为什么 0 与 NULL 的区别要钉住

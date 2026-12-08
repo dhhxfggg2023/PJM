@@ -2,7 +2,9 @@ package com.dhhxfggg.pjm.domain.ai
 
 import android.content.Context
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.callAwait
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -272,10 +274,16 @@ class RemoteAiProvider(
         return if (stream) streamOnce(httpRequest, onDelta) else nonStreamOnce(httpRequest)
     }
 
-    /** 非流式的一次调用：降级的最后一档用它（个别网关根本不支持 SSE） */
-    private fun nonStreamOnce(httpRequest: Request): Attempt =
+    /**
+     * 非流式的一次调用：降级的最后一档用它（个别网关根本不支持 SSE）。
+     *
+     * 走 [callAwait] 而不是阻塞式的 `execute()`：取消要能真的落到连接上。
+     * 协程取消本身是 [CancellationException]，它必须**原样抛出** ——
+     * 被下面的 catch 转成 [AiResult.Failed] 就成了「用户已放弃、界面却收到一条错误」。
+     */
+    private suspend fun nonStreamOnce(httpRequest: Request): Attempt =
         try {
-            client.newCall(httpRequest).execute().use { response ->
+            client.callAwait(httpRequest).use { response ->
                 if (!response.isSuccessful) {
                     val detail = runCatching { response.body?.string()?.take(300) }.getOrNull().orEmpty()
                     Attempt(
@@ -289,7 +297,7 @@ class RemoteAiProvider(
                     val text = parseNonStreaming(raw)
                     // 有工具提议时正文可能是空的：那是「模型要先查再答」，不是空响应。
                     if (calls.isEmpty() && text.isBlank()) {
-                        Attempt(AiResult.Failed("服务返回了空内容"))
+                        Attempt(AiResult.Failed(EMPTY_RESPONSE_MESSAGE))
                     } else {
                         val usage =
                             runCatching {
@@ -299,6 +307,9 @@ class RemoteAiProvider(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            // 取消不是失败：原样抛出，让调用方（含上层的 withContext）看到取消本身。
+            throw e
         } catch (e: Exception) {
             PjmLogger.e(TAG, "AI 调用失败", e)
             Attempt(AiResult.Failed(message = describeNetworkFailure(e), cause = e))
@@ -398,6 +409,32 @@ class RemoteAiProvider(
                 usage = usage.get(),
             )
 
+        // 这一轮是否拿到了可用内容：正文、推理、工具提议**任一**非空就算。
+        // 只有工具提议、没有正文是合法的（模型要先查再答），不能判成空响应。
+        fun hasContent(): Boolean = collected.isNotEmpty() || reasoning.isNotEmpty() || finishCalls().isNotEmpty()
+
+        /**
+         * 一轮结束时的统一判定：正文、推理、工具提议三者**全空**即为空响应。
+         *
+         * `[DONE]`、正常断开、失败三处收尾都走这里，避免三个地方各写一份条件而漂移。
+         * 全空时**不能**交 [AiResult.Success]：正文是空串的成功结果在上层看来和
+         * 「模型回了空话」无法区分，界面既没有回答也没有报错。
+         *
+         * @param emptyFailure 三者全空时返回的结果。有更具体原因的分支（HTTP 状态码、
+         *   网络异常）把它传进来，免得统一文案盖掉真正的线索。
+         */
+        fun finishResult(emptyFailure: AiResult = AiResult.Failed(EMPTY_RESPONSE_MESSAGE)): AiResult =
+            if (hasContent()) {
+                success()
+            } else {
+                emptyFailure
+            }
+
+        // 当前这条 SSE 连接。收到 `[DONE]` 后要主动 cancel()：服务端发完 `[DONE]`
+        // 未必立刻断开，不关就一直挂到 readTimeout；服务端之后再推事件，
+        // 还会往一个已经结束的会话里追加内容。
+        var activeSource: EventSource? = null
+
         val outcome =
             suspendCancellableCoroutine { continuation ->
                 val listener =
@@ -430,7 +467,10 @@ class RemoteAiProvider(
                         ) {
                             // [DONE] 表示流结束
                             if (data.trim() == DONE_MARKER) {
-                                resumeOnce(continuation, success())
+                                resumeOnce(continuation, finishResult())
+                                // 恢复之后再关连接：cancel() 会回调 onFailure，
+                                // 而 resumeOnce 已判过 isActive，不会重复恢复。
+                                activeSource?.cancel()
                                 return
                             }
                             val chunk = parseChunk(data)
@@ -455,11 +495,7 @@ class RemoteAiProvider(
 
                         override fun onClosed(eventSource: EventSource) {
                             // 服务没发 [DONE] 就断开：已收到的内容仍然算结果
-                            if (collected.isNotEmpty() || reasoning.isNotEmpty()) {
-                                resumeOnce(continuation, success())
-                            } else {
-                                resumeOnce(continuation, AiResult.Failed("连接已断开，未收到内容"))
-                            }
+                            resumeOnce(continuation, finishResult(AiResult.Failed("连接已断开，未收到内容")))
                         }
 
                         override fun onFailure(
@@ -467,37 +503,34 @@ class RemoteAiProvider(
                             t: Throwable?,
                             response: Response?,
                         ) {
-                            if (collected.isNotEmpty() || reasoning.isNotEmpty()) {
-                                resumeOnce(continuation, success())
-                            } else {
-                                // 有响应体就说明是 HTTP 层的拒绝（可能是 4xx），
-                                // 而不是网络断了 —— 这一支同样要参与降级判断。
-                                val code = response?.code ?: 0
-                                val detail =
-                                    runCatching { response?.body?.string()?.take(300) }
-                                        .getOrNull()
-                                        .orEmpty()
-                                if (code > 0) {
-                                    rejectStatus.set(code)
-                                    rejectDetail.set(detail)
-                                }
-                                resumeOnce(
-                                    continuation,
-                                    AiResult.Failed(
-                                        message =
-                                            when {
-                                                code > 0 -> serverMessage(code, detail)
-                                                t is Exception -> describeNetworkFailure(t)
-                                                else -> t?.message ?: "连接失败"
-                                            },
-                                        cause = t,
-                                    ),
-                                )
+                            // 有响应体就说明是 HTTP 层的拒绝（可能是 4xx），
+                            // 而不是网络断了 —— 这一支同样要参与降级判断。
+                            val code = response?.code ?: 0
+                            val detail =
+                                runCatching { response?.body?.string()?.take(300) }
+                                    .getOrNull()
+                                    .orEmpty()
+                            if (code > 0) {
+                                rejectStatus.set(code)
+                                rejectDetail.set(detail)
                             }
+                            val failure =
+                                AiResult.Failed(
+                                    message =
+                                        when {
+                                            code > 0 -> serverMessage(code, detail)
+                                            t is Exception -> describeNetworkFailure(t)
+                                            else -> t?.message ?: "连接失败"
+                                        },
+                                    cause = t,
+                                )
+                            // 已经吐过内容时这里会返回成功：这次错误只是收尾。
+                            resumeOnce(continuation, finishResult(failure))
                         }
                     }
                 val factory = EventSources.createFactory(client)
                 val eventSource = factory.newEventSource(httpRequest, listener)
+                activeSource = eventSource
                 continuation.invokeOnCancellation { eventSource.cancel() }
             }
         val status = rejectStatus.get()
@@ -792,6 +825,14 @@ class RemoteAiProvider(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val TAG = "RemoteAiProvider"
         private const val DONE_MARKER = "[DONE]"
+
+        /**
+         * 一条响应里正文、推理、工具提议三者全空时的统一文案。
+         *
+         * 这种情况必须走失败而不是成功：空正文的成功结果在上层看起来和「模型回了空话」
+         * 一样，界面既没有回答也没有报错。
+         */
+        private const val EMPTY_RESPONSE_MESSAGE = "服务返回了空内容"
 
         /**
          * `max_tokens` 的下限。

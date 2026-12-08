@@ -244,8 +244,8 @@
     <string name="chat_image_pending">Image pending</string>
     <string name="chat_image_attached">The image goes out with your next message</string>
     <string name="chat_image_remove">Remove this image</string>
+    <string name="chat_image_sent">Attached image</string>
     <string name="chat_image_read_failed">Could not read that image</string>
-    <string name="chat_image_model_unsupported">This model cannot read images. Switch to a multimodal model.</string>
     <string name="chat_send">Send</string>
     <string name="chat_empty_title">Ask something</string>
     <string name="chat_empty_hint">Tap one to fill the input — edit it before sending</string>

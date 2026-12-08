@@ -5,6 +5,8 @@ import com.dhhxfggg.pjm.domain.ai.ToolOutputLimit
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.callAwait
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -49,11 +51,15 @@ class ReadWebPageTool
     constructor(
         private val settingsStore: SearchSettingsStore,
     ) : AiTool {
+        // 两个超时各管一段：connectTimeout 管「连不上」，callTimeout 管「连上了但很久
+        // 都没完整结束」。整体上限比只卡读超时更符合用户预期 —— 连接、写请求、读响应
+        // 共用这 20 秒；超时后这次 call 会被自动取消，与 callAwait 的取消是同一套语义。
+        // 别把 readTimeout 加回来当兜底：两者同时存在时，整体时长会变得不可预期。
         private val client =
             OkHttpClient
                 .Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(25, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS)
                 .build()
 
         override val name: String = "read_web_page"
@@ -97,12 +103,15 @@ class ReadWebPageTool
                 return ToolEnvelope.Error(toolName = name, message = "链接过长（超过 $MAX_URL_CHARS 字符）。")
             }
 
-            // 网络请求是阻塞调用，放到 IO 线程。
+            // 请求在 callAwait 里挂起，但拿到响应后读响应体仍是阻塞读，所以整段留在 IO 线程。
             // 提前返回统一放在下面的私有函数里 —— 在协程块内提前 return
             // 会让 withContext 的返回类型推断成 Unit，编译器报类型不匹配。
             return withContext(Dispatchers.IO) {
                 runCatching { read(url) }
                     .getOrElse { e ->
+                        // 取消不是失败：原样抛出，协程才会被标记为已取消，
+                        // 用户也不会收到一条假的「读取失败」。
+                        if (e is CancellationException) throw e
                         PjmLogger.w(TAG, "读取网页失败", e)
                         ToolEnvelope.Error(
                             toolName = name,
@@ -138,7 +147,7 @@ class ReadWebPageTool
         }
 
         /** 按官方抓取接口取正文：`{"url": "..."}` → `{"title","content"}` */
-        private fun fetchDeepSeek(
+        private suspend fun fetchDeepSeek(
             apiKey: String,
             url: String,
         ): PageOutcome {
@@ -157,7 +166,7 @@ class ReadWebPageTool
         }
 
         /** 按提取接口取正文：`{"urls":["..."]}` → `results[0].raw_content` */
-        private fun extractTavily(
+        private suspend fun extractTavily(
             apiKey: String,
             url: String,
         ): PageOutcome {
@@ -194,8 +203,9 @@ class ReadWebPageTool
          *
          * 整段（**包括建请求**）都包在 runCatching 里：`Request.Builder().url(...)`
          * 遇到非法地址会直接抛，而它是普通异常 —— 在协程里抛出就一路冒到调用方。
+         * 但取消必须放行：它同样以异常形式出现，却被接住就变成了假失败。
          */
-        private fun post(
+        private suspend fun post(
             endpoint: String,
             apiKey: String,
             body: String,
@@ -210,7 +220,9 @@ class ReadWebPageTool
                         .header("Content-Type", "application/json")
                         .post(body.toRequestBody(JSON_MEDIA_TYPE))
                         .build()
-                client.newCall(request).execute().use { response ->
+                // 必须用 callAwait：它能在协程取消时把这次请求真正取消掉，
+                // 用户点「停止」后不会继续跑到超时、也不会再写一条结果。
+                client.callAwait(request).use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@use PageOutcome.Failure(failureReason(response.code, text))
@@ -218,6 +230,7 @@ class ReadWebPageTool
                     parse(text)
                 }
             }.getOrElse { e ->
+                if (e is CancellationException) throw e
                 PjmLogger.w(TAG, "抓取网页请求失败", e)
                 PageOutcome.Failure("抓取网页请求失败：" + (e.message ?: e.javaClass.simpleName))
             }

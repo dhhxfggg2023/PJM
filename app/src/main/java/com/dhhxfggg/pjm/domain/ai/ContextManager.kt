@@ -43,6 +43,19 @@ object ContextManager {
     )
 
     /**
+     * 一条要进摘要的旧消息。
+     *
+     * @property speaker 谁说的（「用户」/「助手」）。**由角色显式给出**，不靠推断：
+     *   按正文内容猜说话人在用户重复同一句话时会判错，
+     *   而摘要是回喂给模型的，判错等于让它以为某个问题是自己问的。
+     * @property text 正文
+     */
+    data class SummaryLine(
+        val speaker: String,
+        val text: String,
+    )
+
+    /**
      * 把消息序列切成**轮次**。
      *
      * 一轮 = 一个用户输入 + 其后所有的助手/工具消息，直到下一个用户输入为止。
@@ -78,12 +91,13 @@ object ContextManager {
      * @param items 全部历史，按时间顺序
      * @param isNewRound 判断这一项是否开启新一轮
      * @param keepRecent 保底保留的最近轮数
-     * @param describe 取一条消息的正文（用于摘要）
+     * @param summarize 把一条旧消息转成摘要行；**返回 null 表示这一条不进摘要**。
+     *   工具输出必须返回 null —— 见 [compress] 的说明。
      */
     fun <T> pack(
         items: List<T>,
         isNewRound: (T) -> Boolean,
-        describe: (T) -> String,
+        summarize: (T) -> SummaryLine?,
         keepRecent: Int = KEEP_RECENT_TURNS,
     ): Packed<T> {
         if (items.size <= keepRecent) {
@@ -101,7 +115,7 @@ object ContextManager {
         val recent = recentRounds.flatten()
         return Packed(
             items = recent,
-            summary = compress(older.map(describe)),
+            summary = compress(older.mapNotNull(summarize)),
         )
     }
 
@@ -111,24 +125,32 @@ object ContextManager {
      * 格式刻意做成**逐条列举**而不是一段话：
      * 模型看「用户问过 X、模型答过 Y」比看一段概括更容易接上话。
      *
-     * @param texts 每条消息的正文
+     * ### 说话人必须由调用方给出
+     * 摘要会作为 **user 角色**的消息回喂给模型。里面若把助手的话标成用户说的，
+     * 模型会把上一轮自己的结论当成用户的要求，顺着往下「再确认一遍」。
+     * 按正文内容猜说话人在用户重复同一句话时必然判错，所以这里不接受裸文本。
+     *
+     * ### 工具输出不进摘要
+     * 摘要整体是一条 user 消息，工具输出混进去就等于把它降级成「用户说的话」——
+     * 那正是注入防护要堵的口子。调用方对工具行返回 null 把它们挡在外面。
+     *
+     * @param lines 每条要进摘要的消息（已含说话人）
      */
-    fun compress(texts: List<String>): String? {
-        if (texts.isEmpty()) return null
-        val lines =
-            texts.mapNotNull { raw ->
+    fun compress(lines: List<SummaryLine>): String? {
+        if (lines.isEmpty()) return null
+        val rendered =
+            lines.mapNotNull { line ->
                 val first =
-                    raw
+                    line.text
                         .replace(Regex("\\s+"), " ")
                         .trim()
                         .take(SUMMARY_HEAD_CHARS)
                         .takeIf { it.isNotEmpty() }
                         ?: return@mapNotNull null
-                val who = if (raw == texts.firstOrNull()) "用户" else "助手"
-                "- $who：$first" + if (first.length >= SUMMARY_HEAD_CHARS) "…" else ""
+                "- ${line.speaker}：$first" + if (first.length >= SUMMARY_HEAD_CHARS) "…" else ""
             }
-        if (lines.isEmpty()) return null
-        return "（以下是较早对话的摘要）\n" + lines.joinToString("\n")
+        if (rendered.isEmpty()) return null
+        return "（以下是较早对话的摘要）\n" + rendered.joinToString("\n")
     }
 
     /**

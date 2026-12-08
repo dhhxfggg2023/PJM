@@ -69,8 +69,19 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY id ASC")
     suspend fun messages(sessionId: String): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY id ASC LIMIT :limit")
-    suspend fun recentMessages(
+    /**
+     * 最近 [limit] 条消息，**按时间倒序**返回。
+     *
+     * ### 为什么是倒序取
+     * `ORDER BY id ASC LIMIT n` 取到的是**最早**的 n 条：会话一旦超过 n 条，
+     * 刚发出的那句提问就不在结果里了 —— 模型收不到本轮问题，只会顺着很久以前的
+     * 话题继续聊，而界面上一切正常，看不出少了什么。
+     *
+     * 倒序取才是「最近」。调用方拿到后要 [asReversed] 成正序再装配请求，
+     * 因为消息顺序对模型是有意义的。
+     */
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY id DESC LIMIT :limit")
+    suspend fun latestMessages(
         sessionId: String,
         limit: Int,
     ): List<ChatMessageEntity>
@@ -81,6 +92,15 @@ interface ChatDao {
         sessionId: String,
         fromId: Long,
     )
+
+    /**
+     * 某个会话里所有附图文件名。
+     *
+     * 删会话前先取走：行删掉之后就查不出这个会话有哪些图了，
+     * 对应的文件会永远留在应用目录里。
+     */
+    @Query("SELECT imagePath FROM chat_messages WHERE sessionId = :sessionId AND imagePath IS NOT NULL")
+    suspend fun imagePathsOf(sessionId: String): List<String>
 
     /** 清空全部聊天记录（一键清除用） */
     @Query("DELETE FROM chat_messages")
