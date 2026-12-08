@@ -79,6 +79,13 @@ class AiSettingsViewModel
                 }
             }
             viewModelScope.launch {
+                // 「始终允许」的工具列表：批准卡上点过之后，这里要立刻显示出来，
+                // 用户才能看到自己授权了什么、并有地方撤销。
+                policyStore.alwaysAllowed.collect { tools ->
+                    _state.update { it.copy(alwaysAllowed = tools) }
+                }
+            }
+            viewModelScope.launch {
                 // 服务摘要 = 档案列表 × 当前指针
                 combine(providerStore.profiles, providerStore.activeId) { all, id ->
                     // 用服务端给的**好看名字**（`label`）而不是请求体里那份 id：
@@ -125,6 +132,13 @@ class AiSettingsViewModel
             updatePolicy { it.copy(allowDelete = allow) }
         }
 
+        /** 撤销全部「始终允许」授权：下次这些工具会重新弹卡问人 */
+        fun clearAlwaysAllowed() {
+            viewModelScope.launch {
+                runCatching { policyStore.clearAlwaysAllowed() }
+            }
+        }
+
         /**
          * 清除全部对话记录。
          *
@@ -153,6 +167,8 @@ class AiSettingsViewModel
         data class UiState(
             /** 当前授权范围 */
             val policy: AgentPolicy = AgentPolicy(),
+            /** 用户点过「始终允许」、以后不再弹卡的工具名 */
+            val alwaysAllowed: Set<String> = emptySet(),
             /** 全部人格 + 默认指针 */
             val personaBook: AiPersonaBook = AiPersonaBook.INITIAL,
             /** 当前生效的服务摘要（名称 · 模型）；未配置时为 null */

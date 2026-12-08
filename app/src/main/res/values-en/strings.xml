@@ -268,7 +268,7 @@
     <string name="ai_key_saved">API key saved</string>
     <string name="ai_key_save_failed">Could not save the API key</string>
     <string name="ai_group_permission">Permissions</string>
-    <string name="ai_desc_permission_intro">Three tiers grouped by consequence; AI only acts when you nod. A tier you turn off does not exist; an enabled tier still asks before each run (listing files aside).</string>
+    <string name="ai_desc_permission_intro">Three tiers grouped by consequence. A tier you turn off does not exist; an enabled tier asks before each run. To stop asking for a frequent action, tap "Always allow this action" on its card; you can revoke it here later (listing files is always silent).</string>
     <string name="ai_allow_read">Read your files</string>
     <string name="ai_desc_allow_read">The listing, file contents and the diagnostic log. The listing is answered directly; reading contents asks every time.</string>
     <string name="ai_allow_modify">Modify data</string>
@@ -278,9 +278,12 @@
     <string name="ai_approval_title">AI wants to run a step</string>
     <string name="ai_approval_action_class">Action category: %1$s</string>
     <string name="ai_approval_arguments">Arguments it will pass</string>
+    <string name="ai_clear_always_allowed">Revoke always-allow grants</string>
+    <string name="ai_always_allowed_count">%1$d actions remembered, no longer asking</string>
+    <string name="ai_approval_always">Always allow this action</string>
     <string name="ai_approval_allow">Allow this once</string>
     <string name="ai_approval_deny">Deny</string>
-    <string name="ai_approval_once_hint">This allows one run only; it will ask again next time. To stop being asked, enable the category under Permissions above.</string>
+    <string name="ai_approval_once_hint">This allows one run only; it will ask again next time. To stop being asked, tap "Always allow this action" above.</string>
     <string name="ai_group_history">Conversation history</string>
     <string name="ai_personas_title">Personas</string>
     <string name="ai_personas_manage">Manage personas</string>

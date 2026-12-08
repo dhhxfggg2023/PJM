@@ -14,13 +14,17 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiTool
  * - [Decision.NeedsApproval]：先把提议交给用户，用户点确认后才执行
  * - [Decision.Rejected]：不执行，把理由回给模型（让它改用别的方式）
  *
- * ### 批准是**一次性**的
- * 用户点一次「允许」只放行这一次调用，不是给该类别开一个长期开关。
- * 长期开关在设置页（[AgentPolicy]）里，两者的语义不同：
- * 一个是「这次可以」，一个是「以后都不用问」。
+ * ### 批准可以是「一次」也可以是「以后都不问」
+ * 用户点「允许」只放行这一次；点「始终允许此操作」会把工具名记进
+ * [AgentPolicyStore]，以后同名工具直接放行。两种选择都保留：
+ * 谨慎的操作仍可逐次确认，常用的操作免打扰。
+ *
+ * [alwaysAllowed] 由调用方从持久化存储读出后传入 —— 闸门本身不读存储，
+ * 保持「确定性本地规则」的身份，方便单测。
  */
 class PolicyGate(
     private val policy: AgentPolicy,
+    private val alwaysAllowed: Set<String> = emptySet(),
 ) {
     /** 裁决结果 */
     sealed class Decision {
@@ -49,7 +53,14 @@ class PolicyGate(
     fun decide(tool: AiTool): Decision =
         when (policy.decisionFor(tool.actionClass)) {
             AgentPolicy.Verdict.Silent -> Decision.Allowed
-            AgentPolicy.Verdict.Approval -> Decision.NeedsApproval(toolName = tool.name, summary = summaryFor(tool))
+            // 用户点过「始终允许」的工具直接放行，不再弹卡。
+            // 拒绝档优先级最高：即使用户曾经允许，把开关关掉后也立即生效。
+            AgentPolicy.Verdict.Approval ->
+                if (tool.name in alwaysAllowed) {
+                    Decision.Allowed
+                } else {
+                    Decision.NeedsApproval(toolName = tool.name, summary = summaryFor(tool))
+                }
             AgentPolicy.Verdict.Reject -> Decision.Rejected(reason = reasonFor(tool.actionClass))
         }
 

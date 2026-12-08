@@ -110,7 +110,9 @@ internal fun GatewaysOverlay(
     approval?.let { pending ->
         PjmToolApprovalDialog(
             request = pending,
-            onResolve = { id, allow -> ToolApprovalBus.resolve(id = id, allow = allow) },
+            onResolve = { id, allow, remember ->
+                ToolApprovalBus.resolve(id = id, allow = allow, rememberAlways = remember)
+            },
         )
     }
     shareUris?.let { uris ->

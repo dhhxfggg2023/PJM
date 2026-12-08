@@ -166,6 +166,49 @@ class PolicyGateTest {
     }
 
     @Test
+    fun alwaysAllowed_tool_isSilentlyAllowed() {
+        // 用户点过「始终允许」的工具不再弹卡 —— 这是「授权了别一直问」的核心。
+        val tool = FakeTool("read_app_log", AiActionClass.READ_CONTENT)
+        val gate = PolicyGate(AgentPolicy(), alwaysAllowed = setOf("read_app_log"))
+        assertTrue(gate.decide(tool) is PolicyGate.Decision.Allowed)
+    }
+
+    @Test
+    fun alwaysAllowed_otherToolStillNeedsApproval() {
+        // 只记住了 read_app_log，写文件这类没记住的工具仍然要问 ——
+        // 按工具名记，不是按类别一刀切放开。
+        val gate = PolicyGate(AgentPolicy(), alwaysAllowed = setOf("read_app_log"))
+        assertTrue(
+            gate.decide(FakeTool("write_file", AiActionClass.WRITE_CONTENT)) is PolicyGate.Decision.NeedsApproval,
+        )
+    }
+
+    @Test
+    fun alwaysAllowed_isOverriddenByTurningCategoryOff() {
+        // 安全底线：用户撤销某档授权后，之前点过「始终允许」也不能生效。
+        // 「拒绝」优先级最高，否则设置页的开关就成了摆设。
+        val gate =
+            PolicyGate(
+                AgentPolicy(allowRead = false),
+                alwaysAllowed = setOf("read_app_log"),
+            )
+        val decision = gate.decide(FakeTool("read_app_log", AiActionClass.READ_CONTENT))
+        assertTrue(decision is PolicyGate.Decision.Rejected)
+    }
+
+    @Test
+    fun alwaysAllowed_cannotUnlockSendOut() {
+        // 外发恒定拒绝，即便被（异常地）写进了 alwaysAllowed 集合也不能放行。
+        val gate =
+            PolicyGate(
+                AgentPolicy(),
+                alwaysAllowed = setOf("send_mail"),
+            )
+        val decision = gate.decide(FakeTool("send_mail", AiActionClass.SEND_OUT))
+        assertTrue(decision is PolicyGate.Decision.Rejected)
+    }
+
+    @Test
     fun policyDefaults_matchTheProductDecision() {
         // 默认三档全开，但「开」不等于免检：除元数据外都要逐次批准，外发恒定拒绝。
         val policy = AgentPolicy()

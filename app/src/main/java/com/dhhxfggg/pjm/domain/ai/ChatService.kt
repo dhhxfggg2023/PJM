@@ -8,6 +8,7 @@ import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
 import com.dhhxfggg.pjm.domain.ai.gate.ToolApprovalBus
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
@@ -162,7 +163,9 @@ class ChatService
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
         ): ChatResult {
-            val gate = PolicyGate(policyStore.load())
+            // 闸门读两处：动作类别开关 + 用户点过「始终允许」的工具名。
+            // 后者让常用的操作不再逐次弹卡（用户明确要求「授权了别一直问」）。
+            val gate = PolicyGate(policyStore.load(), policyStore.alwaysAllowed.first())
             val toolsJson = toolRegistry.toolSpecsJson()
 
             // 选提供方只有 [AiProviderRegistry.select] 一个所有者 ——
@@ -381,14 +384,19 @@ class ChatService
 
                 is PolicyGate.Decision.NeedsApproval -> {
                     // 挂起等待用户点头。超时或用户拒绝都按「不执行」处理。
-                    val allowed =
+                    val answer =
                         ToolApprovalBus.request(
                             toolName = decision.toolName,
                             summary = decision.summary,
                             arguments = call.arguments,
                             actionClassLabel = tool.actionClass.name,
                         )
-                    if (allowed) {
+                    if (answer?.allow == true) {
+                        // 用户勾了「始终允许」：先持久化，下次同名工具直接放行。
+                        // 持久化在前、执行在后：即使执行失败，授权也已经生效。
+                        if (answer.rememberAlways) {
+                            policyStore.rememberAlways(tool.name)
+                        }
                         executeTool(call, tool)
                     } else {
                         ToolEnvelope.Denied(

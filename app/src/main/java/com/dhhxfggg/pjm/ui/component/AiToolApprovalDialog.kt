@@ -37,25 +37,33 @@ import com.dhhxfggg.pjm.domain.ai.gate.ToolApprovalRequest
 @Composable
 fun PjmToolApprovalDialog(
     request: ToolApprovalRequest,
-    onResolve: (id: String, allow: Boolean) -> Unit,
+    onResolve: (id: String, allow: Boolean, rememberAlways: Boolean) -> Unit,
 ) {
     PjmAeroDialog(
         onDismissRequest = {
             // 点外部 / 返回键 = 不批准。不能默认放行 —— 误触关掉弹窗就执行写操作，
             // 等于给了一个「不知道自己同意了」的入口。
-            onResolve(request.id, false)
+            onResolve(request.id, false, false)
         },
         title = stringResource(R.string.ai_approval_title),
         confirmButton = {
             PrimaryActionButton(
                 text = stringResource(R.string.ai_approval_allow),
-                onClick = { onResolve(request.id, true) },
+                onClick = { onResolve(request.id, true, false) },
+            )
+        },
+        // 「始终允许」放在主按钮上方、用次级档：它比「这一次」更强，
+        // 所以不能被当成默认动作误点，但也不需要藏进设置页。
+        extraButton = {
+            TonalActionButton(
+                text = stringResource(R.string.ai_approval_always),
+                onClick = { onResolve(request.id, true, true) },
             )
         },
         dismissButton = {
             TextActionButton(
                 text = stringResource(R.string.ai_approval_deny),
-                onClick = { onResolve(request.id, false) },
+                onClick = { onResolve(request.id, false, false) },
             )
         },
     ) {

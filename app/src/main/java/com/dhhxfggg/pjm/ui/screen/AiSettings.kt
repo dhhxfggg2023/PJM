@@ -127,6 +127,20 @@ internal fun AiSettings(
                 checked = state.policy.allowDelete,
                 onCheckedChange = viewModel::setAllowDelete,
             )
+            // 用户点过「始终允许」的工具：列出来让他知道自己授权了什么，并可一键撤销。
+            // 没有授权项时不显示这一行 —— 空列表配一个「清除」按钮只会让人困惑。
+            if (state.alwaysAllowed.isNotEmpty()) {
+                SettingsButton(
+                    icon = iconPack.actionDelete,
+                    title = stringResource(R.string.ai_clear_always_allowed),
+                    description =
+                        stringResource(
+                            R.string.ai_always_allowed_count,
+                            state.alwaysAllowed.size,
+                        ),
+                    onClick = viewModel::clearAlwaysAllowed,
+                )
+            }
         }
 
         // ---- 对话记录 ----

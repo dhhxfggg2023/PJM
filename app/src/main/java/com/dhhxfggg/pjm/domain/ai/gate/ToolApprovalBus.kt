@@ -26,6 +26,17 @@ data class ToolApprovalRequest(
 )
 
 /**
+ * 用户的一次决定。
+ *
+ * 比裸布尔多一个 [rememberAlways]：用户可以在「允许这一次」之外
+ * 选择「以后这个操作都别问了」。-domain 层据此把工具名写进持久策略。
+ */
+data class ApprovalDecision(
+    val allow: Boolean,
+    val rememberAlways: Boolean = false,
+)
+
+/**
  * 批准与拒绝的通知通道。
  *
  * ### 为什么用一个进程级单例
@@ -49,12 +60,12 @@ object ToolApprovalBus {
     val pending: StateFlow<ToolApprovalRequest?> = _pending.asStateFlow()
 
     /** 等待中的决定。一个请求对应一个 deferred，决定后立即移除 */
-    private val waiters = mutableMapOf<String, CompletableDeferred<Boolean>>()
+    private val waiters = mutableMapOf<String, CompletableDeferred<ApprovalDecision>>()
 
     /**
      * 请求批准并**挂起等待**用户的决定。
      *
-     * @return true = 允许执行；false = 拒绝（含超时）
+     * @return null = 超时（按拒绝处理）；非 null = 用户的明确决定（含是否记住）
      */
     suspend fun request(
         toolName: String,
@@ -62,9 +73,9 @@ object ToolApprovalBus {
         arguments: String,
         actionClassLabel: String,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
-    ): Boolean {
+    ): ApprovalDecision? {
         val id = "approval-" + java.util.UUID.randomUUID()
-        val deferred = CompletableDeferred<Boolean>()
+        val deferred = CompletableDeferred<ApprovalDecision>()
         synchronized(waiters) { waiters[id] = deferred }
         _pending.value =
             ToolApprovalRequest(
@@ -75,7 +86,8 @@ object ToolApprovalBus {
                 actionClassLabel = actionClassLabel,
             )
         return try {
-            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() } == true
+            // 超时返回 null → 按拒绝处理；明确点了「始终允许」时由领域层负责持久化
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() }
         } finally {
             synchronized(waiters) { waiters.remove(id) }
             // 只清掉属于自己的那一条，避免把后来的请求误清
@@ -83,19 +95,26 @@ object ToolApprovalBus {
         }
     }
 
-    /** 界面调用：用户点了「允许」或「拒绝」 */
+    /** 界面调用：用户点了「允许」「拒绝」或「始终允许」 */
     fun resolve(
         id: String,
         allow: Boolean,
+        rememberAlways: Boolean = false,
     ) {
         val d = synchronized(waiters) { waiters[id] }
-        d?.complete(allow)
+        d?.complete(
+            ApprovalDecision(
+                allow = allow,
+                // 只有「允许」才允许记住；拒绝时勾了记住也不能生效
+                rememberAlways = allow && rememberAlways,
+            ),
+        )
     }
 
     /** 界面销毁时放弃当前请求（按拒绝处理） */
     fun cancelPending() {
         synchronized(waiters) {
-            waiters.values.forEach { it.complete(false) }
+            waiters.values.forEach { it.complete(ApprovalDecision(allow = false)) }
             waiters.clear()
         }
         _pending.value = null

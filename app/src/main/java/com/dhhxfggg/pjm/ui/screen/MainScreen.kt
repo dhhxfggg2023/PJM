@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -340,32 +341,44 @@ fun CabinetCategoryCard(
                             .crossfade(enable = true)
                             .build()
                     }
-                AsyncImage(
-                    model = coverRequest,
-                    contentDescription = null,
-                    // 封面是分类卡的「内容预览」：用户靠它认出现在这个分类里有什么。
-                    // 0.72 仍然让文字有底，但图片本身看得清；再低就变成一块纯色了。
-                    modifier = Modifier.matchParentSize().alpha(0.72f),
-                    contentScale = ContentScale.Crop,
-                )
-                // 遮罩：把封面压进卡片色调，同时**只压文字那一侧**。
+                // 封面**只占右侧**：从 42% 处裁剪到右边，左侧文字区完全不铺图。
                 //
-                // 左侧 0.70（标题、副标题、文件数都在这一侧，必须够实），
-                // 右侧 0.30（留给封面透出来，卡片才不像一块死色块）。
-                //
-                // 不透明度取**实体** surface（不含 glassColor 自带的 0.90），
-                // 因为 glassColor.copy(alpha = x) 会让两层透明度相乘（0.90 × x），
-                // 实际遮盖力与写的数字完全不符。
+                // 真机实测（Pixel_6）：用户自己的截图/海报里常带大字，
+                // 只要铺到文字区就会和分类标题叠在一起 —— 加了 0.88 的遮罩
+                // 仍会透出「BIN / PREVIEW」这类白色大字。与其不断加遮罩
+                // （加到最后封面就看不见了，等于回到纯色卡），不如干脆
+                // **在布局上隔离**：左边纯文字、右边纯封面，互不干扰。
+                Box(
+                    modifier =
+                        Modifier
+                            .matchParentSize()
+                            .clip(RoundedCornerShape(24.dp)),
+                ) {
+                    AsyncImage(
+                        model = coverRequest,
+                        contentDescription = null,
+                        // 只显示右侧 58%，贴右对齐：左侧 42% 完全不放封面。
+                        modifier =
+                            Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(0.58f)
+                                .align(Alignment.CenterEnd)
+                                .alpha(0.85f),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                // 左侧文字区：一层从 1.0 到 0 的遮罩，保证任何封面色都透不过来。
+                // 右侧封面区保留 0.15 的轻微压暗，让图片与卡片底色更融合。
                 Box(
                     modifier =
                         Modifier
                             .matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.70f),
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.30f),
-                                    ),
+                                    0f to MaterialTheme.colorScheme.surface,
+                                    0.42f to MaterialTheme.colorScheme.surface,
+                                    0.58f to MaterialTheme.colorScheme.surface.copy(alpha = 0.15f),
+                                    1f to Color.Transparent,
                                 ),
                             ),
                 )

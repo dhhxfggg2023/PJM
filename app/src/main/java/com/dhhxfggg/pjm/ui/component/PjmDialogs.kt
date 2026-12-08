@@ -38,6 +38,7 @@ private val CONTENT_MAX_HEIGHT = 420.dp
  * @param icon 标题上方的图标，null 表示不显示
  * @param confirmButton 主操作按钮
  * @param dismissButton 次要操作按钮，null 表示单按钮弹窗
+ * @param extraButton 可选的第三个动作（如「始终允许」），排在确认按钮之前
  * @param content 弹窗正文
  */
 @Composable
@@ -47,6 +48,7 @@ fun PjmAeroDialog(
     icon: (@Composable () -> Unit)? = null,
     confirmButton: @Composable () -> Unit,
     dismissButton: (@Composable () -> Unit)? = null,
+    extraButton: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Dialog(
@@ -152,6 +154,18 @@ fun PjmAeroDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    // 「始终允许」这类增强动作排在确认之前：
+                    // 最轻的「这一次」在最下方（靠近拇指、最易点），
+                    // 更强的授权往上放一层，降低误点概率。
+                    if (extraButton != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Color.Transparent,
+                        ) {
+                            extraButton()
+                        }
+                    }
+
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color.Transparent,
