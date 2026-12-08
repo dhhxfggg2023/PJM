@@ -76,6 +76,7 @@ import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
 import com.dhhxfggg.pjm.ui.screen.viewer.ArchiveBrowserScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.isBrowsableArchive
+import com.dhhxfggg.pjm.ui.theme.DarkColorScheme
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
@@ -170,92 +171,105 @@ fun MediaDetailScreen(
             entity?.let { CabinetManager.getFileFromEntity(context, it) }
         }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        when {
-            entity == null || file == null -> LoadingHint()
-            entity.isImage -> {
-                // 列表没加载完就先别建 pager：否则初始页固定在第 0 张，点开任何图都会显示错的那张
-                if (categoryFiles.isEmpty()) {
-                    ImageListLoading()
-                } else {
-                    // 列表里没有当前这张时退回「只看这一张」：clamp 到 0 会变成点 A 看 B
-                    val foundIndex = categoryFiles.indexOfFirst { it.relativePath == entity.relativePath }
+    // 查看器整块铺**纯黑**（图片/视频/音频都需要中性底，不然画面被染上主题色）。
+    //
+    // ### 为什么必须把配色也切成深色
+    // 黑底之上如果继续用浅色主题的色槽，`primary` 是 #0074BE、`error` 是 #BA1A1A、
+    // `onSurfaceVariant` 是 #546E7E —— 三个都是深色，压在纯黑上分别只有
+    // 4.24:1 / 3.25:1 / 3.91:1，而它们正被用来画歌词高亮、播放模式图标、
+    // 播放列表序号。表现就是「按钮和文字跟背景一样黑，看着很奇怪」。
+    //
+    // 这里把子树整个切到深色配色：同一批调用点不改一行，`primary` 变成 #74C6FF
+    // （11.26:1）、`error` 变成 #FFB4AB（12.37:1），压在黑上全部达标。
+    // 组件代码里本来就该用「配对色槽」而不是写死颜色 —— 这条约束在这里才真正成立。
+    MaterialTheme(colorScheme = DarkColorScheme) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            when {
+                entity == null || file == null -> LoadingHint()
+                entity.isImage -> {
+                    // 列表没加载完就先别建 pager：否则初始页固定在第 0 张，点开任何图都会显示错的那张
+                    if (categoryFiles.isEmpty()) {
+                        ImageListLoading()
+                    } else {
+                        // 列表里没有当前这张时退回「只看这一张」：clamp 到 0 会变成点 A 看 B
+                        val foundIndex = categoryFiles.indexOfFirst { it.relativePath == entity.relativePath }
+                        val startIndex =
+                            if (foundIndex < 0) {
+                                PjmLogger.w(TAG_MEDIA_VIEWER, "image not in category list, fallback to single: " + entity.relativePath)
+                                0
+                            } else {
+                                foundIndex
+                            }
+                        ImagePager(
+                            files = if (foundIndex < 0) listOf(entity) else categoryFiles,
+                            startIndex = startIndex,
+                            onBack = onBack,
+                        )
+                    }
+                }
+                FileUtils.isVideoFile(entity.name) -> {
+                    // remember：整个音频或视频列表的过滤只在 categoryFiles 变化时做一次。
+                    // 放在组合体里会让每次重组（进度更新、控制条显隐）都把整份分类列表重扫一遍。
+                    val videos =
+                        if (categoryFiles.isEmpty()) {
+                            listOf(entity)
+                        } else {
+                            remember(categoryFiles) { categoryFiles.filter { FileUtils.isVideoFile(it.name) } }
+                        }
+                    // 列表里没有当前这条时退回「只播这一条」：clamp 到 0 会变成点 A 播 B
+                    val foundIndex = videos.indexOfFirst { it.relativePath == entity.relativePath }
                     val startIndex =
                         if (foundIndex < 0) {
-                            PjmLogger.w(TAG_MEDIA_VIEWER, "image not in category list, fallback to single: " + entity.relativePath)
+                            PjmLogger.w(TAG_MEDIA_VIEWER, "video not in category list, fallback to single: " + entity.relativePath)
                             0
                         } else {
                             foundIndex
                         }
-                    ImagePager(
-                        files = if (foundIndex < 0) listOf(entity) else categoryFiles,
+                    VideoPager(
+                        files = if (foundIndex < 0) listOf(entity) else videos,
                         startIndex = startIndex,
                         onBack = onBack,
                     )
                 }
+                FileUtils.isAudioFile(entity.name) -> {
+                    val audios =
+                        if (categoryFiles.isEmpty()) {
+                            listOf(entity)
+                        } else {
+                            remember(categoryFiles) { categoryFiles.filter { FileUtils.isAudioFile(it.name) } }
+                        }
+                    // 队列里没有当前这首时退回「只播这一首」：clamp 到 0 会变成点这首放那首
+                    val foundIndex = audios.indexOfFirst { it.relativePath == entity.relativePath }
+                    val startIndex =
+                        if (foundIndex < 0) {
+                            PjmLogger.w(TAG_MEDIA_VIEWER, "audio not in category list, fallback to single: " + entity.relativePath)
+                            0
+                        } else {
+                            foundIndex
+                        }
+                    AudioViewer(
+                        file = file,
+                        title = FileUtils.normalizedDisplayName(entity),
+                        queue = if (foundIndex < 0) listOf(entity) else audios,
+                        startIndex = startIndex,
+                        onBack = onBack,
+                    )
+                }
+                FileUtils.isTextFile(entity.name) ->
+                    ReaderScreen(
+                        file = file,
+                        title = FileUtils.normalizedDisplayName(entity),
+                        onBack = onBack,
+                    )
+                // 压缩包：应用内列目录，图片与文本可直接预览（音视频等给出解压出路）
+                isBrowsableArchive(entity.name) ->
+                    ArchiveBrowserScreen(
+                        archive = file,
+                        title = FileUtils.normalizedDisplayName(entity),
+                        onBack = onBack,
+                    )
+                else -> UnsupportedViewer(file = file, onBack = onBack)
             }
-            FileUtils.isVideoFile(entity.name) -> {
-                // remember：整个音频或视频列表的过滤只在 categoryFiles 变化时做一次。
-                // 放在组合体里会让每次重组（进度更新、控制条显隐）都把整份分类列表重扫一遍。
-                val videos =
-                    if (categoryFiles.isEmpty()) {
-                        listOf(entity)
-                    } else {
-                        remember(categoryFiles) { categoryFiles.filter { FileUtils.isVideoFile(it.name) } }
-                    }
-                // 列表里没有当前这条时退回「只播这一条」：clamp 到 0 会变成点 A 播 B
-                val foundIndex = videos.indexOfFirst { it.relativePath == entity.relativePath }
-                val startIndex =
-                    if (foundIndex < 0) {
-                        PjmLogger.w(TAG_MEDIA_VIEWER, "video not in category list, fallback to single: " + entity.relativePath)
-                        0
-                    } else {
-                        foundIndex
-                    }
-                VideoPager(
-                    files = if (foundIndex < 0) listOf(entity) else videos,
-                    startIndex = startIndex,
-                    onBack = onBack,
-                )
-            }
-            FileUtils.isAudioFile(entity.name) -> {
-                val audios =
-                    if (categoryFiles.isEmpty()) {
-                        listOf(entity)
-                    } else {
-                        remember(categoryFiles) { categoryFiles.filter { FileUtils.isAudioFile(it.name) } }
-                    }
-                // 队列里没有当前这首时退回「只播这一首」：clamp 到 0 会变成点这首放那首
-                val foundIndex = audios.indexOfFirst { it.relativePath == entity.relativePath }
-                val startIndex =
-                    if (foundIndex < 0) {
-                        PjmLogger.w(TAG_MEDIA_VIEWER, "audio not in category list, fallback to single: " + entity.relativePath)
-                        0
-                    } else {
-                        foundIndex
-                    }
-                AudioViewer(
-                    file = file,
-                    title = FileUtils.normalizedDisplayName(entity),
-                    queue = if (foundIndex < 0) listOf(entity) else audios,
-                    startIndex = startIndex,
-                    onBack = onBack,
-                )
-            }
-            FileUtils.isTextFile(entity.name) ->
-                ReaderScreen(
-                    file = file,
-                    title = FileUtils.normalizedDisplayName(entity),
-                    onBack = onBack,
-                )
-            // 压缩包：应用内列目录，图片与文本可直接预览（音视频等给出解压出路）
-            isBrowsableArchive(entity.name) ->
-                ArchiveBrowserScreen(
-                    archive = file,
-                    title = FileUtils.normalizedDisplayName(entity),
-                    onBack = onBack,
-                )
-            else -> UnsupportedViewer(file = file, onBack = onBack)
         }
     }
 }

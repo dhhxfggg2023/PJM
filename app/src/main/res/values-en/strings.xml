@@ -198,6 +198,7 @@
 
     <!-- Messages -->
     <string name="msg_integrity_ok">System OK. All files are intact.</string>
+    <string name="toast_integrity_cancelled">Integrity check cancelled before finishing</string>
     <string name="msg_integrity_failed">The integrity check did not finish (another task is running or a read failed). There is no reliable result; please retry.</string>
     <string name="msg_integrity_missing">Missing files: %1$d</string>
     <string name="msg_integrity_corrupted">Corrupted files: %1$d</string>
@@ -369,8 +370,6 @@
     <string name="settings_desc_bili_auto_delete_summary">Delete cache after import: %1$s</string>
     <string name="settings_title_diag_maintenance">Diagnostics &amp; Maintenance</string>
     <string name="settings_desc_diag_maintenance">Find duplicates, verify integrity, clear cache and export logs</string>
-    <string name="settings_title_dynamic_color">Dynamic color (material you)</string>
-    <string name="settings_desc_dynamic_color">On: follow system wallpaper colors; Off: use PJM\'s signature palette</string>
     <string name="toast_privileged_ready_all">Privileged access ready, can reach all app directories</string>
     <string name="toast_privileged_not_running">Privileged service not running. Start it via &quot;Start via PC&quot; below</string>
     <string name="settings_status_privileged_ready">Privileged access ready</string>

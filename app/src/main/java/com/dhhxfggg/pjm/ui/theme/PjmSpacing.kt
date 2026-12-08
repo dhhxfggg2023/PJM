@@ -136,6 +136,24 @@ val controlOutline: Color
     get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) ControlOutlineDark else ControlOutlineLight
 
 /**
+ * 实心危险按钮的底色（红）。
+ *
+ * 与 [controlOutline] 同理：M3 的 `error` 是**文字色**槽（深色方案里是浅珊瑚），
+ * 拿它当填充色会渲染成一块淡粉按钮。这里按明暗直接给值，见 `Color.kt` 的说明。
+ */
+val dangerRed: Color
+    @Composable
+    get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) DangerRedDark else DangerRedLight
+
+/**
+ * 实心危险按钮的前景色（白）。
+ *
+ * 固定白色：两套主题的红底都足够深，白字是唯一正确的选择
+ * （浅色 6.54:1 / 深色 4.98:1）。不跟随 `onError`，理由见 [dangerRed]。
+ */
+val onDangerRed: Color get() = OnDangerRed
+
+/**
  * 彩色图标底块上，图标该用什么颜色。
  *
  * ### 为什么不能一律用白

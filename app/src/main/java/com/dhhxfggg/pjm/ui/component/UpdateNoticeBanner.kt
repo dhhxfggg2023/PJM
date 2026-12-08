@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -38,6 +40,15 @@ import com.dhhxfggg.pjm.domain.util.UpdateController
 import kotlinx.coroutines.delay
 
 /**
+ * 横幅进/出场时长。
+ *
+ * 与提示条（`PjmNoticeHost` 的 220ms）和进度卡共用同一档 ——
+ * 这三者都挂在顶部同一块位置，时长不一致时一次任务结束会看到
+ * 「横幅先出现、进度卡还没淡完」的叠影。
+ */
+private const val BANNER_ANIM_MS = 220
+
+/**
  * 顶部「版本更新」提示横幅。
  *
  * 行为：
@@ -51,9 +62,16 @@ import kotlinx.coroutines.delay
  * 任务出现都会让它离开组合，协程若挂在这里会被静默取消，用户看不到任何提示。
  *
  * 用法：放在全局最外层 Box 中即可（建议靠后声明以覆盖在内容层之上）。
+ *
+ * @param suppressed 为 true 时强制隐藏（例如有任务进度卡占了同一块位置）。
+ *   用参数而不是由调用方条件组合：调用方一旦 `if (...) UpdateNoticeBanner()`，
+ *   横幅会随条件直接增删组合，它自己的淡入淡出就永远播不完。
  */
 @Composable
-fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
+fun UpdateNoticeBanner(
+    modifier: Modifier = Modifier,
+    suppressed: Boolean = false,
+) {
     val context = LocalContext.current
     val update by UpdateController.available.collectAsStateWithLifecycle()
     val downloadProgress by UpdateController.downloadProgress.collectAsStateWithLifecycle()
@@ -80,13 +98,19 @@ fun UpdateNoticeBanner(modifier: Modifier = Modifier) {
         UpdateController.consumeMessage()
     }
 
-    val show = update != null && !dismissed
+    val show = update != null && !dismissed && !suppressed
     val progress = downloadProgress
 
     AnimatedVisibility(
         visible = show,
-        enter = slideInVertically { -it } + fadeIn(),
-        exit = slideOutVertically { -it } + fadeOut(),
+        // 时长显式给：默认的 `tween()` 是 300ms 且用线性缓动，
+        // 横幅从顶部整条滑下来时收尾会显得「一顿」。
+        enter =
+            slideInVertically(tween(BANNER_ANIM_MS, easing = FastOutSlowInEasing)) { -it } +
+                fadeIn(tween(BANNER_ANIM_MS)),
+        exit =
+            slideOutVertically(tween(BANNER_ANIM_MS, easing = FastOutSlowInEasing)) { -it } +
+                fadeOut(tween(BANNER_ANIM_MS)),
         modifier = modifier,
     ) {
         val current = update ?: return@AnimatedVisibility

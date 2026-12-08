@@ -76,9 +76,45 @@ object CabinetTasks {
     // 每个任务独立的完成态自动清除定时器
     private val autoClearJobs = ConcurrentHashMap<String, Job>()
 
-    /** 请求取消指定任务（任务内部循环检查 [isTaskCancelled] 后提前结束） */
+    /**
+     * 正在执行该任务的协程。
+     *
+     * ### 为什么光有取消标志不够
+     * [requestCancelTask] 只是把一个布尔置位，**要靠任务自己在循环里检查**才会生效。
+     * 项目里查重、入库这类长循环都检查了，所以取消是灵的；
+     * 但完整性校验的循环里只有 `ensureActive()` —— 那是「协程被取消」时才抛的，
+     * 而取消标志从来没转成协程取消。结果就是：**完整性校验的取消按钮按了没反应**，
+     * 用户看着进度条继续走，以为按钮坏了。
+     *
+     * 登记实际运行的 Job 之后，[requestCancelTask] 可以直接 `cancel()` 它，
+     * 让 `ensureActive()` 立刻抛出 —— 不需要每个任务都自己写一遍标志检查。
+     * 已有的标志检查继续有效（两条路径互不冲突：谁先到谁生效）。
+     */
+    private val runningJobs = ConcurrentHashMap<String, Job>()
+
+    /**
+     * 登记任务的协程，让 [requestCancelTask] 能真正中断它。
+     *
+     * 由任务自己在协程体开头调用。用 `currentCoroutineContext()[Job]` 取，
+     * 不要由外部先 `launch` 再登记 —— 那样在「已启动、还没登记」的窗口里
+     * 收到的取消请求会丢掉。
+     */
+    fun registerTaskJob(
+        taskId: String,
+        job: Job?,
+    ) {
+        if (job != null) runningJobs[taskId] = job
+    }
+
+    /**
+     * 请求取消指定任务。
+     *
+     * 两件事一起做：置标志（供自己检查标志的任务使用）+ 取消已登记的协程
+     * （供只写 `ensureActive()` 的任务使用）。
+     */
     fun requestCancelTask(taskId: String) {
         cancelFlags.getOrPut(taskId) { AtomicBoolean(false) }.set(true)
+        runningJobs[taskId]?.cancel()
     }
 
     /** 任务是否已被请求取消 */
@@ -106,6 +142,7 @@ object CabinetTasks {
     fun endOperation(taskId: String = "default") {
         activeTaskIds.remove(taskId)
         autoClearJobs.remove(taskId)?.cancel()
+        runningJobs.remove(taskId)
         clearTaskCancel(taskId)
         _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
     }
@@ -174,6 +211,7 @@ object CabinetTasks {
         // 不释放会让该 taskId 被永久拦住
         activeTaskIds.remove(taskId)
         autoClearJobs.remove(taskId)?.cancel()
+        runningJobs.remove(taskId)
         // 取消标志也要清（#30）：此前靠下次 tryBeginOperation 兜底，
         // 但 clearProgress 与 tryBeginOperation 之间若有检查 isTaskCancelled 的逻辑，
         // 就会看到一个「已取消」的旧任务而误判。

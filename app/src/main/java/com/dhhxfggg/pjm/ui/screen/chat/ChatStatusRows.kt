@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -84,7 +85,44 @@ internal fun ThinkingBubble() {
     }
 }
 
-/** 出错行：图标 + 原因。失败与「不可用」分开表达（见 ChatViewModel 的注释）。 */
+/**
+ * 一轮结束后的中性说明（不是错误）。
+ *
+ * 「只想到一半」「工具轮次用尽」都要告诉用户，但它们是**结局说明**而非失败，
+ * 所以画成次要文字色的一行小字，与红色的错误卡明确区分开。
+ * 背景必须实例化：聊天页上面压着用户自定义壁纸，半透明会让字重新糊进图里。
+ */
+@Composable
+internal fun EndNoteRow(note: String) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.inner)
+                .background(scheme.surfaceVariant)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 出错行：图标 + 原因。失败与「不可用」分开表达（见 ChatViewModel 的注释）。
+ *
+ * ### 底色必须够实
+ * 旧实现是 `errorContainer @ 0.55`：半透明压到页面底上，浅色主题里
+ * 混合后是接近白的中粉，而文字用的是 `onErrorContainer`（#410002 近黑）——
+ * 单看对比度够，但整块行**与背景的分离度**只有约 1.3:1，
+ * 用户看到的是一行「飘在页面上的红字」，认不出这是一张错误卡。
+ * 现在改成实体 `errorContainer` + 一圈错误色描边：卡片边界明确，
+ * 而且文字与底色是 Material 配好的一对，明暗两套都达标。
+ */
 @Composable
 internal fun ErrorRow(
     error: String,
@@ -96,14 +134,20 @@ internal fun ErrorRow(
             Modifier
                 .fillMaxWidth()
                 .clip(AppShapes.inner)
-                .background(scheme.errorContainer.copy(alpha = 0.55f))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .background(scheme.errorContainer)
+                .then(
+                    Modifier.border(
+                        width = 1.dp,
+                        color = scheme.error.copy(alpha = 0.35f),
+                        shape = AppShapes.inner,
+                    ),
+                ).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = iconPack.stateWarning,
             contentDescription = null,
-            tint = scheme.error,
+            tint = scheme.onErrorContainer,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(8.dp))

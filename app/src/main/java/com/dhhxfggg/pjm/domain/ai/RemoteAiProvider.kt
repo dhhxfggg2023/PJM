@@ -25,6 +25,7 @@ import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
@@ -127,56 +128,31 @@ class RemoteAiProvider(
             if (config.baseUrl.isBlank() || config.model.isBlank()) {
                 return@withContext AiResult.Unavailable("尚未配置 AI 服务")
             }
-            val apiKey = config.apiKey
-            val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
-            val body = buildRequestBody(config.model, request, toolsJson = toolsJson, reasoningEffort = config.reasoningEffort)
-
-            try {
-                // 建请求也放在 try 里：`Request.Builder().url(...)` 遇到非法地址
-                // （用户手打错、或输入法把 http:// 转全角）会直接抛，
-                // 而它在协程里抛出就是一次崩溃 —— 输错地址不该把 App 弄挂。
-                val httpRequest =
-                    Request
-                        .Builder()
-                        .url(endpoint)
-                        .header("Content-Type", "application/json")
-                        .apply {
-                            // key 为空就不带这个头 —— 本地 Ollama 场景
-                            if (apiKey.isNotEmpty()) header("Authorization", "Bearer " + apiKey)
-                        }.post(body.toRequestBody(JSON_MEDIA_TYPE))
-                        .build()
-
-                client.newCall(httpRequest).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val detail =
-                            runCatching { response.body?.string()?.take(300) }
-                                .getOrNull()
-                                .orEmpty()
-                        return@withContext AiResult.Failed(
-                            message =
-                                "服务返回 " +
-                                    response.code +
-                                    (if (detail.isNotBlank()) "：" + detail else ""),
-                        )
-                    }
-                    val raw = response.body?.string().orEmpty()
-                    val calls = parseToolCalls(raw)
-                    val text = parseNonStreaming(raw)
-                    // 有工具提议时正文可能是空的：那是「模型要先查再答」，不是空响应。
-                    if (calls.isEmpty() && text.isBlank()) {
-                        return@withContext AiResult.Failed("服务返回了空内容")
-                    }
-                    // 非流式响应本来就在响应体里带 usage，直接读 —— 不需要 stream_options。
-                    val usage =
-                        runCatching {
-                            parseUsage(Json.parseToJsonElement(raw).jsonObject["usage"] as? JsonObject)
-                        }.getOrDefault(AiTokenUsage.NONE)
-                    AiResult.Success(text, ID, toolCalls = calls, usage = usage)
-                }
-            } catch (e: Exception) {
-                PjmLogger.e(TAG, "AI 调用失败", e)
-                AiResult.Failed(message = e.message ?: e.javaClass.simpleName, cause = e)
+            // 与流式共用同一条降级梯度（见 [STREAM_VARIANTS] 与 generateStreaming 的注释）：
+            // 两条路径各自写一套请求装配，迟早出现「流式能用、非流式报错」这种
+            // 只在某一种模式下复现的问题。这里只把 `stream` 强制关掉，其余完全一致。
+            var last: AiResult = AiResult.Failed("请求没有发出去")
+            STREAM_VARIANTS.forEachIndexed { index, variant ->
+                val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
+                if (redundant) return@forEachIndexed
+                val body =
+                    buildRequestBody(
+                        model = config.model,
+                        request = request,
+                        // 非流式入口永远不发 stream=true
+                        stream = false,
+                        toolsJson = if (variant.withTools) toolsJson else null,
+                        reasoningEffort = if (variant.withReasoning) config.reasoningEffort else null,
+                        includeUsage = false,
+                        withMaxTokens = variant.withMaxTokens,
+                    )
+                val attempt = callOnce(config, body, stream = false) {}
+                last = attempt.result
+                if (last is AiResult.Success) return@withContext last
+                if (!attempt.rejected) return@withContext last
+                PjmLogger.w(TAG, "请求被服务端拒绝（${attempt.status}），降级重试：${variant.label} → 下一档")
             }
+            last
         }
 
     /**
@@ -184,6 +160,20 @@ class RemoteAiProvider(
      *
      * 与 [generate] 分开而不是加参数：非流式路径不需要持有 SSE 连接，
      * 混在一起会让「关掉流式」变成运行时分支而不是两个明确入口。
+     *
+     * ### 请求被拒时逐级降级
+     * OpenAI 兼容协议只是**接口形状**的约定，各家对可选字段的容忍度差得很远：
+     * 有的网关收到不认识的 `stream_options` 直接 400；有的模型不支持 `tools`，
+     * 带工具清单就报「该模型不支持函数调用」；新版推理模型还要求
+     * `max_completion_tokens` 而不是 `max_tokens`。
+     *
+     * 旧实现把最完整的那一版请求**只发一次**，任何一个字段不被接受就是一次失败 ——
+     * 表现就是「聊天一直报错」，而错误里只有一串服务端原文，看不出是哪个字段的问题。
+     * 这里按「能力从全到简」依次尝试，**只有 4xx（请求被拒）才降级**；
+     * 网络错误、超时、5xx 换什么形状都一样，直接返回。
+     *
+     * 降级不丢用户内容：变化只发生在可选字段（工具清单、用量统计、思考强度、
+     * 输出上限），`messages` 与 system prompt 一个字节都不动。
      */
     override suspend fun generateStreaming(
         request: AiRequest,
@@ -195,155 +185,329 @@ class RemoteAiProvider(
             if (config.baseUrl.isBlank() || config.model.isBlank()) {
                 return@withContext AiResult.Unavailable("尚未配置 AI 服务")
             }
-            val apiKey = config.apiKey
-            val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
-            val body = buildRequestBody(config.model, request, stream = true, toolsJson = toolsJson, reasoningEffort = config.reasoningEffort)
-            // 建请求会在地址非法时抛（用户手打错、输入法转全角）。
-            // 流式路径没有 try 兜着它 —— 一次错地址就是一次崩溃。
-            val httpRequest =
-                runCatching {
-                    Request
-                        .Builder()
-                        .url(endpoint)
-                        .header("Content-Type", "application/json")
-                        .header("Accept", "text/event-stream")
-                        .apply {
-                            if (apiKey.isNotEmpty()) header("Authorization", "Bearer " + apiKey)
-                        }.post(body.toRequestBody(JSON_MEDIA_TYPE))
-                        .build()
-                }.getOrElse {
-                    PjmLogger.e(TAG, "服务地址非法，无法发起请求", it)
-                    return@withContext AiResult.Failed(
+            var last: AiResult = AiResult.Failed("请求没有发出去")
+            STREAM_VARIANTS.forEachIndexed { index, variant ->
+                // 「去掉工具」这一档在没有工具清单时与上一档完全一样，跳过免得白跑
+                val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
+                if (redundant) return@forEachIndexed
+                val body =
+                    buildRequestBody(
+                        model = config.model,
+                        request = request,
+                        stream = variant.stream,
+                        toolsJson = if (variant.withTools) toolsJson else null,
+                        reasoningEffort = if (variant.withReasoning) config.reasoningEffort else null,
+                        includeUsage = variant.withStreamOptions,
+                        withMaxTokens = variant.withMaxTokens,
+                    )
+                val attempt = callOnce(config, body, variant.stream, onDelta)
+                last = attempt.result
+                if (last is AiResult.Success) return@withContext last
+                if (!attempt.rejected) return@withContext last
+                PjmLogger.w(TAG, "请求被服务端拒绝（${attempt.status}），降级重试：${variant.label} → 下一档")
+            }
+            last
+        }
+
+    /**
+     * 一次请求的尝试结果。
+     *
+     * @property rejected 是否属于「服务端拒绝了请求的形状」（4xx）。
+     *   网络错误、超时、5xx 都不算 —— 换个请求体也救不回来。
+     */
+    private data class Attempt(
+        val result: AiResult,
+        val rejected: Boolean = false,
+        val status: Int = 0,
+    )
+
+    /**
+     * 请求形状的降级梯度：从「全能力」到「最保守」。
+     *
+     * 顺序按「哪个字段最可能被拒」排：工具清单最挑模型，用量统计最挑网关，
+     * 思考强度只挑推理模型，`max_tokens` 最后（几乎所有家都认它）。
+     * 最后一档改用非流式 —— 个别网关的 SSE 实现本身就是坏的。
+     */
+    private data class RequestVariant(
+        /** 日志里用的名字，出问题时能看出是哪一档 */
+        val label: String,
+        val stream: Boolean,
+        val withTools: Boolean,
+        val withStreamOptions: Boolean,
+        val withReasoning: Boolean,
+        val withMaxTokens: Boolean,
+    )
+
+    /** 一次 HTTP 调用：流式走 SSE，非流式一次性读响应体 */
+    private suspend fun callOnce(
+        config: ResolvedConfig,
+        body: String,
+        stream: Boolean,
+        onDelta: (String) -> Unit,
+    ): Attempt {
+        val apiKey = config.apiKey
+        val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
+        // 建请求会在地址非法时抛（用户手打错、输入法转全角）。
+        // 流式路径没有 try 兜着它 —— 一次错地址就是一次崩溃。
+        val httpRequest =
+            runCatching {
+                Request
+                    .Builder()
+                    .url(endpoint)
+                    .header("Content-Type", "application/json")
+                    .apply {
+                        if (stream) header("Accept", "text/event-stream")
+                        if (apiKey.isNotEmpty()) header("Authorization", "Bearer " + apiKey)
+                    }.post(body.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            }.getOrElse {
+                PjmLogger.e(TAG, "服务地址非法，无法发起请求", it)
+                return Attempt(
+                    AiResult.Failed(
                         message = "服务地址不合法：" + (it.message ?: ""),
                         cause = it,
+                    ),
+                )
+            }
+        return if (stream) streamOnce(httpRequest, onDelta) else nonStreamOnce(httpRequest)
+    }
+
+    /** 非流式的一次调用：降级的最后一档用它（个别网关根本不支持 SSE） */
+    private fun nonStreamOnce(httpRequest: Request): Attempt =
+        try {
+            client.newCall(httpRequest).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val detail = runCatching { response.body?.string()?.take(300) }.getOrNull().orEmpty()
+                    Attempt(
+                        result = AiResult.Failed(message = serverMessage(response.code, detail)),
+                        rejected = response.code in 400..499,
+                        status = response.code,
                     )
+                } else {
+                    val raw = response.body?.string().orEmpty()
+                    val calls = parseToolCalls(raw)
+                    val text = parseNonStreaming(raw)
+                    // 有工具提议时正文可能是空的：那是「模型要先查再答」，不是空响应。
+                    if (calls.isEmpty() && text.isBlank()) {
+                        Attempt(AiResult.Failed("服务返回了空内容"))
+                    } else {
+                        val usage =
+                            runCatching {
+                                parseUsage(Json.parseToJsonElement(raw).jsonObject["usage"] as? JsonObject)
+                            }.getOrDefault(AiTokenUsage.NONE)
+                        Attempt(AiResult.Success(text, ID, toolCalls = calls, usage = usage))
+                    }
                 }
+            }
+        } catch (e: Exception) {
+            PjmLogger.e(TAG, "AI 调用失败", e)
+            Attempt(AiResult.Failed(message = describeNetworkFailure(e), cause = e))
+        }
 
-            val collected = StringBuilder()
-            // 推理过程单独累加：它是模型的内部草稿，
-            // **不该**原样回喂给模型，也不该混进正文。
-            val reasoning = StringBuilder()
-            // 工具调用分片按 index 累加；用并发 map 是因为 SSE 回调在读写器线程上。
-            val builders = ConcurrentHashMap<Int, ToolCallBuilder>()
-            // token 用量。只能是**一个** chunk 带（流末尾那个），
-            // 但用可变量接住比「读到了就存」简单，且能容忍个别网关多分发一次。
-            val usage = AtomicReference(AiTokenUsage.NONE)
+    /**
+     * 把服务端的 4xx 原文翻译成「用户能动手改」的一句话。
+     *
+     * 直接把 `{"error":{"message":"...","type":"invalid_request_error"}}` 丢给用户
+     * 等于没报错：他不知道该改模型、改地址，还是这个模型就是不支持工具。
+     */
+    private fun serverMessage(
+        code: Int,
+        detail: String,
+    ): String {
+        val hint =
+            when {
+                // 400 里最常见的三种：字段不被支持、模型名不对、模型不支持函数调用
+                code == 400 && detail.contains("tool", ignoreCase = true) ->
+                    "这个模型可能不支持工具调用（已自动改用不带工具的请求再试）"
+                code == 400 && detail.contains("max_completion_tokens", ignoreCase = true) ->
+                    "服务要求用 max_completion_tokens 而不是 max_tokens"
+                code == 400 && detail.contains("reasoning", ignoreCase = true) ->
+                    "这个模型不支持所选思考强度，请在模型列表里改成「不指定」"
+                code == 401 || code == 403 -> "API Key 无效或没有权限，请到设置里重新填写"
+                code == 404 -> "接口地址不对：需要填到 /v1 这一层，程序会自动接 /chat/completions"
+                code == 413 -> "上下文太长，试试新建一个会话"
+                code == 429 -> "请求太频繁或额度用完了"
+                code in 500..599 -> "服务端出错了，稍后重试"
+                else -> null
+            }
+        val body = detail.take(200)
+        return buildString {
+            append("服务返回 ")
+            append(code)
+            if (hint != null) {
+                append("：")
+                append(hint)
+            }
+            if (body.isNotBlank()) {
+                if (hint == null) append("：") else append("（原文：")
+                append(body)
+                if (hint != null) append("）")
+            }
+        }
+    }
 
-            // 整轮结束才发布工具提议：半帧的参数不能拿去执行。
-            // 工具提议随 [AiResult.Success] 一起返回 —— 不再挂在 Provider 的可变状态上
-            // （那是并发会话互相踩的来源）。
-            fun finishCalls(): List<AiToolCall> =
-                builders.entries
-                    .sortedBy { it.key }
-                    .map { it.value.toCall() }
-                    .filter { it.name.isNotEmpty() }
+    /** 网络异常 → 可读原因。`null message` 的异常（如连接被重置）原本会显示成空白 */
+    private fun describeNetworkFailure(e: Exception): String =
+        when (e) {
+            is java.net.UnknownHostException -> "连不上服务器：域名解析失败，检查地址与网络"
+            is java.net.SocketTimeoutException -> "连接超时：服务端没有响应"
+            is javax.net.ssl.SSLException -> "HTTPS 握手失败：证书或代理有问题"
+            is java.io.IOException -> "网络中断：" + (e.message ?: e.javaClass.simpleName)
+            else -> e.message ?: e.javaClass.simpleName
+        }
 
-            val outcome =
-                suspendCancellableCoroutine { continuation ->
-                    val listener =
-                        object : EventSourceListener() {
-                            override fun onOpen(
-                                eventSource: EventSource,
-                                response: Response,
-                            ) {
-                                if (!response.isSuccessful) {
-                                    resumeOnce(continuation, AiResult.Failed("服务返回 " + response.code))
-                                }
-                            }
+    /**
+     * 流式的一次调用。
+     *
+     * 返回 [Attempt] 而不是裸 [AiResult]：调用方要靠 `rejected` 判断
+     * 「换个请求形状再试有没有意义」。SSE 的 `onOpen` 拿到的是**响应头**，
+     * 那里就能看到 4xx —— 此时正文流还没开始，降级重试不会重复吐字。
+     */
+    private suspend fun streamOnce(
+        httpRequest: Request,
+        onDelta: (String) -> Unit,
+    ): Attempt {
+        val collected = StringBuilder()
+        // 推理过程单独累加：它是模型的内部草稿，
+        // **不该**原样回喂给模型，也不该混进正文。
+        val reasoning = StringBuilder()
+        // 工具调用分片按 index 累加；用并发 map 是因为 SSE 回调在读写器线程上。
+        val builders = ConcurrentHashMap<Int, ToolCallBuilder>()
+        // token 用量。只能是**一个** chunk 带（流末尾那个），
+        // 但用可变量接住比「读到了就存」简单，且能容忍个别网关多分发一次。
+        val usage = AtomicReference(AiTokenUsage.NONE)
+        // 服务端拒绝时的状态码与正文，由 onOpen/onFailure 填，供降级判断使用
+        val rejectStatus = AtomicInteger(0)
+        val rejectDetail = AtomicReference("")
 
-                            override fun onEvent(
-                                eventSource: EventSource,
-                                id: String?,
-                                type: String?,
-                                data: String,
-                            ) {
-                                // [DONE] 表示流结束
-                                if (data.trim() == DONE_MARKER) {
-                                    resumeOnce(
-                                        continuation,
-                                        AiResult.Success(
-                                            collected.toString(),
-                                            ID,
-                                            toolCalls = finishCalls(),
-                                            reasoning = reasoning.takeIf { it.isNotEmpty() }?.toString(),
-                                            usage = usage.get(),
-                                        ),
-                                    )
-                                    return
-                                }
-                                val chunk = parseChunk(data)
-                                // 用量必须**先**收下：带用量的 chunk 没有 choices，
-                                // 也不会有正文/工具分片，走到下面任何一支都不会再处理它。
-                                if (chunk.usage.hasData) usage.set(chunk.usage)
-                                if (chunk.content.isNotEmpty()) {
-                                    collected.append(chunk.content)
-                                    onDelta(chunk.content)
-                                }
-                                if (chunk.reasoning.isNotEmpty()) {
-                                    reasoning.append(chunk.reasoning)
-                                }
-                                chunk.toolCalls.forEach { piece ->
-                                    val builder =
-                                        builders.computeIfAbsent(piece.index) { ToolCallBuilder() }
-                                    if (piece.id.isNotEmpty()) builder.id = piece.id
-                                    if (piece.name.isNotEmpty()) builder.name = piece.name
-                                    builder.arguments.append(piece.argumentsDelta)
-                                }
-                            }
+        // 整轮结束才发布工具提议：半帧的参数不能拿去执行。
+        // 工具提议随 [AiResult.Success] 一起返回 —— 不再挂在 Provider 的可变状态上
+        // （那是并发会话互相踩的来源）。
+        fun finishCalls(): List<AiToolCall> =
+            builders.entries
+                .sortedBy { it.key }
+                .map { it.value.toCall() }
+                .filter { it.name.isNotEmpty() }
 
-                            override fun onClosed(eventSource: EventSource) {
-                                // 服务没发 [DONE] 就断开：已收到的内容仍然算结果
-                                if (collected.isNotEmpty()) {
-                                    resumeOnce(
-                                        continuation,
-                                        AiResult.Success(
-                                            collected.toString(),
-                                            ID,
-                                            toolCalls = finishCalls(),
-                                            reasoning = reasoning.takeIf { it.isNotEmpty() }?.toString(),
-                                            usage = usage.get(),
-                                        ),
-                                    )
-                                } else {
-                                    resumeOnce(continuation, AiResult.Failed("连接已断开，未收到内容"))
-                                }
-                            }
+        fun success(): AiResult.Success =
+            AiResult.Success(
+                collected.toString(),
+                ID,
+                toolCalls = finishCalls(),
+                reasoning = reasoning.takeIf { it.isNotEmpty() }?.toString(),
+                usage = usage.get(),
+            )
 
-                            override fun onFailure(
-                                eventSource: EventSource,
-                                t: Throwable?,
-                                response: Response?,
-                            ) {
-                                if (collected.isNotEmpty()) {
-                                    resumeOnce(
-                                        continuation,
-                                        AiResult.Success(
-                                            collected.toString(),
-                                            ID,
-                                            toolCalls = finishCalls(),
-                                            reasoning = reasoning.takeIf { it.isNotEmpty() }?.toString(),
-                                            usage = usage.get(),
-                                        ),
-                                    )
-                                } else {
-                                    resumeOnce(
-                                        continuation,
-                                        AiResult.Failed(
-                                            message = t?.message ?: "连接失败",
-                                            cause = t,
-                                        ),
-                                    )
-                                }
+        val outcome =
+            suspendCancellableCoroutine { continuation ->
+                val listener =
+                    object : EventSourceListener() {
+                        override fun onOpen(
+                            eventSource: EventSource,
+                            response: Response,
+                        ) {
+                            if (!response.isSuccessful) {
+                                // 把服务端原文读出来：`服务返回 400` 这一句本身
+                                // 对用户没有任何可操作性，得让 serverMessage() 翻译。
+                                val detail =
+                                    runCatching { response.body?.string()?.take(300) }
+                                        .getOrNull()
+                                        .orEmpty()
+                                rejectStatus.set(response.code)
+                                rejectDetail.set(detail)
+                                resumeOnce(
+                                    continuation,
+                                    AiResult.Failed(message = serverMessage(response.code, detail)),
+                                )
                             }
                         }
-                    val factory = EventSources.createFactory(client)
-                    val eventSource = factory.newEventSource(httpRequest, listener)
-                    continuation.invokeOnCancellation { eventSource.cancel() }
-                }
-            // 工具提议随 [AiResult.Success] 一起返回（见 finishCalls）——
-            // 不再挂在 Provider 的可变状态上。
-            outcome
-        }
+
+                        override fun onEvent(
+                            eventSource: EventSource,
+                            id: String?,
+                            type: String?,
+                            data: String,
+                        ) {
+                            // [DONE] 表示流结束
+                            if (data.trim() == DONE_MARKER) {
+                                resumeOnce(continuation, success())
+                                return
+                            }
+                            val chunk = parseChunk(data)
+                            // 用量必须**先**收下：带用量的 chunk 没有 choices，
+                            // 也不会有正文/工具分片，走到下面任何一支都不会再处理它。
+                            if (chunk.usage.hasData) usage.set(chunk.usage)
+                            if (chunk.content.isNotEmpty()) {
+                                collected.append(chunk.content)
+                                onDelta(chunk.content)
+                            }
+                            if (chunk.reasoning.isNotEmpty()) {
+                                reasoning.append(chunk.reasoning)
+                            }
+                            chunk.toolCalls.forEach { piece ->
+                                val builder =
+                                    builders.computeIfAbsent(piece.index) { ToolCallBuilder() }
+                                if (piece.id.isNotEmpty()) builder.id = piece.id
+                                if (piece.name.isNotEmpty()) builder.name = piece.name
+                                builder.arguments.append(piece.argumentsDelta)
+                            }
+                        }
+
+                        override fun onClosed(eventSource: EventSource) {
+                            // 服务没发 [DONE] 就断开：已收到的内容仍然算结果
+                            if (collected.isNotEmpty() || reasoning.isNotEmpty()) {
+                                resumeOnce(continuation, success())
+                            } else {
+                                resumeOnce(continuation, AiResult.Failed("连接已断开，未收到内容"))
+                            }
+                        }
+
+                        override fun onFailure(
+                            eventSource: EventSource,
+                            t: Throwable?,
+                            response: Response?,
+                        ) {
+                            if (collected.isNotEmpty() || reasoning.isNotEmpty()) {
+                                resumeOnce(continuation, success())
+                            } else {
+                                // 有响应体就说明是 HTTP 层的拒绝（可能是 4xx），
+                                // 而不是网络断了 —— 这一支同样要参与降级判断。
+                                val code = response?.code ?: 0
+                                val detail =
+                                    runCatching { response?.body?.string()?.take(300) }
+                                        .getOrNull()
+                                        .orEmpty()
+                                if (code > 0) {
+                                    rejectStatus.set(code)
+                                    rejectDetail.set(detail)
+                                }
+                                resumeOnce(
+                                    continuation,
+                                    AiResult.Failed(
+                                        message =
+                                            when {
+                                                code > 0 -> serverMessage(code, detail)
+                                                t is Exception -> describeNetworkFailure(t)
+                                                else -> t?.message ?: "连接失败"
+                                            },
+                                        cause = t,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                val factory = EventSources.createFactory(client)
+                val eventSource = factory.newEventSource(httpRequest, listener)
+                continuation.invokeOnCancellation { eventSource.cancel() }
+            }
+        val status = rejectStatus.get()
+        return Attempt(
+            result = outcome,
+            // 只有 4xx 才值得换请求形状重试；5xx 与网络错误换什么形状都一样
+            rejected = outcome is AiResult.Failed && status in 400..499,
+            status = status,
+        )
+    }
 
     /**
      * 幂等地恢复协程。
@@ -389,12 +553,29 @@ class RemoteAiProvider(
         stream: Boolean = false,
         toolsJson: String? = null,
         reasoningEffort: AiReasoningEffort? = null,
+        includeUsage: Boolean = true,
+        withMaxTokens: Boolean = true,
     ): String {
         val payload =
             buildJsonObject {
                 put("model", JsonPrimitive(model))
                 put("messages", buildMessages(request))
-                put("max_tokens", JsonPrimitive(request.maxOutputChars / 4))
+                // ### `max_tokens` 的下限
+                //
+                // 旧实现是 `maxOutputChars / 4` = 4096/4 = **1024**。
+                // 这个数在推理模型上是致命的：思考过程与正文**共用**这一个额度，
+                // 模型把 1024 个 token 全花在思考上，正文一个字都没来得及输出，
+                // 响应里 content 是空串。而空正文被判定成「服务返回了空内容」——
+                // 用户看到的就是「一直报错」，且错误信息完全指不到真正的原因。
+                //
+                // 现在给一个 4096 token 的下限：普通对话用不到这么多（不会多花钱，
+                // 服务端按实际生成长度计费），推理模型则有余量把话说完。
+                //
+                // 降级到最后一档时干脆**不发**这个字段，让服务端用自己的默认上限 ——
+                // 这比发一个它可能不认的字段更稳。
+                if (withMaxTokens) {
+                    put("max_tokens", JsonPrimitive((request.maxOutputChars / 4).coerceAtLeast(MIN_MAX_TOKENS)))
+                }
                 if (stream) {
                     put("stream", JsonPrimitive(true))
                     // 让服务端在**最后一个 chunk** 里带回 token 用量。
@@ -402,12 +583,16 @@ class RemoteAiProvider(
                     // OpenAI 兼容协议下，流式响应默认**不**包含 usage（只有非流式才有），
                     // 必须显式声明 `stream_options.include_usage = true`；
                     // 声明后最后一个 chunk 的 choices 是空数组、但带 usage 字段。
-                    // 不支持的网关会直接忽略这个参数 —— 忽略的代价只是「没有统计」，
-                    // 不会报错，所以可以无条件带上。
-                    put(
-                        "stream_options",
-                        buildJsonObject { put("include_usage", JsonPrimitive(true)) },
-                    )
+                    //
+                    // 注意：**不是**所有网关都能容忍这个字段 —— 有的会直接 400
+                    // 「unknown field stream_options」。所以它必须可关，
+                    // 由降级梯度在失败后去掉。
+                    if (includeUsage) {
+                        put(
+                            "stream_options",
+                            buildJsonObject { put("include_usage", JsonPrimitive(true)) },
+                        )
+                    }
                 }
                 // null 表示**不发送**这个参数（用服务端默认值）
                 reasoningEffort?.let { put("reasoning_effort", JsonPrimitive(it.wire)) }
@@ -609,6 +794,75 @@ class RemoteAiProvider(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val TAG = "RemoteAiProvider"
         private const val DONE_MARKER = "[DONE]"
+
+        /**
+         * `max_tokens` 的下限。
+         *
+         * 推理模型的思考过程与正文共用这个额度：给 1024 时它会全花在思考上、
+         * 正文返回空串，被误判成「服务返回了空内容」。
+         * 4096 够普通对话（用不满不多花钱）也够推理模型把话说完。
+         */
+        private const val MIN_MAX_TOKENS = 4096
+
+        /**
+         * 请求形状的降级梯度：从「全能力」到「最保守」。
+         *
+         * 顺序按「哪个字段最可能被拒」排：工具清单最挑模型（很多模型没有函数调用能力），
+         * `stream_options` 最挑网关（不少自建网关把它当未知字段直接 400），
+         * 思考强度只挑推理模型，`max_tokens` 最后（几乎所有家都认）。
+         *
+         * 最后一档改用**非流式** —— 个别网关的 SSE 实现本身就是坏的
+         * （能返回 JSON，但 `Accept: text/event-stream` 时挂住或直接 500）。
+         * 到这一档时前端不会再逐字出现，但至少能拿到答案，而不是一片报错。
+         */
+        private val STREAM_VARIANTS =
+            listOf(
+                // 1. 全能力：工具 + 用量统计 + 思考强度 + 输出上限，流式
+                RequestVariant(
+                    label = "full",
+                    stream = true,
+                    withTools = true,
+                    withStreamOptions = true,
+                    withReasoning = true,
+                    withMaxTokens = true,
+                ),
+                // 2. 去掉工具清单：模型不支持函数调用时最常见的那次 400
+                RequestVariant(
+                    label = "no-tools",
+                    stream = true,
+                    withTools = false,
+                    withStreamOptions = true,
+                    withReasoning = true,
+                    withMaxTokens = true,
+                ),
+                // 3. 再去掉 stream_options：网关不认这个字段
+                RequestVariant(
+                    label = "no-stream-options",
+                    stream = true,
+                    withTools = false,
+                    withStreamOptions = false,
+                    withReasoning = true,
+                    withMaxTokens = true,
+                ),
+                // 4. 再去掉思考强度：模型不支持 reasoning_effort
+                RequestVariant(
+                    label = "no-reasoning",
+                    stream = true,
+                    withTools = false,
+                    withStreamOptions = false,
+                    withReasoning = false,
+                    withMaxTokens = true,
+                ),
+                // 5. 最保守的非流式：只留 model + messages
+                RequestVariant(
+                    label = "minimal-non-stream",
+                    stream = false,
+                    withTools = false,
+                    withStreamOptions = false,
+                    withReasoning = false,
+                    withMaxTokens = false,
+                ),
+            )
     }
 }
 

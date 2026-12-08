@@ -214,6 +214,7 @@
 
     <!-- Messages -->
     <string name="msg_integrity_ok">系统一切正常，所有文件完整。</string>
+    <string name="toast_integrity_cancelled">完整性校验已取消，没有检查完</string>
     <string name="msg_integrity_failed">完整性检查未能完成（任务被占用或读取失败），本次没有可靠结论，请稍后重试。</string>
     <string name="msg_integrity_missing">丢失文件: %1$d 个</string>
     <string name="msg_integrity_corrupted">损坏文件: %1$d 个</string>
@@ -394,8 +395,6 @@
     <string name="settings_desc_bili_auto_delete_summary">导入后清理缓存: %1$s</string>
     <string name="settings_title_diag_maintenance">系统诊断与维护</string>
     <string name="settings_desc_diag_maintenance">查重、完整性校验、清缓存与导出日志</string>
-    <string name="settings_title_dynamic_color">壁纸动态取色 (Material You)</string>
-    <string name="settings_desc_dynamic_color">开启：跟随系统壁纸配色；关闭：使用 PJM 专属海洋蓝莫兰迪配色</string>
     <string name="toast_privileged_ready_all">特权访问已就绪，可直接访问所有应用目录</string>
     <string name="toast_privileged_not_running">特权服务未运行，请通过下方「通过电脑启动服务」启动</string>
     <string name="settings_status_privileged_ready">特权访问已就绪</string>

@@ -310,15 +310,6 @@ class SettingsViewModel
                             } else {
                                 reportSettingProblem(key)
                             }
-                        Settings.KEY_DYNAMIC_COLOR ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_DYNAMIC_COLOR,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
                         Settings.KEY_CUSTOM_BACKGROUND_URI ->
                             if (value == null ||
                                 value is String

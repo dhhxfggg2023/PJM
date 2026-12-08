@@ -173,6 +173,16 @@ object CabinetManager {
 
     fun requestCancelTask(taskId: String) = CabinetTasks.requestCancelTask(taskId)
 
+    /**
+     * 登记任务的协程，让「取消」按钮能真正中断它。
+     *
+     * 长任务在协程体开头调用一次即可（见 [CabinetTasks.registerTaskJob]）。
+     */
+    fun registerTaskJob(
+        taskId: String,
+        job: kotlinx.coroutines.Job?,
+    ) = CabinetTasks.registerTaskJob(taskId, job)
+
     fun isTaskCancelled(taskId: String): Boolean = CabinetTasks.isTaskCancelled(taskId)
 
     fun tryBeginOperation(taskId: String = "default"): Boolean = CabinetTasks.tryBeginOperation(taskId)

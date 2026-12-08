@@ -191,9 +191,9 @@ internal fun MainActivityRoot(
     AppTheme(settings = settings) {
         // 根 Surface 保持透明：壁纸/主题由各页面自己铺底。
         //
-        // 注：Activity 开了 FLAG_SECURE（隐私加固），系统截图里弹窗之外的区域本就是黑 ——
-        // 那是隐私保护在生效，不是渲染缺陷。此前曾据「弹窗外全黑」误判成背景透明导致，
-        // 去改这里与弹窗窗口属性；实际根因是 FLAG_SECURE，已回退。
+        // 隐私盾相关：FLAG_SECURE 现在**只在后台**由 MainActivity 加（最近任务快照保护），
+        // 前台会清掉 —— 所以前台截图、投屏、弹窗背景都正常。
+        // 后台时内容层还会再做一层高斯模糊（见下方 contentBlur），双保险。
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
             if (permissionsGranted || permissionBypassed) {
                 Box(modifier = Modifier.fillMaxSize()) {

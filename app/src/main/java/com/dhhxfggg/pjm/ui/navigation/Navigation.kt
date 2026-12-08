@@ -194,7 +194,7 @@ fun AppNavHost(
         }
     }
 
-    val animDuration = 220
+    val animDuration = ANIM_DURATION
 
     Scaffold(
         bottomBar = {
@@ -343,6 +343,29 @@ fun AppNavHost(
             composable(
                 route = Screen.MediaDetail.route,
                 arguments = listOf(navArgument("relativePath") { type = NavType.StringType }),
+                // 打开一个文件是「点进去看」而不是「翻到下一页」：
+                // 用左右位移会让它和页签切换、分类跳转看起来是同一类动作，
+                // 而它实际是**从列表里展开一个内容**。这里改成轻微放大 + 淡入，
+                // 返回时对称收回 —— 与图片浏览器、播放器那种「内容浮现」的观感一致。
+                //
+                // 缩放只到 0.94：再小会像「整页缩小」（Material 默认 predictive back
+                // 的 0.7 就明显过头，实测看起来像界面在塌缩）。
+                enterTransition = {
+                    fadeIn(tween(FILE_OPEN_DURATION, easing = FastOutSlowInEasing)) +
+                        scaleIn(
+                            initialScale = 0.94f,
+                            animationSpec = tween(FILE_OPEN_DURATION, easing = FastOutSlowInEasing),
+                        )
+                },
+                exitTransition = { fadeOut(tween(FILE_OPEN_DURATION, easing = FastOutSlowInEasing)) },
+                popEnterTransition = { fadeIn(tween(FILE_OPEN_DURATION, easing = FastOutSlowInEasing)) },
+                popExitTransition = {
+                    fadeOut(tween(FILE_OPEN_DURATION, easing = FastOutSlowInEasing)) +
+                        scaleOut(
+                            targetScale = 0.94f,
+                            animationSpec = tween(FILE_OPEN_DURATION, easing = FastOutSlowInEasing),
+                        )
+                },
             ) { backStackEntry ->
                 val relativePath = backStackEntry.arguments?.getString("relativePath") ?: ""
                 MediaDetailScreen(
@@ -353,3 +376,20 @@ fun AppNavHost(
         }
     }
 }
+
+/**
+ * 页签/页面之间左右滑动的时长。
+ *
+ * 只做位移、不叠加整屏淡入淡出：两层内容同时做 alpha 与位移等于每次跳页
+ * 多渲染一整屏，既显得发飘又更容易掉帧。
+ */
+private const val ANIM_DURATION = 220
+
+/**
+ * 打开文件时的转场时长。
+ *
+ * 比页签切换的 [ANIM_DURATION] 略长：打开文件是一次**有内容成本**的跳转
+ * （要读文件、解码、起播放器），转场太快会让首帧的空白被看得一清二楚；
+ * 但也不能长到像在等加载。240ms 是「看得出是打开、又不会等」的位置。
+ */
+private const val FILE_OPEN_DURATION = 240

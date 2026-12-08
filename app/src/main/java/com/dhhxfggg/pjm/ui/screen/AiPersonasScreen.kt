@@ -313,7 +313,7 @@ private fun PersonaBadge(text: String) {
     // 底色与字色必须是**同一套配色里成对的一对**（container / onContainer）。
     //
     // 旧实现是「主色 14% 透明底 + 主色字」：内置浅色下勉强能看，
-    // 但深色模式（尤其开了动态取色）时 primary 本身就是浅蓝，
+    // 但深色模式时 primary 本身就是浅蓝（#74C6FF），
     // 浅蓝字压在浅蓝的 14% 上 —— 实测「默认」徽章几乎读不出来。
     //
     // 用 primaryContainer / onPrimaryContainer：这两个在明暗两套方案里

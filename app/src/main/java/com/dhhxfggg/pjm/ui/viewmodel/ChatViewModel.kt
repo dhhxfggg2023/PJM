@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
+import com.dhhxfggg.pjm.domain.ai.AiEndReason
 import com.dhhxfggg.pjm.domain.ai.AiPersona
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
@@ -257,6 +258,15 @@ class ChatViewModel
                             // 而历史累计值没法归因到某条回答。
                             lastUsage = result.usage.takeIf { u -> u.hasData },
                             lastRounds = result.rounds,
+                            // 推理模型把额度全花在思考上、正文为空时，
+                            // 必须明确告诉用户「这不是完整答案」，而不是让他对着
+                            // 一段思考草稿猜「回答呢？」。
+                            endNote =
+                                when (result.endReason) {
+                                    AiEndReason.REASONING_ONLY -> END_NOTE_REASONING_ONLY
+                                    AiEndReason.MAX_STEPS -> END_NOTE_MAX_STEPS
+                                    else -> null
+                                },
                         )
                     }
                 }
@@ -265,13 +275,13 @@ class ChatViewModel
                     // 「不可用」与「失败」要分开：前者是「没配 AI 服务」，
                     // 界面应引导去设置；后者是「这次没成」，界面应提示重试。
                     clearStreaming()
-                    _state.update { it.copy(unavailable = result.reason, error = null) }
+                    _state.update { it.copy(unavailable = result.reason, error = null, endNote = null) }
                 }
 
                 is ChatService.ChatResult.Failed -> {
                     // 失败时**保留**流式气泡：那是模型已经吐出来的半截内容，
                     // 抹掉等于把用户已经看到的东西也抹了。
-                    _state.update { it.copy(error = result.message, unavailable = null) }
+                    _state.update { it.copy(error = result.message, unavailable = null, endNote = null) }
                 }
             }
         }
@@ -388,6 +398,13 @@ class ChatViewModel
             val lastUsage: AiTokenUsage? = null,
             /** 最近一次回答发了几次请求（多步工具调用会 > 1） */
             val lastRounds: Int = 1,
+            /**
+             * 这一轮结束后的补充说明（不是错误）。
+             *
+             * 「推理过程有、正文空」「工具轮次用尽」这两类结局都没有完整答案，
+             * 但也不是失败 —— 用一条独立提示告诉用户，而不是假装答完了。
+             */
+            val endNote: String? = null,
         ) {
             /** 当前是否显示首屏空状态 */
             val isEmpty: Boolean get() = messages.isEmpty() && !isBusy
@@ -397,6 +414,16 @@ class ChatViewModel
         }
 
         companion object {
+            /**
+             * 正文为空、只有推理过程时的说明。
+             *
+             * 由 ViewModel 直接持有文案而不是界面取 stringResource：
+             * 这条提示是状态的一部分（跟 endReason 绑定），
+             * 界面读它时不需要再判断枚举 —— 也避免切换语言后枚举没重新翻译。
+             */
+            private const val END_NOTE_REASONING_ONLY = "模型把额度全花在思考上，没有生成正文。试试把思考强度调低，或再问一次。"
+            private const val END_NOTE_MAX_STEPS = "AI 反复调用工具后已停止，这不是完整答案。可以基于已有信息继续追问。"
+
             /**
              * 消息角色。
              *

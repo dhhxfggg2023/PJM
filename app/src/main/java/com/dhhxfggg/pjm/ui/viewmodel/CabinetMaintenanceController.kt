@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -139,6 +140,7 @@ class CabinetMaintenanceController(
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 return@launch
             }
+            CabinetManager.registerTaskJob(CabinetManager.TASK_SYNC, currentCoroutineContext().job)
             try {
                 CabinetManager.updateProgress(0.1f, app.getString(R.string.status_syncing_fast), taskId = CabinetManager.TASK_SYNC)
                 CabinetManager.fullSyncDatabase(app, fileDao) { progress: Float ->
@@ -199,7 +201,14 @@ class CabinetMaintenanceController(
     /**
      * 执行完整性自检。
      *
-     * @param onResult 回调结果；**null 表示检查未完成**（任务被占用或读取失败）。
+     * ### 为什么这里必须登记 Job
+     * 进度卡上的取消按钮调的是 `requestCancelTask`，它靠 `ensureActive()` 生效 ——
+     * 而 `ensureActive()` 只在**协程被取消**时才抛。校验循环里只有它、没有标志检查，
+     * 所以登记之前「取消」按了完全没反应：进度条照走，用户以为按钮坏了。
+     * 登记后 [CabinetManager.requestCancelTask] 会直接取消这个协程，
+     * 循环里的 `ensureActive()` 立刻抛出，取消就生效了。
+     *
+     * @param onResult 回调结果；**null 表示检查未完成**（任务被占用、读取失败或被取消）。
      *   不能用空 Map 代替：空 Map 在界面上等于「一切正常」，
      *   而检查崩溃被呈现成「一切正常」是方向性错误（#155）。
      */
@@ -211,6 +220,9 @@ class CabinetMaintenanceController(
                 onResult(null)
                 return@launch
             }
+            // 必须在 tryBeginOperation 之后立刻登记：再晚一步，用户在这个窗口里
+            // 点取消就丢掉了（标志会被 tryBeginOperation 清掉，Job 又还没登记）。
+            CabinetManager.registerTaskJob(CabinetManager.TASK_INTEGRITY, currentCoroutineContext().job)
             try {
                 CabinetManager.updateProgress(
                     0f,
@@ -228,12 +240,19 @@ class CabinetMaintenanceController(
                 CabinetManager.clearProgress(CabinetManager.TASK_INTEGRITY)
                 onResult(results)
             } catch (e: CancellationException) {
-                throw e
+                // 用户主动取消：明确告诉他「没查完」，而不是静默消失让他以为查过了。
+                // 这里不能再抛出去 —— 抛出去 viewModelScope 会把它当成正常结束，
+                // 界面既没有结果也没有提示，等于「点了没反应」。
+                PjmLogger.i("CabinetMaintenance", "完整性检查已取消")
+                CabinetManager.clearProgress(CabinetManager.TASK_INTEGRITY)
+                AppNoticeBus.info(title = app.getString(R.string.toast_integrity_cancelled))
+                onResult(null)
             } catch (e: Throwable) {
                 // 完整性检查要读全库文件哈希，任何 IO 异常都不能变成闪退；
-                // 失败时返回空结果，界面据此显示「没有发现问题」，而不是卡在进度条上。
+                // 失败时返回 null，界面据此显示「检查未完成」，而不是卡在进度条上。
                 PjmLogger.e("CabinetMaintenance", "完整性检查失败: ${e.javaClass.simpleName}", e as? Exception)
                 // 崩溃不是「一切正常」：回调 null，让界面明确说「检查未完成」（#155）
+                CabinetManager.clearProgress(CabinetManager.TASK_INTEGRITY)
                 onResult(null)
             } finally {
                 CabinetManager.endOperation(CabinetManager.TASK_INTEGRITY)

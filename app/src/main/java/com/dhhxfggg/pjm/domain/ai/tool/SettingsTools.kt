@@ -37,7 +37,6 @@ class SettingsReadTool
             val payload =
                 buildJsonObject {
                     put("theme", JsonPrimitive(s.theme))
-                    put("dynamicColor", JsonPrimitive(s.isDynamicColorEnabled))
                     put("customBackgroundEnabled", JsonPrimitive(s.isCustomBackgroundEnabled))
                     put(
                         "customBackgroundSet",
@@ -84,7 +83,7 @@ class SettingsWriteTool
 
         override val description: String =
             "修改一项应用设置。key 必须是白名单里的键，value 类型必须匹配。" +
-                "可改：theme(system/light/dark)、dynamicColor(bool)、" +
+                "可改：theme(system/light/dark)、" +
                 "customBackgroundEnabled(bool)、backgroundOpacity(0..1)、" +
                 "globalUiScale(0.5..3)、fileViewMode(grid/list)、gridSpanCount(1..6)、" +
                 "autoDeleteOriginal(bool)、archiveAutoExtraction(bool)、predictiveBack(bool)、" +
@@ -115,11 +114,6 @@ class SettingsWriteTool
                         }
                         settingsManager.updateStringSetting(SettingsManager.KEY_THEME, v)
                         "theme=$v"
-                    }
-                    Settings.KEY_DYNAMIC_COLOR -> {
-                        val v = raw.toBooleanStrictOrNull() ?: return boolError(key)
-                        settingsManager.updateBooleanSetting(SettingsManager.KEY_DYNAMIC_COLOR, v)
-                        "dynamicColor=$v"
                     }
                     Settings.KEY_CUSTOM_BACKGROUND_ENABLED -> {
                         val v = raw.toBooleanStrictOrNull() ?: return boolError(key)

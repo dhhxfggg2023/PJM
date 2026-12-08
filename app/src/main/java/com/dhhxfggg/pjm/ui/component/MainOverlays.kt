@@ -3,7 +3,12 @@ package com.dhhxfggg.pjm.ui.component
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,17 +148,50 @@ internal fun GatewaysOverlay(
  *
  * 之所以是 `BoxScope` 扩展：进度卡与横幅都靠 `Modifier.align(TopCenter)` 定位在
  * 内容之上，这个对齐能力由父级 `Box` 提供，写成普通 Composable 就拿不到。
+ *
+ * ### 卡片要能**淡出**
+ * 旧实现直接 `tasks.forEach { GlobalProgressOverlay(...) }`，卡片是随列表整体增删的 ——
+ * 任务一结束它就在下一帧消失，没有任何过渡。用户看到的是一次「闪」：
+ * 一条进度条正跑到 100%，然后整块凭空没了。
+ *
+ * 现在包一层 [AnimatedVisibility]，并用一个 `shown` 保存最后一条任务：
+ * 任务消失时 `visible=false` 触发退场，但 `shown` 还在，退场动画有内容可画。
+ * 这是和提示条（[PjmNoticeHost]）同一套做法，两处观感一致。
+ *
+ * ### 为什么按「单卡」处理
+ * 调用方（MainActivityRoot）传进来的已经是 `activeList.take(1)` —— 同一时刻
+ * **只显示一条**任务（多条并排既挤又互相遮挡）。所以这里不需要为多任务
+ * 维护一张 map，按单卡处理既简单又不会出错。
  */
 @Composable
 internal fun BoxScope.GlobalProgressHost(tasks: List<OperationTask>) {
-    Column(
+    val current = tasks.firstOrNull()
+    // shown 保留最后一条任务：退场动画期间 current 已是 null，
+    // 全靠它把卡片内容继续画出来。
+    var shown by remember { mutableStateOf<OperationTask?>(null) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(current) {
+        if (current != null) {
+            shown = current
+            visible = true
+        } else {
+            visible = false
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
         modifier = Modifier.align(Alignment.TopCenter),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        // 进场从上方滑入 + 淡入：进度卡是从顶栏「掉下来」的，
+        // 直接出现会让顶部内容突然被推开一截。
+        enter =
+            fadeIn(tween(PROGRESS_ENTER_MS)) +
+                slideInVertically(tween(PROGRESS_ENTER_MS)) { -it / 2 },
+        // 退场只淡出、不滑走：滑走时卡片会经过底下内容，
+        // 而它是一块不透明的浮层，扫过去像一块污渍。
+        exit = fadeOut(tween(PROGRESS_EXIT_MS)),
     ) {
-        tasks.forEach { task ->
-            // 不再包 AnimatedVisibility（#127）：
-            // visible 恒为 true，进/出场动画永不触发（卡片是随 tasks 整体增删的）。
-            // 真正的淡入需要把可见性交给状态，而不是常量。
+        shown?.let { task ->
             GlobalProgressOverlay(
                 progress = task.progress,
                 message = task.message,
@@ -164,11 +202,22 @@ internal fun BoxScope.GlobalProgressHost(tasks: List<OperationTask>) {
         }
     }
 
-    // 顶部版本更新提示：仅在无任务进度时展示，避免与进度卡重叠
-    if (tasks.isEmpty()) {
-        UpdateNoticeBanner(modifier = Modifier.align(Alignment.TopCenter))
-    }
+    // 顶部版本更新提示：有任务时压制（避免与进度卡重叠）。
+    //
+    // 这里**不能**用 `if (tasks.isEmpty())` 包住 —— 那会让横幅在任务开始/结束时
+    // 直接增删组合，它自己那套淡入淡出（见 UpdateNoticeBanner）永远播不完。
+    // 改成常驻组合 + 一个「被压制」参数，让横幅自己决定显隐。
+    UpdateNoticeBanner(
+        modifier = Modifier.align(Alignment.TopCenter),
+        suppressed = current != null,
+    )
 }
+
+/** 进度卡进场时长 */
+private const val PROGRESS_ENTER_MS = 220
+
+/** 进度卡退场时长（与 [PjmNoticeHost] 的 220ms 对齐，两处观感一致） */
+private const val PROGRESS_EXIT_MS = 220
 
 /**
  * 终极隐私层：盖住整个内容区的大号盾牌图标。

@@ -64,9 +64,15 @@ fun MainScreen(
     // 卡片底色。
     //
     // 0.82 是「玻璃质感」与「文字可读」之间偏可读的一档：更低会让卡片与背景糊在一起。
-    // 但卡片上还有一层封面图（约 0.30 不透明度）充当底纹，两者叠起来会把底色拉向
-    // 图片的亮度 —— 浅色封面（白底截图、彩色海报）仍会把标题压得发灰。
-    // 因此这里提高到 0.90：保留轻微通透感，同时保证标题与副标题始终有足够对比度。
+    // 但卡片上还有一层封面图充当底纹，两者叠起来会把底色拉向图片的亮度 ——
+    // 浅色封面（白底截图、彩色海报）会把标题压得发灰。
+    //
+    // 上一轮把封面压到 0.30、遮罩提到 0.92 来「保证对比度」，结果是**封面几乎看不见了**：
+    // 分类卡只剩一块纯色，用户认不出哪个分类里有什么。真正该保证的是**文字区**的对比度，
+    // 而不是把整张封面压平。
+    //
+    // 现在：封面回到 0.72（看得出是什么图），遮罩改成左侧 0.70 → 右侧 0.30 的强梯度 ——
+    // 文字全在左侧，那里遮盖够；右侧露出更多封面色，卡片才有「内容感」。
     val glassColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
     val glassBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
 
@@ -337,16 +343,19 @@ fun CabinetCategoryCard(
                 AsyncImage(
                     model = coverRequest,
                     contentDescription = null,
-                    // 封面只作氛围底纹，存在感必须明显低于文字。
-                    modifier = Modifier.matchParentSize().alpha(0.30f),
+                    // 封面是分类卡的「内容预览」：用户靠它认出现在这个分类里有什么。
+                    // 0.72 仍然让文字有底，但图片本身看得清；再低就变成一块纯色了。
+                    modifier = Modifier.matchParentSize().alpha(0.72f),
                     contentScale = ContentScale.Crop,
                 )
-                // 遮罩：把封面统一压进卡片色调。
+                // 遮罩：把封面压进卡片色调，同时**只压文字那一侧**。
+                //
+                // 左侧 0.70（标题、副标题、文件数都在这一侧，必须够实），
+                // 右侧 0.30（留给封面透出来，卡片才不像一块死色块）。
                 //
                 // 不透明度取**实体** surface（不含 glassColor 自带的 0.90），
                 // 因为 glassColor.copy(alpha = x) 会让两层透明度相乘（0.90 × x），
-                // 实际遮盖力与写的数字完全不符 —— 之前「遮罩几乎不起作用」正是这个原因。
-                // 左侧更实（文字区在这边）、右侧略透（露出一点封面色）。
+                // 实际遮盖力与写的数字完全不符。
                 Box(
                     modifier =
                         Modifier
@@ -354,8 +363,8 @@ fun CabinetCategoryCard(
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.70f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.30f),
                                     ),
                                 ),
                             ),

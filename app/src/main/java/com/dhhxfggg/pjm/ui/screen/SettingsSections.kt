@@ -524,14 +524,6 @@ internal fun AppearanceSettings(
                     )
                 }
             }
-            // Android 12+ 澹佺焊鍔ㄦ€佸彇鑹插紑鍏筹細鍏抽棴鍚庝娇鐢ㄥ唴缃捣娲嬭摑鑾叞杩厤鑹?
-            SettingsSwitch(
-                icon = Lucide.Palette,
-                title = stringResource(R.string.settings_title_dynamic_color),
-                description = stringResource(R.string.settings_desc_dynamic_color),
-                checked = settings.isDynamicColorEnabled,
-                onCheckedChange = { settingsViewModel.updateSetting(Settings.KEY_DYNAMIC_COLOR, it) },
-            )
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_frosted_background)) {
             SettingsSwitch(

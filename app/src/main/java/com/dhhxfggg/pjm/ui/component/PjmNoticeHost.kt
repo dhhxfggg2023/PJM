@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -37,6 +39,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+
+/**
+ * 提示条进/出场时长，与进度卡、更新横幅统一。
+ *
+ * 注意 [PjmNoticeHost] 里等退场播完的 `delay(220)` 必须和这里保持一致：
+ * 那个 delay 是「等动画播完再清状态」，改一个不改另一个就会看到提示条闪断。
+ */
+private const val NOTICE_ANIM_MS = 220
 
 /**
  * 应用内提示条（自绘，替代系统 Toast 与系统通知）。
@@ -98,8 +108,15 @@ fun PjmNoticeHost(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn() + slideInVertically { -it },
-            exit = fadeOut() + slideOutVertically { -it },
+            // 与进度卡、更新横幅统一用 220ms + FastOutSlowIn：
+            // 三者都挂在屏幕顶部同一块位置，时长不一致时会出现
+            // 「一个还没淡完、另一个已经出现」的叠影。
+            enter =
+                fadeIn(tween(NOTICE_ANIM_MS)) +
+                    slideInVertically(tween(NOTICE_ANIM_MS, easing = FastOutSlowInEasing)) { -it },
+            exit =
+                fadeOut(tween(NOTICE_ANIM_MS)) +
+                    slideOutVertically(tween(NOTICE_ANIM_MS, easing = FastOutSlowInEasing)) { -it },
         ) {
             lastNotice?.let { PjmNoticeCard(notice = it, onDismiss = onDismiss) }
         }

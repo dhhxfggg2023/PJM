@@ -316,34 +316,40 @@ internal fun ModelRow(
                 )
             }
         }
-        // 只有服务端声明了档位的模型才显示这个入口 ——
-        // 声明都没有（OpenAI 官方就只回 id），说明这家不支持按档位调，
-        // 放一个点了没用的入口只会让人以为坏了。
-        if (model.supportedEfforts.isNotEmpty()) {
-            val effort = model.reasoningEffort
-            Text(
-                text =
-                    if (effort != null) {
-                        effortLabel(effort)
-                    } else {
-                        stringResource(R.string.ai_providers_reasoning_off)
-                    },
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (effort != null) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (effort != null) scheme.primary else scheme.onSurfaceVariant,
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(
-                            if (effort != null) {
-                                scheme.primary.copy(alpha = 0.12f)
-                            } else {
-                                scheme.surfaceVariant.copy(alpha = 0.6f)
-                            },
-                        ).clickable(onClick = onReasoning)
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-            )
-        }
+        // 思考强度入口**永远显示**。
+        //
+        // ### 为什么不能只在「服务端声明了档位」时显示
+        // 上一版的条件是 `model.supportedEfforts.isNotEmpty()`，理由是
+        // 「没声明说明这家不支持，放一个点了没用的入口会让人以为坏了」。
+        // 但实测：OpenAI、DeepSeek 官方的 `/models` 只回 `{"id": ...}`，
+        // **一个档位都不声明** —— 于是对话框永远打不开，用户报「模型无法选择思考强度」。
+        // 而对话框本身早就准备好了兜底（没声明时列出完整档位表并提示可能 400），
+        // 入口却被这条判断挡在外面，兜底代码根本执行不到。
+        //
+        // 现在入口常驻，靠标签区分状态：选过档位显示档位名，没选显示「不指定」。
+        val effort = model.reasoningEffort
+        Text(
+            text =
+                if (effort != null) {
+                    effortLabel(effort)
+                } else {
+                    stringResource(R.string.ai_providers_reasoning_off)
+                },
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (effort != null) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (effort != null) scheme.primary else scheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(
+                        if (effort != null) {
+                            scheme.primary.copy(alpha = 0.12f)
+                        } else {
+                            scheme.surfaceVariant.copy(alpha = 0.6f)
+                        },
+                    ).clickable(onClick = onReasoning)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+        )
     }
 }
 

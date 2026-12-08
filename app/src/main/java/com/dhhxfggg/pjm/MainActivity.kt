@@ -34,7 +34,7 @@ import java.io.File
 /**
  * PJM 终端控制器 - 安全与稳定性核心。
  *
- * 这里只放 Activity 必须自己做的事：生命周期与隐私盾（FLAG_SECURE）、权限门、
+ * 这里只放 Activity 必须自己做的事：生命周期与隐私盾（后台时屏蔽最近任务快照）、权限门、
  * 系统删除授权 launcher、外部 Intent 的入口，以及 `setContent` 的入口。
  * 具体实现见：
  * - 界面装配：`MainActivityRoot.kt`
@@ -115,8 +115,16 @@ class MainActivity : ComponentActivity() {
 
         PjmLogger.i("MainActivity", "Session cold start")
 
-        // 核心加固：默认开启安全标志
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // 这里**不加** FLAG_SECURE。
+        //
+        // 隐私要求只有一条：应用在后台时，「最近任务」里的那张快照不能露出柜内内容。
+        // 那个需求由 onPause 里加标志满足 —— 快照是在 Activity 暂停之后才抓的。
+        //
+        // 旧实现为了省事在 onCreate 就加、再在 onResume/onWindowFocusChanged 里想办法清掉，
+        // 结果清不干净：只要有一次 onResume 时还没拿到窗口焦点，标志就留着了；
+        // 而 onWindowFocusChanged 的「失去焦点」分支（弹窗、输入法都会触发）
+        // 还会把它重新加上。表现就是**前台也截不了图**，用户看到的是一片黑。
+        // 前台不需要这层保护，前台该保护的是后台那张快照。
 
         deleteResultLauncher =
             registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
@@ -198,14 +206,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 隐私护盾 V7：针对 Android 15 焦点震荡优化 */
+    /**
+     * 回到前台：撤掉隐私盾与后台快照屏蔽。
+     *
+     * ### 为什么这里要**清** FLAG_SECURE
+     * 用户的要求只有一条：应用在后台时，「最近任务」里那张快照不能露出柜内内容。
+     * 前台不需要这层保护 —— 用户自己正看着屏幕，而且前台还留着标志的话，
+     * 系统截图、录屏、投屏全都是黑屏，用户会以为应用坏了（这一条被反复报过）。
+     *
+     * 标志的生命周期因此是「onPause 加、onResume 清」，只覆盖应用不可见的那段时间。
+     */
     override fun onResume() {
         super.onResume()
-        // 只有当真正获得焦点且处于前台时才解锁
-        if (hasWindowFocus()) {
-            isShieldActive = false
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        isShieldActive = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(true)
         }
@@ -243,39 +257,39 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences(PERMISSION_PREFS, MODE_PRIVATE).edit().putBoolean(KEY_PERMISSION_AUTO_PROMPTED, true).apply()
     }
 
+    /**
+     * 离开前台：立刻屏蔽「最近任务」快照。
+     *
+     * ### 两个机制都要
+     * - `FLAG_SECURE`：从 Android 5.0 起有效，让系统在抓任务快照时把本窗口画成黑块。
+     *   这是所有版本都能用的那一层。
+     * - `setRecentsScreenshotEnabled(false)`：Android 13 起提供的正式接口，
+     *   让最近任务里显示应用图标占位而不是快照。低版本没有这个 API，所以不能只靠它。
+     *
+     * 两者叠加时以更严格的为准，不会互相抵消。
+     *
+     * ### 为什么在 onPause 而不是 onStop
+     * 快照是在 Activity 失去前台可见性之后抓的。onStop 之前系统就可能已经截过图，
+     * 所以必须在**暂停那一刻**就加上。
+     */
     override fun onPause() {
         super.onPause()
-        // 核心加固：进入后台前立即激活隐私磨砂，并强制加锁
         isShieldActive = true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-
-        // 尝试触发一次视觉刷新，确保 Snapshot 抓取到的是模糊层
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(false)
         }
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        // 防止 Recents 界面焦点反复震荡导致标志位被清除
-        // 只有在 Activity 处于 Resumed 状态且获得焦点时，才允许清除安全标志
-        if (hasFocus && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-            isShieldActive = false
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else if (!hasFocus) {
-            // 如果是因为弹出内部 Dialog 导致的焦点丢失，不应该显示 Shield
-            // 我们通过检查是否有 Dialog 正在显示来优化 (此处简化处理，主要由 onPause 负责真正的隐私保护)
-            if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
-                // Activity 仍处于前台，只是失去了焦点（可能是有弹窗）
-                // 此时保持 FLAG_SECURE 但不显示覆盖层以允许用户操作弹窗
-                isShieldActive = false
-                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            } else {
-                isShieldActive = true
-                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
-    }
+    // onWindowFocusChanged 里**不再**动 FLAG_SECURE。
+    //
+    // 旧实现在这里根据焦点加减标志，想解决「最近任务界面焦点震荡导致标志被清除」，
+    // 结果反向出错：弹窗、输入法、系统授权框都会让 Activity 短暂失焦，
+    // 每一次失焦都重新加上了标志，而恢复焦点的那条分支要求
+    // `lifecycle 至少 RESUMED` —— 弹窗期间恰好满足，于是又清掉，来回抖。
+    // 更糟的是「失焦但仍是 RESUMED」这一支（弹窗）会**加**标志，
+    // 于是只要用户开过一次对话框，前台就再也截不了图。
+    // 现在标志只由 onPause / onResume 这一对生命周期回调管理，没有第三个写入点。
 
     private fun triggerSystemDelete(uris: List<Uri>) {
         // 过滤掉 PJM 自身的日志文件，防止误删调试信息

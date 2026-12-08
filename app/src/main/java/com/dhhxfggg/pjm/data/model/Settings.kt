@@ -9,9 +9,6 @@ object Settings {
     /** 主题设置键 (system, light, dark) */
     const val KEY_THEME = "theme"
 
-    /** 是否启用 Android 12+ 壁纸动态取色（Material You）；关闭后使用内置海洋蓝莫兰迪配色 */
-    const val KEY_DYNAMIC_COLOR = "dynamic_color"
-
     /** 是否启用自定义背景 */
     const val KEY_CUSTOM_BACKGROUND_ENABLED = "custom_background_enabled"
 
@@ -71,7 +68,6 @@ object Settings {
     /** 设置的内存快照；各字段默认值即首次安装时的行为 */
     data class AppSettings(
         val theme: String = "system",
-        val isDynamicColorEnabled: Boolean = true,
         val isCustomBackgroundEnabled: Boolean = false,
         val customBackgroundUri: String? = null,
         val backgroundOpacity: Float = 1.0f,

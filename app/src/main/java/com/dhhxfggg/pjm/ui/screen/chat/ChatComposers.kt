@@ -23,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -175,11 +177,31 @@ internal fun ChatInputBar(
 ) {
     val haptics = LocalHapticFeedback.current
     val canSend = enabled && text.isNotBlank()
+    // 在组合期取好：drawBehind 的 lambda 不在组合作用域里，读不到 MaterialTheme。
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
 
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
+                // 输入条整行铺实体底色。
+                //
+                // 只把输入框本身改成不透明是不够的：发送/停止按钮是**纯图标**、
+                // 没有底色，它右边那片区域直接压着用户的自定义壁纸。
+                // 深色主题下图标是近白色，壁纸是浅色照片时按钮就看不见了。
+                // 整行铺底之后，这一条区域与页面内容的对比关系是确定的。
+                .background(MaterialTheme.colorScheme.surface)
+                // 上边一条细分隔线：铺了实体底之后，它和消息列表之间会变成
+                // 一条没有边界的色带，分隔线把「输入区」和「内容区」分开。
+                .drawBehind {
+                    val strokeWidth = 1.dp.toPx()
+                    drawLine(
+                        color = dividerColor,
+                        start = Offset(0f, strokeWidth / 2f),
+                        end = Offset(size.width, strokeWidth / 2f),
+                        strokeWidth = strokeWidth,
+                    )
+                }
                 // 只在这一处加 imePadding：键盘弹起时输入条上移。
                 // 消息列表不需要 —— 它在输入条上方，随输入条一起被顶上去。
                 .imePadding()

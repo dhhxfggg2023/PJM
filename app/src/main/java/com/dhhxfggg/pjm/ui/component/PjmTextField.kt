@@ -132,6 +132,18 @@ fun PjmTextField(
  * 两套重载共用的配色 —— 一个事实只有一个所有者，
  * 否则两个重载迟早会配色不一致。
  *
+ * ### 容器必须**不透明**
+ * 旧实现三个 containerColor 全是 `Transparent`，理由是「输入框应该融进卡片」。
+ * 那个理由只在卡片本身不透明时成立。实际上：
+ * - 卡片是 `surface @ 0.82`，用户还能把自定义壁纸调到几乎全露；
+ * - 深色主题的正文是 `#E2ECF6`（近白）。
+ * 于是「近白的字 + 浅色壁纸」直接叠在一起 —— 聊天页底部输入框就是这样，
+ * 实测白字压在浅色照片上完全读不出来。改成半透明只会把同一个问题
+ * 变成「能读一点」，换一张更亮的壁纸照样失效。
+ *
+ * 现在容器取**实体** `surface`：文字与背景的对比度由配色方案本身保证，
+ * 与用户选了什么壁纸无关。输入框的外形靠边框承担，不靠透出底色。
+ *
  * ### 文字颜色必须显式给
  * `OutlinedTextFieldDefaults.colors()` 只覆盖显式传入的那几项，
  * **其余全部回落到 Material3 自己的默认值**（取的是 `colorScheme.onSurface` 等）。
@@ -147,9 +159,10 @@ fun PjmTextField(
 @Composable
 private fun textFieldColors(scheme: androidx.compose.material3.ColorScheme) =
     OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-        unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-        disabledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+        // 实体 surface：见上面的「容器必须不透明」
+        focusedContainerColor = scheme.surface,
+        unfocusedContainerColor = scheme.surface,
+        disabledContainerColor = scheme.surface,
         // 未聚焦用「控件边界」档（controlOutline，3.14:1）。
         // 不要降到 outlineVariant（1.32:1）：输入框的标签是浮在边框缺口上的，
         // 边框淡到看不见时，框会碎成几段，用户只能靠一块空白猜哪里能打字。

@@ -61,8 +61,8 @@ fun PjmAeroDialog(
         // 以 window 为 key 后只在窗口实例变化时执行，离开组合时还要把标志清掉，
         // 否则窗口实例被复用时后续对话框会残留背景模糊。
         //
-        // 注：Activity 开了 FLAG_SECURE（隐私加固），系统截图里弹窗之外的区域本就是黑，
-        // 那不是渲染缺陷，不要为此去改这条路径。
+        // 注：FLAG_SECURE 只在后台加、前台会清掉（见 MainActivity），
+        // 所以前台弹窗的磨砂与背景都能正常显示，不会再出现「弹窗外全黑」。
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             DisposableEffect(window) {

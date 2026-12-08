@@ -119,6 +119,27 @@ val OnErrorDark = Color(0xFF690005)
 val ErrorContainerDark = Color(0xFF93000A)
 val OnErrorContainerDark = Color(0xFFFFDAD6)
 
+// ==================== 实心危险按钮专用：红底 + 白字 ====================
+//
+// ### 为什么不能复用 error / onError
+// Material3 的 `error` / `onError` 这一对是给**文字与图标**用的：
+// 深色方案里 `error` 是 #FFB4AB（浅珊瑚）、`onError` 是 #690005（近黑红），
+// 这样「浅红字压深底」才读得清。
+//
+// 但危险确认按钮需要的是**实心红底**。把 `error` 当容器色用，深色主题下
+// 会渲染成一块**淡粉色按钮配近黑色文字** —— 既不像危险操作，观感也很怪
+// （用户原话：「按钮文本和它的背景色都很深……比如说黑色和红色」）。
+//
+// 所以单独定义一对：真正的红 + 白字，两套主题都成立。
+// 这是**控件语义色**，不是文本色，M3 的色槽里没有对应项，只能显式给值。
+//
+// 实测（白字压在红底上 / 红底与页面底的分离度）：
+// - 浅色 #B3261E：6.54:1 / 6.41:1
+// - 深色 #D32F2F：4.98:1 / 3.72:1
+val DangerRedLight = Color(0xFFB3261E)
+val DangerRedDark = Color(0xFFD32F2F)
+val OnDangerRed = Color(0xFFFFFFFF)
+
 // ==================== 分类预设色：主页分类卡与存储条按类别取色 ====================
 val PresetBiliPink = Color(0xFFFB7299) // B站 品牌粉
 val PresetSage = Color(0xFF7FB6B6) // 清新薄荷

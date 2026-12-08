@@ -81,7 +81,6 @@ class SettingsManager
             fun productionStore(context: Context): DataStore<Preferences> = context.dataStore
 
             val KEY_THEME = stringPreferencesKey(Settings.KEY_THEME)
-            val KEY_DYNAMIC_COLOR = booleanPreferencesKey(Settings.KEY_DYNAMIC_COLOR)
             val KEY_CUSTOM_BACKGROUND_ENABLED = booleanPreferencesKey(Settings.KEY_CUSTOM_BACKGROUND_ENABLED)
             val KEY_CUSTOM_BACKGROUND_URI = stringPreferencesKey(Settings.KEY_CUSTOM_BACKGROUND_URI)
             val KEY_BACKGROUND_OPACITY = floatPreferencesKey(Settings.KEY_BACKGROUND_OPACITY)
@@ -132,13 +131,6 @@ class SettingsManager
                     }.map { preferences ->
                         Settings.AppSettings(
                             theme = preferences[KEY_THEME] ?: "system",
-                            // 动态取色默认关闭：默认开启时整站配色由壁纸决定，
-                            // 而项目自己那套蓝色设计（主色/描边/卡片层级）就全部失效。
-                            // 实测后果很具体：模拟器上没有 Monet 数据源时回退成
-                            // Material 默认紫灰色板，输入框与按钮的边框变成中性灰，
-                            // 夹在浅蓝界面里既不合群、也让「边框太明显」这个问题无从收敛 ——
-                            // 色值根本不来自项目。要壁纸取色的用户可以自己打开。
-                            isDynamicColorEnabled = preferences[KEY_DYNAMIC_COLOR] ?: false,
                             isCustomBackgroundEnabled = preferences[KEY_CUSTOM_BACKGROUND_ENABLED] ?: false,
                             customBackgroundUri = preferences[KEY_CUSTOM_BACKGROUND_URI],
                             backgroundOpacity = preferences[KEY_BACKGROUND_OPACITY] ?: 1.0f,

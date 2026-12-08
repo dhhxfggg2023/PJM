@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.dangerRed
+import com.dhhxfggg.pjm.ui.theme.onDangerRed
 
 /**
  * PJM 统一按钮层级（五级）。
@@ -108,7 +110,8 @@ fun PrimaryActionButton(
                 ButtonDefaults.buttonColors(
                     containerColor = Color.Transparent,
                     // 前景色用 onPrimary 而不是写死的 White（#172）：
-                    // 动态取色下 primary 可能是浅色调，白字压在浅蓝上对比度不足。
+                    // 用「配对色槽」而不是写死颜色 —— 换主题时底色与文字一起变，
+                    // 不会出现浅底浅字。（动态取色已移除，配色只有 Color.kt 一个来源。）
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     disabledContainerColor = Color.Transparent,
                     disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -149,6 +152,9 @@ fun TonalActionButton(
         enabled = enabled,
         shape = BUTTON_SHAPE,
         contentPadding = BUTTON_PADDING,
+        // 同样补一圈淡主色描边：primaryContainer 与页面底的分离度只有
+        // 1.20:1（浅）/ 2.09:1（深），光靠底色几乎看不出按钮边界。
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
         colors =
             ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -250,7 +256,18 @@ fun TextActionButton(
     }
 }
 
-/** 危险操作（淡红底 + 红字）。用于删除入口，**不是**最终确认。 */
+/**
+ * 危险操作（淡红底 + 红字）。用于删除入口，**不是**最终确认。
+ *
+ * ### 为什么加一圈描边
+ * 淡红底与卡片底太接近了：浅色主题下 `errorContainer`(#FFDAD6) 压在
+ * `surface`(#FBFDFF) 上只有 **1.27:1**，深色下 `#93000A` 压 `#0B1420` 只有 **1.98:1**。
+ * 也就是说按钮的**外形**几乎不存在，只有那行红字在提示这里能点 ——
+ * 一排并排的按钮里分不出哪一块是按钮、边界在哪。
+ *
+ * 补一圈同色系（错误红）描边：轮廓回来了，且与文字同源，不会像中性灰那样突兀。
+ * 底色保持淡红不变（它承担「危险但还没确认」的强度，比实心红弱一档）。
+ */
 @Composable
 fun DangerActionButton(
     text: String,
@@ -265,6 +282,7 @@ fun DangerActionButton(
         enabled = enabled,
         shape = BUTTON_SHAPE,
         contentPadding = BUTTON_PADDING,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
         colors =
             ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -286,6 +304,12 @@ fun DangerActionButton(
  * 危险确认（实心红）。只用在**二次确认对话框的确认按钮**上 ——
  * 与 [DangerActionButton]（淡红，删除入口）形成明确的强度递进：
  * 「你点了删除」和「你确认真的要删」必须看起来不一样。
+ *
+ * ### 为什么底色不用 `colorScheme.error`
+ * `error` 在 Material3 里是**文字/图标**色槽：深色方案里它是 #FFB4AB（浅珊瑚），
+ * 配对的 `onError` 是 #690005（近黑红）。拿它当填充色，深色主题下会渲染成
+ * **一块淡粉色按钮配近黑色文字** —— 既不像危险操作，观感也很怪。
+ * 实心红 + 白字是控件语义，M3 色槽里没有，用 [dangerRed] / [onDangerRed]。
  */
 @Composable
 fun DangerConfirmButton(
@@ -303,8 +327,10 @@ fun DangerConfirmButton(
         contentPadding = BUTTON_PADDING,
         colors =
             ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError,
+                containerColor = dangerRed,
+                contentColor = onDangerRed,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
     ) {
