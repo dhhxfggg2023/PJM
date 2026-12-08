@@ -52,8 +52,8 @@ internal fun MainCategoryList(
         //
         // 所以按使用频率与心智重排，从上到下就是「日常 → 偶尔 → 出问题」：
         //  1. 【AI 助手】日常最常来的配置中心：模型服务、人格、授权范围、
-        //     对话记录都在这一块。模型服务与人格在这里给出直接入口（它们仍是
-        //     各自的二级页面），但首页不重复摆开关 —— 开关的唯一所有者还是
+        //     对话记录都在这一块。模型服务在这里给出直接入口（它仍是
+        //     自己的二级页面），但首页不重复摆开关 —— 开关的唯一所有者还是
         //     AI 页，首页只负责「找得到」。
         //  2. 【使用体验】改应用「怎么用、怎么玩」：外观、音频、发现页、底栏。
         //     发现页归这一组：它管的是发现页怎么浏览，
@@ -81,21 +81,15 @@ internal fun MainCategoryList(
                 onClick = { onNavigate(SettingsPage.Ai) },
                 accent = PresetLavender,
             )
-            // 模型服务与人格是 AI 页里的两个多条目子集，各有自己的二级页。
-            // 这里给直接入口，省掉「进 AI 页再找第二层」那一步。
+            // 模型服务有独立二级页，首页给直达入口省掉「进 AI 页再找第二层」那一步。
+            // 人格不在这里重复：它在 AI 页里已经有一个分组，首页再摆一个
+            // 就等于同一个页面对外有两个入口，用户会以为这是两处不同的设置。
             SettingsButton(
                 icon = Lucide.Server,
                 title = stringResource(R.string.ai_providers_title),
                 description = stringResource(R.string.ai_providers_manage_desc),
                 onClick = { onNavigate(SettingsPage.AiProviders) },
                 accent = PresetDustyBlue,
-            )
-            SettingsButton(
-                icon = Lucide.Theater,
-                title = stringResource(R.string.ai_personas_title),
-                description = stringResource(R.string.settings_desc_ai_personas),
-                onClick = { onNavigate(SettingsPage.AiPersonas) },
-                accent = PresetSage,
             )
             // 授权范围与对话记录没有独立页面（它们就在 AI 页里），
             // 所以用一行说明交代去处，而不是在首页复制一份开关。

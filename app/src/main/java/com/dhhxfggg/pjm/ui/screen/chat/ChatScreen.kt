@@ -298,59 +298,66 @@ fun ChatScreen(
             }
         }
 
-        ChatInputBar(
-            enabled = state.configured && !state.isBusy,
-            busy = state.isBusy,
-            text = inputText,
-            onTextChange = { inputText = it },
-            iconPack = iconPack,
-            // 发的时候才把图读成字节：读失败（URI 失效、文件被删）要明确告知，
-            // 不能静默发一条没有图的文字 —— 用户会以为图发出去了。
-            //
-            // 读图是异步的，这期间输入框已被清空、但待发图还在，
-            // 发送按钮仍然可点 —— 连点两次会把同一张图发两遍。
-            // 所以读图期间先占住这个入口。
-            onSend = { payload ->
-                val uri = pendingImageUri
-                if (uri == null) {
-                    viewModel.send(payload)
-                } else if (!readingImage) {
-                    readingImage = true
-                    scope.launch {
-                        try {
-                            val bytes = withContext(Dispatchers.IO) { readImageBytes(context, uri) }
-                            if (bytes == null) {
-                                AppNoticeBus.warning(title = readImageFailedMsg)
-                            } else {
-                                pendingImageUri = null
-                                viewModel.send(payload, bytes, mimeTypeOf(uri))
+        // 未配置服务时不摆输入框。
+        //
+        // 摆着的话它会渲染成「灰框 + 可点的样子」：用户点一下没有任何反应，
+        // 也分不清是没配置还是输入框坏了。上方已经给出「去设置」的明确出口，
+        // 底部再放一个不可用的控件只会制造第二个疑问。
+        if (state.configured) {
+            ChatInputBar(
+                enabled = !state.isBusy,
+                busy = state.isBusy,
+                text = inputText,
+                onTextChange = { inputText = it },
+                iconPack = iconPack,
+                // 发的时候才把图读成字节：读失败（URI 失效、文件被删）要明确告知，
+                // 不能静默发一条没有图的文字 —— 用户会以为图发出去了。
+                //
+                // 读图是异步的，这期间输入框已被清空、但待发图还在，
+                // 发送按钮仍然可点 —— 连点两次会把同一张图发两遍。
+                // 所以读图期间先占住这个入口。
+                onSend = { payload ->
+                    val uri = pendingImageUri
+                    if (uri == null) {
+                        viewModel.send(payload)
+                    } else if (!readingImage) {
+                        readingImage = true
+                        scope.launch {
+                            try {
+                                val bytes = withContext(Dispatchers.IO) { readImageBytes(context, uri) }
+                                if (bytes == null) {
+                                    AppNoticeBus.warning(title = readImageFailedMsg)
+                                } else {
+                                    pendingImageUri = null
+                                    viewModel.send(payload, bytes, mimeTypeOf(uri))
+                                }
+                            } finally {
+                                readingImage = false
                             }
-                        } finally {
-                            readingImage = false
                         }
                     }
-                }
-            },
-            onStop = viewModel::stop,
-            onPickImage =
-                if (supportsVision) {
-                    { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                } else {
-                    null
                 },
-            pendingImageUri = pendingImageUri,
-            onClearImage = { pendingImageUri = null },
-        )
+                onStop = viewModel::stop,
+                onPickImage =
+                    if (supportsVision) {
+                        { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    } else {
+                        null
+                    },
+                pendingImageUri = pendingImageUri,
+                onClearImage = { pendingImageUri = null },
+            )
 
-        // 统计行放在输入框**下面**（整个聊天页的最后一行）：
-        // 它是「当前会话的状态栏」，不属于对话内容 —— 压在输入框上方会把
-        // 输入框和消息列表挤开，而贴着底边时视线本来就落在这一带。
-        ChatUsageFooter(
-            contextWindow = state.contextWindow,
-            lastUsage = state.lastUsage,
-            lastRounds = state.lastRounds,
-            totalUsage = sessionUsage,
-        )
+            // 统计行放在输入框**下面**（整个聊天页的最后一行）：
+            // 它是「当前会话的状态栏」，不属于对话内容 —— 压在输入框上方会把
+            // 输入框和消息列表挤开，而贴着底边时视线本来就落在这一带。
+            ChatUsageFooter(
+                contextWindow = state.contextWindow,
+                lastUsage = state.lastUsage,
+                lastRounds = state.lastRounds,
+                totalUsage = sessionUsage,
+            )
+        }
     }
 
     if (showSessionList) {
