@@ -96,8 +96,6 @@ data class AiDiscoveredModel(
  * OpenAI 兼容协议都有 `GET {base_url}/models`。
  * 拉一次，用户从列表里选 —— 既不会写错，也不会过时。
  *
- * 借鉴 AstrBot 的 `Provider.get_models()`（见其 `openai_source.py`）。
- *
  * ### 拉不到怎么办
  * **降级成手填**，不报错。
  * 理由：模型列表是**便利功能**，不是功能本身 ——

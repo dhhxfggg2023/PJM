@@ -252,8 +252,8 @@ class AiReasoningEffortTest {
     }
 
     @Test
-    fun wireValues_matchAstrBotOptionList() {
-        // 取值表照抄 AstrBot 的 custom_extra_body 模板选项。
+    fun wireValues_matchKnownOptionList() {
+        // 固定的取值表：改动它等于改协议，会送错参数给服务端。
         assertEquals(
             listOf("none", "low", "medium", "high", "xhigh", "max", "ultra"),
             AiReasoningEffort.entries.map { it.wire },

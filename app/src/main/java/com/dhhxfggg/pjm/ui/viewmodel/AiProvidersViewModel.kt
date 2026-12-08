@@ -30,13 +30,9 @@ import javax.inject.Inject
 /**
  * 模型服务页的状态层。
  *
- * ### 页面结构（借鉴 AstrBot 的 WebUI）
- * AstrBot 那边是「提供方来源（source）」+「提供方实例（provider）」两层：
- * 来源是适配器模板（openai / ollama / anthropic…），实例是用户配好的一份。
- *
- * 本项目对应：
- *  - **预设**（[AiProviderPreset]）= 来源，一份模板；
- *  - **档案**（[AiProviderProfile]）= 实例，用户配好的一份。
+ * ### 页面结构：「预设」与「档案」两层
+ *  - **预设**（[AiProviderPreset]）= 模板，一份出厂默认配置；
+ *  - **档案**（[AiProviderProfile]）= 实例，用户在模板基础上配好的一份。
  *
  * ### 模型名一律**自动识别**，不靠用户填
  * 预设里的模型名只是「出厂默认」，服务商随时会改（DeepSeek 就换过一轮，

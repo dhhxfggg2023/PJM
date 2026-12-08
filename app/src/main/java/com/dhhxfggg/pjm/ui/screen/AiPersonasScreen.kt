@@ -86,12 +86,9 @@ internal class AiPersonasNavState {
  * 只用一份时，换一种说话方式就得覆盖原来的 —— 而人格是用户手写的东西，
  * 覆盖掉很难复原。多份之后切换只是换指针。思考强度、模型同理都挂在条目上。
  *
- * ### 与 AstrBot 的对应关系
- * AstrBot 的 `PersonaManager` 也是「列表 + 每份一个 system_prompt」，
- * 默认人格由 `get_default_persona_v3` 解析，并且**会话可以覆盖**。
- * 本项目对应：人格库（[com.dhhxfggg.pjm.domain.ai.AiPersonaBook]）+ 默认指针 +
- * `chat_sessions.personaId` 会话覆盖。没了 system_prompt 里的工具/Skills
- * 开关 —— 那是插件能力，本项目不做。
+ * ### 人格库的结构
+ * 人格库（[com.dhhxfggg.pjm.domain.ai.AiPersonaBook]）+ 默认指针 +
+ * `chat_sessions.personaId` 会话覆盖：全局有一个默认人格，单个会话可以覆盖它。
  */
 @Composable
 internal fun AiPersonasScreen(

@@ -543,9 +543,8 @@ class RemoteAiProvider(
      * 以及不支持思考的厂商）收到这个字段会直接 400。
      * 「默认不发送」等于「用服务端的默认值」，这是最安全的行为。
      * 字段位置选**顶层**而不是 `extra_body`：OpenAI 官方与
-     * LM Studio / Ollama 的兼容层都认顶层；AstrBot 之所以包一层
-     * `extra_body`，是因为它要统一对接 20 多家厂商的私有字段，
-     * 本项目只对 OpenAI 兼容协议，没有那层必要。
+     * LM Studio / Ollama 的兼容层都认顶层；本项目只对 OpenAI 兼容协议，
+     * 没有包一层 `extra_body` 的必要。
      */
     private fun buildRequestBody(
         model: String,

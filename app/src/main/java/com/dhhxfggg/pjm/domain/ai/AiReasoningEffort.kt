@@ -9,10 +9,9 @@ package com.dhhxfggg.pjm.domain.ai
  * 问「帮我分析这些日志」时思考太浅又给不出结论。
  * 所以它必须是**可调**的，而不是让用户去改 JSON。
  *
- * ### 取值来自 AstrBot 的 `custom_extra_body` 模板
- * 那边把 `reasoning_effort` 定义成带选项的枚举：
+ * ### 取值
+ * `reasoning_effort` 采用 OpenAI 兼容协议常见的枚举：
  * `none / low / medium / high / xhigh / max / ultra`。
- * 本项目照抄这份取值表。
  *
  * ### 注意：各家支持程度不同
  * **不同模型支持的档位不一样**，多传一档可能直接被服务端拒（400）。

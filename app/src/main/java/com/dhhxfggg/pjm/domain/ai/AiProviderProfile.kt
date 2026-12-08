@@ -23,9 +23,6 @@ import kotlinx.serialization.json.buildJsonObject
  * 所以「思考强度」必须挂在**模型**上，不能挂在服务上 ——
  * 否则用户给不支持思考的模型开了思考，调用直接失败。
  *
- * 借鉴 AstrBot 的模型列表：那边每个模型条目也有自己的
- * `custom_extra_body`（`reasoning_effort` 就在里面）。
- *
  * @property id 模型名（就是请求体里 `model` 字段的值）
  * @property displayName 服务端给的好看名字；没有时界面显示 [id]
  * @property supportedEfforts 服务端声明支持的思考档位；空 = 没声明
@@ -86,11 +83,7 @@ internal fun isChatModelId(id: String): Boolean {
  *
  * 分成档案后，每个服务（DeepSeek / 智谱 / 本机 Ollama……）各存一份，
  * 切换只是**改一个「当前用哪个」的指针**，不丢任何配置。
- *
- * 借鉴 AstrBot 的 `ProviderMeta` / `ProviderMetaData`：
- * 那边把「适配器类型」（openai / ollama / anthropic）与
- * 「用户配置的一份实例」（id / model / key）分开 ——
- * 本项目对应的是 [presetId] 与本档案。
+ * [presetId] 记录这份档案来自哪个预设模板。
  *
  * ### Key **不在**这里
  * API Key 进 [AiCredentialStore]（AndroidKeyStore 加密），**按档案 id 分开存**。

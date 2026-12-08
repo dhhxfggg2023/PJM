@@ -315,7 +315,7 @@ fun PjmFolderPickerDialog(
                                 )
                                 PjmDivider(modifier = Modifier.padding(vertical = 4.dp), strength = PjmDividerStrength.Subtle)
                             }
-                            // MT 同款：所有文件访问（MANAGE_EXTERNAL_STORAGE）——未开启时给出入口
+                            // 所有文件访问（MANAGE_EXTERNAL_STORAGE）——未开启时给出入口
                             if (!hasAllFilesAccess && !privilegedAvailable) {
                                 item {
                                     ListItem(

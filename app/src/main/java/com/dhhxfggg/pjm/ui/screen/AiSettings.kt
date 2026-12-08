@@ -105,7 +105,7 @@ internal fun AiSettings(
             // 都是「AI 动我的东西」。开关越多越容易全开（图省事）或全关（怕出事）。
             //
             // 「关」= 这条路不存在（模型收到拒绝理由）；
-            // 「开」= 走得到，但除读清单外仍要逐次弹卡问人。
+            // 「开」= 走得到，但除读清单外默认弹卡问人，点过「始终允许」的工具除外。
             SettingsSwitch(
                 icon = iconPack.actionOpen,
                 title = stringResource(R.string.ai_allow_read),
