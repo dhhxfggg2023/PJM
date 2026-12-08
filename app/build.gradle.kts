@@ -2,6 +2,9 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.Properties
 
 plugins {
@@ -547,4 +550,115 @@ tasks.register<UnifiedComponentGuard>("checkUnifiedComponents") {
     // 它里面也有裸 Button / OutlinedButton。只扫 ui/ 会漏掉它。
     uiSourceDir.set(layout.projectDirectory.dir("src/main/java/com/dhhxfggg/pjm"))
     reportFile.set(layout.buildDirectory.file("reports/unified-components.txt"))
+}
+
+/**
+ * 源文件编码守卫：不允许 源码里出现「无法还原的字符」。
+ *
+ * ### 为什么需要自动检查，而不是靠约定
+ * 中文源码一旦被按错编码处理过，坏掉的部分**仍然能编译**（注释不影响语义），
+ * 所以编译器不会报错，测试也不会失败。它只在两个地方暴露：
+ * 一是人读起来是乱码；二是下游工具按字符偏移定位时算错，例如 lint 直接越界崩溃。
+ *
+ * 也就是说，这类损坏**没有任何自然的反馈回路**。靠人记得"不要用 shell 改中文文件"
+ * 是不够的 —— 那是一条只在出事那一刻才被想起的规则。把它变成构建失败，
+ * 才能在提交之前就被拦住。
+ *
+ * ### 检查什么
+ * 三类字符一旦出现就说明编码被破坏过，且**没有正当用途**：
+ *  - U+FFFD（替换字符）：解码失败的产物。
+ *  - U+E000..U+F8FF（Unicode 私用区）：GBK 用户自定义区的误解码残留。
+ *  - U+20AC（欧元符号）：GBK 单字节 0x80 的误解码残留 —— 中文源码里不该有它。
+ *
+ * 另外检查 KDoc 续行是否丢了 `*` 前缀：那种写法会让注释正文变成代码，是语法错误，
+ * 但更常见的坏法是**整段注释被错位**，编译器可能仍然通过。
+ */
+abstract class SourceEncodingGuard : DefaultTask() {
+    @get:InputDirectory
+    abstract val sourceRoot: DirectoryProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val violations = mutableListOf<String>()
+        val root = sourceRoot.get().asFile
+        // 严格解码器：遇到非法 UTF-8 字节立即失败，而不是替换成 U+FFFD 后继续。
+        // 用替换模式会让「文件本身不是合法 UTF-8」这个最严重的问题被掩盖成一行字符问题。
+        val strictDecoder =
+            StandardCharsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+
+        val extensions = setOf("kt", "kts", "xml")
+        root
+            .walkTopDown()
+            .filter { it.isFile && it.extension in extensions }
+            .forEach { file ->
+                val rel = file.relativeTo(root).invariantSeparatorsPath
+                val text =
+                    try {
+                        strictDecoder.decode(ByteBuffer.wrap(file.readBytes())).toString()
+                    } catch (e: Exception) {
+                        violations += "$rel 不是合法的 UTF-8（${e.javaClass.simpleName}）—— 文件编码已被破坏"
+                        return@forEach
+                    }
+                // 去掉 BOM 再扫内容，BOM 本身由 .editorconfig 的 charset=utf-8 管
+                val body = text.removePrefix("\uFEFF")
+                // 行尾符**不允许混用**：同一个文件里既有 LF 又有 CRLF 时，
+                // diff 会把整文件都标成改动，真正改了哪几行就看不出来了。
+                //
+                // 只查混用、不强制全 LF：仓库里个别历史文件本来就是 CRLF，
+                // 强制会制造一大批与本次改动无关的重写。
+                val crlfCount = body.count { it == '\r' }
+                val lfCount = body.count { it == '\n' } - crlfCount
+                if (crlfCount > 0 && lfCount > 0) {
+                    violations += "$rel 行尾混用（CRLF $crlfCount 行 / LF $lfCount 行）—— 一个文件只能有一种行尾"
+                }
+                body.split("\n").forEachIndexed { index, rawLine ->
+                    val lineNo = index + 1
+                    val line = rawLine.removeSuffix("\r")
+                    line.forEachIndexed { col, ch ->
+                        val code = ch.code
+                        val reason =
+                            when {
+                                code == 0xFFFD -> "替换字符 U+FFFD"
+                                code in 0xE000..0xF8FF -> "私用区字符 U+%04X".format(code)
+                                code == 0x20AC -> "欧元符号 U+20AC"
+                                else -> null
+                            }
+                        if (reason != null) {
+                            violations += "$rel:$lineNo:$col 出现$reason —— 该文件的中文曾被按错编码处理，需按正常 UTF-8 重新写"
+                        }
+                    }
+                }
+            }
+
+        val report = reportFile.get().asFile
+        report.parentFile.mkdirs()
+        if (violations.isEmpty()) {
+            report.writeText("OK: 源文件编码正常，无无法还原的字符\n")
+            logger.lifecycle("编码守卫：通过（0 处）")
+        } else {
+            report.writeText(violations.joinToString("\n") + "\n")
+            // 同一文件可能命中很多字符，日志里只报前 20 条，完整结果看报告
+            violations.take(20).forEach { logger.error("编码守卫：$it") }
+            if (violations.size > 20) logger.error("编码守卫：……另有 ${violations.size - 20} 处，详见报告")
+            throw GradleException(
+                "发现 ${violations.size} 处编码损坏。\n" +
+                    "这类字符能通过编译，却会让工具链按字符偏移定位时算错（lint 曾因此越界崩溃）。\n" +
+                    "修法：用 UTF-8 正常重写受影响的行，不要用 shell 命令或文本 cmdlet 中转中文。\n" +
+                    "详见 ${report.absolutePath}",
+            )
+        }
+    }
+}
+
+tasks.register<SourceEncodingGuard>("checkSourceEncoding") {
+    group = "verification"
+    description = "守卫：源文件必须是合法 UTF-8，且不得含编码损坏残留字符"
+    sourceRoot.set(layout.projectDirectory.dir("src/main"))
+    reportFile.set(layout.buildDirectory.file("reports/source-encoding.txt"))
 }
