@@ -55,7 +55,7 @@ fun buildSizeHistogram(
     val sorted = sizes.sorted()
 
     // 0 字节文件必须单独成档：
-    //  - 旧实现用 coerceAtLeast(1) 把最小刻度抬到 1，0 字节文件被塞进第一档，
+    //  - 用 coerceAtLeast(1) 把最小刻度抬到 1 会让 0 字节文件被塞进第一档，
     //    而该档下发的查询是 size >= 1 —— 计数里有它、点进去却查不到；
     //  - 直接取 min = 0 更糟：ln(0) = -Infinity 会让所有档边界塌缩成一个，
     //    整张直方图退化成「全部文件一档」。
@@ -75,8 +75,8 @@ fun buildSizeHistogram(
 
     if (nonzero.isEmpty()) {
         // 全是 0 字节文件：只有一个真实档。
-        // 全是负数（脏数据）时一个档都没有 —— 旧实现在这里对 zeroBucket 强制非空，
-        // 直接抛 NPE（库里出现负数 size 就让整张热力图崩掉）。
+        // 全是负数（脏数据）时一个档都没有 —— 这里必须允许 zeroBucket 为空并直接返回，
+        // 不能对它强制非空（库里出现负数 size 就会抛 NPE，整张热力图崩掉）。
         // total 仍是输入条数：界面上「共 N 个文件」必须是真实条数，不能因为脏数据就少报。
         if (zeroBucket == null) return SizeHistogram(total, emptyList())
         return SizeHistogram(total, listOf(zeroBucket.copy(isLast = true)))

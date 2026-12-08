@@ -261,7 +261,7 @@ class MainApplication :
         }
 
         // 一次性命名迁移：把旧命名规则的加密容器统一为最新规范
-        // `前缀_yyyyMMdd_HHmmss.pjm.N`（如旧式 Export_<毫秒>.pjm.1、X.pjm 单卷缺数字）
+        // `前缀_yyyyMMdd_HHmmss.pjm.N`（旧规则形如 Export_<毫秒>.pjm.1、X.pjm 单卷缺数字）
         // 使用版本化标志（v2），保证在旧迁移已置位的情况下本次也会执行一次；
         // 迁移幂等、失败不写标志，下次启动自动重试，且不会阻塞启动。
         applicationScope.launch(CabinetManager.PjmDispatchers.Database) {
@@ -281,10 +281,9 @@ class MainApplication :
         }
 
         // 后台增量补齐内容指纹：完整性校验只对「有 MD5」的文件下结论，
-        // 没有指纹的条目一律报「未参与校验」。老版本所有入库路径都写 null，
-        // 于是这个数字只增不减 —— 用户被要求定期手动点「补建指纹」来维护索引，
-        // 这不是一个正常 App 该有的行为。
-        // 现在入库路径已经顺手算好 MD5（见 CabinetManager.digestFileToEntity），
+        // 没有指纹的条目一律报「未参与校验」，缺指纹的计数只增不减 ——
+        // 用户得定期手动点「补建指纹」来维护索引，这不是一个正常 App 该有的行为。
+        // 入库路径已经顺手算好 MD5（见 CabinetManager.digestFileToEntity），
         // 这里兜住历史数据与算失败的部分：空闲时慢速推进、断点续跑、只写一列、不删文件。
         applicationScope.launch(CabinetManager.PjmDispatchers.IO) {
             if (isUnitTest) return@launch

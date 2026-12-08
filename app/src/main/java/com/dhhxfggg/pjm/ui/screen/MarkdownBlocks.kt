@@ -14,13 +14,13 @@ import kotlinx.coroutines.withContext
  * 在**后台线程**解析 Markdown，返回块列表。
  *
  * ### 为什么不能在组合期直接解析
- * CommonMark 的 `parse` 对 16KB 文档约 0.37ms、66KB 约 1.6ms（本机实测）。
+ * CommonMark 的 `parse` 对几十 KB 的文档已是毫秒级开销。
  * 流式输出时每批 token 都要重解析一次 —— 放在组合期（主线程）就是**每帧掉一次帧**。
  *
  * 所以解析放到 `Dispatchers.Default`，解析完再回主线程更新状态。
  *
  * ### 为什么不能用 `produceState(initialValue = emptyList(), text)`
- * 这是实测出来的一个真实性能 bug（慢帧 266ms / 5 秒内 12 次）。
+ * 那会带来一个真实的性能问题：慢帧密集出现。
  *
  * `produceState` 的 `initialValue` 在 **key 每次变化时都会重新生效** ——
  * 也就是说流式输出期间每发布一次新文本（约 85ms 一次），
@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
  * 用户看到的是文字闪烁 + 列表抖动，日志里就是那一串慢帧。
  *
  * 正确做法是把「上一次解析结果」**留在原地**，只在解析完成后覆盖它：
- * 新文本还没解析好时，界面继续显示上一版内容（差几十毫秒，肉眼看不出），
+ * 新文本还没解析好时，界面继续显示上一次解析出的内容（差几十毫秒，肉眼看不出），
  * 而不是显示空白。
  */
 @Composable

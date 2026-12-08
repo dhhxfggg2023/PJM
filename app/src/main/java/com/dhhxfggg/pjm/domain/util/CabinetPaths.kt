@@ -24,10 +24,10 @@ object CabinetPaths {
 
     private fun ensureDir(dir: File): File {
         // mkdirs() 的返回值必须检查（#25/#40）：
-        // 旧实现只看「加进集合没有」就再也不管这个目录。
+        // 不能只看「加进集合没有」就不再管这个目录。
         // 一次 mkdirs 失败（空间不足 / IO 错误）后，该路径会永久留在集合里，
         // 后续所有写入都指向不存在的目录，直到进程重启才自愈。
-        // 现在：创建失败就不把它记进集合，下次调用会重试；
+        // 因此创建失败就不把它记进集合，下次调用会重试；
         // 且创建失败时明确抛异常 —— 写入一个不存在的目录必然失败，
         // 早点报错比事后「文件不见了」好排查。
         if (ensuredDirs.add(dir.absolutePath) && !dir.exists()) {
@@ -64,7 +64,7 @@ object CabinetPaths {
      * 磁盘文件 → 相对 pjm_vault 的路径（供数据库索引）。
      *
      * 必须校验文件确实在 cabinet 根目录下（#26）：
-     * 旧实现直接 removePrefix —— 文件不在 cabinetRoot 下时 removePrefix 原样返回**绝对路径**，
+     * 直接 removePrefix 是不行的 —— 文件不在 cabinetRoot 下时 removePrefix 原样返回**绝对路径**，
      * 写进库后 `File(cabinetRoot, 绝对路径)` 会直接跳到该绝对路径（Java 语义），
      * 等于索引越界：库里那条记录指向磁盘上任意位置。
      */

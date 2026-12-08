@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 通过 adb 以 shell (UID 2000) 身份运行：
  *   adb shell sh /sdcard/Android/data/com.dhhxfggg.pjm/files/start.sh
  *   （脚本按自身位置推导 IO 目录，不依赖执行者的当前用户；但 adb 固定以 user 0
- *     运行，工作资料 / 多用户下读不到本用户存储（实测 Permission denied），
+ *     运行，工作资料 / 多用户下读不到本用户存储（Permission denied），
  *     那种场景只能用 Shizuku 启动。）
  *
  * 通信方式：文件队列（而非 TCP socket —— Android 14 SELinux 禁止
@@ -70,7 +70,7 @@ object FileServerMain {
         }
         // 校验传入目录。
         // 下面会清理该目录，若参数写错（例如误传 /sdcard 或 /data/local/tmp），
-        // 旧实现会把这个 shell 可写目录里的文件全部删掉。这里要求路径必须是
+        // 就会把这个 shell 可写目录里的文件全部删掉。这里要求路径必须是
         // 本应用的共享 IO 目录 `<外部私有目录>/files/io`，与 EmbeddedPrivilegedIo
         // 的实际用法（以及 start.sh 传参）完全一致，不影响正常启动。
         val normalized = ioDir.absolutePath.replace('\\', '/').trimEnd('/')
@@ -84,8 +84,8 @@ object FileServerMain {
         if (!ioDir.exists()) ioDir.mkdirs()
 
         // 启动时清理残留请求/响应/临时文件。
-        // 只删本协议自己的文件。旧实现是 `listFiles()?.forEach { it.delete() }`，
-        // 会把该目录下的**所有**文件删光 —— 一旦传错目录就是一次数据破坏。
+        // 只删本协议自己的文件，不能用 `listFiles()?.forEach { it.delete() }`：
+        // 那会把该目录下的**所有**文件删光 —— 一旦传错目录就是一次数据破坏。
         ioDir
             .listFiles { f ->
                 f.isFile &&
@@ -110,13 +110,13 @@ object FileServerMain {
                         ?.sortedBy { it.name }
                 reqFiles?.forEach { reqFile ->
                     // 去重：已在处理中的请求直接跳过。
-                    // 大文件复制耗时超过一个轮询周期时，旧实现会为同一个请求再起一个线程，
+                    // 大文件复制耗时超过一个轮询周期时，会为同一个请求再起一个线程，
                     // 两个线程同时写同一目标文件 → 文件被截断为 0 → 客户端报「复制失败」。
                     // 详见 [RequestDispatcher]。
                     if (!dispatcher.tryAcquire(reqFile.name)) return@forEach
                     // 每请求一个线程处理（并发），
                     // 避免删除大目录（10G+）的 deleteRecursively 阻塞整个服务，导致其他命令全部超时。
-                    // 固定线程池：以前是一个请求一个 Thread，请求一多就是几百个线程
+                    // 固定线程池：一个请求一个 Thread 的话，请求一多就是几百个线程
                     workerPool.execute {
                         try {
                             handleRequest(reqFile, ioDir)
@@ -188,9 +188,9 @@ object FileServerMain {
     /**
      * 请求分发器：保证**同一个请求只会被处理一次**。
      *
-     * ## 为什么必须有它（一个真实 bug 的修复）
-     * 主循环每 100ms 重新列出请求目录。旧实现只靠「处理完就删掉请求文件」来去重，
-     * 但**大文件复制要花很久**，处理线程删掉文件之前，下一轮会再次看到同一个请求，
+     * ## 为什么必须有它
+     * 主循环每 100ms 重新列出请求目录，只靠「处理完就删掉请求文件」去重是不够的：
+     * **大文件复制要花很久**，处理线程删掉文件之前，下一轮会再次看到同一个请求，
      * 于是**又起一个线程处理它**。两个线程同时写同一个目标文件：
      *
      *  - 第二次 `outputStream()` 会把目标文件**截断为 0**；
@@ -199,7 +199,7 @@ object FileServerMain {
      *    「复制视频流失败（特权服务未就绪或超时）」→ **视频永远无法导入**。
      *
      * 文件越大复制越久、被重复处理的窗口越大，所以 4K / 1080P60 这类
-     * 大码率视频最容易失败 —— 与线上观察完全一致。
+     * 大码率视频最容易失败。
      *
      * 更危险的是：两个线程交错写入，最终长度可能**看起来正确**，
      * 但内容已经损坏 —— 那会产出「导入成功却打不开」的坏文件。
@@ -227,9 +227,9 @@ object FileServerMain {
     /**
      * 判断文件名是否是一个**待处理的请求**。
      *
-     * ## 为什么必须同时要求 `.txt` 结尾（这是一个真实 bug 的修复）
+     * ## 为什么必须同时要求 `.txt` 结尾
      * 客户端写请求是「先写临时文件、再 rename」以保证原子性，临时文件叫
-     * `req_<seq>.tmp`。旧实现只判断 `startsWith(REQ_PREFIX)`，于是：
+     * `req_<seq>.tmp`。只判断 `startsWith(REQ_PREFIX)` 会出这些问题：
      *
      *  1. 服务端把**尚未写完的临时文件**当成请求处理了；
      *  2. 处理完照例删除请求文件 —— 把客户端的临时文件删掉了；

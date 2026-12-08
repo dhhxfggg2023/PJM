@@ -132,7 +132,7 @@ abstract class AppDatabase : RoomDatabase() {
         /**
          * v12 → v13：files 表新增 importedAt（入库时间）。
          *
-         * 历史行没有独立入库时间，用 lastModified 回填：旧版本入库时就写 lastModified，
+         * 历史行没有独立入库时间，用 lastModified 回填：入库时本来就写 lastModified，
          * 回填值即真实入库时间。此后两列分别写入，互不影响。
          */
         private val MIGRATION_12_13 =
@@ -213,7 +213,7 @@ abstract class AppDatabase : RoomDatabase() {
          *
          * 补上登记时的大小与修改时间后，判定「是同一个文件」有了依据。
          *
-         * 老行这两列是 0（身份未知）：按「无法证明不同」处理，行为与旧版一致，
+         * 老行这两列是 0（身份未知）：按「无法证明不同」处理，
          * 只是不会对它们执行基于身份判断的破坏性删除。
          */
         private val MIGRATION_16_17 =
@@ -346,9 +346,9 @@ abstract class AppDatabase : RoomDatabase() {
          * 换个对话就得回设置页改一次，改完第一个对话也跟着变了。
          *
          * 存 id 而不是存整份人格：人格内容只有一个所有者（人格库）。
-         * 抄一份进会话，用户改完人格后老会话就永远停在旧版本上。
+         * 抄一份进会话，用户改完人格后已有会话就永远停在改动前的内容上。
          *
-         * 老行这一列是 null = 跟随全局默认人格，正是 v22 及之前的行为。
+         * 老行这一列是 null = 跟随全局默认人格。
          */
         private val MIGRATION_22_23 =
             object : Migration(22, 23) {

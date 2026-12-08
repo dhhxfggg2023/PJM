@@ -19,7 +19,7 @@ import com.dhhxfggg.pjm.R
 /**
  * 带可见性切换与强度提示的密码输入框。
  *
- * ### 为什么不用 KeyboardType.Password（踩过，别再改回去）
+ * ### 为什么不用 KeyboardType.Password（别再改回去）
  * `KeyboardType.Password` 会被 Compose 映射成 `TYPE_TEXT_VARIATION_PASSWORD`
  * （见 foundation 的 `EditorInfo.android.kt`）。第三方中文输入法看到这个
  * `inputType` 会换成**「安全键盘」**——那是输入法自己的一块界面，
@@ -42,7 +42,7 @@ import com.dhhxfggg.pjm.R
  * 建议改用 `BasicSecureTextField`。**这里刻意不改**：
  * `BasicSecureTextField` 内部把输入类型设回 `KeyboardType.Password`
  * （见 foundation 里 `KeyboardOptions.SecureTextField`），也就是又回到上面那个
- * 让第三方输入法换「安全键盘」的源头 —— 正好是这次要修的问题本身。
+ * 让第三方输入法换「安全键盘」的源头。
  *
  * 换句话说：官方的替代方案在安全语义上更"正确"，但会把用户重新推回
  * 「口令只能手打」的困境。在能粘贴和"输入法不学习"之间，这个应用选择前者。
@@ -143,8 +143,8 @@ fun EnhancedPasswordInput(
  * 密码强度评分（0f..1f），供 UI 上色与文案使用。
  *
  * 判定顺序必须「先长度、后字符种类」：
- * 旧顺序把「含字母+数字」放在「长度 ≥ 10」之前，于是 20 位字母数字混合密码
- * 永远只得到 0.8（显示「中」），而 10 位纯字母反而满分 —— 越安全被判得越低。
+ * 若把「含字母+数字」放在「长度 ≥ 10」之前，20 位字母数字混合密码
+ * 只得到 0.8（显示「中」），而 10 位纯字母反而满分 —— 越安全被判得越低。
  *
  * 同时弱密码不得被高估：8 位单一字符类（aaaaaaaa）不能因为「够 8 位」就变绿，
  * 必须真的有字符种类多样性。
@@ -156,7 +156,7 @@ internal fun evaluatePasswordStrength(password: String): Float {
     if (password.length < 6) return 0.3f
     // 数的是**类别**（小写 / 大写 / 数字 / 符号），不是去重字符数 ——
     // 用 toSet().size 会把 abcdefgh 这种 8 个不同小写字母判成 0.7（绿色「强」），
-    // 那等于把弱密码高估，比原来的 bug 更糟。
+    // 那等于把弱密码高估。
     val classes =
         listOf(
             password.any { it.isLowerCase() },
@@ -164,13 +164,10 @@ internal fun evaluatePasswordStrength(password: String): Float {
             password.any { it.isDigit() },
             password.any { !it.isLetterOrDigit() },
         ).count { it }
-    // 类别多样性必须参与评分（#186）：
-    // 旧实现「长度 ≥ 10 直接满分」，于是 aaaaaaaaaa 被显示成「强」，
-    // classes 分支对 10 位以上的密码根本不参与计算。
-    // 现在：长且多类别才是满分；长但单一类别最多 0.5（中）。
+    // 类别多样性必须参与评分（#186）：只看长度会让 aaaaaaaaaa 被判成「强」，
+    // classes 分支对 10 位以上的密码就不参与计算了。
     // 判定规则（#186）：
     // - 单一字符类（全是小写/全是数字…）：最多 0.5，永远到不了「强」的门槛 0.6。
-    //   旧实现「长度 ≥ 10 直接满分」，于是 aaaaaaaaaa 被显示成「强」。
     // - 两类字符：长度 ≥ 10 才给满分（10 位字母数字混合确实够强），
     //   8–9 位给 0.8（「中偏好」）。
     // - 三类及以上：直接满分。

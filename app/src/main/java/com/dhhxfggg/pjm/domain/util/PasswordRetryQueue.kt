@@ -5,8 +5,8 @@ import android.net.Uri
 /**
  * 「等用户输入密码」的待办队列。
  *
- * 背景（真实缺陷）：批量分享多个加密压缩包时，[IngestionEngine] 对**每个**加密条目
- * 各发一次 PasswordRequired。旧实现只有单个 pendingUris 字段，第二个事件会把第一个覆盖掉：
+ * 背景：批量分享多个加密压缩包时，[IngestionEngine] 对**每个**加密条目
+ * 各发一次 PasswordRequired。只用一个 pendingUris 字段的话，第二个事件会把第一个覆盖掉：
  * 弹框提示的是「文件 A 已加密」，用户输完密码后实际重试的却是文件 B，
  * 文件 A 既不重试也不报错，等于被静默丢弃。
  *

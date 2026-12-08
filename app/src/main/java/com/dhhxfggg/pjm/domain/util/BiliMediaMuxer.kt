@@ -24,7 +24,7 @@ import java.nio.ByteBuffer
 object BiliMediaMuxer {
     private const val TAG = "BiliMediaMuxer"
 
-    /** 单样本上限：4K/高码率 m4s 的单样本可能远超旧实现的 2MB */
+    /** 单样本上限：4K/高码率 m4s 的单样本远大于常规码流，缓冲区必须能按需扩容 */
     private const val INITIAL_SAMPLE_BYTES = 8 * 1024 * 1024
     private const val MAX_SAMPLE_BYTES = 64 * 1024 * 1024
 
@@ -88,7 +88,7 @@ object BiliMediaMuxer {
                     vTmp.delete()
                     aTmp.delete()
                     // sniffAndStrip 抛异常时 vLocal/aLocal 会留在外部临时目录，
-                    // 旧实现只在正常路径删，失败路径要等下一次合并的 10 分钟清理。
+                    // 必须在 finally 里删：只在正常路径删会让残留等下一次合并才被清掉。
                     vLocal?.delete()
                     aLocal?.delete()
                     // 只清理超过 10 分钟的老残留（copyToShared 产物），绝不误删并发任务的活跃文件
@@ -203,8 +203,8 @@ object BiliMediaMuxer {
         while (true) {
             info.offset = 0
             var size = ex.readSampleData(buf, 0)
-            // 样本大于缓冲区时 readSampleData 返回 -1，旧实现直接 break 当作 EOS ——
-            // 4K/高码率视频因此"合并成功但后半段/大样本丢失"。按需扩容后重试（EOS 时 sampleTime=-1）。
+            // 样本大于缓冲区时 readSampleData 返回 -1，不能直接 break 当作 EOS ——
+            // 那样 4K/高码率视频会"合并成功但后半段/大样本丢失"。按需扩容后重试（EOS 时 sampleTime=-1）。
             while (size < 0 && ex.sampleTime >= 0 && buf.capacity() < MAX_SAMPLE_BYTES) {
                 buf = ByteBuffer.allocateDirect(minOf(buf.capacity() * 2, MAX_SAMPLE_BYTES))
                 size = ex.readSampleData(buf, 0)

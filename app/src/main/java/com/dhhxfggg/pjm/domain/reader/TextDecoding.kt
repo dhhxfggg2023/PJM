@@ -8,19 +8,19 @@ import java.nio.charset.Charset
  *
  * 中文 txt 的现实情况：GBK/GB18030 占很大比例；UTF-16 有 BOM 时好认，
  * 没有 BOM 的 UTF-16 和纯 ASCII 又长得像。这里的策略是「先看 BOM，再看字节规律，
- * 最后用候选编码解码后比谁更像正常中文」，比原来「UTF-8 失败才退回 GBK」准得多，
- * 也不会把 UTF-8 里的少数替换字符误判成 GBK 从而整本乱码。
+ * 最后用候选编码解码后比谁更像正常中文」—— 「UTF-8 失败才退回 GBK」不够，
+ * 那还会把 UTF-8 里的少数替换字符误判成 GBK 从而整本乱码。
  */
 object TextDecoding {
     /**
      * 一段文本里「像正常内容」的得分：常用字符加分，控制字符与替换字符大幅扣分。
      *
      * 判定必须带**结构惩罚**，不能只按字符类别加分。
-     * 反例（实测踩过的）：纯 ASCII 的 XML 被当作 UTF-16LE 解码时，
+     * 不加惩罚就守不住：纯 ASCII 的 XML 被当作 UTF-16LE 解码时，
      * 每两个 ASCII 字节拼成一个 CJK 区汉字（`<?xm` → `㼼`），而汉字每字符 +3 分，
      * 于是这份**乱码**的得分 2.18 反而高于正确 UTF-8 解码的 1.00 ——
      * 结果整个 EPUB 的 container.xml / opf 被判成 UTF-16 解成乱码，
-     * 书籍加载直接返回 null（实测两个 EPUB 用例挂掉）。
+     * 书籍加载直接返回 null。
      *
      * 因此增加两项惩罚：
      *  - 文本几乎不含 ASCII（真实文本，哪怕是纯中文小说，也会带标点/数字/换行）；
@@ -105,7 +105,7 @@ object TextDecoding {
         limit: Int,
     ): Charset? {
         // LE 的 ASCII 是「低字节在前、高字节 0」，所以第二个字节（index+1）为 0 才说明是 LE；
-        // BE 反过来，是第一个字节为 0。旧实现把两者写反了，UTF-16LE 会被判成 BE 导致整本乱码。
+        // BE 反过来，是第一个字节为 0。写反的话 UTF-16LE 会被判成 BE 导致整本乱码。
         var zeroAtHighByteOfLe = 0
         var zeroAtHighByteOfBe = 0
         var samples = 0
@@ -131,8 +131,8 @@ object TextDecoding {
      *
      * 必须**同时**列出 UTF-16LE/BE：无 BOM 的纯中文 UTF-16 里几乎没有 ASCII，
      * [guessUtf16] 的「高字节为 0」判据失效；而 UTF-8 解出来是一堆 U+FFFD、
-     * GB18030 却能解出一串「看起来像中文」的错字，评分反而更高。
-     * 实测「这是一个纯中文测试没有英文数字」的 UTF-16LE 字节被 GB18030 解得面目全非。
+     * GB18030 却能解出一串「看起来像中文」的错字，评分反而更高 ——
+     * 纯中文、无英文数字的 UTF-16LE 字节会被它解得面目全非。
      * 纳入两种 UTF-16 后，正确编码解出的零散控制字符更少，会自然胜出。
      */
     private val candidates: List<Charset?> =

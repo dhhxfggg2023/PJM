@@ -142,7 +142,7 @@ object PjmLogger {
         val target = file ?: return
         synchronized(diskLock) {
             try {
-                // 滚动：renameTo 在目标 .old 已存在时会失败，旧实现继续追加会让日志无限增长。
+                // 滚动：renameTo 在目标 .old 已存在时会失败，继续追加会让日志无限增长。
                 // 这里删掉旧备份并重建，确保任何情况下都能把当前日志压回大小上限内。
                 val limit = if (target.name.contains("error")) 20 * 1024 * 1024L else 10 * 1024 * 1024L
                 if (target.exists() && target.length() > limit) {

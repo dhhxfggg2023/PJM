@@ -63,7 +63,7 @@ fun PjmDeleteConfirmDialog(
     confirmText: String? = null,
 ) {
     // 勾选状态：默认**不勾选**任何一项。
-    // 旧实现默认全选，弹窗一打开就是「全删」：用户只看一眼标题就点确认，
+    // 默认全选时，弹窗一打开就是「全删」：用户只看一眼标题就点确认，
     // 整批文件就没了（#179）。不可逆操作必须让用户显式选择要删什么。
     val selected = remember(candidates) { mutableStateListOf<FileEntity>() }
     val isAllSelected = selected.size == candidates.size && candidates.isNotEmpty()

@@ -58,8 +58,8 @@ class CryptoViewModel
         /**
          * 等用户输入密码的文件队列。
          *
-         * 批量分享多个加密包时，入库引擎会为每个包各发一次 PasswordRequired；
-         * 旧实现用单个字段保存，第二个事件直接覆盖第一个 —— 弹框写着文件 A，
+         * 批量分享多个加密包时，入库引擎会为每个包各发一次 PasswordRequired。
+         * 用单个字段保存的话，第二个事件直接覆盖第一个 —— 弹框写着文件 A，
          * 用户输完密码重试的却是文件 B，A 既不重试也不报错，等于被静默丢弃。
          */
         private val passwordQueue = PasswordRetryQueue()

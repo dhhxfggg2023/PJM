@@ -126,7 +126,7 @@ class LogReadTool
                 toolName = name,
                 // 结构化载荷**按结构**裁剪，不按字符裁 ——
                 // 按字符切会把 JSON 切成语法不合法的半截，
-                // 模型解析不了就会整段放弃（实测它直接答「我看不到日志」，
+                // 模型解析不了就会整段放弃（直接答「我看不到日志」，
                 // 而工具其实跑成功了）。clipPayload 会保留合法 JSON，
                 // 并用 truncated / notShown 说明还有多少没给。
                 payload = ToolOutputLimit.clipPayload(payload),

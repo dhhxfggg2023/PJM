@@ -192,9 +192,8 @@ object BiliBridge {
             onProgress("正在遍历缓存目录...")
 
             // 递归收集所有文件（路径 → 体积）。
-            // 体积由遍历一次带回：旧实现在这里只拿路径，然后再对每个 m4s
-            // 单独 listFiles 查一次体积 —— 129 个条目 / 258 个 m4s 就是 258 次额外 IPC，
-            // 每次下限 100ms，是"导入未合并视频卡住"的主因。
+            // 体积必须由这次遍历一起带回：对每个 m4s 再单独 listFiles 查一次体积，
+            // 就是每文件一次额外 IPC，每次下限 100ms，导入未合并视频会卡住。
             val allFiles = ShizukuBridge.walkFiles(context, base, maxDepth = 6)
             val entryFiles = allFiles.keys.filter { it.endsWith("entry.json") }
             onProgress("发现 ${entryFiles.size} 个缓存条目...")
@@ -340,8 +339,8 @@ object BiliBridge {
     ): Int {
         // 纵深防御：即使调用方漏判，也只允许清理 B 站下载目录内的树
         if (!isInsideBiliDownload(base)) return 0
-        // isAvailable 每次都要写请求文件 + 轮询 sleep(100)，旧实现每个目录调 3 次；
-        // 500 个目录就是上千次 IPC（最低 100 秒）。整个清理只算一次。
+        // isAvailable 每次都要写请求文件 + 轮询 sleep(100)；按目录重复调用会放大成
+        // 上千次 IPC（最低 100 秒），所以整个清理只算一次。
         val privileged = runCatching { EmbeddedPrivilegedIo.isAvailable(context) }.getOrDefault(false)
         // 列表读取失败时绝不能把"读不到"当成"没有音视频"继续删
         var listingFailed = false
@@ -418,8 +417,8 @@ object BiliBridge {
         // 任一目录读取失败就放弃本轮清理（安全优先：绝不因"读不到"误删用户数据）
         if (listingFailed) return 0
 
-        // 旧实现对每个待删目录都扫一遍 mediaFiles（O(目录数 × 文件数)，
-        // 几千目录 × 两万文件 = 千万级字符串比较）。预先展开媒体文件的祖先目录集合，查询 O(1)。
+        // 逐个待删目录扫一遍 mediaFiles 是 O(目录数 × 文件数)，规模大时是千万级字符串比较。
+        // 预先展开媒体文件的祖先目录集合，查询 O(1)。
         val mediaAncestorDirs: Set<String> =
             buildSet {
                 mediaFiles.forEach { file ->

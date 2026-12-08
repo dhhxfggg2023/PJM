@@ -72,9 +72,9 @@ object IntegritySweeper {
      *
      * 只要这一列存着 MD5 就能比，**包括视频**。
      *
-     * ### 曾经按文件名排除视频，为什么必须去掉
-     * 旧规则是「视频文件一律不按 MD5 比对」，理由是视频大、逐字节读代价高。
-     * 代价是：视频永远进 `unchecked` 桶，而 `unchecked` 的补救动作（补建指纹）
+     * ### 不能按文件名排除视频
+     * 看似可以用「视频大、逐字节读代价高」当作「视频一律不按 MD5 比对」的理由，
+     * 但那样视频永远进 `unchecked` 桶，而 `unchecked` 的补救动作（补建指纹）
      * 写的正是 MD5 —— 写完了仍被这条规则挡住，仍然判为「不可比」。
      * 于是用户点「补建指纹」任意多次，弹窗里的「N 个未参与校验」一个都不减少，
      * 按钮永远不收敛，等于给了个看起来能点、实际无效的解法。
@@ -156,7 +156,7 @@ object IntegritySweeper {
                 }
 
                 // 逐分类取，不把全库读进内存（#66）：
-                // 旧实现 getAllFiles().first() 一次读全库实体，数万条时峰值数十 MB。
+                // 一次 getAllFiles().first() 读全库实体，数万条时峰值数十 MB。
                 val all = mutableListOf<FileEntity>()
                 CabinetManager.CATEGORIES.forEach { cat ->
                     currentCoroutineContext().ensureActive()

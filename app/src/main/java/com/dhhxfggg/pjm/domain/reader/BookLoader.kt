@@ -235,8 +235,8 @@ object BookLoader {
         val paragraphs = ArrayList<String>()
         val chapters = ArrayList<BookChapter>()
         // 按 section 切章：FB2 的 section 允许嵌套。
-        // 旧的非贪婪正则会在内层第一个 </section> 处截断，内层之后、外层结束前的正文
-        // 不属于任何匹配，被静默丢弃（不报错、也不标记 truncated）。改为手写深度扫描：
+        // 非贪婪正则会命中内层第一个 </section>，内层之后、外层结束前的正文
+        // 不属于任何匹配，被静默丢弃（不报错、也不标记 truncated）。所以手写深度扫描：
         // 只在「顶层 section」边界切章，内层标签及其正文原样留在 chunk 中，一字不丢。
         val bodyRe = Regex("<body[^>]*>(.*?)</body>", RegexOption.DOT_MATCHES_ALL)
         val body = bodyRe.find(text)?.groupValues?.get(1) ?: text
@@ -290,7 +290,7 @@ object BookLoader {
             author = author,
             coverBytes = readFb2Cover(text),
             // 截断标记必须和实际读法一致：这里同样只读了前 8MB，
-            // 不标注的话用户会以为整本就这么长（旧实现只有 TXT 分支标了）。
+            // 不标注的话用户会以为整本就这么长。
             truncated = file.length() > TEXT_READ_LIMIT_BYTES,
         )
     }

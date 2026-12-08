@@ -8,6 +8,8 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
+import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
+import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +45,7 @@ class AiSettingsViewModel
         private val policyStore: AgentPolicyStore,
         private val personaStore: AiPersonaStore,
         private val providerStore: AiProviderStore,
+        private val searchStore: SearchSettingsStore,
         private val chatService: ChatService,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
@@ -102,7 +105,20 @@ class AiSettingsViewModel
                 }
             }
             viewModelScope.launch {
+                // 联网搜索配置：改了提供商或 Key 之后，本页的摘要要跟着变
+                searchStore.settings.collect { search ->
+                    _state.update { it.copy(searchSettings = search) }
+                }
+            }
+            viewModelScope.launch {
                 refreshSessionCount()
+            }
+        }
+
+        /** 改联网搜索配置（提供方 / Key / 开关） */
+        fun saveSearch(next: SearchSettings) {
+            viewModelScope.launch {
+                runCatching { searchStore.save(next) }
             }
         }
 
@@ -130,6 +146,11 @@ class AiSettingsViewModel
         /** 改「允许删除与系统操作」 */
         fun setAllowDelete(allow: Boolean) {
             updatePolicy { it.copy(allowDelete = allow) }
+        }
+
+        /** 改「允许联网搜索」 */
+        fun setAllowSearch(allow: Boolean) {
+            updatePolicy { it.copy(allowSearch = allow) }
         }
 
         /** 撤销全部「始终允许」授权：下次这些工具会重新弹卡问人 */
@@ -173,6 +194,8 @@ class AiSettingsViewModel
             val personaBook: AiPersonaBook = AiPersonaBook.INITIAL,
             /** 当前生效的服务摘要（名称 · 模型）；未配置时为 null */
             val providerSummary: String? = null,
+            /** 联网搜索配置 */
+            val searchSettings: SearchSettings = SearchSettings(),
             /** 对话会话数 */
             val sessionCount: Int = 0,
             /** 是否已读完配置 */

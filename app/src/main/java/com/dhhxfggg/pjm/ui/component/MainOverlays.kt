@@ -152,7 +152,7 @@ internal fun GatewaysOverlay(
  * 内容之上，这个对齐能力由父级 `Box` 提供，写成普通 Composable 就拿不到。
  *
  * ### 卡片要能**淡出**
- * 旧实现直接 `tasks.forEach { GlobalProgressOverlay(...) }`，卡片是随列表整体增删的 ——
+ * 卡片若直接按 `tasks.forEach { GlobalProgressOverlay(...) }` 渲染，就会随列表整体增删 ——
  * 任务一结束它就在下一帧消失，没有任何过渡。用户看到的是一次「闪」：
  * 一条进度条正跑到 100%，然后整块凭空没了。
  *
@@ -503,8 +503,8 @@ internal fun DeleteCandidateRow(
     uri: Uri,
 ) {
     // getFileName / getFileSize 都是 ContentResolver query（跨进程调用），
-    // 原先在组合期同步跑 —— 一次弹 200 行的删除确认会把首帧卡住。
-    // 改为 remember(uri) + IO 异步补齐：先用 uri 末段兜底，拿到真实名字/大小再刷新。
+    // 不能在组合期同步跑 —— 一次弹 200 行的删除确认会把首帧卡住。
+    // 所以用 remember(uri) + IO 异步补齐：先用 uri 末段兜底，拿到真实名字/大小再刷新。
     var fileName by remember(uri) { mutableStateOf(uri.lastPathSegment?.substringAfterLast('/').orEmpty()) }
     var fileSize by remember(uri) { mutableStateOf(-1L) }
     LaunchedEffect(uri) {
@@ -518,8 +518,8 @@ internal fun DeleteCandidateRow(
         if (size >= 0L) fileSize = size
     }
     var loadFailed by remember(uri) { mutableStateOf(false) }
-    // 复用 FileUtils 的判定（#125）：这里原来硬编码了一份视频扩展名列表，
-    // 与 FileUtils.VIDEO_EXT 不同步（漏 m4v/3gp/ts 等），同一文件两处判定不同。
+    // 复用 FileUtils 的判定（#125）：自己再硬编码一份视频扩展名列表必然与
+    // FileUtils.VIDEO_EXT 不同步（漏 m4v/3gp/ts 等），同一文件两处判定不同。
     val isVideo = FileUtils.isVideoFile(fileName)
 
     Row(

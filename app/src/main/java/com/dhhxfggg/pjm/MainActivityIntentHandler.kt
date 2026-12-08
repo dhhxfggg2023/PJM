@@ -65,8 +65,8 @@ internal class MainActivityIntentHandler(
             if (uris.isNotEmpty()) {
                 PjmLogger.i("MainActivity", "接管失败通知：${uris.size} 个原文件待处理")
                 // 直接走系统删除请求（用户点通知的本意就是「把这些删掉」）：
-                // 之前只把 uri 塞进自定义弹窗，而弹窗最后用 contentResolver.delete 逐条删，
-                // 在 Android 11+ 没有全盘访问时同样是 SecurityException —— 用户点两次还是删不掉。
+                // 只把 uri 塞进自定义弹窗不够 —— 弹窗最后用 contentResolver.delete 逐条删，
+                // 在 Android 11+ 没有全盘访问时同样是 SecurityException，用户点两次还是删不掉。
                 // triggerSystemDelete 会优先弹系统授权框；系统框不可用时才回退自定义弹窗。
                 // 这里只登记、不立即 launch：handleIntent 在 onCreate 里跑，此时 Activity 还没
                 // RESUMED，此时 launch 一个 IntentSender 在部分 ROM 上会抛 IllegalStateException；
@@ -76,8 +76,8 @@ internal class MainActivityIntentHandler(
             }
         }
         // 桌面快捷方式（#6）：路由走 data URI（pjm://shortcut/<动作>）。
-        // 旧实现读 getStringExtra("shortcutId")，而系统注入的是 EXTRA_SHORTCUT_ID，
-        // 键名对不上 —— 快捷方式从来就只打开主界面。现在按 data URI 解析。
+        // 系统注入的是 EXTRA_SHORTCUT_ID，键名不是 getStringExtra("shortcutId")，
+        // 按后者读永远取不到、只会打开主界面，所以这里按 data URI 解析。
         when (ShortcutRoute.parse(intent.data?.toString())) {
             ShortcutRoute.ACTION_CABINET -> {
                 onInitialRoute(Screen.FileViewer.createRoute(CabinetManager.CAT_OTHERS))
@@ -105,14 +105,14 @@ internal class MainActivityIntentHandler(
         // 后面的合法文件会被直接截断丢弃。
         val safeUris = uris.filter { it.scheme == "content" || it.scheme == "file" }.take(200)
         if (safeUris.isEmpty()) return
-        // 拿持久化读权限最多是 200 次跨进程调用，原先在主线程同步跑（分享大量文件时
-        // 首帧明显卡顿）。现在放到下面协程的 IO 段里、且排在判定与入库之前，保证时序不变。
+        // 拿持久化读权限最多是 200 次跨进程调用，放在主线程同步跑会让首帧明显卡顿。
+        // 所以放到下面协程的 IO 段里、且排在判定与入库之前，保证时序不变。
         // 拆分 PJM 与其他文件：
         // - PJM 加密包（含 .pjm.N 分卷）→ 自动解密并导入，无需确认
         // - 其他文件 → 弹出选择（合并入库 / 打包加密）
         //
         // 所有判定合并到【一次】handleStore 调用。
-        // 原实现先按文件名送走一批 pjm，再异步按魔数送走第二批 —— 同一次分享可能触发
+        // 若先按文件名送走一批 pjm，再另起一次按魔数送走第二批 —— 同一次分享会触发
         // 两次 CabinetService.startStore，而第二个会被同 taskId 的防连点直接忽略：
         // 第二批文件静默不入库，用户毫无感知。
         activity.lifecycleScope.launch {

@@ -660,10 +660,10 @@ object FileUtils {
     /**
      * 把字节数格式化为带单位的可读字符串（GB、MB、KB、B）。
      *
-     * 单位名与进制必须一致（#70）：旧实现用 1000 进制却标 GB/MB ——
+     * 单位名与进制必须一致（#70）：用 1000 进制却标 GB/MB 是不行的 ——
      * 「1.00 GB」实际是 10^9 字节，与操作系统显示的「1.00 GiB」对不上，
      * 用户核对剩余空间时会以为差了一截。
-     * 改为 1024 进制并用 GiB/MiB/KiB 标注，语义与系统一致。
+     * 因此 1024 进制并用 GiB/MiB/KiB 标注，语义与系统一致。
      */
     fun formatFileSize(bytes: Long): String =
         when {
@@ -723,10 +723,10 @@ object FileUtils {
         uris.forEach { uri ->
             if (uri.scheme != "content") return@forEach
 
-            // 只认真正的 MediaStore（#71）：旧实现用 authority.contains("media")，
+            // 只认真正的 MediaStore（#71）：不能用 authority.contains("media")，
             // 任何名字里带 media 的 provider 都会被当成 MediaStore ——
             // 比如某个应用的 media 库 provider，拿它的 URI 去请求系统删除框必然失败。
-            // 判据改成「authority 等于 MediaStore 权威名，或以它为前缀」。
+            // 判据是「authority 等于 MediaStore 权威名，或以它为前缀」。
             val authority = uri.authority
             val isMediaStore =
                 authority == MediaStore.AUTHORITY ||

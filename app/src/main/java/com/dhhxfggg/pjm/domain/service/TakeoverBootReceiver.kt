@@ -18,9 +18,9 @@ class TakeoverBootReceiver : BroadcastReceiver() {
     /**
      * 开机广播里启动进程内观察者 + 登记兜底 Job。
      *
-     * 相比旧实现简单很多：以前要在 onReceive 的同步路径上抢着调用
-     * startForegroundService（Android 12+ 会拒绝迟到的后台前台服务启动，被拒就再也拉不起来）；
-     * 现在只是启动一个进程内对象并登记 Job，没有启动限制，也不会因为被拒而永久失效。
+     * 不在 onReceive 的同步路径上调用 startForegroundService：Android 12+ 会拒绝
+     * 迟到的后台前台服务启动，被拒就再也拉不起来。这里只是启动一个进程内对象并登记 Job，
+     * 没有启动限制，也不会因为被拒而永久失效。
      * 数量判断仍用缓存的快速值（onReceive 里做主线程 DB 查询会卡住甚至抛异常），
      * 真正的权威列表由观察者启动后核对（为空会自己停掉）。
      */

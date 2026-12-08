@@ -28,9 +28,9 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * 「应用接管」的进程内观察者：MediaStore 一有变化就立刻扫一轮。
  *
- * ### 为什么不再用前台服务
- * 旧实现是一个 `specialUse` 前台服务，靠常驻通知换进程保活。用户要的是
- * **任何状态下都不要出现系统通知**，而这一点在 Android 上做不到：
+ * ### 为什么不用前台服务
+ * 前台服务要靠常驻通知换进程保活，而用户要的是**任何状态下都不要出现系统通知**，
+ * 这一点在 Android 上做不到：
  * `NotificationManagerService` 在投递前台服务通知时，会把渠道重要性从
  * `IMPORTANCE_MIN` / `IMPORTANCE_NONE` **强制提升到 `IMPORTANCE_LOW`**
  * （除非用户手动锁过该渠道的重要性）。也就是说「前台服务但不显示通知」

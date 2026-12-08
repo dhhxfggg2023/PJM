@@ -37,7 +37,7 @@ import org.commonmark.parser.Parser
  *
  * ### 解析在**后台线程**做
  * [Parser.parse] 是线程安全的（每次调用有独立状态），但它**不便宜**：
- * 本机实测 16KB 文档约 0.37ms、66KB 约 1.6ms。
+ * 几十 KB 的文档已是毫秒级开销。
  * 流式输出时每来一批 token 就重解析一次，放在主线程会掉帧。
  * 所以解析放在 `Dispatchers.Default`，结果再回主线程。
  *
@@ -173,8 +173,8 @@ object MarkdownParser {
         while (child != null) {
             when (child) {
                 // TableHead / TableBody 都是**容器**（不是 TableRow 子类），
-                // 里面才装着 TableRow。直接把它们当行用会一行都读不到 ——
-                // 实测表格解析出 0 列就是因为这个。
+                // 里面才装着 TableRow。直接把它们当行用会一行都读不到，
+                // 结果就是解析出 0 列。
                 is TableHead -> headRow = child.firstChild as? TableRow
                 is TableBody -> {
                     var row = child.firstChild

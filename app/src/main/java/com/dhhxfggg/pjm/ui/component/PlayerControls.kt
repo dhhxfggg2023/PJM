@@ -179,7 +179,7 @@ fun rememberPlayerProgress(
         try {
             while (true) {
                 // 只在**真的在播放**时轮询（#170）：
-                // 旧实现 while(true) 不看播放状态 —— 暂停时仍每 500ms 唤醒一次主线程；
+                // 不看播放状态的话，暂停时仍每 500ms 唤醒一次主线程；
                 // 更要紧的是播放器被 release 后 syncFrom 里的 currentPosition
                 // 会抛 IllegalStateException，而这段跑在组合作用域的协程里，异常直接崩。
                 if (!current.isPlaying) {
@@ -311,7 +311,7 @@ private fun seekBy(
 /**
  * 播放时间文本：一小时内 `分:秒`，超过一小时用 `时:分:秒`（#181）。
  *
- * 旧实现只输出 `mm:ss`，超过一小时显示成 `90:00` ——
+ * 只输出 `mm:ss` 时，超过一小时会显示成 `90:00` ——
  * B 站合并视频动辄一两小时，这个格式在实际使用中会经常露馅。
  *
  * 固定用 [Locale.ROOT]：跟随系统 locale 时，某些语言会把数字格式化成非 ASCII 数字。

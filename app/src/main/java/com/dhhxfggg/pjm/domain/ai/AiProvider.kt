@@ -54,7 +54,7 @@ class AiProviderRegistry
     constructor() {
         private val providers = java.util.concurrent.CopyOnWriteArrayList<AiProvider>()
 
-        /** 注册一个提供方；同 id 的旧实现会被替换 */
+        /** 注册一个提供方；同 id 的先移除再添加，避免注册两次就调用两次 */
         fun register(provider: AiProvider) {
             providers.removeAll { it.id == provider.id }
             providers.add(provider)

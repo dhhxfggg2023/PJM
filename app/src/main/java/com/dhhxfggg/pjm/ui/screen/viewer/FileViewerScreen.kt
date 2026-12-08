@@ -361,13 +361,12 @@ internal fun FileViewerScreen(
                 } else {
                     // 空分类：**必须**有内容，不能只留干净背景。
                     //
-                    // 上一版这里是 `Box(Modifier.fillMaxSize())`，注释写着
-                    // 「不显示图标与提示块」—— 实测后果是整屏一片空白，
+                    // 只放一个空 `Box(Modifier.fillMaxSize())` 的后果是整屏一片空白，
                     // 用户停在「视频库」页面上什么也看不到：
                     // 分不清是加载失败、筛选没匹配、还是这个分类真的没东西。
                     // 而且再也看不到「怎么把东西放进来」的说明。
                     //
-                    // 用统一的 PjmEmptyState，与其他空状态同一套语言。
+                    // 所以用统一的 PjmEmptyState，与其他空状态同一套语言。
                     // 带大小筛选进来时空的原因不同，文案要分开说。
                     Box(
                         modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),

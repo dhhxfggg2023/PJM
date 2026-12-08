@@ -273,8 +273,8 @@ internal fun DiscoveryScreen(
                                 }
                             },
                             // ViewModel 专门为音频模式查了一张随机图片当兜底封面，
-                            // 旧实现从没把它传下去（渲染器一直用默认 null）：
-                            // 既白跑一次随机查询，无内嵌封面的音频又永远显示灰色占位。
+                            // 必须把它传下去（否则渲染器一直用默认 null）：
+                            // 那会白跑一次随机查询，无内嵌封面的音频又永远显示灰色占位。
                             audioCoverPath = uiState.audioCoverPath,
                         )
                     }

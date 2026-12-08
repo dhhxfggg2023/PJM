@@ -9,9 +9,9 @@ package com.dhhxfggg.pjm.ui.navigation
  * android:data="pjm://shortcut/cabinet"
  * ```
  *
- * 旧实现读的是 `intent.getStringExtra("shortcutId")`，而系统给静态快捷方式注入的是
- * `Intent.EXTRA_SHORTCUT_ID`，键名根本对不上 —— 这段路由从来就没生效过，
- * 点快捷方式只会打开主界面（#6）。
+ * 读 Intent extra 里的 shortcutId 是错的：系统给静态快捷方式注入的是
+ * `Intent.EXTRA_SHORTCUT_ID`，键名根本对不上 —— 那段路由永远不会生效，
+ * 点快捷方式只会打开主界面（#6）。所以路由从 data URI 解析。
  *
  * 这里不直接用 `android.net.Uri`：它在纯 JVM 单测里是「未实现」的桩，
  * 解析逻辑必须能在普通单测里断言，因此手工按 scheme/host/path 切分。

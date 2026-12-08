@@ -167,9 +167,9 @@ class RemoteAiProvider(
      * 带工具清单就报「该模型不支持函数调用」；新版推理模型还要求
      * `max_completion_tokens` 而不是 `max_tokens`。
      *
-     * 旧实现把最完整的那一版请求**只发一次**，任何一个字段不被接受就是一次失败 ——
+     * 把最完整的那一版请求**只发一次**行不通：任何一个字段不被接受就是一次失败 ——
      * 表现就是「聊天一直报错」，而错误里只有一串服务端原文，看不出是哪个字段的问题。
-     * 这里按「能力从全到简」依次尝试，**只有 4xx（请求被拒）才降级**；
+     * 所以按「能力从全到简」依次尝试，**只有 4xx（请求被拒）才降级**；
      * 网络错误、超时、5xx 换什么形状都一样，直接返回。
      *
      * 降级不丢用户内容：变化只发生在可选字段（工具清单、用量统计、思考强度、
@@ -561,13 +561,12 @@ class RemoteAiProvider(
                 put("messages", buildMessages(request))
                 // ### `max_tokens` 的下限
                 //
-                // 旧实现是 `maxOutputChars / 4` = 4096/4 = **1024**。
-                // 这个数在推理模型上是致命的：思考过程与正文**共用**这一个额度，
-                // 模型把 1024 个 token 全花在思考上，正文一个字都没来得及输出，
+                // 推理模型的思考过程与正文**共用**这一个额度：额度给少了，
+                // 模型会把它全花在思考上，正文一个字都没来得及输出，
                 // 响应里 content 是空串。而空正文被判定成「服务返回了空内容」——
                 // 用户看到的就是「一直报错」，且错误信息完全指不到真正的原因。
                 //
-                // 现在给一个 4096 token 的下限：普通对话用不到这么多（不会多花钱，
+                // 所以给一个 4096 token 的下限：普通对话用不到这么多（不会多花钱，
                 // 服务端按实际生成长度计费），推理模型则有余量把话说完。
                 //
                 // 降级到最后一档时干脆**不发**这个字段，让服务端用自己的默认上限 ——
@@ -886,7 +885,7 @@ internal fun sanitizeDelta(raw: String): String = if (raw.equals("null", ignoreC
  * ### 工具结果**必须**配一条声明了 tool_calls 的 assistant 消息
  * OpenAI 协议规定：`role=tool` 的消息只能作为对**上一条 assistant
  * 消息里某个 tool_calls 条目**的回答。少了那条 assistant 消息，
- * 网关不报错、而是**静默丢掉这条 tool 消息** —— 实测模型因此完全看不到
+ * 网关不报错、而是**静默丢掉这条 tool 消息** —— 模型因此完全看不到
  * 工具结果，回答「我无法查看日志」，而工具明明跑成功了、库里也存着完整结果。
  *
  * 本项目不把「提议调工具」的那条 assistant 消息落库（它对用户没有展示价值），
@@ -956,6 +955,17 @@ internal fun buildMessages(request: AiRequest): JsonArray {
         pending.clear()
     }
 
+    // 有图时本轮提问要随图合并发出，因此 history 中**最后一条**同内容的用户消息要跳过。
+    //
+    // 只认最后一条，不按内容全局去重：用户连着两次问「继续」是正常的，
+    // 两条都该保留。真正要丢弃的只有「本轮那句话在 history 里的副本」。
+    val currentTurnDedupIndex =
+        if (request.inputImage?.isNotEmpty() == true && !request.inputText.isNullOrBlank()) {
+            request.history.indexOfLast { it.role == AiTurn.ROLE_USER && it.content == request.inputText }
+        } else {
+            -1
+        }
+
     return buildJsonArray {
         add(
             buildJsonObject {
@@ -963,8 +973,15 @@ internal fun buildMessages(request: AiRequest): JsonArray {
                 put("content", JsonPrimitive(request.prompt))
             },
         )
-        request.history.forEach { message ->
+        request.history.forEachIndexed { historyIndex, message ->
             val callId = message.toolCallId?.takeIf { it.isNotBlank() }
+            // 有图时，本轮那条提问会随图合并成一条 multimodal 消息（见下），
+            // 所以 history 里与它**同一条**的用户消息要在这里跳过。
+            //
+            // 为什么去重放在这一层：装配函数自己就该保证「一句话只发一次」，
+            // 依赖调用方先把历史裁剪干净，等于把不变量交给了每个调用点 ——
+            // 漏一处就是模型收到两遍同样的问题。
+            if (historyIndex == currentTurnDedupIndex) return@forEachIndexed
             if (message.isToolResult) {
                 if (callId == null) {
                     // 没有调用标识的老数据无法配对：在配对上下文里它是无效消息，
@@ -979,7 +996,7 @@ internal fun buildMessages(request: AiRequest): JsonArray {
                 } else {
                     pending.add(Triple(callId, message.toolName ?: "tool", message.content))
                 }
-                return@forEach
+                return@forEachIndexed
             }
             // 遇到非工具消息：先把攒着的工具段整体冲出去
             flushTools(this)
@@ -991,11 +1008,59 @@ internal fun buildMessages(request: AiRequest): JsonArray {
             )
         }
         flushTools(this)
-        request.inputText?.takeIf { it.isNotBlank() }?.let {
+        // 本轮提问：有图时由下面的多模态分支**一并**发出，
+        // 这里不能先发一条纯文本 —— 否则图文同时存在时同一句话会发两遍，
+        // 模型会以为用户把问题重复说了一次。
+        val hasImage = request.inputImage?.isNotEmpty() == true
+        request.inputText?.takeIf { it.isNotBlank() && !hasImage }?.let {
             add(
                 buildJsonObject {
                     put("role", JsonPrimitive("user"))
                     put("content", JsonPrimitive(it))
+                },
+            )
+        }
+        // 图片输入：必须是**一条** user 消息，content 是数组（文本 + 图片）。
+        //
+        // ### 为什么不能拆成两条
+        // OpenAI 多模态协议里，`content` 数组的各个 part 属于同一次发言。
+        // 拆成「一条文本 + 一条图片」会变成两次发言，模型会把它们当成
+        // 用户先后说的两句话 —— 模型会回答「你发的图我还没看到」
+        // 或者只回应文字部分。
+        //
+        // ### 为什么用 base64 而不是 URL
+        // 图片来自资源柜，就在本机 —— 没有可让服务端拉取的公网地址。
+        // `data:` URL 是唯一能让远端模型看到本机图片的方式。
+        request.inputImage?.let { bytes ->
+            if (bytes.isEmpty()) return@let
+            val mime = request.inputMimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
+            val dataUrl = "data:$mime;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            add(
+                buildJsonObject {
+                    put("role", JsonPrimitive("user"))
+                    put(
+                        "content",
+                        buildJsonArray {
+                            // 文本部分只在本轮真带了文字时才加，避免出现一个空文本 part
+                            request.inputText?.takeIf { it.isNotBlank() }?.let { text ->
+                                add(
+                                    buildJsonObject {
+                                        put("type", JsonPrimitive("text"))
+                                        put("text", JsonPrimitive(text))
+                                    },
+                                )
+                            }
+                            add(
+                                buildJsonObject {
+                                    put("type", JsonPrimitive("image_url"))
+                                    put(
+                                        "image_url",
+                                        buildJsonObject { put("url", JsonPrimitive(dataUrl)) },
+                                    )
+                                },
+                            )
+                        },
+                    )
                 },
             )
         }

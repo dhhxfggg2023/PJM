@@ -1,5 +1,8 @@
 package com.dhhxfggg.pjm.ui.screen.chat
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,13 +42,16 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 聊天页。
@@ -80,6 +87,26 @@ fun ChatScreen(
     // 而不是直接发出去 —— 用户看到一句示例就自动发出去，
     // 会觉得应用替自己说了话。
     var inputText by remember { mutableStateOf("") }
+
+    // 待发送的图片。存 URI（给预览用）+ 懒读的字节（发请求时才读）——
+    // 在这里就把字节读进内存会让大图一直占着内存，而用户可能选完又撤掉。
+    var pendingImageUri by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    // 读图 + 发请求都要挂协程，但触发点在输入条（Composable 的深层），
+    // 作用域必须提到这一层 —— 放在 if 分支里只会是那个分支的局部变量。
+    val scope = rememberCoroutineScope()
+    val readImageFailedMsg = stringResource(R.string.chat_image_read_failed)
+    val unsupportedModelMsg = stringResource(R.string.chat_image_model_unsupported)
+
+    val imagePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            pendingImageUri = uri?.toString()
+        }
+
+    // 当前模型能不能看图：服务端声明了不支持才隐藏入口。
+    // 没声明（null）时**照常显示** —— 大多数官方 /models 什么都不声明，
+    // 一律隐藏会把所有模型都变成「不支持看图」。
+    val supportsVision = state.supportsVision != false
 
     // 贴底判定：用户正在看底部时才自动跟着滚
     val atBottom by remember {
@@ -246,7 +273,6 @@ fun ChatScreen(
 
                         // 「回到底部」：用户往上翻了才出现
                         if (!atBottom) {
-                            val scope = rememberCoroutineScope()
                             ScrollToBottomButton(
                                 iconPack = iconPack,
                                 onClick = {
@@ -270,8 +296,33 @@ fun ChatScreen(
             text = inputText,
             onTextChange = { inputText = it },
             iconPack = iconPack,
-            onSend = viewModel::send,
+            // 发的时候才把图读成字节：读失败（URI 失效、文件被删）要明确告知，
+            // 不能静默发一条没有图的文字 —— 用户会以为图发出去了。
+            onSend = { payload ->
+                val uri = pendingImageUri
+                if (uri == null) {
+                    viewModel.send(payload)
+                } else {
+                    scope.launch {
+                        val bytes = withContext(Dispatchers.IO) { readImageBytes(context, uri) }
+                        if (bytes == null) {
+                            AppNoticeBus.warning(title = readImageFailedMsg)
+                        } else {
+                            pendingImageUri = null
+                            viewModel.send(payload, bytes, mimeTypeOf(uri))
+                        }
+                    }
+                }
+            },
             onStop = viewModel::stop,
+            onPickImage =
+                if (supportsVision) {
+                    { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                } else {
+                    null
+                },
+            pendingImageUri = pendingImageUri,
+            onClearImage = { pendingImageUri = null },
         )
 
         // 统计行放在输入框**下面**（整个聊天页的最后一行）：
@@ -312,6 +363,38 @@ fun ChatScreen(
 }
 
 /**
+ * 把选中的图片读成字节。
+ *
+ * ### 为什么在发送时才读
+ * 选图时读进内存会让一张 20MB 的原图一直挂着，而用户完全可能选完就撤掉。
+ * 发送才读，读完立刻进请求，生命周期最短。
+ *
+ * @return 读不到时返回 null（URI 失效、文件被删、权限被撤）
+ */
+internal fun readImageBytes(
+    context: android.content.Context,
+    uri: String,
+): ByteArray? =
+    runCatching {
+        context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { it.readBytes() }
+    }.getOrNull()
+
+/**
+ * 按 URI 猜 MIME。
+ *
+ * 猜不出时退回 `image/jpeg`：绝大多数图都能被当 jpeg 解析，
+ * 而猜一个空 MIME 会让服务端直接 400。
+ */
+internal fun mimeTypeOf(uri: String): String =
+    when (uri.substringAfterLast('.', "").lowercase()) {
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "heic", "heif" -> "image/heic"
+        else -> "image/jpeg"
+    }
+
+/**
  * 顶栏：标题 + 当前模型与人格 + 会话列表入口 + 新建会话。
  *
  * ### 为什么标题下面要写当前模型
@@ -344,7 +427,7 @@ internal fun ChatTopBar(
                 .fillMaxWidth()
                 // 状态栏高度必须让出来：ChatScreen 自己不画 Scaffold，
                 // 没有这行标题就会画到状态栏底下，被时间和电量图标压住
-                // （实测就是这样，「聊天」两个字和「16:05」叠在一起）。
+                // （「聊天」两个字会和状态栏的时间叠在一起）。
                 .statusBarsPadding()
                 .padding(start = PjmSpacing.ScreenGutter, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

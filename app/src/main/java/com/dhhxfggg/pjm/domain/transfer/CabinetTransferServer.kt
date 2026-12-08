@@ -147,7 +147,7 @@ class CabinetTransferServer(
         /**
          * `/api/files` 单次响应的条数上限。
          *
-         * 旧实现默认不限（limit=0），一次请求就把全库元数据拼进**单个字符串**再写出，
+         * 不能默认不限（limit=0）：一次请求会把全库元数据拼进**单个字符串**再写出，
          * 四万条可达数 MB —— PC 端一次误点就可能触发一次大内存分配（#110）。
          * 客户端可以带 limit 分批拉取，超过本上限的值也会被截到这里。
          */
@@ -354,7 +354,7 @@ class CabinetTransferServer(
         val fromMs = query["from"]?.toLongOrNull() ?: 0L
         val toMs = query["to"]?.toLongOrNull() ?: 0L
         // 可选 limit：PC 端可以分批拉。
-        // 服务端必须有上限：旧实现默认 0 = 不限制，一次请求就把全库元数据
+        // 服务端必须有上限：默认 0 = 不限制时，一次请求会把全库元数据
         // 拼进**单个字符串**再写出，4 万条可达数 MB —— PC 端一次误点就可能
         // 触发一次大内存分配（#110）。未指定时用默认分页上限，
         // 指定值超过上限时也按上限截断（客户端可以分批继续拉）。
@@ -552,7 +552,7 @@ class CabinetTransferServer(
             val firstPart = spec.substringBefore('-').trim()
             val lastPart = spec.substringAfter('-', "").trim()
             when {
-                // bytes=-N：最后 N 个字节（后缀范围以前会被忽略，直接返回整个文件）
+                // bytes=-N：最后 N 个字节（后缀范围必须单独处理，否则会返回整个文件）
                 firstPart.isEmpty() && lastPart.isNotEmpty() -> {
                     val suffix = lastPart.toLongOrNull() ?: 0L
                     if (suffix > 0L) {
@@ -676,7 +676,7 @@ class CabinetTransferServer(
         out.write(bytes)
     }
 
-    /** 状态码必须写对：以前不管传什么都输出 "200 OK"，PC 端会把 404 当成功 */
+    /** 状态码必须写对：不管传什么都输出 "200 OK" 的话，PC 端会把 404 当成功 */
     private fun statusText(code: Int): String =
         when (code) {
             200 -> "200 OK"

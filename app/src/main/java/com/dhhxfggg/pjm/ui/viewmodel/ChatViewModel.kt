@@ -87,6 +87,9 @@ class ChatViewModel
                         providerLabel = active?.displayName.orEmpty(),
                         // 上下文窗口随模型走：换模型后占用率的分母要跟着换。
                         contextWindow = active?.currentModel?.contextWindow,
+                        // 「这模型能不能看图」也是逐模型的：换了纯文本模型，
+                        // 发图入口要跟着消失，而不是让用户点了才收到 400。
+                        supportsVision = active?.currentModel?.supportsVision,
                         personaBook = book,
                         sessionPersonaId = overrideId,
                         personaLabel = personaLabelOf(book, overrideId),
@@ -207,9 +210,15 @@ class ChatViewModel
          * 见类注释。消息列表与流式正文是两个独立的数据源，
          * 界面各订阅各的。
          */
-        fun send(text: String) {
+        fun send(
+            text: String,
+            imageBytes: ByteArray? = null,
+            imageMimeType: String? = null,
+        ) {
             val trimmed = text.trim()
-            if (trimmed.isEmpty() || _state.value.isBusy) return
+            // 只有图没有字也是合法请求，所以判定条件是「有字或有图」。
+            // 但两者都空时直接返回 —— 那是误触。
+            if ((trimmed.isEmpty() && imageBytes == null) || _state.value.isBusy) return
             sendJob =
                 viewModelScope.launch {
                     _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
@@ -218,7 +227,9 @@ class ChatViewModel
                     // 先把用户消息显示出来：会话 id 可能还没有
                     var sessionId = _state.value.sessionId
                     if (sessionId == null) {
-                        val created = chatService.createSession(trimmed)
+                        // 纯图片消息没有文字，标题得给个说法 —— 否则会话列表里
+                        // 会出现一堆空白标题，用户完全分不清哪个是哪个。
+                        val created = chatService.createSession(trimmed.ifBlank { IMAGE_ONLY_LABEL })
                         sessionId = created.id
                         _state.update { it.copy(sessionId = created.id) }
                         // 新会话：把「发送前选好的人格」补写进去。
@@ -237,6 +248,8 @@ class ChatViewModel
                         chatService.send(
                             sessionId = sessionId,
                             text = trimmed,
+                            imageBytes = imageBytes,
+                            imageMimeType = imageMimeType,
                             onDelta = { delta ->
                                 buffer.append(delta)
                                 publishIfDue()
@@ -433,6 +446,8 @@ class ChatViewModel
              * 猜小了会让用户在还很宽裕时就开新会话，猜大了则相反。
              */
             val contextWindow: Int? = null,
+            /** 当前模型能不能读图；null = 服务端没声明（按「能」处理，不禁用入口） */
+            val supportsVision: Boolean? = null,
             /**
              * 这一轮结束后的补充说明（不是错误）。
              *
@@ -458,6 +473,9 @@ class ChatViewModel
              */
             private const val END_NOTE_REASONING_ONLY = "模型把额度全花在思考上，没有生成正文。试试把思考强度调低，或再问一次。"
             private const val END_NOTE_MAX_STEPS = "AI 反复调用工具后已停止，这不是完整答案。可以基于已有信息继续追问。"
+
+            /** 纯图片消息（用户只发了图、没打字）的会话标题占位 */
+            private const val IMAGE_ONLY_LABEL = "图片"
 
             /**
              * 消息角色。

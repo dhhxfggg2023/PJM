@@ -16,10 +16,9 @@ object SizeFilterRoute {
      * 末档（无上限）不传 sizeMax。
      *
      * 「无上限」的哨兵统一为 [NO_UPPER_BOUND]（#138）：
-     * 旧实现只把「等于 Long.MAX_VALUE」当作无上限，这条约定只写在注释里，
-     * 任何传 -1L 之类哨兵值的调用方都会拼出 sizeMax=-1，
-     * 并被解析成真实上限，筛选结果恒为空。
-     * 现在**所有**负值与 Long.MAX_VALUE 都按「无上限」处理。
+     * 只把「等于 Long.MAX_VALUE」当作无上限时，任何传 -1L 之类哨兵值的调用方
+     * 都会拼出 sizeMax=-1，并被解析成真实上限，筛选结果恒为空。
+     * 所以**所有**负值与 Long.MAX_VALUE 都按「无上限」处理。
      */
     fun build(
         encodedCategory: String,
@@ -44,7 +43,7 @@ object SizeFilterRoute {
      *
      * 与 [parseSizeMin] / [parseSizeMax] 共用同一套规则（#137）：
      * 缺失、空串、非法数字都归一成 null；负值按「无上限」处理。
-     * Navigation 里自己写的 toLongOrNull 与本文件并存过，两套规则迟早漂移。
+     * Navigation 里再写一份 toLongOrNull 就会与本文件并存，两套规则迟早漂移。
      */
     fun parseSizeValue(raw: String?): Long? =
         raw

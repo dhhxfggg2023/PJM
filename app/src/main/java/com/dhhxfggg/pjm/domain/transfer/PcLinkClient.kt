@@ -48,13 +48,12 @@ data class PcFile(
 /**
  * 快速通道（8789 裸 TCP）的字节级读取器。
  *
- * 抽成独立类是为了能单测（#260）：这段逻辑最容易出错，而它原先埋在
- * `PcLinkClient` 的私有内部类里，测不到。
+ * 抽成独立类是为了能单测（#260）：这段逻辑最容易出错。
  *
  * 两条硬性约定：
  *  1. 响应头按**字节**读，不能用 `BufferedReader.readLine()`：
  *     响应体是按字节声明长度的，中文文件名的 UTF-8 字节数大于字符数，
- *     按字符读会一直等不够而卡到超时（实测每文件 60 秒）。
+ *     按字符读会一直等不够而卡到套接字超时。
  *  2. body 必须按字节**读满** Content-Length：少读一个字节，
  *     下个请求就会把残留字节当成自己的响应头，协议立刻错位。
  */
@@ -115,7 +114,7 @@ class PcLinkClient(
     private fun authHeader(): String? = authTokenProvider()?.takeIf { it.isNotBlank() }
 
     // 快速上传通道：PC 端在 8789 开了裸 TCP 接收器，专门服务大量小文件推送。
-    // 实测原 HttpListener(8788) 每请求约 93ms、整体约 10 MB/s；裸 TCP 约 25ms、约 39 MB/s。
+    // 裸 TCP 的每请求开销与整体吞吐都明显优于逐个走 HTTP 请求，
     // 全部走 adb reverse 隧道，不消耗手机流量。快速通道不可用时自动回退到 8788。
     private val fastBase = base.replace(":8788", ":8789")
     private val fastHost: String get() = java.net.URI(fastBase).host
@@ -246,7 +245,7 @@ class PcLinkClient(
         }
     }
 
-    /** 打开快速通道连接；PC 端没有该服务（旧版本）时返回 null，调用方回退到 HTTP */
+    /** 打开快速通道连接；PC 端没有该服务时返回 null，调用方回退到 HTTP */
     private fun openFastConn(): FastConn? =
         runCatching {
             val socket = java.net.Socket()
@@ -297,7 +296,7 @@ class PcLinkClient(
                 }
             }
         }
-        // 旧版电脑端没有 8789 服务：回退到原 HTTP 路径，保证兼容
+        // 电脑端没有 8789 服务：回退到 HTTP 路径，保证兼容
         return uploadHttp(category, date, name, uuid, file, index, total, isCancelled, onBytes)
     }
 
@@ -348,7 +347,7 @@ class PcLinkClient(
 
         // 读取响应：状态行 + 头 + 定长 body（必须读满，否则下个请求错位）。
         // body 一律按字节读再按 UTF-8 解码 —— Content-Length 是字节数，
-        // 中文文件名的响应体字节数大于字符数，按字符读会卡到套接字超时（实测每文件 60 秒）。
+        // 中文文件名的响应体字节数大于字符数，按字符读会卡到套接字超时。
         val status = conn.readAsciiLine() ?: error("快速通道无响应")
         if (!status.contains("200")) error("快速通道响应异常：" + status)
         var contentLength = 0
@@ -364,7 +363,7 @@ class PcLinkClient(
         return String(body, 0, read, Charsets.UTF_8).contains("\"skipped\":true")
     }
 
-    /** 原 HttpListener 上传路径（旧版电脑端兼容 / 快速通道不可用时的回退） */
+    /** 原 HttpListener 上传路径（电脑端兼容 / 快速通道不可用时的回退） */
     private fun uploadHttp(
         category: String,
         date: String,
@@ -483,7 +482,7 @@ class PcLinkClient(
                 }
             }
             // 完整性校验：Content-Length 缺失（-1）时**不能**当成「无需校验」。
-            // 旧实现的条件是 `total > 0 && read != total`：电脑端不回长度时整段校验被跳过，
+            // 条件写成 `total > 0 && read != total` 会漏掉这种情况：电脑端不回长度时整段校验被跳过，
             // 被截断的文件照样改名进了库 —— 之后既查不出问题，也无法再补全。
             // 没有长度就没法证明文件完整，只能拒绝：宁可这一次传输失败，
             // 也不能把半个文件当成完整的存进资源柜。

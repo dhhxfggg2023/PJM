@@ -422,9 +422,9 @@ class DiscoveryViewModel
             viewModelScope.launch {
                 try {
                     // 音频默认封面：从图片库随机抽一张（#147）。
-                    // 旧实现只在首次取批时抽一次、之后永不刷新：
-                    // 被抽中的那张图之后被删除，音频页就会一直显示加载失败的封面。
-                    // 现在每次进音频模式都重抽 —— 抽到的文件若已不存在就再抽一次。
+                    // 不能只在首次取批时抽一次：被抽中的那张图之后被删除，
+                    // 音频页就会一直显示加载失败的封面。
+                    // 每次进音频模式都重抽 —— 抽到的文件若已不存在就再抽一次。
                     if (mode == DiscoveryMode.AUDIOS) {
                         val cover =
                             withContext(Dispatchers.IO) {

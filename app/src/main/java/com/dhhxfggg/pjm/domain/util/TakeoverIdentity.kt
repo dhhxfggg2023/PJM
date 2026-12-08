@@ -30,7 +30,7 @@ internal object TakeoverIdentity {
      */
     private const val MTIME_TOLERANCE_SEC = 2L
 
-    /** 身份是否「已知」：老版本账本行没有这两列，取值为 0，表示未知 */
+    /** 身份是否「已知」：账本行缺这两列时取值为 0，表示未知 */
     fun isKnown(
         size: Long,
         lastModifiedSec: Long,

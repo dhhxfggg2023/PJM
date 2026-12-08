@@ -88,8 +88,8 @@ object SevenZipUtils {
         // 是否已经成功解出过至少一个条目。
         // 判定「不是压缩包」时唯一可靠的信号是「一个条目都没解出来过」：
         // 截断的 zip、CRC 错、不支持的压缩方法都会在中途抛 ZipException/EOFException/
-        // IllegalArgumentException，而旧实现把这些异常一律归类为 NOT_AN_ARCHIVE，
-        // 调用方随即把半成品回滚并「按普通文件入库」，失败计数不增加 ——
+        // IllegalArgumentException，把这些异常一律归类为 NOT_AN_ARCHIVE 是不行的：
+        // 调用方会随即把半成品回滚并「按普通文件入库」，失败计数不增加 ——
         // 用户以为解压成功了，库里躺着的却是一个打不开的坏压缩包，而且完全不可发现。
         var extractedEntries = 0
         val countingEntry: suspend (String, InputStream) -> Unit = { name, stream ->
@@ -144,13 +144,13 @@ object SevenZipUtils {
             //  1) 异常类型本身像是「格式不对」；
             //  2) 一个条目都没解出来过 —— 已经解出过内容说明它确实是能打开的压缩包，
             //     此后的失败（截断、CRC、不支持的压缩方法）都属于「解压中途失败」，必须上报。
-            // 旧实现只看第 1 条，于是截断的 zip 会被降级成「按普通文件入库」且不计失败，
+            // 只看第 1 条的话，截断的 zip 会被降级成「按普通文件入库」且不计失败，
             // 用户看到的是成功，库里的坏包却永远打不开。
-            // 判据是「文件头魔数 + 已解出条目数」，不是异常措辞：
+            // 补充判据是「文件头魔数」：
             //   - 魔数命中 = 它确实是压缩包，坏的也该报失败，不能悄悄按普通文件入库；
             //   - 魔数不命中且一个条目都没解出来 = 名字像压缩包、内容是别的东西，回退普通入库。
-            // 旧实现只看异常类型，而 commons-compress 把「EOCD 损坏」和「压根不是 zip」
-            // 包成同一条 IOException，于是截断包被误判成「不是压缩包」—— 正是要消灭的那条路径。
+            // 也不能只看异常类型：commons-compress 把「EOCD 损坏」和「压根不是 zip」
+            // 包成同一条 IOException，截断包会被误判成「不是压缩包」。
             classifyFailure(extractedEntries, looksLikeArchive(appContext, uri))
         } finally {
             localPassword?.let { Arrays.fill(it, '0') }
@@ -239,8 +239,8 @@ object SevenZipUtils {
             e.message?.contains("not a valid", ignoreCase = true) == true ||
             e.message?.contains("Bad signature", ignoreCase = true) == true ||
             // commons-compress 在「文件根本不是 zip」时抛的是裸 IOException，而不是 ZipException：
-            // 实测消息为 "Error reading Zip content from null"（ZipFile 构造期读 End-Of-Central-Directory 失败）。
-            // 旧实现只认 ZipException，于是「把 .txt 改名成 .zip 分享进来」这类再常见不过的输入
+            // 消息形如 "Error reading Zip content from null"（ZipFile 构造期读 End-Of-Central-Directory 失败）。
+            // 只认 ZipException 是不行的：「把 .txt 改名成 .zip 分享进来」这类再常见不过的输入
             // 会被判成 FAILED —— 用户的普通文件直接入库失败，还收到一条「解压失败」提示。
             // 只匹配这一族措辞，不能把所有 IOException 都放进来：真正的磁盘错误必须仍然算失败。
             e.message?.contains("Error reading Zip content", ignoreCase = true) == true
@@ -396,9 +396,8 @@ object SevenZipUtils {
     /**
      * 7z 密码错误的表现：解密出乱码后交给压缩解码器，抛出内容损坏类异常。
      *
-     * 实测（commons-compress 1.27.1 + XZ 1.10）错误密码得到
-     * org.tukaani.xz.CorruptedInputException: Compressed data is corrupt，
-     * 消息里既没有 password 也没有 decrypt，旧实现据此判成「解压失败」。
+     * 错误密码得到的是 org.tukaani.xz.CorruptedInputException: Compressed data is corrupt，
+     * 消息里既没有 password 也没有 decrypt，只按措辞会判成「解压失败」。
      */
     private fun isSevenZContentCorruption(e: Exception): Boolean {
         if (e.javaClass.name.startsWith("org.tukaani.xz.")) return true
@@ -412,7 +411,7 @@ object SevenZipUtils {
     /**
      * ZIP 解压：普通包走 commons-compress（保留它对损坏/非 zip 内容的健壮分类），
      * 带密码重试时走 zip4j —— commons-compress 1.27 的 ZipFile 根本不支持加密解压
-     * （构造器第三个 String 是字符集名，实测传密码得到 UnsupportedCharsetException: secret；
+     * （构造器第三个 String 是字符集名，传密码得到的是 UnsupportedCharsetException；
      *  遇加密条目无条件抛 UnsupportedZipFeatureException，既不弹密码框还把包按普通文件入库）。
      * 首次无密码尝试遇到加密条目抛 EncryptedArchiveException 触发密码弹窗；
      * 用户输入密码重试后由 zip4j 真正解开（支持 ZipCrypto/AES，自带 CRC 校验）。
@@ -554,8 +553,8 @@ object SevenZipUtils {
         try {
             Archive(file, password?.let { String(it) }).use { archive ->
                 // isPasswordProtected = 加密头 或 任一条目带 ENCRYPTED 标志。
-                // 旧实现只看 isEncrypted（仅加密头），于是「只加密文件内容」的常见 RAR
-                // 完全不检查，被按普通文件入库。
+                // 只看 isEncrypted（仅加密头）是不够的，「只加密文件内容」的常见 RAR
+                // 会完全不检查，被按普通文件入库。
                 if (archive.isPasswordProtected) {
                     // 有密码保护的包一律走 extractFile：它在当前线程解压并把 RarException 抛出来。
                     // getInputStream 把解压丢进后台线程（PipedOutputStream + Executor），
@@ -604,9 +603,9 @@ object SevenZipUtils {
             }
             // 已提供密码、包内确有加密条目，却仍然解不开：密码不对或数据已损坏。
             //
-            // 这里刻意不按异常措辞区分，因为 junrar 的异常几乎都不带 message —— 实测
+            // 这里刻意不按异常措辞区分，因为 junrar 的异常几乎都不带 message ——
             // 错误密码抛出的是 RarException(EOFException) 与 CorruptHeaderException(null)，
-            // message 全为 null，任何 contains 判据都会落空（旧实现正是因此把它归成
+            // message 全为 null，任何 contains 判据都会落空（照措辞判定会把它归成
             // 「解压失败」，用户输错一次密码后加密 RAR 就被当普通文件存进 others）。
             //
             // 两种成因无法可靠区分，但恢复动作是同一个：回到密码框让用户重试。
@@ -622,12 +621,12 @@ object SevenZipUtils {
     /**
      * 判定异常是否表示「压缩包被密码保护，需要用户提供密码」。
      *
-     * commons-compress 1.27 的 ZipFile 打开加密条目时抛的是
+     * commons-compress 的 ZipFile 打开加密条目时抛的是
      * `UnsupportedZipFeatureException(Feature.ENCRYPTION)`，消息为
      * "Unsupported feature ENCRYPTION used in entry ..."，既不是 PasswordRequiredException，
-     * 消息里也没有 password/decrypt —— 旧实现漏掉它，于是加密 ZIP 被归类成 FAILED，
+     * 消息里也没有 password/decrypt —— 漏掉它会让加密 ZIP 被归类成 FAILED，
      * 原包按普通文件入库（进 others），用户从没见到密码输入框。这里按异常类型 + feature 判定，
-     * 不再依赖容易漂移的异常措辞。声明为 internal 供纯 JVM 单测直接锁定该分支。
+     * 不依赖容易漂移的异常措辞。声明为 internal 供纯 JVM 单测直接锁定该分支。
      */
     internal fun isPasswordError(e: Exception): Boolean =
         (e is PasswordRequiredException) ||

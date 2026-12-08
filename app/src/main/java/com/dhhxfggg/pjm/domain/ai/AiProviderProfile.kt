@@ -13,8 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
  * 一个 AI 提供方档案下的**一个模型**。
  *
  * ### 为什么模型是独立条目，而不是一个字符串
- * 模型名是**厂商随时会改**的东西 —— DeepSeek 就在 2026 年底把
- * `deepseek-chat` 退役、换成了 `deepseek-flash`。
+ * 模型名由**厂商**维护，随时会改、会退役；
  * 而一个服务下常有多个模型，用户想用哪个是**选择**，不是配置。
  *
  * 更重要的是：**不同模型的思考能力不同**。
@@ -30,6 +29,8 @@ import kotlinx.serialization.json.buildJsonObject
  * @property contextWindow 服务端声明的上下文窗口（token）；null = 没声明。
  *   只用来算「已占用上下文」的百分比 —— 没声明就不显示百分比，
  *   绝不猜一个数字：猜小了会让用户在还很宽裕时就开新会话，猜大了则相反。
+ * @property supportsVision 服务端声明这个模型能读图；null = 没声明。
+ *   只影响「允不允许发图」，不影响文字对话。
  */
 data class AiModelEntry(
     val id: String,
@@ -37,6 +38,7 @@ data class AiModelEntry(
     val supportedEfforts: List<AiReasoningEffort> = emptyList(),
     val reasoningEffort: AiReasoningEffort? = null,
     val contextWindow: Int? = null,
+    val supportsVision: Boolean? = null,
 ) {
     /** 界面上显示的名字 */
     val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: id
@@ -82,7 +84,7 @@ internal fun isChatModelId(id: String): Boolean {
  * 一个 AI 提供方的档案。
  *
  * ### 为什么是「档案」而不是「一个配置」
- * 原来的配置只有一份：地址 + 模型名 + Key。换一个服务就要把上一个覆盖掉，
+ * 只存一份配置（地址 + 模型名 + Key）时，换一个服务就要把上一个覆盖掉，
  * 而且 Key 与地址是**绑在一起**的（换地址时 Key 要不要一起换？说不清）。
  *
  * 分成档案后，每个服务（DeepSeek / 智谱 / 本机 Ollama……）各存一份，
@@ -183,6 +185,11 @@ object AiProviderCodec {
                                         model.contextWindow?.takeIf { it > 0 }?.let {
                                             put("contextWindow", JsonPrimitive(it))
                                         }
+                                        // 能不能读图同理：这是能力声明，缓存下来
+                                        // 才能在没有网络时仍然正确地禁掉「发图」入口。
+                                        model.supportsVision?.let {
+                                            put("supportsVision", JsonPrimitive(it))
+                                        }
                                     }
                                 },
                             ),
@@ -197,20 +204,20 @@ object AiProviderCodec {
      *
      * ### 为什么**跳过**坏档案而不是整体失败
      * 整个列表是一条 JSON —— 有一条档案的字段坏了（手改过文件、
-     * 旧版本遗留字段），如果整体抛异常，用户会**丢掉所有档案**。
+     * 版本升级遗留字段），如果整体抛异常，用户会**丢掉所有档案**。
      * 跳过坏的那条、保留其余的，损失最小。
      *
      * ### 为什么兼容旧的 `model` 字段
-     * 档案列表是本机的配置，用户可能从早期版本升上来。
+     * 档案列表是本机的配置，升级上来的用户可能只有旧格式。
      * 旧格式只有一个 `model` 字符串 —— 把它当成「只有一个模型的列表」读进来，
-     * 老用户升级后配置还在，不用重新填一遍。
+     * 用户升级后配置还在，不用重新填一遍。
      */
     fun decode(raw: String): List<AiProviderProfile> {
         val array =
             runCatching { json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return emptyList()
         return array.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
-            // 每个字段都单独兜住：字段值类型不对（手改过文件、旧版本遗留）
+            // 每个字段都单独兜住：字段值类型不对（手改过文件、版本升级遗留）
             // 时只丢那一个字段，不能连累整条档案。
             val id = obj.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val models =
@@ -238,7 +245,7 @@ object AiProviderCodec {
     /** 解码一个模型条目；坏的跳过 */
     private fun decodeModel(element: JsonElement): AiModelEntry? {
         // 更早的格式里 models 是字符串数组 —— 当成「只有名字」的条目读，
-        // 而不是整条丢掉。丢掉等于让老用户重选一遍模型。
+        // 而不是整条丢掉。丢掉等于让用户重选一遍模型。
         (element as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.let { return AiModelEntry(it) }
         val obj = element as? JsonObject ?: return null
         val id = obj.str("id")?.takeIf { it.isNotBlank() } ?: return null
@@ -256,6 +263,7 @@ object AiProviderCodec {
                     ?.content
                     ?.toIntOrNull()
                     ?.takeIf { it > 0 },
+            supportsVision = (obj["supportsVision"] as? JsonPrimitive)?.booleanOrNull,
         )
     }
 

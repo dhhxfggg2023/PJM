@@ -1,8 +1,12 @@
 package com.dhhxfggg.pjm.ui.screen.aiproviders
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,11 +35,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
@@ -47,7 +56,17 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PresetAmber
+import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
+import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
+import com.dhhxfggg.pjm.ui.theme.PresetForest
+import com.dhhxfggg.pjm.ui.theme.PresetLavender
+import com.dhhxfggg.pjm.ui.theme.PresetRose
+import com.dhhxfggg.pjm.ui.theme.PresetSage
+import com.dhhxfggg.pjm.ui.theme.iconTintOnBlock
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
+import kotlin.math.absoluteValue
 
 // ---------------------------------------------------------------------------
 // 弹窗
@@ -98,7 +117,7 @@ internal fun ReasoningDialog(
                 }
                 // 服务端没声明档位时（OpenAI / DeepSeek 官方接口都不声明），
                 // 退回**完整档位表**让用户自己选。
-                // 旧实现只列 supportedEfforts，而官方接口的 /models 只回 {"id":...} ——
+                // 只列 supportedEfforts 时，官方接口的 /models 只回 {"id":...} ——
                 // 于是对话框里永远只有「不指定」一项，用户以为这功能坏了。
                 // 代价是选到不支持的档位可能 400，所以下面那段提示必须说清楚。
                 val efforts = model.supportedEfforts.ifEmpty { AiReasoningEffort.entries }
@@ -158,12 +177,35 @@ private fun ReasoningOption(
 }
 
 /**
+ * 预设图标块的配色表。
+ *
+ * 与列表卡上的图标块同源：颜色按**预设 id** 派生（见 [PresetTile]），
+ * 同一家服务在列表和这里永远是同一种颜色，新增预设自动获得配色。
+ */
+private val presetTilePalette =
+    listOf(
+        PresetDustyBlue,
+        PresetSage,
+        PresetAmber,
+        PresetRose,
+        PresetLavender,
+        PresetForest,
+        PresetBiliPink,
+    )
+
+/**
  * 预设选择弹窗。
  *
- * ### 每项只占两行
- * 「名字 + 说明」。地址**不在这里显示** —— 它在详情页里，而且已经填好了；
- * 摆在选择列表里只会把每项撑成三行，七项加起来超过弹窗高度，
- * 最后两项会被截掉半行（实测过，看起来像界面坏了）。
+ * ### 为什么是图标网格而不是一行一项的列表
+ * 预设只有寥寥几项，一行一项时每项都要横跨整个弹窗宽度去承载一个短名字，
+ * 下半屏就全是空白，还得滚动才能看全。改成一行三个的网格后
+ * **一屏就能看完**，颜色方块也让每家服务一眼可辨 —— 比读名字快。
+ *
+ * ### 每个格子只有一个颜色方块 + 一行名字
+ * 预设里的 `note` 说明文字在网格里**不再显示**：格子宽度只有屏幕的三分之一，
+ * 一句话必然被截成省略号，剩下的几个字比没有更让人困惑；
+ * 而说明本身是「价格低」「长上下文」这类**辅助信息**，不参与选择决策。
+ * 同理，服务地址也留在详情页里 —— 它已经填好了，不需要在这里再读一遍。
  *
  * ### 这里**不**让用户先填地址
  * 放个地址输入框在这里，等于把「选服务」和「配服务」两步混成一步。
@@ -177,7 +219,6 @@ internal fun PresetPickerDialog(
     onPick: (AiProviderPreset) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val iconPack = rememberIconPack()
     PjmAeroDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.ai_providers_pick_preset),
@@ -185,45 +226,71 @@ internal fun PresetPickerDialog(
             TextActionButton(text = stringResource(R.string.ai_cancel), onClick = onDismiss)
         },
     ) {
-        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+        // 固定三列：预设数量少，列数不随宽度变化，字也不会因为格子太窄而全被截断。
+        // 不再自带 heightIn —— [PjmAeroDialog] 的正文区已经统一限高（见其 CONTENT_MAX_HEIGHT），
+        // 这几项按三列排也就是三行，一屏放得下，不需要再引入一个内层滚动。
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(PjmSpacing.Tight),
+            horizontalArrangement = Arrangement.spacedBy(PjmSpacing.CardGap),
+            verticalArrangement = Arrangement.spacedBy(PjmSpacing.CardGap),
+        ) {
             items(presets, key = { it.id }) { preset ->
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onPick(preset) }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = preset.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        preset.note?.let { note ->
-                            Text(
-                                text = note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = iconPack.actionChevron,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                PresetTile(preset = preset, onClick = { onPick(preset) })
             }
         }
+    }
+}
+
+/**
+ * 网格里的一个预设格子：彩色渐变图标块 + 下方一行名字。
+ *
+ * 整格可点，圆角裁剪之后再加 `clickable`，水波纹才不会溢出到相邻格子。
+ * 没有「选中」状态：点一下就直接进入详情页，选中与否由详情页里的档案体现。
+ */
+@Composable
+private fun PresetTile(
+    preset: AiProviderPreset,
+    onClick: () -> Unit,
+) {
+    val iconPack = rememberIconPack()
+    val color = presetTilePalette[(preset.id.hashCode().absoluteValue) % presetTilePalette.size]
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .padding(vertical = PjmSpacing.Tight),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.70f)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = iconPack.setAi,
+                contentDescription = null,
+                // 图标色按色块对比度选，浅色块上用深图标，不做「一律白图标」
+                tint = iconTintOnBlock(color),
+                modifier = Modifier.size(28.dp),
+            )
+        }
+        Spacer(Modifier.height(PjmSpacing.Tight))
+        Text(
+            text = preset.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

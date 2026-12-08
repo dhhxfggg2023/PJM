@@ -54,7 +54,7 @@ class PolicyGate(
         when (policy.decisionFor(tool.actionClass)) {
             AgentPolicy.Verdict.Silent -> Decision.Allowed
             // 用户点过「始终允许」的工具直接放行，不再弹卡。
-            // 拒绝档优先级最高：即使用户曾经允许，把开关关掉后也立即生效。
+            // 拒绝档优先级最高：把开关关掉后立即生效，覆盖此前的「始终允许」。
             AgentPolicy.Verdict.Approval ->
                 if (tool.name in alwaysAllowed) {
                     Decision.Allowed
@@ -79,6 +79,7 @@ class PolicyGate(
             AiActionClass.DELETE -> "删除数据：${tool.name}"
             AiActionClass.SYSTEM -> "系统操作：${tool.name}"
             AiActionClass.SEND_OUT -> "外发内容：${tool.name}"
+            AiActionClass.SEARCH -> "联网查询：${tool.name}"
             AiActionClass.READ_META -> "读取信息：${tool.name}"
         }
 
@@ -92,5 +93,6 @@ class PolicyGate(
             AiActionClass.DELETE -> "当前设置不允许 AI 删除数据。可在设置里开启。"
             AiActionClass.SYSTEM -> "当前设置不允许 AI 执行系统操作。可在设置里开启。"
             AiActionClass.SEND_OUT -> "该操作会把内容发送到本机之外，不在 AI 的授权范围内。"
+            AiActionClass.SEARCH -> "当前设置不允许 AI 联网查询。可在设置里开启。"
         }
 }

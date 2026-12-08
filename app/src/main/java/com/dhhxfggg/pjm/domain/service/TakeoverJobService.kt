@@ -72,7 +72,7 @@ class TakeoverJobService : JobService() {
                     // 一轮最多 50（媒体）+ 50（目录）个文件，剩下的必须在这里续跑 ——
                     // 任务本身 15 分钟才被唤醒一次，不续跑就等于"这一批文件要等下次唤醒"。
                     // 每次循环开头检查 isActive：onStopJob 取消协程后立刻收尾，
-                    // 不会再多跑一整轮存储 IO（旧实现取消后仍在后台跑完当前轮）。
+                    // 不会再多跑一整轮存储 IO。
                     var rounds = 0
                     while (isActive && rounds < MAX_ROUNDS_PER_JOB) {
                         val outcome =
@@ -102,7 +102,7 @@ class TakeoverJobService : JobService() {
 
     /**
      * 返回 true 表示希望系统重排下一轮；同时必须真的取消在跑的扫描 ——
-     * 旧实现只 return true，当前轮继续在后台跑，系统下一轮唤醒时两轮并发扫同一批文件
+     * 只 return true 的话当前轮会继续在后台跑，系统下一轮唤醒时两轮并发扫同一批文件
      * （重复入库 / 争抢删原文件）。
      */
     override fun onStopJob(params: JobParameters?): Boolean {

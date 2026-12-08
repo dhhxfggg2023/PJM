@@ -87,9 +87,9 @@ fun PrimaryActionButton(
             modifier
                 .clip(BUTTON_SHAPE)
                 // 禁用态必须**看得出来**（#171）：
-                // 旧实现 disabledContainerColor = Transparent 让渐变原样保留，
+                // 若 disabledContainerColor = Transparent，渐变会原样保留，
                 // 禁用态看起来和可点态一模一样，只有文字略微变淡。
-                // 现在禁用时整块渐变换成灰色。
+                // 所以禁用时整块渐变换成灰色。
                 .background(if (enabled) pjmPrimaryBrush() else SolidColor(Color.Gray.copy(alpha = 0.45f))),
     ) {
         Button(
@@ -98,8 +98,7 @@ fun PrimaryActionButton(
             // 必须与外框同宽：渐变画在 Box 上、随调用方的 `fillMaxWidth()` 铺满整行，
             // 而 Button 默认只按内容宽度居中。两者宽度不一致时，
             // **只有文字那一小块能点** —— 视觉上一整条大按钮，
-            // 点右侧却毫无反应（实测在人格页保存按钮上复现：
-            // 视觉宽度 890px，可点区域只有左侧 178px）。
+            // 点右侧却毫无反应。
             //
             // 用 fillMaxWidth 而不是改 Box：调用方不传 fillMaxWidth 时
             // 外框本身就是内容宽度，这里再撑满不会有任何变化。
@@ -237,9 +236,9 @@ fun TextActionButton(
             ButtonDefaults.textButtonColors(
                 contentColor = MaterialTheme.colorScheme.primary,
                 // 禁用态必须显式给色。只设 contentColor 时，Material 会用自己的
-                // 默认 disabled 前景（在深色底下几乎是背景色）—— 实测人格页
-                // 「删除这份人格」在只剩一份被禁用时，字和图标糊进背景里，
-                // 用户看不出那里还有一个操作，更看不出「为什么不能点」。
+                // 默认 disabled 前景（在深色底下几乎是背景色）—— 禁用项的
+                // 字和图标会糊进背景里，用户看不出那里还有一个操作，
+                // 更看不出「为什么不能点」。
                 //
                 // onSurfaceVariant 在明暗两套方案里都是「可读但明显弱于正文」的
                 // 中性色，正好是禁用态该有的视觉权重。
@@ -349,11 +348,11 @@ fun DangerConfirmButton(
  *
  * ### 为什么起点不能取 primaryContainer
  * 浅色方案里 primaryContainer 是近白色（#D3ECFF），白字压上去只有 1.22:1 ——
- * 主按钮文字落在渐变中点，实测 2.12:1，肉眼「看得见」但远低于 AA 的 4.5:1。
+ * 主按钮文字落在渐变中点，只有 2.12:1，肉眼「看得见」但远低于 AA 的 4.5:1。
  * 深色方案反向失败：文字用的是深色 onPrimary，压在深色 primaryContainer 上只有 1.48:1。
  *
  * 所以起点从 primary **朝远离 onPrimary 的方向**偏移，让整段渐变都满足对比度。
- * 偏移量 0.18 是实测取的最小值：浅色 6.74:1 → 4.95:1，深色 7.87:1 → 7.03:1，全程 ≥4.5。
+ * 偏移量 0.18 是让起点与 primary 两端都保持 ≥4.5:1 的最小取值。
  */
 @Composable
 fun pjmPrimaryBrush(): Brush {

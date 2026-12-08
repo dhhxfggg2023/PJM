@@ -56,8 +56,8 @@ class CabinetService : Service() {
 
     /**
      * 每个 taskId 一个独立 Job。
-     * 旧实现只有一个 currentJob，新任务一到就 cancel 旧的 —— 入库与加密并行时
-     * 先跑的那个会被静默杀掉；旧任务的 stopSelf() 还会把新任务一起带走。
+     * 不能只留一个 currentJob：入库与加密会并行，共用一份 Job 时后到的任务会 cancel 掉
+     * 先跑的那个；先结束的任务 stopSelf() 还会把仍在跑的任务一起带走。
      */
     private val jobs = ConcurrentHashMap<String, Job>()
 

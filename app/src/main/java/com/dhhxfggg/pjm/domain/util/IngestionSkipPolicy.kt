@@ -6,8 +6,8 @@ import com.dhhxfggg.pjm.data.model.TakeoverStatus
  * 「这次导入要不要跳过」的判定，纯逻辑便于单测。
  *
  * 背景：分享导入与接管服务共用一张 `takeover_jobs` 账本，账本里的行表示
- * 「这个路径已被接管通道处理过」。旧实现只要查到行就跳过，不看状态，
- * 于是 `DELETE_FAILED`（已入库、但原图还在相册）的文件也无法再导入，
+ * 「这个路径已被接管通道处理过」。只要查到行就跳过、不看状态是不行的：
+ * `DELETE_FAILED`（已入库、但原图还在相册）的文件会因此无法再导入，
  * 而界面把跳过数固定写成 0 —— 用户看到的是「成功 0 · 跳过 0」的静默失败。
  */
 internal object IngestionSkipPolicy {

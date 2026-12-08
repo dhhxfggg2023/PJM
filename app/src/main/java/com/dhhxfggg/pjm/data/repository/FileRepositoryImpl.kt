@@ -127,8 +127,8 @@ class FileRepositoryImpl
             var offset = Random.nextInt(count)
             val lastId = lastRandomFileId[category]
             // 同一 offset 只查一次（#18）：
-            // 旧实现先查一次判断「是不是上次那条」，再查一次取结果 ——
-            // 两次查询完全相同，第二次的结果可以直接复用。
+            // 判断「是不是上次那条」和取结果用的是同一条查询，
+            // 一次查询的结果即可同时用于两件事，不必再查第二次。
             var picked = fileDao.getFileByOffset(category, offset)
             if (picked != null && lastId != null && count > 1 && picked.id == lastId) {
                 // 恰好是上次那条：顺移一条

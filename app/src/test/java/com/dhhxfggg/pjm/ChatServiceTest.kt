@@ -15,6 +15,7 @@ import com.dhhxfggg.pjm.domain.ai.AiToolCall
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
+import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
@@ -144,6 +145,7 @@ class ChatServiceTest {
                 toolRegistry = AiToolRegistry(listOf(FakeTool())),
                 policyStore = policyStore,
                 personaStore = AiPersonaStore(context),
+                searchStore = SearchSettingsStore(context),
             )
         return chatService to registry
     }

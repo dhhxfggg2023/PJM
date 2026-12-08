@@ -21,8 +21,10 @@ import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadTool
 import com.dhhxfggg.pjm.domain.ai.tool.CabinetRenameTool
 import com.dhhxfggg.pjm.domain.ai.tool.LogReadTool
 import com.dhhxfggg.pjm.domain.ai.tool.RandomImageTool
+import com.dhhxfggg.pjm.domain.ai.tool.ReadWebPageTool
 import com.dhhxfggg.pjm.domain.ai.tool.SettingsReadTool
 import com.dhhxfggg.pjm.domain.ai.tool.SettingsWriteTool
+import com.dhhxfggg.pjm.domain.ai.tool.WebSearchTool
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -134,6 +136,9 @@ abstract class AppModule {
             // 设置：读 / 写（含壁纸、主题、缩放）
             settingsReadTool: SettingsReadTool,
             settingsWriteTool: SettingsWriteTool,
+            // 联网：搜索 / 读网页（未配置时这两个工具不会出现在清单里）
+            webSearchTool: WebSearchTool,
+            readWebPageTool: ReadWebPageTool,
         ): AiToolRegistry =
             AiToolRegistry(
                 listOf(
@@ -145,6 +150,8 @@ abstract class AppModule {
                     logTool,
                     settingsReadTool,
                     settingsWriteTool,
+                    webSearchTool,
+                    readWebPageTool,
                 ),
             )
     }

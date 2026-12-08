@@ -240,6 +240,12 @@
     <string name="chat_title">Chat</string>
     <string name="chat_new_session">New conversation</string>
     <string name="chat_input_hint">Ask something…</string>
+    <string name="chat_pick_image">Send an image</string>
+    <string name="chat_image_pending">Image pending</string>
+    <string name="chat_image_attached">The image goes out with your next message</string>
+    <string name="chat_image_remove">Remove this image</string>
+    <string name="chat_image_read_failed">Could not read that image</string>
+    <string name="chat_image_model_unsupported">This model cannot read images. Switch to a multimodal model.</string>
     <string name="chat_send">Send</string>
     <string name="chat_empty_title">Ask something</string>
     <string name="chat_empty_hint">Tap one to fill the input — edit it before sending</string>
@@ -275,6 +281,23 @@
     <string name="ai_desc_allow_modify">Change settings, rename entries, write files back. Reversible; it asks, and can be set to always allow.</string>
     <string name="ai_allow_delete">Delete and system actions</string>
     <string name="ai_desc_allow_delete">Deleting files, backup, export, cache cleanup. Irreversible; it asks, and can be set to always allow.</string>
+    <string name="ai_allow_search">Web search</string>
+    <string name="ai_desc_allow_search">Let the AI look things up online and read web pages. It writes the queries itself, which may include what you just discussed, so it asks by default.</string>
+
+    <string name="ai_search_group">Web search</string>
+    <string name="ai_search_desc">When on, the AI can search the web and read page text itself. The search service and the chat model use separate credentials.</string>
+    <string name="ai_search_enable">Enable web search</string>
+    <string name="ai_search_provider">Search service</string>
+    <string name="ai_search_not_configured">Not configured</string>
+    <string name="ai_search_pick_provider">Pick a search service</string>
+    <string name="ai_search_key_set">Key saved</string>
+    <string name="ai_search_key_unset">No key</string>
+    <string name="ai_search_key_title">Search service key</string>
+    <string name="ai_search_key_desc">This is the search service key, not the chat model key. A wrong key here keeps reporting no permission.</string>
+    <string name="ai_search_get_key">Get a key</string>
+    <string name="ai_search_ready">Ready</string>
+    <string name="ai_search_need_provider">Pick a search service first</string>
+    <string name="ai_search_need_key">A key is still missing</string>
     <string name="ai_approval_title">AI wants to run a step</string>
     <string name="ai_approval_action_class">Action category: %1$s</string>
     <string name="ai_approval_arguments">Arguments it will pass</string>
@@ -373,6 +396,7 @@
     <string name="settings_desc_bili_auto_delete_summary">Delete cache after import: %1$s</string>
     <string name="settings_title_diag_maintenance">Diagnostics &amp; Maintenance</string>
     <string name="settings_desc_diag_maintenance">Find duplicates, verify integrity, clear cache and export logs</string>
+    <string name="settings_desc_maintenance_contents">Updates · integrity check · duplicate cleanup · cache and log cleanup · factory reset</string>
     <string name="toast_privileged_ready_all">Privileged access ready, can reach all app directories</string>
     <string name="toast_privileged_not_running">Privileged service not running. Start it via &quot;Start via PC&quot; below</string>
     <string name="settings_status_privileged_ready">Privileged access ready</string>
@@ -499,8 +523,8 @@
 
     <string name="audio_sleep_timer">Sleep timer</string>
     <string name="cat_texts_display">Text</string>
-<string name="settings_group_ai">AI</string>
-    <string name="settings_group_general">General</string>
+    <string name="settings_group_ai">AI</string>
+    <string name="settings_group_general">Experience</string>
     <string name="settings_title_audio_playback">Audio playback</string>
     <string name="settings_desc_audio_playback">Equalizer and in-app volume; also applies to background sleep playback</string>
     <string name="settings_cat_audio">Equalizer</string>
@@ -509,7 +533,8 @@
     <string name="audio_eq_hint">Applies to the system media output — videos, audio and Discover all use it (ignored when unsupported)</string>
     <string name="audio_app_volume">In-app volume</string>
     <string name="settings_group_content">Content &amp; import</string>
-    <string name="settings_group_data">Data &amp; maintenance</string>
+    <string name="settings_group_data">Diagnostics &amp; maintenance</string>
+    <string name="settings_group_system">Takeover &amp; system</string>
     <string name="settings_cat_interaction">Interaction</string>
     <string name="settings_cat_bottom_tabs">Bottom navigation</string>
     <string name="settings_desc_bottom_tabs">Hide pages you do not use. Home always stays; hidden pages remain reachable from other entry points.</string>
@@ -706,6 +731,8 @@
     <string name="cd_password_hide">Hide password</string>
     <string name="cd_decrease">Decrease</string>
     <string name="cd_increase">Increase</string>
+    <string name="settings_desc_ai_hub">Permission scopes and chat history are only editable inside the AI assistant page</string>
+    <string name="settings_desc_ai_personas">Tone and hard rules the AI must follow</string>
     <string name="ai_providers_title">Model services</string>
     <string name="ai_providers_add">Add service</string>
     <string name="ai_providers_in_use">In use</string>

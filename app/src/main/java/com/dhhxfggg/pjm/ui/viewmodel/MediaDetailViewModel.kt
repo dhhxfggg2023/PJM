@@ -30,7 +30,7 @@ class MediaDetailViewModel
         /**
          * 加载失败的原因（相对路径查不到文件时非 null）。
          *
-         * 旧实现查不到时只把 entity 置 null，界面据此显示 loading 圈 ——
+         * 查不到时只把 entity 置 null，界面会一直显示 loading 圈 ——
          * 文件已删除或索引缺失时这一屏**永远转圈**，用户既看不到原因也退不出去（#152）。
          */
         private val _loadError = MutableStateFlow<String?>(null)

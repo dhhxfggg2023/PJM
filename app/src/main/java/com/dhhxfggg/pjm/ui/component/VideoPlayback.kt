@@ -35,7 +35,7 @@ fun VideoSurface(
             }
         },
         // update 必须同步全部属性（#193）：
-        // 旧实现只同步 player，调用方改 useController / resizeMode 不会生效。
+        // 只同步 player 时，调用方改 useController / resizeMode 不会生效。
         update = { view ->
             view.player = player
             view.useController = useController

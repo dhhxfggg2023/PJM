@@ -145,8 +145,8 @@
     <string name="setting_auto_delete_original_desc">进入资源柜，原件即消失（需系统授权）</string>
     <string name="action_store_and_classify">📥 存放并自动分类</string>
     <string name="settings_title">个性化与资产管理</string>
-<string name="settings_group_ai">AI 能力</string>
-    <string name="settings_group_general">通用</string>
+    <string name="settings_group_ai">AI 能力</string>
+    <string name="settings_group_general">使用体验</string>
     <string name="settings_title_audio_playback">音频播放</string>
     <string name="settings_desc_audio_playback">均衡器与应用内音量，后台助眠同样生效</string>
     <string name="settings_cat_audio">均衡器</string>
@@ -155,7 +155,8 @@
     <string name="audio_eq_hint">作用于系统媒体输出，视频/音频/发现页都生效（设备不支持时自动忽略）</string>
     <string name="audio_app_volume">应用内音量</string>
     <string name="settings_group_content">内容与导入</string>
-    <string name="settings_group_data">数据与维护</string>
+    <string name="settings_group_data">诊断与维护</string>
+    <string name="settings_group_system">接管与系统</string>
     <string name="settings_label_theme">显示主题</string>
     <string name="theme_system">系统默认</string>
     <string name="theme_light">明亮模式</string>
@@ -259,6 +260,12 @@
     <string name="chat_title">聊天</string>
     <string name="chat_new_session">新建会话</string>
     <string name="chat_input_hint">问点什么…</string>
+    <string name="chat_pick_image">发图片</string>
+    <string name="chat_image_pending">待发送的图片</string>
+    <string name="chat_image_attached">图片将随下一条消息发出</string>
+    <string name="chat_image_remove">撤掉这张图</string>
+    <string name="chat_image_read_failed">读不出这张图</string>
+    <string name="chat_image_model_unsupported">当前模型不支持看图，换一个多模态模型再试</string>
     <string name="chat_send">发送</string>
     <string name="chat_empty_title">问点什么</string>
     <string name="chat_empty_hint">点一条填进输入框，可以改完再发</string>
@@ -294,6 +301,24 @@
     <string name="ai_desc_allow_modify">改设置、改显示名、写回文件。改了能改回来，会问你，可设为始终允许。</string>
     <string name="ai_allow_delete">删除与系统操作</string>
     <string name="ai_desc_allow_delete">删除文件、备份、导出、清缓存。这一档不可逆，会问你，也可设为始终允许。</string>
+    <string name="ai_allow_search">联网搜索</string>
+    <string name="ai_desc_allow_search">让 AI 上网查资料、读网页。检索词由它自己拟，可能带上你刚才聊的内容，所以默认会问你。</string>
+
+    <!-- 联网搜索配置 -->
+    <string name="ai_search_group">联网搜索</string>
+    <string name="ai_search_desc">开启后 AI 可以自己上网查资料、读网页正文。搜索服务与对话模型是两套凭据。</string>
+    <string name="ai_search_enable">启用联网搜索</string>
+    <string name="ai_search_provider">搜索服务</string>
+    <string name="ai_search_not_configured">未配置</string>
+    <string name="ai_search_pick_provider">选择搜索服务</string>
+    <string name="ai_search_key_set">Key 已保存</string>
+    <string name="ai_search_key_unset">未填 Key</string>
+    <string name="ai_search_key_title">搜索服务 Key</string>
+    <string name="ai_search_key_desc">这里填的是搜索服务的 Key，不是对话模型的 Key。填错会一直提示无权限。</string>
+    <string name="ai_search_get_key">去申请 Key</string>
+    <string name="ai_search_ready">可用</string>
+    <string name="ai_search_need_provider">先选一个搜索服务</string>
+    <string name="ai_search_need_key">还差一个 Key</string>
     <string name="ai_approval_title">AI 想执行一步操作</string>
     <string name="ai_approval_action_class">动作类别：%1$s</string>
     <string name="ai_approval_arguments">将要传入的参数</string>
@@ -398,6 +423,7 @@
     <string name="settings_desc_bili_auto_delete_summary">导入后清理缓存: %1$s</string>
     <string name="settings_title_diag_maintenance">系统诊断与维护</string>
     <string name="settings_desc_diag_maintenance">查重、完整性校验、清缓存与导出日志</string>
+    <string name="settings_desc_maintenance_contents">更新 · 完整性校验 · 查重 · 清理缓存与日志 · 恢复出厂设置</string>
     <string name="toast_privileged_ready_all">特权访问已就绪，可直接访问所有应用目录</string>
     <string name="toast_privileged_not_running">特权服务未运行，请通过下方「通过电脑启动服务」启动</string>
     <string name="settings_status_privileged_ready">特权访问已就绪</string>
@@ -714,6 +740,8 @@
     <string name="cd_password_hide">隐藏密码</string>
     <string name="cd_decrease">减小</string>
     <string name="cd_increase">增大</string>
+    <string name="settings_desc_ai_hub">授权范围与对话记录在「AI 助手」页里，只能在那里改</string>
+    <string name="settings_desc_ai_personas">AI 的说话风格与硬性约束</string>
     <string name="ai_providers_title">模型服务</string>
     <string name="ai_providers_add">添加服务</string>
     <string name="ai_providers_in_use">使用中</string>

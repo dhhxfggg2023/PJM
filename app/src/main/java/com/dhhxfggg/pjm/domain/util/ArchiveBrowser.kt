@@ -63,7 +63,7 @@ object ArchiveBrowser {
      *
      * zip 规范要求用 `/`，但 Windows 上的工具（含 .NET 的 `Compress-Archive`）
      * 会把 `\` 原样写进文件名。不归一化的话整棵目录树会退化成平铺的一层，
-     * 用户看到的是 `chapters\chapter1.txt` 这种串 —— 实测就是这样。
+     * 用户看到的是 `chapters\chapter1.txt` 这种串。
      *
      * 归一化只在**展示与层级切分**这一侧做；真正去压缩包里取字节时，
      * 要按归一化结果反查真实条目名（见 [findEntryPath]），不能拿归一化后的名字直接查。
@@ -140,14 +140,13 @@ object ArchiveBrowser {
         file: File,
         password: String?,
     ): Listing {
-        // **这里不能用 zip.isEncrypted 提前拦截。**
+        // **不能用 isEncrypted 提前拦截。**
         //
-        // zip4j 的 isEncrypted 只反映「加密头」（连文件名都加密），而市面上绝大多数
-        // 加密 zip（7-Zip / WinRAR / 各类压缩软件的默认设置）只加密数据、文件名是明文。
-        // 旧实现用 isEncrypted 判定，于是这类最常见的加密包被直接拒绝列目录，
+        // isEncrypted 只反映「加密头」（连文件名都加密），而绝大多数加密 zip
+        // 只加密数据、文件名是明文。按 isEncrypted 判定会把这类包直接拒绝列目录，
         // 用户连里面有几个文件都看不到 —— 文件管理器不该是这个行为。
         //
-        // 现在：能不能列目录由「读中央目录是否抛异常」决定；
+        // 能不能列目录由「读中央目录是否抛异常」决定；
         // 是否加密记在 encrypted 上，密码推迟到真正取字节时才向用户要。
         val zip = if (password != null) ZipFile(file, password.toCharArray()) else ZipFile(file)
         val headers =
@@ -339,10 +338,9 @@ object ArchiveBrowser {
         }
         // **先试一次不带密码**。
         //
-        // 这一步不能省：未加密的包直接就能解出来，若先拿密码本里的密码去试，
-        // 会用错密码去开一个根本不需要密码的文件。更糟的是密码本为空时
-        // 旧实现直接返回 Failed —— 于是「没密码的包」被报成「解不出这个文件：
-        // 可能已损坏」（实测就是这么错的，上一版还能正常打开）。
+        // 这一步不能省：未加密的包直接就能解出来；若先拿密码本里的密码去试，
+        // 会用错密码去开一个根本不需要密码的文件。密码本为空时更不能直接返回
+        // Failed —— 那会把「没密码的包」报成「解不出这个文件：可能已损坏」。
         val plain = extractEntry(archive, entryPath, target, null)
         if (plain != ExtractResult.NeedPassword) return plain
 

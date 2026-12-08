@@ -84,9 +84,9 @@ fun PjmNoticeHost(
     var visible by remember { mutableStateOf(false) }
 
     // 记住最后一条提示（#176）：
-    // 旧实现把 visible=false 与 `if (notice != null)` 放在同一帧生效，
-    // 卡片被直接移除，exitTransition 永无机会播放（提示条瞬间消失）。
-    // 现在：visible 单独控制显隐，内容用 remember 保留最后一条，
+    // 若把 visible=false 与 `if (notice != null)` 放在同一帧生效，
+    // 卡片会被直接移除，exitTransition 永无机会播放（提示条瞬间消失）。
+    // 所以：visible 单独控制显隐，内容用 remember 保留最后一条，
     // 于是退场动画能真正播完。
     var lastNotice by remember { mutableStateOf<PjmNotice?>(null) }
     LaunchedEffect(notice?.id) {

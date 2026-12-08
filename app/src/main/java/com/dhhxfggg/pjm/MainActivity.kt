@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
         // 边到边：状态栏那一条由各页面自己用 statusBarsPadding 让位。
         //
         // 键盘不靠窗口缩放处理：边到边之后 `windowSoftInputMode=adjustResize` 不再
-        // 收缩窗口（实测键盘弹起时窗口仍是全高），IME 高度只剩 Compose 的
+        // 收缩窗口（键盘弹起时窗口仍是全高），IME 高度只剩 Compose 的
         // imePadding 一条路可走。因此 IME 那一段**只在聊天页消费一次**，
         // 别处不再叠加任何键盘留白 —— 同一段高度被消费两次，
         // 就会在输入框和键盘之间留下一条白带。
@@ -127,11 +127,10 @@ class MainActivity : ComponentActivity() {
         // 隐私要求只有一条：应用在后台时，「最近任务」里的那张快照不能露出柜内内容。
         // 那个需求由 onPause 里加标志满足 —— 快照是在 Activity 暂停之后才抓的。
         //
-        // 旧实现为了省事在 onCreate 就加、再在 onResume/onWindowFocusChanged 里想办法清掉，
-        // 结果清不干净：只要有一次 onResume 时还没拿到窗口焦点，标志就留着了；
-        // 而 onWindowFocusChanged 的「失去焦点」分支（弹窗、输入法都会触发）
-        // 还会把它重新加上。表现就是**前台也截不了图**，用户看到的是一片黑。
-        // 前台不需要这层保护，前台该保护的是后台那张快照。
+        // 在前台保持这个标志没有意义：它保护的是后台那张快照，加早了只会让前台
+        // 也截不了图。它也没有可靠的清除时机 —— onResume 时窗口未必已拿到焦点，
+        // onWindowFocusChanged 的「失去焦点」分支（弹窗、输入法都会触发）还会把它重新加上。
+        // 所以标志只在 onPause 写，不在 onCreate 预置。
 
         deleteResultLauncher =
             registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
@@ -288,15 +287,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // onWindowFocusChanged 里**不再**动 FLAG_SECURE。
+    // onWindowFocusChanged 里**不**动 FLAG_SECURE。
     //
-    // 旧实现在这里根据焦点加减标志，想解决「最近任务界面焦点震荡导致标志被清除」，
-    // 结果反向出错：弹窗、输入法、系统授权框都会让 Activity 短暂失焦，
-    // 每一次失焦都重新加上了标志，而恢复焦点的那条分支要求
-    // `lifecycle 至少 RESUMED` —— 弹窗期间恰好满足，于是又清掉，来回抖。
-    // 更糟的是「失焦但仍是 RESUMED」这一支（弹窗）会**加**标志，
-    // 于是只要用户开过一次对话框，前台就再也截不了图。
-    // 现在标志只由 onPause / onResume 这一对生命周期回调管理，没有第三个写入点。
+    // 焦点变化不是合适的写入时机：弹窗、输入法、系统授权框都会让 Activity 短暂失焦，
+    // 在这里加标志只要用户开过一次对话框，前台就再也截不了图；
+    // 加减还会随焦点来回抖动。
+    // 标志只由 onPause / onResume 这一对生命周期回调管理，没有第三个写入点。
 
     private fun triggerSystemDelete(uris: List<Uri>) {
         // 过滤掉 PJM 自身的日志文件，防止误删调试信息
@@ -336,9 +332,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             var deletedCount = 0
             // 只回写**真正删掉**的那些 uri：
-            // 旧实现 deletedCount > 0 就把整批 uris 都标成已删除，
-            // 一批 20 个只删成功 1 个，接管账本里 19 条 DELETE_FAILED 也会被改成 IMPORTED，
-            // 设置页「N 个文件删不掉」提前归零，磁盘上却还留着文件 —— 账本在说谎（#120）。
+            // 只要 deletedCount > 0 就把整批 uris 标成已删除，会连同没删掉的也一起改掉，
+            // 接管账本里的 DELETE_FAILED 提前变成 IMPORTED，
+            // 设置页「N 个文件删不掉」提前归零，磁盘上却还留着文件 —— 账本在说谎。
             val deletedUris = mutableListOf<Uri>()
             uris.forEach { uri ->
                 try {
@@ -372,8 +368,8 @@ class MainActivity : ComponentActivity() {
                     AppNoticeBus.success(title = getString(R.string.toast_cleaned_originals, deletedCount))
                 }
             } else {
-                // 普通 content:// 既不是 document 也不是 file 时，旧实现什么都不做、
-                // 连提示都没有，用户以为已删除。现在明确告知需要手动删除。
+                // 普通 content:// 既不是 document 也不是 file 时，这里什么都删不掉。
+                // 必须明确告知用户需要手动删除，否则用户会以为已经删掉了。
                 withContext(Dispatchers.Main) {
                     AppNoticeBus.warning(title = getString(R.string.toast_delete_original_manual))
                 }
@@ -392,11 +388,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 主动请求缺失的运行时权限（核心修复）。
-     * 原实现从不调用 requestPermissions：Android 7~10 上 READ/WRITE_EXTERNAL_STORAGE
+     * 主动请求缺失的运行时权限。
+     * 不调用 requestPermissions 的话，Android 7~10 上 READ/WRITE_EXTERNAL_STORAGE
      * 永远拿不到，权限页又只有一个"打开设置"按钮，等于把整个应用锁死。
      *
-     * 通知权限**不再申请**：全应用已不发任何系统通知（前台服务都改成了无通知实现），
+     * 通知权限**不申请**：全应用已不发任何系统通知（前台服务都改成了无通知实现），
      * 索取一个用不到的权限只会让用户多看到一个弹窗。
      */
     private fun requestMissingPermissions() {
@@ -412,9 +408,8 @@ class MainActivity : ComponentActivity() {
                 return
             }
             // Android 11+：没有任何运行时权限能解锁共享存储，唯一入口是「所有文件访问」设置页。
-            // 旧实现只在 SDK < R 时申请，R+ 分支只处理通知权限 —— 于是用户在没有全盘访问时
-            // 一次请求都不会收到，权限页永远停在未授权状态（用户以为应用坏了）。
-            // 这里必须主动把用户送到那个设置页。
+            // R+ 分支不能再只处理通知权限 —— 不把用户送到那个设置页，用户一次请求都不会收到，
+            // 权限页永远停在未授权状态，看起来像应用坏了。
             PermissionManager.openPermissionSettings(this)
         }
     }

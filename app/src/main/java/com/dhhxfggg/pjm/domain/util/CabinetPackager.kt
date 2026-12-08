@@ -41,8 +41,8 @@ object CabinetPackager {
         withContext(CabinetManager.PjmDispatchers.IO) {
             runCatching {
                 // 空输入必须与 packUrisSingle 一样报错（#27）：
-                // 旧实现直接返回 0（生成 0 卷），而 packUrisSingle 抛异常。
-                // 同一非法输入两种行为，调用方无从判断是「成功但没内容」还是「失败」。
+                // 直接返回 0（生成 0 卷）而 packUrisSingle 抛异常，
+                // 会让同一非法输入出现两种行为，调用方无从判断是「成功但没内容」还是「失败」。
                 if (uris.isEmpty()) throw IllegalArgumentException("Empty input")
                 val volumeSize = volumeSizeMb * 1024 * 1024
                 // 只取 (uri, size)：显示名由容器内部按 uri 解析，此处再查会为每个 uri 多跑一次 DISPLAY_NAME

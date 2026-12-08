@@ -13,6 +13,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * 工具结果「配对」的测试。
@@ -25,7 +28,13 @@ import org.junit.Test
  *
  * 本项目不落库「提议调工具」的 assistant 消息（对用户没有展示价值），
  * 所以装配请求时必须把它补出来。
+ *
+ * ### 为什么需要 Robolectric
+ * 纯 JVM 测试里 `android.util.Base64` 是个空壳，一调就抛
+ * 「not mocked」。图片装配路径必然要编码 base64，所以这一组跑在 Robolectric 下。
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class ToolCallPairingTest {
     private fun request(history: List<AiMessage>) = AiRequest(task = AiTask.QA, prompt = "system prompt", history = history)
 
@@ -193,5 +202,81 @@ class ToolCallPairingTest {
             }
         assertTrue("unpaired tool output should be kept as an explicit note", text.contains("无法配对"))
         assertNotEquals(0, messages.size)
+    }
+
+    /**
+     * 图文必须合并成**同一条** user 消息，且问题只出现一次。
+     *
+     * OpenAI 多模态协议里，`content` 数组的各 part 属于同一次发言；
+     * 拆成「一条文本 + 一条图片」会变成两次发言，模型会把它们当成两句话。
+     * 而文本若同时出现在 history 里，问题还会被重复一遍。
+     */
+    @Test
+    fun imageAndTextAreSentAsOneUserMessage() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system prompt",
+                    history = emptyList(),
+                    inputText = "这张图里是什么",
+                    inputImage = byteArrayOf(1, 2, 3),
+                    inputMimeType = "image/png",
+                ),
+            ).jsonArray
+
+        // 一条 system + 一条 user，没有第二条纯文本 user
+        assertEquals(2, messages.size)
+
+        val userMessages = messages.filter { it.jsonObject["role"]?.jsonPrimitive?.content == "user" }
+        assertEquals("问题被发了两遍", 1, userMessages.size)
+
+        // 那一条 user 的 content 是数组，含一段文本 + 一张图
+        val parts = userMessages.single().jsonObject["content"]!!.jsonArray
+        assertEquals(2, parts.size)
+        assertEquals("text", parts[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("这张图里是什么", parts[0].jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals("image_url", parts[1].jsonObject["type"]!!.jsonPrimitive.content)
+    }
+
+    /**
+     * 有图时，本轮提问**只**随图发出；history 里那条同内容的消息不重复。
+     *
+     * 这是上一条测试守不住的真实场景：`inputText` 由生产代码填，
+     * 而本轮用户消息同时也已落库、会出现在 history 里。
+     * 若装配时两边都带上，模型收到的是两条 user 消息、同一句话。
+     */
+    @Test
+    fun imageRoundDropsDuplicateHistoryText() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system prompt",
+                    // history 里已有本轮那条提问（生产路径就是这样：先落库再装配）
+                    history = listOf(AiMessage(role = "user", content = "这是什么")),
+                    inputText = "这是什么",
+                    inputImage = byteArrayOf(9, 9),
+                    inputMimeType = "image/png",
+                ),
+            ).jsonArray
+
+        val userMessages = messages.filter { it.jsonObject["role"]?.jsonPrimitive?.content == "user" }
+        assertEquals("本轮提问被发了两次", 1, userMessages.size)
+        // 那一条必须是图文数组，而不是纯文本
+        val parts = userMessages.single().jsonObject["content"]!!.jsonArray
+        assertEquals(2, parts.size)
+    }
+
+    /** 没有图时行为不变：文本仍是一条普通的纯文本 user 消息 */
+    @Test
+    fun textOnlyStaysPlainStringContent() {
+        val messages =
+            buildMessages(
+                AiRequest(task = AiTask.QA, prompt = "system prompt", history = emptyList(), inputText = "你好"),
+            ).jsonArray
+
+        assertEquals(2, messages.size)
+        assertEquals("你好", messages[1].jsonObject["content"]!!.jsonPrimitive.content)
     }
 }

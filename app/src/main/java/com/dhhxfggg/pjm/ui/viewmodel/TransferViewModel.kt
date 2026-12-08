@@ -139,7 +139,7 @@ class TransferViewModel
 
         init {
             // 库一变就重新读清单：服务起来之后新入库/删除的文件，电脑端必须立刻能看到。
-            // 以前只在开启服务与手动点刷新时读一次清单，PC 端拿到的永远是启动那一刻的快照。
+            // 只在开启服务与手动点刷新时读一次清单的话，PC 端拿到的永远是启动那一刻的快照。
             //
             // debounce(300)：删文件是**逐个**发信号的（一次删 100 个就是 100 个信号），
             // 不合并就是 100 次全库重读。合并成一次，读到的自然是最终状态。
@@ -246,7 +246,7 @@ class TransferViewModel
                                     pcFree = snapshot.free,
                                     pcTotal = snapshot.total,
                                     // folders 只在**内容真的变了**时才换新实例（#160）：
-                                    // 轮询每 1.2s 一次，旧实现每次都整体替换成新 List，
+                                    // 轮询每 1.2s 一次，每次都整体替换成新 List 的话，
                                     // 下游任何 remember(folders) 都会每秒失效重建。
                                     folders =
                                         if (cur.folders == snapshot.folders) {
@@ -256,7 +256,7 @@ class TransferViewModel
                                         },
                                     task = snapshot.task,
                                     // selected 只在真的有变化时才换新实例：
-                                    // 旧实现每轮都 filter 一遍再 toSet()，即使结果没变也是新对象
+                                    // 每轮都 filter 一遍再 toSet() 的话，即使结果没变也是新对象，
                                     selected =
                                         if (cur.selected.isEmpty()) {
                                             cur.selected
@@ -620,10 +620,10 @@ class TransferViewModel
                     val list = withContext(Dispatchers.IO) { client.files(folder.category, folder.date) }
                     if (list.isEmpty()) continue
                     // 分母**不**在这里动态抬高（#159）：
-                    // 旧实现 coerceAtLeast(done + list.size) 会让进度分母在导入过程中变大，
+                    // coerceAtLeast(done + list.size) 会让进度分母在导入过程中变大，
                     // 百分比中途回退（用户看到进度条倒退）；
                     // 而空目录 continue 后它的 count 仍留在初始分母里，分母又会偏大。
-                    // 改为「开始时算一次、只增不减」：见下面的 totalFiles 声明。
+                    // 所以「开始时算一次、只增不减」：见下面的 totalFiles 声明。
                     // 判断「这个文件已经在库里」以数据库为准：同一分类 + 同名 + 同大小。
                     // 用一份只增不减的 SharedPreferences 账本（且 key 里带电脑端日期目录）时，
                     // 删除文件不会清理、也认不出同一天换过的目录，从电脑取回、手机上删掉后再取回
@@ -758,9 +758,9 @@ class TransferViewModel
                 throw e
             }
             // 先写库再改名：**反过来做会留下孤儿**。
-            // 旧实现先 rename 再 upsertLocked：写库抛异常时文件已在正式目录、库里没有行，
+            // 先 rename 再 upsertLocked 的话，写库抛异常时文件已在正式目录、库里没有行，
             // 成为孤儿（要等下一次全量同步才捡回来），而本次仍计入 done（#161）。
-            // 现在先写库：写库失败就删掉临时文件，不改名、不计数。
+            // 所以先写库：写库失败就删掉临时文件，不改名、不计数。
             val stamp = folderDateMillis(date) ?: System.currentTimeMillis()
             val entity =
                 FileEntity(

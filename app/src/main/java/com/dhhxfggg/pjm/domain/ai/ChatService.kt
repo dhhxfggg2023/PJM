@@ -6,6 +6,8 @@ import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
 import com.dhhxfggg.pjm.domain.ai.gate.ToolApprovalBus
+import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
+import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.flow.first
@@ -45,6 +47,7 @@ class ChatService
         private val toolRegistry: AiToolRegistry,
         private val policyStore: AgentPolicyStore,
         private val personaStore: AiPersonaStore,
+        private val searchStore: SearchSettingsStore,
     ) {
         /** 新建会话 */
         suspend fun createSession(firstMessage: String): ChatSessionEntity {
@@ -118,9 +121,12 @@ class ChatService
                     .lastOrNull() ?: return ChatResult.Failed("找不到对应的提问")
             // 删掉这条助手消息及其之后的内容
             chatDao.deleteMessagesFrom(sessionId, target.id)
-            // 用户消息还在库里（我们没删它），所以直接问，不再插一条
+            // 用户消息还在库里（我们没删它），所以直接问，不再插一条。
+            // 文本要显式带上：重生成可能发生在图文对话上，那条用户消息需要
+            // 与图片合并成同一条再发出（见 [buildMessages]）。
             return ask(
                 sessionId = sessionId,
+                currentText = userMessage.content,
                 onDelta = onDelta,
                 onReset = onReset,
             )
@@ -136,6 +142,10 @@ class ChatService
         suspend fun send(
             sessionId: String,
             text: String,
+            /** 随这条消息一起发出去的图片（原始字节）；null = 纯文字 */
+            imageBytes: ByteArray? = null,
+            /** 图片 MIME；有图时必须有值 */
+            imageMimeType: String? = null,
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
         ): ChatResult {
@@ -149,7 +159,15 @@ class ChatService
                 ),
             )
             chatDao.touchSession(sessionId, now)
-            return ask(sessionId = sessionId, onDelta = onDelta, onReset = onReset)
+            return ask(
+                sessionId = sessionId,
+                imageBytes = imageBytes,
+                imageMimeType = imageMimeType,
+                // 文本交给 ask：有图时它要与图合并，无图时它已在 history 里
+                currentText = text,
+                onDelta = onDelta,
+                onReset = onReset,
+            )
         }
 
         /**
@@ -160,13 +178,26 @@ class ChatService
          */
         private suspend fun ask(
             sessionId: String,
+            imageBytes: ByteArray? = null,
+            imageMimeType: String? = null,
+            /** 本轮的用户提问；有图时要随图合并成同一条消息 */
+            currentText: String? = null,
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
         ): ChatResult {
             // 闸门读两处：动作类别开关 + 用户点过「始终允许」的工具名。
             // 后者让常用的操作不再逐次弹卡（用户明确要求「授权了别一直问」）。
             val gate = PolicyGate(policyStore.load(), policyStore.alwaysAllowed.first())
-            val toolsJson = toolRegistry.toolSpecsJson()
+            // 联网工具只在**真的配好了**的时候才出现在清单里。
+            //
+            // 不过滤的后果很具体：模型会看到一个 web_search，然后兴致勃勃地调用它，
+            // 拿到「未配置」的报错，再换个说法重试 —— 用户看到的是「AI 说它在搜，
+            // 但什么都搜不到」。工具清单里**不该出现一个必然失败的工具**。
+            val searchUsable = searchStore.load().isUsable
+            val toolsJson =
+                toolRegistry.toolSpecsJson { tool ->
+                    tool.actionClass != AiActionClass.SEARCH || searchUsable
+                }
 
             // 选提供方只有 [AiProviderRegistry.select] 一个所有者 ——
             // 这里不再自己判断「哪个提供方可用」，否则两处各判一次，
@@ -184,7 +215,7 @@ class ChatService
             //
             // ### 为什么光有提示不够
             // [RepeatStreak] 在第 3 次时给模型加一句提醒，但提醒只是**建议** ——
-            // 实测模型完全可能在第 4 轮照旧再调一次，四次一模一样的结果
+            // 模型完全可能在第 4 轮照旧再调一次，四次一模一样的结果
             // 在聊天流里排成四行「工具 list_cabinet 的结果」，用户看到的是
             // 一段毫无信息量的重复。
             //
@@ -198,8 +229,8 @@ class ChatService
             // ### 为什么必须在这里累加，而不是每次调用各自报
             // 一次排查会连调多轮工具，每一轮都是一次完整的请求 ——
             // 历史越长，后续每一轮的 prompt_tokens 越大。
-            // 只显示「最后一次」会严重低估（实测 9 次工具调用里，
-            // 最后一轮的输入包含了全部 9 段工具输出）。
+            // 只显示「最后一次」会严重低估（一次排查可能连调多轮工具，
+            // 最后一轮的输入包含了之前全部的工具输出）。
             // 用户问「这一问花了多少」时，要的是**整轮合计**。
             var usageTotal = AiTokenUsage.NONE
             // 每轮单独记一份，供 UI 显示「这一问 = x 轮」
@@ -209,7 +240,16 @@ class ChatService
                 round++
                 val result =
                     provider.generateStreaming(
-                        request = buildRequest(sessionId, streak),
+                        // 图片只在**第一轮**带：后续轮次是在处理工具结果，
+                        // 模型已经看过那张图了。重复发一遍既贵又没必要。
+                        request =
+                            buildRequest(
+                                sessionId = sessionId,
+                                streak = streak,
+                                imageBytes = if (round == 1) imageBytes else null,
+                                imageMimeType = if (round == 1) imageMimeType else null,
+                                currentText = if (round == 1) currentText else null,
+                            ),
                         onDelta = onDelta,
                         toolsJson = toolsJson,
                     )
@@ -328,7 +368,7 @@ class ChatService
             } else {
                 // ### 正文为空但**有**推理过程
                 // 推理模型把额度全花在思考上时会走到这里：思考有内容、正文是空的。
-                // 旧实现直接返回 Success("")，界面既没有回答也没有报错 ——
+                // 这时返回 Success("") 不行：界面既没有回答也没有报错，
                 // 用户看到的是「问了一句，什么都没有」。
                 //
                 // 这不是失败（服务端确实回了 200），也不能算完成。
@@ -449,6 +489,10 @@ class ChatService
         private suspend fun buildRequest(
             sessionId: String,
             streak: RepeatStreak? = null,
+            imageBytes: ByteArray? = null,
+            imageMimeType: String? = null,
+            /** 本轮的用户提问；有图时它必须随图走**同一条**消息 */
+            currentText: String? = null,
         ): AiRequest {
             val rows = chatDao.recentMessages(sessionId, HISTORY_FETCH_LIMIT)
 
@@ -491,6 +535,14 @@ class ChatService
                 task = AiTask.QA,
                 prompt = PersonaComposer.compose(base, persona),
                 history = messages,
+                // 本轮提问：**有图时必须随图一起走**，见下方 inputImage 的说明。
+                // 无图时留空 —— 这条消息已经在 history 里了，再设一次会重复。
+                inputText = currentText?.takeIf { imageBytes != null },
+                // 图片走**单独的字段**，不塞进 history：
+                // 它是「这一轮的输入」，回喂历史时不需要重复带上那张图
+                // （多模态图片很贵，而且模型已经看过并写进了回答）。
+                inputImage = imageBytes,
+                inputMimeType = imageMimeType,
             )
         }
 

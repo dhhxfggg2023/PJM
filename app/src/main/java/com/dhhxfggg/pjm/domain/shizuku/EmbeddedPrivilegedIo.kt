@@ -190,8 +190,8 @@ object EmbeddedPrivilegedIo {
                 // ### 为什么探测超时要降级成 D 级日志
                 // 「服务没在跑」是最常见的正常状态（用户根本没启动这个功能），
                 // 用 W 级记录会让日志里充满「错误」，把真正的问题淹掉 ——
-                // 实测 AI 读日志时就把这条当成「唯一的警告」重点分析了一遍，
-                // 而它其实什么都不用做。只有**非探测**命令超时才值得 W。
+                // 这条噪声还会被当成唯一的警告重点分析一遍，而它其实什么都不用做。
+                // 只有**非探测**命令超时才值得 W。
                 if (args.firstOrNull() == "ping") {
                     PjmLogger.d(TAG, "探测超时（服务未运行）：" + timeoutMs + "ms")
                 } else {
@@ -290,8 +290,8 @@ object EmbeddedPrivilegedIo {
      *
      * 为什么不能用 `|`：`|` 是**合法文件名字符**，名字里出现它时按 `|` 切分会静默截断
      * 路径、把大小读成 0，且不抛任何异常 —— 表现是「目录里有这个文件，但扫描永远漏掉」。
-     * NUL 是 POSIX 文件名中唯一不可能出现的字节。walk 通道与 AIDL 通道早已如此，
-     * 这里原先漏改。
+     * NUL 是 POSIX 文件名中唯一不可能出现的字节。walk 通道与 AIDL 通道也都用它，
+     * 三个通道必须一致，否则同一次扫描在不同通道上会解释出不同的字段。
      *
      * 抽成 internal 函数是为了可测：分隔符这类错误在真机上极难复现。
      */
@@ -514,7 +514,7 @@ object EmbeddedPrivilegedIo {
      * 当前进程是否运行在主用户（user 0）下。
      *
      * 这条限制是机制性的，不是没做好：adb shell 以 user 0 身份执行，
-     * 实测连 /storage/emulated/10 都不允许列目录（Permission denied），
+     * /storage/emulated/10 对 user 0 不允许列目录（Permission denied），
      * 因此工作资料 / 多用户下无论如何都读不到本用户的脚本。
      * 那种场景只能用 Shizuku（运行在同一用户内）。
      */
@@ -536,8 +536,8 @@ object EmbeddedPrivilegedIo {
         //  2. getExternalFilesDir 返回 null 时旧代码悄悄退化成 files/ 的上一级，指向一个不存在的脚本。
         // 直接用 File 的真实路径，不再自己拼字符串。
         //
-        // 工作资料下即使路径正确也没用：adb 以 user 0 执行，实测连
-        // /storage/emulated/10 都 Permission denied，读不到本用户的脚本。
+        // 工作资料下即使路径正确也没用：adb 以 user 0 执行，
+        // /storage/emulated/10 对 user 0 是 Permission denied，读不到本用户的脚本。
         // 这里提前返回空串，让 UI 报「当前用户不可用」而不是让用户拿去执行后失败。
         val scriptFile = prepareStartScript(context)
         val ready = canStartViaAdb(isPrimaryUser(context), hasExternalStorage = scriptFile != null)

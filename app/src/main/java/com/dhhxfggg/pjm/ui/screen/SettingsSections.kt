@@ -55,15 +55,15 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * 閫掑綊姹傜洰褰曟€诲ぇ灏忥紝鐢ㄤ簬璇婃柇椤垫樉绀虹紦瀛樹笌鏃ュ織鍗犵敤銆?
+ * 递归求目录总大小，用于诊断页显示缓存与日志占用。
  *
- * @return 绱瀛楄妭鏁帮紝鐩綍涓嶅彲璇绘椂涓?0
+ * @return 累计字节数；目录不可读时返回 0。
  */
 private fun dirSizeBytes(dir: File?): Long = dir?.listFiles()?.sumOf { if (it.isFile) it.length() else dirSizeBytes(it) } ?: 0L
 
 /**
- * 鍧囪　鍣ㄩ潰鏉匡細5 鏍圭旱鍚戞帹瀛愩€?
- * 鐙珛鎴愰潰鏉胯€屼笉鏄杩涜缃垪琛紝鏄负浜嗚鎺ㄥ瓙鐙韩鎵嬪娍锛屾嫋鍔ㄦ椂涓嶄細琚〉闈㈡粴鍔ㄦ姠璧般€?
+ * 均衡器面板：5 根纵向推子。
+ * 独立成面板而不是并进设置列表：推子要独享手势，拖动时不能被页面滚动抢走。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,12 +85,12 @@ private fun EqualizerPanel(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                // 涓€閿妸 5 娈垫帹瀛愬綊闆讹紙卤0 dB锛夛紝鐪佸幓涓€娈垫鎷栧洖鍘?
+                // 一键把 5 段推子归零（0 dB），省去一段段拖回去。
                 TextActionButton(text = stringResource(R.string.eq_reset), onClick = onReset)
             }
-            // 鎺ㄥ瓙闀垮害璺熼殢鍙敤绌洪棿锛氱珫鍚戞帹瀛愬お鐭氨娌℃硶寰皟锛屽洜姝や繚搴?200dp
+            // 推子长度跟随可用空间：竖向推子太短就没法微调，因此保底 200dp。
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                // 闈㈡澘鏁翠綋鍗犲睆绾?0.6锛屾帹瀛愬彧鍗犲叾涓竴娈碉細澶珮鍙嶈€屼笉鏂逛究鎷囨寚澶熷埌椤?
+                // 推子只占面板高度的一部分：太高反而不方便拇指够到。
                 val travel = (maxHeight * 0.45f).coerceIn(200.dp, 300.dp)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -98,10 +98,10 @@ private fun EqualizerPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AudioSettings.BAND_FREQS.indices.forEach { index ->
-                        // 姣忔绛夊垎鍒楀锛涙帹瀛愯嚜宸?fillMaxWidth 鎾戞弧鍒楀銆?
-                        // 涓嶇敤銆屾í鍚戝害閲?+ rotate(-90掳)銆嶆憜鎴愮珫鍚戯細鏃嬭浆鍙敼缁樺埗锛屽竷灞€灏哄涓庣偣鍑诲懡涓尯
-                        // 浠嶇暀鍦ㄦí鍚戜笂锛岀獎瀹瑰櫒閲岃繕寰楅潬 requiredWidth 缁曞紑鐖剁害鏉燂紝缁撴灉鏄建閬撶敾寰楁瘮瀹瑰櫒闀裤€?
-                        // 鎵嬫寚鎸変笅鍘诲懡涓殑鍗存槸鍒殑浣嶇疆銆傜洿鎺ョ粰涓€鏍圭珫鍚戞帹瀛愶紝涓夎€呮墠鑳戒竴鑷淬€?
+                        // 每段等分列宽；推子用 fillMaxWidth 撑满本列。
+                        // 直接用竖向推子，而不是「横向滑块 + rotate(-90°)」：旋转只改绘制，
+                        // 布局尺寸与点击命中区仍留在横向上，窄容器里还得靠 requiredWidth 绕开父约束，
+                        // 结果是轨道画得比容器长、手指按下去命中的却是别的位置。直接给竖向推子，三者才能一致。
                         Column(
                             modifier = Modifier.weight(1f),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -117,8 +117,8 @@ private fun EqualizerPanel(
                                 onValueChange = { gains[index] = it },
                                 onValueChangeFinished = { onCommit(index, gains[index]) },
                                 vertical = true,
-                                // 楂樺害鐢卞竷灞€缁欙紙travel锛夛紝瀹藉害濉弧鏈垪 鈥斺€?鐪熸鐨勭旱鍚戞帹瀛愶紝
-                                // 鎷栧姩鏂瑰悜銆佽建閬撻暱搴︺€佸懡涓尯涓夎€呬竴鑷?
+                                // 高度由布局给定，宽度填满本列 —— 这才是真正的纵向推子，
+                                // 拖动方向、轨道长度、命中区三者一致。
                                 modifier = Modifier.fillMaxWidth().height(travel),
                             )
                             Text(
@@ -145,47 +145,82 @@ internal fun MainCategoryList(
     settings: Settings.AppSettings,
     settingsViewModel: SettingsViewModel,
     managedAppCount: Int,
-    /** AI 閰嶇疆鎽樿锛堟湭閰嶇疆鏃朵负 null锛夛紱鐢辫皟鐢ㄦ柟璇诲疄闄呴厤缃紶杩涙潵 */
+    /** AI 配置摘要（未配置时为 null）；由调用方读实际配置传进来 */
     aiSummary: String? = null,
     onNavigate: (SettingsPage) -> Unit,
-    // 澶囦唤宸插畨瑁呭簲鐢ㄨ蛋鐙珛璺敱锛堣嚜宸卞甫鎼滅储妗嗗拰鏁村睆鍒楄〃锛夛紝鎵€浠ユ槸鍥炶皟鑰屼笉鏄簩绾ч〉闈?
+    // 备份已安装应用走独立路由（自己带搜索框和整屏列表），所以是回调而不是二级页面
     onOpenAppBackup: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         // ============================================================
-        // 灞傜骇瑙勫垝锛堟湰杞噸鎺掞級
+        // 分组按「用户什么时候会来找它」排，不按代码模块切
         //
-        // 涓婁竴鐗堟槸銆岄€氱敤 / 鍐呭涓庡鍏?/ 鏁版嵁涓庣淮鎶ゃ€嶄笁缁勩€佹瘡椤瑰钩绛夛紝
-        // 浜庢槸 **AI 鍔╂墜**鍜屻€屽瑙傘€嶃€岄煶棰戞挱鏀俱€嶅苟鍒楀湪銆岄€氱敤銆嶇殑绗?5 浣?鈥斺€?
-        // 涓€涓甫 11 涓ā鍨嬨€佸伐鍏疯皟鐢ㄣ€佹巿鏉冭寖鍥淬€佷汉鏍艰鍒欍€佸瀹舵湇鍔℃。妗堢殑瀛愮郴缁燂紝
-        // 鍏ュ彛灞傜骇鍜屻€屾崲涓富棰樸€嶄竴鏍枫€傝繖鏄€孉I 涓嶅儚涓ぇ鍔熻兘銆嶆渶鐩存帴鐨勫師鍥犮€?
+        // 按代码模块划分会跟着代码走而不跟着用途走，于是出现三种错位：
+        //   · 发现页（决定发现页怎么浏览）会被放进「内容与导入」，跟
+        //     「文件怎么入库」混在一起；
+        //   · 应用接管、传输、外观会被挤在同一组「通用」里，彼此没有共同点；
+        //   · 维护页里有十几项（更新、查重、完整性校验、清缓存、清日志、
+        //     导出日志、恢复出厂设置……），首页却只有一行、说明还只写了其中
+        //     一半 —— 用户看不出这一页能解决的是不是自己的问题。
         //
-        // 鐜板湪鎸?*鐢ㄦ埛蹇冩櫤**鑰屼笉鏄寜浠ｇ爜妯″潡鍒嗙粍锛?
-        //
-        //  1. 銆怉I銆戔€斺€?鍗曠嫭鎴愮粍鏀炬渶涓婇潰銆傚畠鏄綋鍓嶇殑鏃楄埌鍔熻兘锛?
-        //     鑰屼笖鏄渶闇€瑕併€岄厤涓€娆°€佷箣鍚庣粡甯歌皟銆嶇殑涓滆タ銆?
-        //  2. 銆愰€氱敤銆戔€斺€?澶栬銆侀煶棰戙€佹帴绠°€佷紶杈擄細鏀瑰彉搴旂敤**鎬庝箞鐢?*銆?
-        //  3. 銆愬唴瀹逛笌瀵煎叆銆戔€斺€?鏂囦欢鎬庝箞杩涘簱銆?
-        //  4. 銆愭暟鎹笌缁存姢銆戔€斺€?鍑洪棶棰樻椂鎵嶆潵銆?
-        //
-        // 椤哄簭鍗抽噸瑕佹€э紝浠庝笂鍒颁笅灏辨槸銆屾棩甯?鈫?鍋跺皵 鈫?鍑洪棶棰樸€嶃€?
+        // 所以按使用频率与心智重排，从上到下就是「日常 → 偶尔 → 出问题」：
+        //  1. 【AI 助手】日常最常来的配置中心：模型服务、人格、授权范围、
+        //     对话记录都在这一块。模型服务与人格在这里给出直接入口（它们仍是
+        //     各自的二级页面），但首页不重复摆开关 —— 开关的唯一所有者还是
+        //     AI 页，首页只负责「找得到」。
+        //  2. 【使用体验】改应用「怎么用、怎么玩」：外观、音频、发现页、底栏。
+        //     发现页归这一组：它管的是发现页怎么浏览，
+        //     跟「文件怎么入库」没有关系。
+        //  3. 【内容与导入】只管「文件」本身：怎么进库、怎么出库。
+        //  4. 【接管与系统】要跨到别的应用、要系统权限才成立的开关。
+        //     单独成组：它一旦打开就要常驻后台，代价与前三组不一样，
+        //     不该混进「改个显示效果」那一列。
+        //  5. 【诊断与维护】出问题才来。维护页里那十几项不在这里展开
+        //     （展开会让首页爆炸），只把入口说明写全，让人一眼看出里面有
+        //     更新、校验、清理和重置。
         // ============================================================
 
-        // ---- 1. AI ----
+        // ---- 1. AI 助手（日常，最重要）----
         SettingsCategory(title = stringResource(R.string.settings_group_ai)) {
             SettingsButton(
                 icon = Lucide.Bot,
                 title = stringResource(R.string.settings_title_ai),
                 description =
                     aiSummary?.let {
+                        // 配好了就显示「哪个服务 · 哪个模型」：
+                        // 只写「AI 助手」的话，用户点进去之前不知道现在用的是谁。
                         stringResource(R.string.settings_desc_ai_configured, it)
                     } ?: stringResource(R.string.settings_desc_ai_not_configured),
                 onClick = { onNavigate(SettingsPage.Ai) },
                 accent = PresetLavender,
             )
+            // 模型服务与人格是 AI 页里的两个多条目子集，各有自己的二级页。
+            // 这里给直接入口，省掉「进 AI 页再找第二层」那一步。
+            SettingsButton(
+                icon = Lucide.Server,
+                title = stringResource(R.string.ai_providers_title),
+                description = stringResource(R.string.ai_providers_manage_desc),
+                onClick = { onNavigate(SettingsPage.AiProviders) },
+                accent = PresetDustyBlue,
+            )
+            SettingsButton(
+                icon = Lucide.Theater,
+                title = stringResource(R.string.ai_personas_title),
+                description = stringResource(R.string.settings_desc_ai_personas),
+                onClick = { onNavigate(SettingsPage.AiPersonas) },
+                accent = PresetSage,
+            )
+            // 授权范围与对话记录没有独立页面（它们就在 AI 页里），
+            // 所以用一行说明交代去处，而不是在首页复制一份开关。
+            Text(
+                text = stringResource(R.string.settings_desc_ai_hub),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = 6.dp),
+            )
         }
 
-        // ---- 2. 閫氱敤锛氭敼鍙樺簲鐢ㄦ€庝箞鐢?----
+        // ---- 2. 使用体验（改应用怎么用）----
         SettingsCategory(title = stringResource(R.string.settings_group_general)) {
             SettingsButton(
                 icon = Lucide.Palette,
@@ -206,27 +241,17 @@ internal fun MainCategoryList(
                 onClick = { onNavigate(SettingsPage.Audio) },
                 accent = PresetRose,
             )
+            // 发现页：改「发现页默认怎么看」，属于使用体验。
+            // 放在「内容与导入」会让人先猜「浏览偏好」被归到内容里，找不到入口。
             SettingsButton(
-                icon = Lucide.Smartphone,
-                title = stringResource(R.string.settings_title_app_takeover),
-                description =
-                    if (managedAppCount > 0) {
-                        stringResource(R.string.settings_desc_app_takeover_summary, managedAppCount)
-                    } else {
-                        stringResource(R.string.settings_desc_app_takeover_off)
-                    },
-                onClick = { onNavigate(SettingsPage.AppsTakeover) },
-                accent = PresetDustyBlue,
+                icon = Lucide.Compass,
+                title = stringResource(R.string.settings_title_discovery),
+                description = stringResource(R.string.settings_desc_discovery),
+                onClick = { onNavigate(SettingsPage.Discovery) },
+                accent = PresetLavender,
             )
-            SettingsButton(
-                icon = Lucide.MonitorSmartphone,
-                title = stringResource(R.string.settings_title_transfer),
-                description = stringResource(R.string.settings_desc_transfer),
-                onClick = { onNavigate(SettingsPage.Transfer) },
-                accent = PresetForest,
-            )
-            // 銆屽簳閮ㄥ鑸€嶏細鍏虫帀涓嶇敤鐨勯〉绛俱€傛斁鍦ㄣ€岄€氱敤銆嶆渶鍚庝竴鏍?鈥斺€?
-            // 瀹冩敼鐨勬槸搴旂敤澶栧３锛屽拰涓婇潰鍥涢」锛堝瑙?闊抽/鎺ョ/浼犺緭锛夊睘浜庡悓涓€灞傘€?
+            // 底部导航改的是整条底栏的外观与可达性，和上面三项同层：
+            // 都是「应用长什么样、怎么操作」，不涉及任何文件。
             SettingsButton(
                 icon = Lucide.LayoutGrid,
                 title = stringResource(R.string.settings_title_bottom_tabs),
@@ -235,7 +260,8 @@ internal fun MainCategoryList(
                 accent = PresetDustyBlue,
             )
         }
-        // 銆屽唴瀹逛笌瀵煎叆銆嶏細鍐冲畾鏂囦欢鎬庝箞杩涘簱
+
+        // ---- 3. 内容与导入（文件怎么进库、怎么出库）----
         SettingsCategory(title = stringResource(R.string.settings_group_content)) {
             SettingsButton(
                 icon = Lucide.Database,
@@ -260,14 +286,7 @@ internal fun MainCategoryList(
                 onClick = { onNavigate(SettingsPage.Bilibili) },
                 accent = PresetBiliPink,
             )
-            SettingsButton(
-                icon = Lucide.Play,
-                title = stringResource(R.string.settings_title_discovery),
-                description = stringResource(R.string.settings_desc_discovery),
-                onClick = { onNavigate(SettingsPage.Discovery) },
-                accent = PresetLavender,
-            )
-            // 澶囦唤宸插畨瑁呭簲鐢細浜х墿钀藉湪銆屽叾浠栥€嶅垎绫伙紝涓庛€屾枃浠舵€庝箞杩涘簱銆嶅悓缁勬渶瀹规槗鎵惧埌
+            // 备份已安装应用：产物落在「其他」分类，与「文件怎么进库」同组最直观。
             SettingsButton(
                 icon = Lucide.Package,
                 title = stringResource(R.string.app_backup_settings_title),
@@ -275,27 +294,58 @@ internal fun MainCategoryList(
                 onClick = onOpenAppBackup,
                 accent = PresetSage,
             )
+            // 传输到电脑：方向相反（文件出库），但对象仍是同一批文件，
+            // 用户在心里把它们当同一件事（「我的文件怎么走」），所以放在这一组。
+            SettingsButton(
+                icon = Lucide.MonitorSmartphone,
+                title = stringResource(R.string.settings_title_transfer),
+                description = stringResource(R.string.settings_desc_transfer),
+                onClick = { onNavigate(SettingsPage.Transfer) },
+                accent = PresetForest,
+            )
         }
-        // 銆屾暟鎹笌缁存姢銆嶏細璇婃柇銆佹竻鐞嗐€佹牎楠?
+
+        // ---- 4. 接管与系统（跨应用、要系统权限）----
+        // 单独成组而不是并进「内容与导入」：它改的不是入库规则，
+        // 而是「允不允许本应用去别的应用的地盘取文件」，还要后台常驻权限。
+        // 打开它是有代价的决定，所以给它自己一块，而不是混在文件列表里。
+        SettingsCategory(title = stringResource(R.string.settings_group_system)) {
+            SettingsButton(
+                icon = Lucide.Smartphone,
+                title = stringResource(R.string.settings_title_app_takeover),
+                description =
+                    if (managedAppCount > 0) {
+                        stringResource(R.string.settings_desc_app_takeover_summary, managedAppCount)
+                    } else {
+                        stringResource(R.string.settings_desc_app_takeover_off)
+                    },
+                onClick = { onNavigate(SettingsPage.AppsTakeover) },
+                accent = PresetDustyBlue,
+            )
+        }
+
+        // ---- 5. 诊断与维护（出问题才来）----
         SettingsCategory(title = stringResource(R.string.settings_group_data)) {
             SettingsButton(
                 icon = Lucide.Wrench,
                 title = stringResource(R.string.settings_title_diag_maintenance),
-                description = stringResource(R.string.settings_desc_diag_maintenance),
+                // 说明必须把「里面有什么」写全：这一页是排障时唯一的去处，
+                // 只写「诊断与维护」的话，用户不知道自己遇到的问题归不归它管。
+                description = stringResource(R.string.settings_desc_maintenance_contents),
                 onClick = { onNavigate(SettingsPage.Maintenance) },
                 accent = PresetAmber,
             )
         }
-        // 鍒楄〃閾哄埌灞忓箷搴曢儴锛堝簳鏍忛€忔槑锛夛紝鏈熬琛ュ嚭搴曟爮楂樺害锛?
-        // 淇濊瘉銆岀郴缁熻瘖鏂笌缁存姢銆嶈繖绫绘渶鍚庝竴椤硅兘瀹屾暣婊氬嚭鏉ュ苟鐐瑰埌
+        // 列表铺到屏幕底部（底栏透明），末尾补出底栏高度：
+        // 保证最后一项能完整滚出来并点得到
         Spacer(Modifier.height(24.dp))
         SettingsBottomSpacer()
     }
 }
 
 /**
- * 闊抽鎾斁璁剧疆锛? 娈靛潎琛″櫒涓庡簲鐢ㄥ唴闊抽噺銆?
- * 涓よ€呴兘鍏ㄥ眬鐢熸晥锛屽悗鍙版挱鏀惧悓鏍疯蛋杩欏閰嶇疆銆?
+ * 音频播放设置：均衡器与应用内音量。
+ * 两者都全局生效，后台播放同样走这套配置。
  */
 @Composable
 internal fun AudioPlaybackSettings() {
@@ -321,8 +371,8 @@ internal fun AudioPlaybackSettings() {
                 },
                 accent = PresetLavender,
             )
-            // 鍧囪　鍣ㄦ斁鍦ㄧ嫭绔嬮潰鏉块噷鐢ㄧ旱鍚戞帹瀛愶細鍒楄〃閲岀殑妯悜婊戝潡鍦ㄦ粴鍔ㄦ椂寰堝鏄撹璇Е锛?
-            // 闈㈡澘鍐呮病鏈夋粴鍔紝鍚勬帹瀛愪簰涓嶅共鎵般€?
+            // 均衡器放在独立面板里用纵向推子：列表里的横向滑块在滚动时很容易被误触，
+            // 面板内没有滚动，各推子互不干扰。
             var showEqPanel by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
@@ -373,20 +423,20 @@ internal fun AudioPlaybackSettings() {
 }
 
 /**
- * 搴曢儴瀵艰埅璁剧疆锛氬簳鏍忔樉绀哄摢鍑犱釜椤电銆?
+ * 底部导航设置：底栏显示哪几个页签。
  *
- * ### 涓轰粈涔堝崟鐙垚椤?
- * 杩欐鎺у埗鐨勬槸**鏁存潯搴曟爮**锛岃法鎵€鏈夐〉闈㈢敓鏁堬紝涓嶆槸浠讳綍鍗曚竴椤甸潰鐨勫亸濂姐€?
- * 涓婁竴鐗堟妸瀹冨杩涖€屽彂鐜伴〉銆嶈缃噷锛屼簬鏄嚭鐜颁竴涓緢濂囨€殑鐜拌薄锛?
- * 鐢ㄦ埛鎯虫敹璧枫€岃亰澶┿€嶉〉锛屽緱鍏堢偣杩涖€屽彂鐜伴〉銆嶁€斺€?
- * 鍔熻兘瀛樺湪浣嗘病浜烘壘寰楀埌锛岀瓑浜庝笉瀛樺湪銆?
+ * ### 为什么单独成页
+ * 这段控制的是**整条底栏**，跨所有页面生效，不是任何单一页面的偏好。
+ * 把它塞进「发现页」设置里会造成一个反常的结果：
+ * 想收起「聊天」页的用户，得先点进「发现页」——
+ * 功能存在但没人找得到，等于不存在。
  *
- * ### 鍏虫帀涔嬪悗杩樿兘鍥炴潵锛堝彲閫嗭級
- * 寮€鍏虫槸**鍙屽悜**鐨勶細鍏虫帀 鈫?搴曟爮灏戜竴椤癸紱鎵撳紑 鈫?绔嬪埢鍥炴潵銆?
- * 涓婚〉涓庤缃〉鐢?[NavTabPolicy.PINNED] 閽夋涓嶅彲鍏?鈥斺€?
- * 杩欎竴椤靛氨鏄€屾敼鍥炴潵銆嶇殑鍞竴鍏ュ彛锛屾妸鍏ュ彛鏈韩鍏虫帀浼氭妸浜洪攣姝汇€?
- * 鐢ㄦ埛姝ｅ仠鍦ㄨ鍏虫帀鐨勯偅涓€椤垫椂锛孾NavTabPolicy.fallbackRoute] 浼氭妸浠栭€佸洖涓婚〉锛?
- * 涓嶄細鍑虹幇銆屽簳鏍忔病鏈夊畠銆佽繑鍥為敭涔熼€€涓嶅嚭鍘汇€嶇殑瀛ゅ矝銆?
+ * ### 关掉之后还能回来（可逆）
+ * 开关是**双向**的：关掉则底栏少一项；打开则立刻回来。
+ * 主页与设置页由 [NavTabPolicy.PINNED] 钉死、不可关闭 ——
+ * 这一页就是「改回来」的唯一入口，把入口本身关掉会把人锁死。
+ * 用户正停在被关掉的那一页时，[NavTabPolicy.fallbackRoute] 会把他送回主页，
+ * 不会出现「底栏没有它、返回键也退不出去」的孤岛。
  */
 @Composable
 internal fun BottomTabsSettings(
@@ -411,7 +461,7 @@ internal fun BottomTabsSettings(
                         description = stringResource(R.string.settings_desc_tab_visible),
                         checked = visible,
                         onCheckedChange = { checked ->
-                            // 鍏虫帀寮€鍏?= 鎶婅椤电鍔犺繘闅愯棌闆嗗悎锛涙墦寮€ = 绉婚櫎銆?
+                            // 关掉开关即把该页签加进隐藏集合；打开即移除。
                             val next =
                                 if (checked) {
                                     settings.hiddenNavTabs - tab.id
@@ -429,7 +479,7 @@ internal fun BottomTabsSettings(
 }
 
 /**
- * 鍙戠幇椤佃缃細榛樿鍒嗙被閫夋嫨锛堝浘鐗囥€佽棰戙€丅绔欒棰戙€侀煶棰戯級锛屼笌鍏跺畠璁剧疆椤逛繚鎸佸悓涓€濂楀眰绾с€?
+ * 发现页设置：默认分类选择（图片、视频、B站视频、音频），与其它设置项保持同一套层级。
  */
 @Composable
 internal fun DiscoverySettings(
@@ -444,12 +494,12 @@ internal fun DiscoverySettings(
             "audios" to R.string.cat_short_audios,
         )
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        // 椤电鍙鎬ф湰鏉ユ斁鍦ㄨ繖涓€椤碉紝鐜板湪绉诲埌浜嗐€岄€氱敤 鈫?搴曢儴瀵艰埅銆嶃€?
+        // 页签可见性不放在这一页：它控制整条底栏，入口在「使用体验 → 底部导航」。
         //
-        // ### 涓轰粈涔堢Щ璧?
-        // 杩欐鎺у埗鐨勬槸**鏁存潯搴曟爮鏄剧ず鍝嚑椤?*锛屼笉鏄€屽彂鐜伴〉鎬庝箞鐢ㄣ€嶃€?
-        // 鎯虫敹璧枫€岃亰澶┿€嶉〉鐨勭敤鎴凤紝绗竴鍙嶅簲鏄幓閫氱敤/澶栬鎵撅紝缁濅笉浼氭兂鍒扮偣杩涖€屽彂鐜伴〉銆嶁€斺€?
-        // 鍔熻兘瀛樺湪浣嗘壘涓嶅埌锛岀瓑浜庢病鏈夈€傜幇鍦ㄥ畠鏈変簡鐙珛鍏ュ彛锛堣 BottomTabsSettings锛夈€?
+        // ### 为什么移走
+        // 这段控制的是**整条底栏显示哪几项**，不是「发现页怎么用」。
+        // 想收起「聊天」页的用户，第一反应是去通用/外观找，不会想到点进「发现页」——
+        // 功能存在但找不到等于没有。现在它有了独立入口（见 BottomTabsSettings）。
         SettingsCategory(title = stringResource(R.string.discovery_default_cat)) {
             Text(
                 text = stringResource(R.string.discovery_default_cat_hint),
@@ -458,13 +508,13 @@ internal fun DiscoverySettings(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                // 閫夐」鎸夊唴瀹瑰搴﹀眳涓帓甯冿紝涓嶇敤 weight(1f) 鎷夋弧瀹藉害锛岄伩鍏嶅張瀹藉張鎵?
+                // 选项按内容宽度居中排布，不用 weight(1f) 拉满宽度，避免又宽又挤。
                 options.chunked(2).forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
-                        // 鍚屼竴琛屼袱涓€夐」瀹藉害瀵瑰崐鍒嗭細鍥涗釜鎸夐挳澶у皬涓€鑷达紝涓嶄細涓€涓涓€涓獎
+                        // 同一行两个选项宽度对半分：四个按钮大小一致，不会一宽一窄。
                         row.forEach { (value, labelRes) ->
                             PjmChip(
                                 selected = settings.discoveryDefaultMode == value,
@@ -569,7 +619,7 @@ internal fun AppearanceSettings(
                 onValueChange = { settingsViewModel.updateSetting(Settings.KEY_GLOBAL_UI_SCALE, it) },
             )
         }
-        // 銆屽簱灏侀潰銆嶏細棣栭〉鍒嗙被鍗＄墖涓婁娇鐢ㄧ殑闅忔満灏侀潰鍥?
+        // 「库封面」：首页分类卡片上使用的随机封面图。
         SettingsCategory(title = stringResource(R.string.settings_cat_cabinet_cover)) {
             SettingsSwitch(
                 icon = Lucide.Image,
@@ -654,8 +704,8 @@ internal fun IngestionSettings(
                 },
             )
 
-            // 瀵嗙爜璁板繂锛氬紑鍏崇姸鎬佸瓨鍦?SharedPreferences锛堜笌瀵嗙爜鏈綋鍚屼竴涓瓨鍌級锛?
-            // 鐢ㄦ湰鍦扮姸鎬佸埛鏂帮紝鍥犱负瀹冧笉鍙備笌 Settings 鏁版嵁娴佺殑鏁翠綋搴忓垪鍖栥€?
+            // 密码记忆：开关状态存在 SharedPreferences（与密码本体同一个存储）。
+            // 用本地状态刷新，因为它不参与 Settings 数据流的整体序列化。
             val composeContext = LocalContext.current
             var rememberPassword by remember { mutableStateOf(ArchivePasswordStore.isEnabled(composeContext)) }
             var savedCount by remember { mutableStateOf(ArchivePasswordStore.size(composeContext)) }
@@ -677,8 +727,8 @@ internal fun IngestionSettings(
             )
             var showPasswordList by remember { mutableStateOf(false) }
             var showClearConfirm by remember { mutableStateOf(false) }
-            // 鏂囨鍦ㄧ粍鍚堟湡鍙栧ソ锛歴tringResource 鍙兘鍦?@Composable 涓婁笅鏂囪皟鐢紝
-            // 鏀捐繘 onClick 杩欑被鏅€?lambda 閲岀紪璇戞湡灏变細鎶ラ敊銆?
+            // 文案在组合期取好：stringResource 只能在 @Composable 上下文调用，
+            // 放进 onClick 这类普通 lambda 里编译期就会报错。
             val clearedMsg = stringResource(R.string.toast_saved_password_cleared)
             if (rememberPassword && savedCount > 0) {
                 Row(modifier = Modifier.padding(start = 12.dp)) {
@@ -691,7 +741,7 @@ internal fun IngestionSettings(
                     DangerActionButton(
                         text = stringResource(R.string.settings_clear_saved_password),
                         onClick = {
-                            // 娓呴櫎涓嶅彲鎾ら攢锛氬繀椤诲厛寮圭‘璁わ紝涓嶈兘涓€鐐瑰氨鎶规帀鍏ㄥ簱瀵嗙爜
+                            // 清除不可撤销：必须先弹确认，不能一点就抹掉全库密码。
                             showClearConfirm = true
                         },
                     )
@@ -737,10 +787,10 @@ internal fun IngestionSettings(
 }
 
 /**
- * 宸蹭繚瀛樼殑瑙ｅ帇瀵嗙爜鍒楄〃銆?
+ * 已保存的解压密码列表。
  *
- * 鍙灞曠ず锛氬瘑鐮佹槑鏂囧彲瑙侊紙鏈満瀵嗛挜搴撹В瀵嗗悗鎵嶄細鍒拌繖閲岋級锛屼絾娌℃湁浠讳綍淇敼鍏ュ彛 鈥斺€?
- * 鏀瑰瘑鐮佹病鏈夋剰涔夛紙涓嬫鑷姩灏濊瘯鐨勪粛鏄帇缂╁寘鐪熸鐨勯偅涓€涓級锛岃璋冩暣鍙兘娓呴櫎鍚庨噸鏂扮Н绱€?
+ * 只读展示：密码明文可见（本机密钥库解密后才会到这里），但没有任何修改入口 ——
+ * 改密码没有意义（下次自动尝试的仍是压缩包真正的那一个），要调整只能清除后重新积累。
  */
 @Composable
 private fun SavedPasswordsDialog(
@@ -773,7 +823,7 @@ private fun SavedPasswordsDialog(
             entries.forEach { entry ->
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Text(
-                        // 绛夊瀛椾綋锛氬瘑鐮佸父鍚槗娣峰瓧绗︼紙l/1銆丱/0锛夛紝姣斾緥瀛椾綋涓嬪涓嶉綈涔熺湅涓嶆竻
+                        // 等宽字体：密码常含易混字符（l/1、O/0），比例字体下对不齐也看不清。
                         text = entry.password,
                         style = MaterialTheme.typography.bodyLarge,
                         fontFamily = FontFamily.Monospace,
@@ -807,18 +857,18 @@ internal fun BilibiliSettings(
 ) {
     val context = LocalContext.current
     var showPrivilegedAdbDialog by remember { mutableStateOf(false) }
-    // 閿€姣?SAF 鎺堟潈鐨勪簩娆＄‘璁わ紙涓嶅彲閫嗘搷浣滃繀椤绘湁纭锛岃 #223锛?
+    // 销毁 SAF 授权的二次确认：不可逆操作必须有确认。
     var showClearAuthConfirm by remember { mutableStateOf(false) }
-    // 鏂囨鍦ㄧ粍鍚堟湡鍙栧ソ锛歀ocalContext.getString 璇诲嚭鐨勮祫婧愪笉浼氳窡闅忚瑷€涓庨厤缃彉鍖?
-    // 锛坙int 鐨?LocalContextResources锛夛紝涓嬮潰鐨勫洖璋冪洿鎺ュ鐢ㄨ繖浜涘€笺€?
+    // 文案在组合期取好：LocalContext.getString 读出的资源不会跟随语言与配置变化
+    // （lint 的 LocalContextResources），下面的回调直接复用这些值。
     val privilegedReadyMsg = stringResource(R.string.toast_privileged_ready_all)
     val privilegedNotRunningMsg = stringResource(R.string.toast_privileged_not_running)
     val authRecordsDestroyedMsg = stringResource(R.string.toast_auth_records_destroyed)
     val copiedMsg = stringResource(R.string.toast_copied_to_clipboard)
 
-    // 妫€娴?PJM 鍐呯疆鐗规潈鏈嶅姟锛坰hell 韬唤锛夋槸鍚﹀湪绾裤€?
-    // 杞鍙湪椤甸潰鍙锛圫TARTED锛夋椂杩涜锛歸hile(true) 鍦ㄧ灞忓悗浠嶄細姣?3 绉?ping 涓€娆＄壒鏉冭繘绋?
-    // 涓旀病鏈夊仠姝㈣矾寰勶紝鏀圭敤 repeatOnLifecycle 鍚庯紝閫€鍒板悗鍙板嵆鍋滄銆?
+    // 检测内置特权服务（shell 身份）是否在线。
+    // 轮询只在页面可见（STARTED）时进行：while(true) 在离屏后仍会定时 ping 特权进程，
+    // 且没有停止路径；改用 repeatOnLifecycle 后，退到后台即停止。
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var privilegedReady by remember { mutableStateOf(false) }
     LaunchedEffect(lifecycle) {
@@ -829,7 +879,7 @@ internal fun BilibiliSettings(
             }
         }
     }
-    // 鐘舵€佸彉鍖栨椂鐢ㄦí骞呮彁绀猴紙灏辩华/鏈繍琛岋級锛屼笉鍋氭垚鎸夐挳
+    // 状态变化时用横幅提示（就绪/未运行），不做成按钮。
     var lastPrivilegedReady by remember { mutableStateOf(false) }
     LaunchedEffect(privilegedReady) {
         if (privilegedReady != lastPrivilegedReady) {
@@ -841,15 +891,15 @@ internal fun BilibiliSettings(
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SettingsCategory(title = stringResource(R.string.settings_cat_privileged_access)) {
-            // 鐘舵€佸崱锛堥潪鎸夐挳锛屼粎灞曠ず锛? 妯箙鎻愮ず
+            // 状态卡（非按钮，仅展示）+ 横幅提示
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 colors =
                     CardDefaults.cardColors(
-                        // 灏辩华 = 涓昏壊锛涙湭灏辩华 = 娣′腑鎬с€?
-                        // 鏈氨缁?*涓嶇敤** surfaceVariant 鍏ㄦ祿搴︼細鏈〉鍏朵粬鍗＄墖閮芥槸
-                        // 鍗婇€忔槑 surface锛?.82锛夛紝涓€鍧楀疄蹇冪伆鍦ㄤ腑闂翠細鏄惧緱鍍忚绂佺敤鐨勬帶浠躲€?
-                        // 闄嶅埌 0.55 鍚庝粛鏄€屾洿涓€х殑涓€妗ｃ€嶏紝浣嗕笉璺冲嚭杩欏鍗＄墖銆?
+                        // 就绪用主色；未就绪用淡中性色。
+                        // 未就绪**不用** surfaceVariant 全浓度：本页其他卡片都是
+                        // 半透明 surface（0.82），一块实心灰在中间会显得像被禁用的控件。
+                        // 降到 0.55 后仍是「更中性的一档」，但不跳出这套卡片。
                         containerColor =
                             if (privilegedReady) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
@@ -890,7 +940,7 @@ internal fun BilibiliSettings(
                     }
                 }
             }
-            // 鐢佃剳 adb 鍚姩鍛戒护锛堝甫璁惧搴忓垪鍙凤紝閬垮厤寮€鐫€妯℃嫙鍣ㄦ椂鍙戦敊璁惧锛?
+            // 电脑 adb 启动命令（带设备序列号，避免开着模拟器时发错设备）。
             SettingsButton(
                 icon = Lucide.Terminal,
                 title = stringResource(R.string.settings_title_adb_start_service),
@@ -902,7 +952,7 @@ internal fun BilibiliSettings(
             )
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_data_access)) {
-            // 瀵煎叆鏈悎骞惰棰戯紙閫夋嫨鐩綍锛岃瘑鍒苟鍚堝苟 B绔?鍒嗙鐨?m4s 闊宠棰戯級
+            // 导入未合并视频（选择目录，识别并合并 B站分离的 m4s 音视频）。
             SettingsButton(
                 icon = Lucide.FolderDown,
                 title = stringResource(R.string.settings_title_import_unmerged),
@@ -915,9 +965,9 @@ internal fun BilibiliSettings(
                 description = stringResource(R.string.settings_desc_bili_merged_import),
                 onClick = onOpenMergedPicker,
             )
-            // 閿€姣佹巿鏉冩槸**涓嶅彲閫?*鎿嶄綔锛氭棫瀹炵幇鎸傚湪銆屽鍏ユ湭鍚堝苟銆嶈繖涓€琛岀殑闀挎寜涓婏紝
-            // 娌℃湁浜屾纭銆佷篃娌℃湁浠讳綍鎻愮ず锛岄暱鎸夎瑙﹀氨浼氫涪鎺夊叏閮?SAF 鎺堟潈锛?223锛夈€?
-            // 鐜板湪鏀规垚鐙珛鎸夐挳 + 鏄庣‘纭妗嗐€?
+            // 销毁授权是**不可逆**操作：必须有二次确认，
+            // 不能挂在某一行长按上——长按误触就会丢掉全部 SAF 授权。
+            // 所以做成独立按钮 + 明确确认框。
             SettingsButton(
                 icon = Lucide.Eraser,
                 title = stringResource(R.string.settings_title_clear_bili_auth),
@@ -927,14 +977,14 @@ internal fun BilibiliSettings(
             )
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_post_process)) {
-            // 鏈悎骞朵笌宸插悎骞惰棰戝叡鐢ㄤ竴涓嚜鍔ㄥ垹闄ゅ紑鍏筹紝瀵煎叆鍚庣粺涓€鍒犻櫎婧愭枃浠?
+            // 未合并与已合并视频共用一个自动删除开关，导入后统一删除源文件。
             SettingsSwitch(
                 icon = Lucide.Eraser,
                 title = stringResource(R.string.settings_title_bili_auto_delete),
                 description = stringResource(R.string.settings_desc_bili_auto_delete),
                 checked = settings.biliAutoDelete,
                 onCheckedChange = { checked ->
-                    // 涓や釜瀛樺偍閿悓姝ュ啓鍏ワ紝淇濊瘉鏈悎骞朵笌宸插悎骞朵袱鏉″鍏ヨ矾寰勮涓轰竴鑷?
+                    // 两个存储键同步写入，保证未合并与已合并两条导入路径行为一致。
                     settingsViewModel.updateSetting(Settings.KEY_BILI_AUTO_DELETE, checked)
                     settingsViewModel.updateSetting(Settings.KEY_BILI_MERGED_AUTO_DELETE, checked)
                 },
@@ -943,7 +993,7 @@ internal fun BilibiliSettings(
         SettingsBottomSpacer()
     }
 
-    // 鐢佃剳 adb 鍚姩鍐呯疆鐗规潈鏈嶅姟鐨勫懡浠ゅ璇濇锛堝懡浠ゅ甫璁惧搴忓垪鍙凤紝閬垮厤澶氳澶囨椂鍙戦敊鐩爣锛?
+    // 电脑 adb 启动内置特权服务的命令对话框（命令带设备序列号，避免多设备时发错目标）。
 
     if (showClearAuthConfirm) {
         PjmAeroDialog(
@@ -957,7 +1007,7 @@ internal fun BilibiliSettings(
                     text = stringResource(R.string.action_confirm_delete),
                     onClick = {
                         showClearAuthConfirm = false
-                        // 鐪熸閿€姣侊細閲婃斁鍏ㄩ儴鎸佷箙鍖栨巿鏉冨苟娓呮帀 B 绔欐牴鐩綍璁剧疆
+                        // 真正销毁：释放全部持久化授权并清掉 B 站根目录设置。
                         context.contentResolver.persistedUriPermissions.forEach {
                             try {
                                 context.contentResolver.releasePersistableUriPermission(
@@ -978,9 +1028,9 @@ internal fun BilibiliSettings(
         }
     }
     if (showPrivilegedAdbDialog) {
-        // 鍏堝脊绐椼€佸啀绠楀懡浠わ細鍙栬澶囧簭鍒楀彿瑕佽蛋绯荤粺璋冪敤锛屼笉鑳芥嫋鎱㈠脊绐楃涓€甯?
-        // 绌轰覆鏈変袱绉嶅畬鍏ㄤ笉鍚岀殑鍘熷洜锛氬閮ㄥ瓨鍌ㄤ笉鍙敤 vs. 杩愯鍦ㄥ伐浣滆祫鏂?鍏朵粬鐢ㄦ埛涓嬨€?
-        // 涓€璧风畻鍑烘潵锛孶I 鎵嶈兘缁欏嚭姝ｇ‘鎸囧紩锛堝悗鑰呭彧鑳芥敼鐢?Shizuku锛夈€?
+        // 先弹窗、再算命令：取设备序列号要走系统调用，不能拖慢弹窗第一帧。
+        // 空串有两种完全不同的原因：外部存储不可用，或运行在工作资料/其他用户下。
+        // 一起算出来，UI 才能给出正确指引（后者只能改用 Shizuku）。
         val adbState by produceState(initialValue = "" to false) {
             value =
                 withContext(Dispatchers.IO) {
@@ -1023,8 +1073,8 @@ internal fun BilibiliSettings(
                             .padding(12.dp),
                 ) {
                     if (adbCommand.isEmpty()) {
-                        // getStartCommand 杩斿洖绌轰覆锛氱洿鎺ユ樉绀虹┖鐧芥浼氳鐢ㄦ埛浠ヤ负銆屽懡浠よ繕娌″姞杞藉畬銆?
-                        // 鑰屼竴鐩寸瓑锛屽繀椤绘槑纭鏄庡け璐ュ師鍥狅紝骞跺尯鍒嗕袱绉嶆垚鍥犮€?
+                        // getStartCommand 返回空串：直接显示空白框会让用户以为「命令还没加载完」
+                        // 而一直等，必须明确说明失败原因，并区分两种成因。
                         Text(
                             stringResource(
                                 if (adbCommandSecondaryUser) {
@@ -1120,7 +1170,7 @@ internal fun MaintenanceSettings(
                 cacheBytes = withContext(Dispatchers.IO) { dirSizeBytes(ctx.cacheDir) }
                 logBytes = withContext(Dispatchers.IO) { dirSizeBytes(File(ctx.filesDir, "logs")) }
             }
-            // 娓呴櫎缂撳瓨涓庢竻闄ゆ棩蹇楁槸涓や釜鐙珛鍏ュ彛锛屼簰涓嶇壍杩?
+            // 清除缓存与清除日志是两个独立入口，互不牵连。
             SettingsButton(
                 icon = Lucide.Brush,
                 title = stringResource(R.string.settings_title_clear_cache_all),

@@ -42,6 +42,9 @@ interface IconPack {
     val actionOpen: ImageVector
     val actionChevron: ImageVector
     val actionSend: ImageVector
+
+    /** 发图片：聊天输入条上的「选图」入口 */
+    val actionImage: ImageVector
     val actionNewChat: ImageVector
 
     /** 停止生成（方块） */
@@ -153,6 +156,8 @@ object LucideIconPack : IconPack {
     override val actionOpen = Lucide.FolderOpen
     override val actionChevron = Lucide.ChevronRight
     override val actionSend = Lucide.Send
+
+    override val actionImage = Lucide.Image
     override val actionNewChat = Lucide.SquarePen
     override val actionStop = Lucide.Square
     override val actionChevronDown = Lucide.ChevronDown

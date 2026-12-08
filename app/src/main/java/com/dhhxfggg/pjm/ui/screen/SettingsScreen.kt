@@ -192,9 +192,10 @@ fun SettingsScreen(
     // 返回必须**先退层内那一层**，否则用户在档案详情里按返回，会直接
     // 掉回设置主页 —— 刚才改到一半的页面没了，而且完全出乎意料。
     //
-    // 这是实测出来的：从人格详情按系统返回键，页面直接退出到设置主页，
-    // 而不是回到人格列表。左上角那个按钮当时是对的（它先调 goBack），
-    // 两条返回路径各写一遍就必然分叉 —— 现在两者共用同一个 lambda。
+    // 这是最容易犯的错：系统返回键若直接退到设置主页而不是回到人格列表，
+    // 刚才改到一半的页面就没了，而且完全出乎意料。
+    // 左上角那个按钮先调 goBack 所以是对的；两条返回路径各写一遍就必然分叉 ——
+    // 所以两者共用同一个 lambda。
     val hasInnerLevel =
         (currentPage == SettingsPage.AiProviders && aiProvidersNav.detailId != null) ||
             (currentPage == SettingsPage.AiPersonas && aiPersonasNav.detailId != null)
@@ -1042,7 +1043,7 @@ fun SettingsScreen(
         val orphans = results["orphans"] ?: emptyList()
         // 「重建索引能修好」的只有一类：磁盘上有文件、库里没有行（orphans）。
         // missing 是文件真的没了 —— 重建索引只会把那条索引清掉，文件回不来。
-        // 旧实现把两者并成一个 brokenIndex，于是「丢失 3 个」也提示
+        // 两者不能合成一个「索引问题」：那样「丢失 3 个」也会提示
         // 「点立即修复，文件会重新出现」，那是空头承诺。
         val fixableByRebuild = orphans.isNotEmpty()
         // 结论只有在「确实比过了」时才算没有问题：未覆盖项也要计入判断，
@@ -1063,9 +1064,9 @@ fun SettingsScreen(
                 // 重建索引不会清掉指纹（fullSyncDatabase 会沿用未变化文件的 contentHash），
                 // 所以先后顺序不会让补建白做。
                 //
-                // 旧实现只区分「有问题/没问题」，未建指纹落进「知道了」，
+                // 只区分「有问题/没问题」不够：未建指纹会落进「知道了」，
                 // 用户看到「N 个文件未参与校验」却一个能点的办法都没有 ——
-                // 这就是「报告了问题但没有解法」。而「立即修复」修完不重查，
+                // 这就是「报告了问题但没有解法」。而「立即修复」若修完不重查，
                 // 界面毫无变化，用户只能猜。
                 when {
                     fixableByRebuild ->
@@ -1144,7 +1145,7 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         // 文案按**实际存在的每一类**问题分别给，不挑一条讲。
-                        // 旧实现是 when 选一个分支：同时有「丢失」和「损坏」时只讲索引，
+                        // 用 when 选一个分支时，同时有「丢失」和「损坏」就只讲索引，
                         // 损坏那句话永远看不到 —— 而修索引并不能修好损坏的内容，
                         // 用户点完「立即修复」发现损坏数没变，只能猜为什么。
                         if (fixableByRebuild) {

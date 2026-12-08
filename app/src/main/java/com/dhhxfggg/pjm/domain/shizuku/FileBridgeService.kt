@@ -12,9 +12,9 @@ import java.io.FileOutputStream
  * 本类在 Shizuku 启动的独立进程（shell UID 2000 / root UID 0）中运行，
  * 因此其中所有 java.io.File 操作都拥有 ADB shell 权限。
  *
- * 安全边界（核心修复）：旧实现只有 deletePath 做了极弱的校验（绝对路径 + 两级 + 无 ..），
- * listFiles / copyFile / exists / readTextFile 完全没有校验，可读 /data、/system 下任意文件、
- * 把文件写到任意位置，或 deleteRecursively() 删掉整本相册。现在六个方法统一走
+ * 安全边界：只做「绝对路径 + 两级 + 无 ..」这种弱校验是不够的 ——
+ * 那样 listFiles / copyFile / exists / readTextFile 完全没有校验，可读 /data、/system 下任意文件、
+ * 把文件写到任意位置，或 deleteRecursively() 删掉整本相册。因此六个方法统一走
  * [PrivilegedPaths]：读写限共享存储，copy 落点限应用 external-files，删除禁止根与一级子目录。
  */
 class FileBridgeService : IFileBridgeService.Stub() {
@@ -113,8 +113,8 @@ class FileBridgeService : IFileBridgeService.Stub() {
     }
 
     override fun deletePath(path: String): Boolean {
-        // 拒绝共享存储根与其一级子目录（DCIM / Download / Pictures ...），
-        // 旧实现仅凭「两级路径」判断，/storage/emulated/0/DCIM 会被整体 deleteRecursively()。
+        // 拒绝共享存储根与其一级子目录（DCIM / Download / Pictures ...）：
+        // 仅凭「两级路径」判断不够，/storage/emulated/0/DCIM 会被整体 deleteRecursively()。
         if (!PrivilegedPaths.isSafeDeleteTarget(path)) {
             Log.e(TAG, "deletePath 拒绝可疑路径: $path")
             return false

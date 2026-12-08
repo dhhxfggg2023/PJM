@@ -65,7 +65,7 @@ fun PjmDuplicateCompareDialog(
         }
     val allMembers = remember(groups) { groups.flatMap { it.members } }
     // 「全选」只作用于**推荐删除项**（每组留一个原件）。
-    // 旧实现把全部成员都塞进 selected：点一次「全选 → 确认」等于把每一组的
+    // 若把全部成员都塞进 selected：点一次「全选 → 确认」等于把每一组的
     // 所有副本连原件一起删掉，重复清理变成了整组抹除（#169）。
     val recommendedMembers =
         remember(groups) {
@@ -116,7 +116,7 @@ fun PjmDuplicateCompareDialog(
                             selected.clear()
                         } else {
                             // 只选**推荐删除**的成员（#169）：
-                            // 旧实现选中 allMembers（含每组推荐保留的那一个），
+                            // 若选中 allMembers（含每组推荐保留的那一个），
                             // 用户点「全选 → 确认」等于把每一组的所有副本（含原件）一起删掉，
                             // 重复文件清理变成「整组抹除」。
                             selected.clear()
@@ -246,7 +246,7 @@ private fun CompareImageCard(
     val context = LocalContext.current
     val file = remember(entity.relativePath) { CabinetManager.getFileFromEntity(context, entity) }
     // `file.exists()`（stat）与读图片头都是磁盘操作，写在组合体里会让每张卡片
-    // 进入组合时都在主线程做一次 IO，因此改为在 IO 线程算一次后回填。
+    // 进入组合时都在主线程做一次 IO，因此在 IO 线程算一次后回填。
     val cardInfo by produceState(initialValue = CompareCardInfo(), entity.relativePath) {
         value =
             withContext(Dispatchers.IO) {

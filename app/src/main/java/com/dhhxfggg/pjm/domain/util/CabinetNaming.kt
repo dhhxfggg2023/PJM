@@ -8,10 +8,10 @@ import java.util.Locale
  * 加密容器命名规范工具，纯逻辑、无 Android 依赖，可直接单测。
  *
  * 规范形式为 `前缀_yyyyMMdd_HHmmss.pjm.N`，时间戳可读，分卷号 N 从 1 起。
- * [legacyToCanonicalName] 负责把旧版命名（13 位毫秒时间戳、缺省数字后缀）迁到该形式。
+ * [legacyToCanonicalName] 负责把不符合该形式的既有命名（13 位毫秒时间戳、缺省数字后缀）迁到该形式。
  */
 object CabinetNaming {
-    /** 旧版命名中的 13 位毫秒时间戳片段（如 Export_1767225600000） */
+    /** 既有命名中的 13 位毫秒时间戳片段（如 Export_1767225600000） */
     private val LEGACY_MILLIS_NAME = Regex("^(.*)_(\\d{13})$")
 
     /** 分卷后缀：`主体.pjm.N` */

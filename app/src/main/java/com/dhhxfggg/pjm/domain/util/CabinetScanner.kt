@@ -102,7 +102,7 @@ object CabinetScanner {
     ): Map<String, List<FileEntity>> =
         withContext(CabinetManager.PjmDispatchers.IO) {
             // 逐分类取，不把全库读进内存（#66）：
-            // 旧实现 getAllFiles().first() 一次读全库实体，数万条时峰值数十 MB。
+            // 一次 getAllFiles().first() 读全库实体，数万条时峰值数十 MB。
             val all = mutableListOf<FileEntity>()
             CabinetManager.CATEGORIES.forEach { cat ->
                 currentCoroutineContext().ensureActive()
@@ -111,8 +111,8 @@ object CabinetScanner {
             val missing = mutableListOf<FileEntity>()
             val corrupted = mutableListOf<FileEntity>()
             // 没参与比对的记录：contentHash 为 null（MD5 指纹尚未建立）。
-            // 它们一个字节都没校验，却被旧实现算进「全部完整」，
-            // 于是「系统一切正常」实际只代表「剩下的那些文件正常」—— 用户以为查过了，
+            // 它们一个字节都没校验，若被算进「全部完整」，
+            // 「系统一切正常」就只代表「剩下的那些文件正常」—— 用户以为查过了，
             // 真损坏时反而毫无提示。这里单独成桶，由界面如实告知未覆盖的范围。
             val unchecked = mutableListOf<FileEntity>()
             // 进度节流：数万文件逐条回调会产生同等数量的 StateFlow 更新与界面重组，
@@ -137,7 +137,7 @@ object CabinetScanner {
                 // 判定规则（null 尚未计算 / fp: 前缀的感知指纹）由 [IntegritySweeper.isHashComparable]
                 // 单独定义，这里直接复用：规则抄成两份迟早会漂移，漂移后「设置页手动检查」
                 // 与「后台抽查」会给出互相矛盾的结论。
-                // 视频**也在**比对范围内：旧规则按文件名排除视频，导致补建出来的 MD5
+                // 视频**也在**比对范围内：按文件名排除视频会让补建出来的 MD5
                 // 永远用不上，用户点多少次「补建指纹」都收敛不了。
                 val md5Comparable = IntegritySweeper.isHashComparable(hash)
                 when {
@@ -224,10 +224,10 @@ object CabinetScanner {
             // 用可变副本就地回写算出的 hash，避免末尾再全库读取一次：
             // 数万行时两遍全库读取纯属浪费，且两次读取之间还可能出现
             // 「刚写入又被并发替换覆盖」的窗口
-            // 全库读入内存改成**按分类分批**（#66）：
-            // 旧实现 getAllFiles().first() 把整个库的实体读进内存，
+            // 全库读入内存必须改成**按分类分批**（#66）：
+            // 一次 getAllFiles().first() 把整个库的实体读进内存，
             // 数万条时峰值可达数十 MB（每条含多个 String 字段）。
-            // 现在逐分类取：峰值降到「单分类旧行 + 当前分类的新行」。
+            // 逐分类取：峰值降到「单分类旧行 + 当前分类的新行」。
             val allFiles = mutableListOf<FileEntity>()
             CabinetManager.CATEGORIES.forEach { cat ->
                 currentCoroutineContext().ensureActive()
@@ -288,8 +288,8 @@ object CabinetScanner {
                 onProgress(i.toFloat() / candidates.size)
                 val file = CabinetManager.getFileFromEntity(context, entity)
                 // **算哈希之前**先取样一次 size/mtime：这是「算哈希期间文件有没有被改写」的
-                // 唯一有效防线。旧实现是在算完之后才取 actualSize，然后立刻拿 file.length()
-                // 和它比 —— 两次读的都是同一时刻的状态，永远相等，等于没有防线：
+                // 唯一有效防线。算完之后才取 actualSize、再立刻拿 file.length()
+                // 和它比是不行的 —— 两次读的都是同一时刻的状态，永远相等，等于没有防线：
                 // 算哈希期间被改写的文件会把「旧内容的哈希 + 新文件的 mtime/size」写死进库，
                 // 之后 reusableContentHash 永远判定「文件没变」，拿着过期哈希分组，
                 // 而 recommendedDelete 默认勾选除最大者外全部成员，等于重新打通误删路径（#63）。
@@ -308,16 +308,15 @@ object CabinetScanner {
                 // 「取样时还是旧大小、判定时已是新大小」这种自相矛盾的中间状态。
                 val reusable = reusableContentHash(entity, sizeBeforeHash, mtimeBeforeHash)
                 // MD5 总是要有的：完整性校验、字节级查重都只认这一列。
-                // 旧实现在视频分支里用感知指纹**覆盖**了 contentHash —— 那是本次
-                // 「永远有文件缺指纹」的总根源：一次查重就能把视频的 MD5 抹掉，
-                // 补建指纹再写回来，下一轮查重又抹掉，谁最后写谁赢，永不收敛。
-                // 现在两列各存各的：视频也保留 MD5。
+                // 用感知指纹**覆盖** contentHash 是「永远有文件缺指纹」的总根源：
+                // 一次查重就能把视频的 MD5 抹掉，补建指纹再写回来，下一轮查重又抹掉，
+                // 谁最后写谁赢，永不收敛。两列必须各存各的：视频也保留 MD5。
                 val md5 =
                     if (reusable != null) {
                         // 复用成功：库里那份指纹对应的正是当前磁盘内容，本轮不必重算。
                         reusable
                     } else {
-                        // 旧实现直接 entity.contentHash ?: calculateHash(file)，完全不校验文件是否被替换。
+                        // 不能直接 entity.contentHash ?: calculateHash(file)，那样完全不校验文件是否被替换。
                         // 磁盘文件被换掉（迁移恢复、外部写入、全量同步没覆盖到的路径）而索引还留着旧 MD5 时，
                         // 查重会拿过期哈希分组，把两个内容不同的文件判成「字节级完全一致」；
                         // 而 recommendedDelete 默认勾选除最大文件外的全部成员 —— 用户点一下确认就真的删错文件。

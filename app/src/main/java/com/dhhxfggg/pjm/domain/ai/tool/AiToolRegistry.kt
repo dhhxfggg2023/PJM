@@ -38,8 +38,15 @@ class AiToolRegistry
         /** 按名字查找 */
         fun byName(name: String): AiTool? = tools.firstOrNull { it.name == name }
 
-        /** 供模型看的工具清单（OpenAI 兼容的 tools 字段） */
-        fun toolSpecsJson(): String = buildToolSpecs(tools)
+        /**
+         * 供模型看的工具清单（OpenAI 兼容的 tools 字段）。
+         *
+         * @param include 可选过滤器。**只影响「告诉模型有哪些工具」**，
+         *   不影响闸门裁决 —— 被过滤掉的工具即使模型硬报出名字，
+         *   也会在 `byName` 查不到，执行阶段直接失败。这是有意的：
+         *   清单是提示，能力边界始终由注册表本身决定。
+         */
+        fun toolSpecsJson(include: (AiTool) -> Boolean = { true }): String = buildToolSpecs(tools.filter(include))
     }
 
 /**

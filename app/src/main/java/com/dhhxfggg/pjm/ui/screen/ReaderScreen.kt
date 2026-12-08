@@ -340,7 +340,7 @@ fun ReaderScreen(
 
         val paragraphs = document.paragraphs
         val pageWidth = (viewportWidthPx - with(density) { (marginDp * 2).dp.toPx() }).coerceAtLeast(1f)
-        // 正文可用高度 = 实测高度 − 状态栏 − 顶栏 − 下 padding(28) − 2dp 余量
+        // 正文可用高度 = 视口高度 − 状态栏 − 顶栏 − 下 padding(28) − 2dp 余量
         //   顶栏必须扣：它是浮层，正文为它让出了 READER_TOP_BAR_HEIGHT（见渲染处的 padding）。
         //   这里若不扣，分页会按「整屏都能放字」计算，每页末尾那几行就被顶栏盖住。
         val pageHeight =
@@ -351,7 +351,7 @@ fun ReaderScreen(
             ).coerceAtLeast(1f)
         val gap = with(density) { 4.dp.toPx() }
         val measureWidth = pageWidth.toInt().coerceAtLeast(1)
-        // 实测行盒高度：Compose 渲染的行高不是「行数 × lineHeight」——
+        // 行盒高度必须现量：Compose 渲染的行高不是「行数 × lineHeight」——
         // 首行按字号算，后续行才按行距累加，行距越大理想公式高得越多，
         // 于是每页算出来的内容比实际多，底部空一截（行距越大越明显）。
         // 这里用与正文完全相同的 style 量一行和两行，得到首行高度与每行增量。
@@ -448,7 +448,7 @@ fun ReaderScreen(
             val sliceCount = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
             var cursor = 0
             // 第一块小一点：几 MB 的书也要「点开就能看到字」。
-            // 实测这一块（120 段）在常见手机上约十几毫秒，用户感知不到等待。
+            // 120 段是几十毫秒级的开销，用户感知不到等待。
             var chunk = 120
             var published = 0
             while (cursor < paragraphs.size) {
@@ -466,11 +466,11 @@ fun ReaderScreen(
 
                 // ### 渐进发布：量完一块就把「已排好的部分」交给界面
                 //
-                // 旧实现把所有段落量完才一次性 paginate，一本 5 MB 的书要等好几秒，
+                // 把所有段落量完才一次性 paginate，一本 5 MB 的书要等好几秒，
                 // 期间界面上只有一句「排版中」。块大小（120 → 600）本来就是按「先快出字」
-                // 设计的，但结果被压在循环外，等于白分块。
+                // 设计的，结果被压在循环外就白分块了。
                 //
-                // 现在每块结束就只对 [0, cursor) 这段算一次页边界并发布：
+                // 所以每块结束就只对 [0, cursor) 这段算一次页边界并发布：
                 // 源文件不变、分段不变，前面已算出的页边界在后面只会被**追加**，
                 // 不会因为继续量后面的段落而改变 —— 所以中途发布是安全的。
                 if (cursor < paragraphs.size) {
@@ -705,7 +705,7 @@ fun ReaderScreen(
                             },
                 ) { index ->
                     // 现切本页段落：subList 只建视图不复制内容，滚动/翻页时不会产生新字符串列表。
-                    // 这是「几 MB 文本也流畅」的关键 —— 旧实现预先给每页 toList() 一份副本，
+                    // 这是「几 MB 文本也流畅」的关键 —— 预先给每页 toList() 一份副本，
                     // 一本长书几千页就是几千次分配。
                     val page = pageSlice(book.paragraphs, pageStarts, index)
                     // 视口高度与内容高度分别测量：内容比视口高时说明这一页放不下，
@@ -722,7 +722,7 @@ fun ReaderScreen(
                                         .statusBarsPadding()
                                         // 顶栏是半透明浮层（压在正文之上），正文必须为它让出高度：
                                         // 只留 statusBarsPadding 时，正文第一行会**透出到顶栏下面**，
-                                        // 与标题叠在一起（实测表现为「note.txt」和正文首段糊成一团）。
+                                        // 与标题叠在一起（表现是文件名和正文首段糊成一团）。
                                         // 这里按顶栏实际高度（图标 44dp + 上下 2dp padding）预留。
                                         .padding(
                                             start = marginDp.dp,
@@ -838,7 +838,7 @@ fun ReaderScreen(
 
     // 排版进度提示。
     //
-    // 大书的排版要一两秒，旧实现只有一句静态的「排版中」—— 用户无法区分
+    // 大书的排版要一两秒，只有一句静态的「排版中」时用户无法区分
     // 「正在算」和「已经卡死」。这里给真实百分比，并用**分阶段**进度条表示
     // 「先能读首页 → 再排完整本」这两个阶段：第一阶段完成时页面已经可以正常阅读。
     if (!layoutDone && currentBook != null && pageCount == null) {
@@ -975,7 +975,7 @@ private fun ReaderTopBar(
         Column(
             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
             // 标题与副标题必须显式排布：中文字形比西文高，靠 Text 默认行高时
-            // 两行会贴到一起（实测标题压在副标题上，看起来像两个字符串糊成一团）。
+            // 两行会贴到一起（标题压在副标题上，看起来像两个字符串糊成一团）。
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(

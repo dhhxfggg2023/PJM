@@ -116,11 +116,11 @@ internal fun EndNoteRow(note: String) {
  * 出错行：图标 + 原因。失败与「不可用」分开表达（见 ChatViewModel 的注释）。
  *
  * ### 底色必须够实
- * 旧实现是 `errorContainer @ 0.55`：半透明压到页面底上，浅色主题里
+ * 用 `errorContainer @ 0.55` 不行：半透明压到页面底上，浅色主题里
  * 混合后是接近白的中粉，而文字用的是 `onErrorContainer`（#410002 近黑）——
  * 单看对比度够，但整块行**与背景的分离度**只有约 1.3:1，
  * 用户看到的是一行「飘在页面上的红字」，认不出这是一张错误卡。
- * 现在改成实体 `errorContainer` + 一圈错误色描边：卡片边界明确，
+ * 所以用实体 `errorContainer` + 一圈错误色描边：卡片边界明确，
  * 而且文字与底色是 Material 配好的一对，明暗两套都达标。
  */
 @Composable

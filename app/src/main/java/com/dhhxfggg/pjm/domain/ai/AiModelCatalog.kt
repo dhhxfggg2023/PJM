@@ -19,9 +19,9 @@ import javax.inject.Singleton
  * 一次「拉模型列表」的结果。
  *
  * ### 为什么不是「空列表 = 失败」
- * 原来失败与「服务端确实一个模型都没有」都返回空列表，界面只能笼统地说
- * 「没能识别模型，请检查地址或 Key」。实测日志里真正的原因是 **HTTP 401**，
- * 但用户看到的提示里连「Key」这个词都只是「可能之一」——
+ * 失败与「服务端确实一个模型都没有」不能都返回空列表，界面只能笼统地说
+ * 「没能识别模型，请检查地址或 Key」—— 而真正的原因常常是 **HTTP 401**，
+ * 用户看到的提示里连「Key」这个词都只是「可能之一」：
  * 他刚填完 Key，不会想到是 Key 的问题。
  *
  * 把失败**分类**带回来，界面就能给出可执行的下一步：
@@ -70,6 +70,7 @@ sealed interface ModelFetchResult {
  * @property supportedEfforts 服务端声明支持的档位；空表示「没声明」（不是「不支持」）
  * @property defaultEffort 服务端声明的默认档位
  * @property contextWindow 服务端声明的上下文窗口（token）；null = 没声明，界面就不显示占用率
+ * @property supportsVision 服务端声明这个模型能读图；null = 没声明
  */
 data class AiDiscoveredModel(
     val id: String,
@@ -77,6 +78,7 @@ data class AiDiscoveredModel(
     val supportedEfforts: List<AiReasoningEffort> = emptyList(),
     val defaultEffort: AiReasoningEffort? = null,
     val contextWindow: Int? = null,
+    val supportsVision: Boolean? = null,
 ) {
     /** 转成档案里的模型条目 */
     fun toEntry(): AiModelEntry =
@@ -85,6 +87,7 @@ data class AiDiscoveredModel(
             displayName = displayName,
             supportedEfforts = supportedEfforts,
             contextWindow = contextWindow,
+            supportsVision = supportsVision,
         )
 }
 
@@ -92,8 +95,7 @@ data class AiDiscoveredModel(
  * 拉取服务端的模型列表。
  *
  * ### 为什么需要它
- * 模型名是**厂商随时会改**的东西 —— DeepSeek 就在 2026 年底把
- * `deepseek-chat` 退役、换成了 `deepseek-flash`。
+ * 模型名由**厂商**维护，随时会改、会退役，手填的名字迟早失效。
  * 让用户手填模型名，等于让他去查厂商文档，而且下次厂商改名又要重填。
  *
  * OpenAI 兼容协议都有 `GET {base_url}/models`。
@@ -229,7 +231,31 @@ class AiModelCatalog
                 // 只有网关类服务会声明。拿不到就留 null，界面据此不显示占用率 ——
                 // 猜一个数字（比如一律当 8k / 128k）会在长上下文模型上严重误导。
                 contextWindow = obj["context_window"]?.intOrNull()?.takeIf { it > 0 },
+                // 输入模态：网关用 `input: ["text","image"]` 声明。
+                // 这是「这个模型能不能看图」的**服务端事实**，界面据此决定
+                // 要不要允许发图 —— 发一张给纯文本模型只会 400。
+                supportsVision = parseSupportsVision(obj),
             )
+        }
+
+        /**
+         * 解析「能不能读图」。
+         *
+         * 三种形状都要认：
+         *  - `{"input": ["text","image"]}` —— 网关常见；
+         *  - `{"architecture": {"input_modalities": ["text","image"]}}` —— Ollama 风格；
+         *  - 都没声明 → null（**不知道**，界面按「允许尝试」处理而不是直接禁掉）。
+         */
+        private fun parseSupportsVision(obj: JsonObject): Boolean? {
+            val direct =
+                (obj["input"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.content?.lowercase() }
+            if (direct != null) return "image" in direct
+            val arch =
+                ((obj["architecture"] as? JsonObject)?.get("input_modalities") as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.content?.lowercase() }
+            if (arch != null) return "image" in arch
+            return null
         }
 
         companion object {

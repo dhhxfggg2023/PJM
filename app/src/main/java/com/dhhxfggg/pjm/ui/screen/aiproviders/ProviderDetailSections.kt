@@ -301,12 +301,12 @@ private fun ModelsSection(
     // 只默认展开当前模型；其余收在「查看全部 N 个模型」后面。
     //
     // ### 为什么默认收起
-    // 一个网关常有十几个模型（实测 11 个）。全铺出来时，
+    // 一个网关常有十几个模型。全铺出来时，
     // 首屏只剩「基本信息 + 模型列表」，而**凭据**和**操作**
     // （自检 / 设为当前 / 删除）被顶到两三屏之外 —— 用户根本找不到。
     // 那些操作才是这一页真正要做的事，模型列表是配置项。
     //
-    // 现在：当前模型 + 切换入口在首屏，展开才看全表。
+    // 所以：当前模型 + 切换入口在首屏，展开才看全表。
     var showAllModels by remember(profile.id) { mutableStateOf(false) }
     val hiddenCount = (profile.models.size - 1).coerceAtLeast(0)
 
@@ -415,7 +415,7 @@ private fun ModelsSection(
                 )
             } else if (!isDetecting) {
                 // 说清**为什么**没识别出来：笼统的「请检查地址或 Key」
-                // 会让刚填完 Key 的人怀疑自己填错了（实测日志里真正原因是 HTTP 401，
+                // 会让刚填完 Key 的人怀疑自己填错了（真正原因常是 HTTP 401，
                 // 而那时 Key 根本没保存成功过）。分类之后提示是可执行的。
                 Text(
                     text = detectFailureHint(detectFailure),

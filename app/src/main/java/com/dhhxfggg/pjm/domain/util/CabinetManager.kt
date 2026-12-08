@@ -238,12 +238,12 @@ object CabinetManager {
      * 保证磁盘上不出现「不在数据库里的孤儿文件」。
      *
      * ### 为什么入库时就顺手算 MD5
-     * 旧实现在所有入库路径都写 `contentHash = null`，只靠「从电脑取回」那一条异步补算。
-     * 后果是**每次入库都新建一个没有指纹的文件**：完整性校验永远把它们报成
+     * 只在「从电脑取回」那一条异步路径补算指纹是不够的：入库若一律写 `contentHash = null`，
+     * 就会**每次入库都新建一个没有指纹的文件**，完整性校验永远把它们报成
      * 「未参与校验」，用户看到的问题数量只会随使用不断增长，而补建指纹的动作
      * 又因为「视频不算」的规则永远收敛不了。
      *
-     * 现在数据本来就在手上（刚写下去的字节），单遍流式算 MD5 边写边摘要，
+     * 入库时数据本来就在手上（刚写下去的字节），单遍流式算 MD5 边写边摘要，
      * 不需要再读一遍磁盘。失败（IO 异常等）只留 null，不影响入库本身 ——
      * 指纹是「可以后补」的属性，不能因为算不出指纹就拒收文件。
      */
@@ -386,7 +386,7 @@ object CabinetManager {
                         isImage = FileUtils.isImageFile(resolvedName),
                         extension = FileUtils.getFileExtension(resolvedName),
                         // 入库即有指纹：data 刚流过一次，摘要已经算好（见上面 digest 的说明）。
-                        // 失败路径（改造前的老版本写入的行、异常中断）仍可能为 null，
+                        // 失败路径（异常中断、或指纹列仍为空的历史行）仍可能为 null，
                         // 由后台的指纹补齐与设置页的「补建指纹」兜底。
                         contentHash = runCatching { CabinetScanner.toHex(digest.digest()) }.getOrNull(),
                         importedAt = importedAt,
@@ -519,7 +519,7 @@ object CabinetManager {
         updateProgress(0.1f, context.getString(R.string.status_extracting, entity.name), taskId = TASK_EXTRACT)
         var count = 0
         var failed = false
-        // 单条目失败计数。旧实现只挂 onSuccess，落盘失败的条目既不计入 count、也不记日志、
+        // 单条目失败计数。只挂 onSuccess 是不够的：落盘失败的条目既不计入 count、也不记日志、
         // 也不通知用户：一个含 10 个条目的容器，若 3 个因空间不足/IO 错误写入失败，
         // 界面仍显示「已成功提取 7 个」，用户以为内容完整 —— 而那 3 个条目
         // 的源数据早已随容器一起不可见，等于静默丢文件。
@@ -726,12 +726,11 @@ object CabinetManager {
                     // 入库路径（digestFileToEntity）写的也是它，两处必须同义，
                     // 否则重建索引时该列整体漂移，CacheKeys 派生的缩略图 / 感知指纹
                     // 缓存键一次性作废，全库缓存都要重算。
-                    // 老版本入库时这一列写的是 importedAt，重建索引正好把它纠正回来。
                     val lastModified = f.lastModified()
                     val old = previous[relativePath]
                     // 「文件没变过」只有一条依据：大小与 mtime 都对得上。
                     // 两条指纹各自判断、各自沿用 —— 任何一条变了就重算那一条，
-                    // 但绝不清掉另一条（旧实现是同一列，一次查重就把 MD5 抹成感知指纹）。
+                    // 但绝不清掉另一条（两条指纹若共用一列，一次查重就会把 MD5 抹成感知指纹）。
                     val unchanged = old != null && old.size == size && old.lastModified == lastModified
                     val carriedHash = old?.contentHash?.takeIf { unchanged }
                     val carriedPerceptual = old?.perceptualHash?.takeIf { unchanged }
@@ -788,7 +787,7 @@ object CabinetManager {
                 val root = File(context.filesDir, CABINET_ROOT)
                 // 收集所有含 .pjm 的文件（X.pjm 与 X.pjm.N）；非容器由 legacyToCanonicalName 原样返回而被跳过
                 // 遍历失败**不能**当成「没有需要迁移的文件」：
-                // 旧实现 getOrDefault(emptyList()) 会把异常吞掉、返回 0，
+                // getOrDefault(emptyList()) 会把异常吞掉、返回 0，
                 // 调用方随即写下 migration_done —— 迁移永久不再重试（#35）。
                 // 失败必须上抛，让调用方不写迁移标志，下次启动重试。
                 val containers =
@@ -898,7 +897,7 @@ object CabinetManager {
                 val fromDir = CabinetPaths.getCategoryDir(context, fromCategory)
                 val toDir = CabinetPaths.getCategoryDir(context, toCategory)
                 // 列举失败**不能**当成「没有候选文件」：
-                // 旧实现 .orEmpty() 会把异常吞掉，迁移标志照样置位，
+                // 用 .orEmpty() 会吞掉异常，迁移标志照样置位，
                 // 这次迁移就永久失效了（#36）。失败必须上抛。
                 val candidates =
                     runCatching { fromDir.listFiles()?.filter { it.isFile && !isTransientFile(it) } }

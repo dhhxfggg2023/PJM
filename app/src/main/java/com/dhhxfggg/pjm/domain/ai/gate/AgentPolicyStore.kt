@@ -55,6 +55,8 @@ class AgentPolicyStore
                     allowRead = prefs[KEY_ALLOW_READ] ?: legacyAny(prefs, KEY_LEGACY_READ, default = true),
                     allowModify = prefs[KEY_ALLOW_MODIFY] ?: legacyAny(prefs, KEY_LEGACY_MODIFY, default = true),
                     allowDelete = prefs[KEY_ALLOW_DELETE] ?: legacyAny(prefs, KEY_LEGACY_DELETE, default = true),
+                    // 联网是新增的一档：老用户没有这个键，默认开（与其它三档一致）。
+                    allowSearch = prefs[KEY_ALLOW_SEARCH] ?: true,
                 )
             }
 
@@ -96,6 +98,7 @@ class AgentPolicyStore
                 prefs[KEY_ALLOW_READ] = policy.allowRead
                 prefs[KEY_ALLOW_MODIFY] = policy.allowModify
                 prefs[KEY_ALLOW_DELETE] = policy.allowDelete
+                prefs[KEY_ALLOW_SEARCH] = policy.allowSearch
                 // 六个旧键写完后清掉：读的一侧只认新键，
                 // 留着只会让后来人以为它们还有效
                 (KEY_LEGACY_READ + KEY_LEGACY_MODIFY + KEY_LEGACY_DELETE).forEach { prefs.remove(it) }
@@ -107,6 +110,7 @@ class AgentPolicyStore
             private val KEY_ALLOW_READ = booleanPreferencesKey("allow_read")
             private val KEY_ALLOW_MODIFY = booleanPreferencesKey("allow_modify")
             private val KEY_ALLOW_DELETE = booleanPreferencesKey("allow_delete")
+            private val KEY_ALLOW_SEARCH = booleanPreferencesKey("allow_search")
 
             /**
              * v1 的六个细分开关，按新分组归类。

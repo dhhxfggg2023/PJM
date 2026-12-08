@@ -81,9 +81,8 @@ object TakeoverPrefs {
      *
      * 触发路径：Android 12+ 的后台启动限制会让 BOOT_COMPLETED 里的
      * startForegroundService 直接抛 ForegroundServiceStartNotAllowedException。
-     * 旧实现 catch(Throwable) 之后只打一行日志就结束 —— 用户永远不知道
-     * 「重启后接管其实没起来」，也就无从判断要不要手动打开一次 App。
-     * 现在至少累计次数与原因，设置页可以显示出来。
+     * 只打一行日志的话，用户永远不知道「重启后接管其实没起来」，
+     * 也就无从判断要不要手动打开一次 App；这里累计次数与原因，设置页可以显示出来。
      */
     fun bootFailureCount(context: Context): Int = prefs(context).getInt(KEY_BOOT_FAIL_COUNT, 0)
 

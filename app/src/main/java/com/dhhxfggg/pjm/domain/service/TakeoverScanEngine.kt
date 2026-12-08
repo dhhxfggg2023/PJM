@@ -348,9 +348,9 @@ object TakeoverScanEngine {
                 continue
             }
             importAttempts.remove(key)
-            // 入库已完成、删原件之前若被取消（onStopJob / onDestroy），旧实现照常删原件，
-            // 而 IngestionEngine 的取消回滚会把库内副本删掉 —— 原件与副本同时消失。
-            // 这里补一次取消检查：取消时不删原件，账本保持 PENDING，下一轮重新入库。
+            // 入库已完成、删原件之前必须再查一次取消状态：此时被取消（onStopJob / onDestroy）
+            // 若照常删原件，而 IngestionEngine 的取消回滚会把库内副本删掉 —— 原件与副本同时消失。
+            // 取消时不删原件，账本保持 PENDING，下一轮重新入库。
             currentCoroutineContext().ensureActive()
             if (deleteOrTrash(context, item.uri, item.dataPath)) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)

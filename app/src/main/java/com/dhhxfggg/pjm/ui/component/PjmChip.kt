@@ -16,11 +16,11 @@ import com.dhhxfggg.pjm.ui.theme.controlOutline
  *
  * ### 为什么需要它
  * `FilterChip` 未选中时默认用 `outlineVariant` 画边框，而那是**分隔线**色：
- * 实测浅色档 #C7E2F2 压在页面底上只有 **1.32:1**、深色档 #41586B 只有 **2.50:1**，
+ * 浅色档 #C7E2F2 压在页面底上只有 **1.32:1**、深色档 #41586B 只有 **2.50:1**，
  * 都远低于 WCAG 1.4.11 对「能标识控件边界」的 3:1。
  * 未选中的芯片就只剩一个几乎看不见的圈 —— 用户不知道那是可点的按钮。
  *
- * 项目里原先 6 处 `FilterChip` 各自决定样式，于是这个对比度问题
+ * 项目里多处 `FilterChip` 若各自决定样式，这个对比度问题
  * 不会「一次性修好」，而是每加一处就复发一次。收敛到这里之后，
  * 改一处就是改全部。
  *
@@ -28,7 +28,7 @@ import com.dhhxfggg.pjm.ui.theme.controlOutline
  * `FilterChip` 的 `border` 参数类型是 [BorderStroke]，
  * **不是** `FilterChipDefaults.filterChipBorder()` 返回的 `ChipBorder`。
  * 传错类型时编译器会选中另一个重载、能编过，但边框被**静默忽略** ——
- * 我第一版就是这么写的，实测边框仍是 2.57:1 才发现。
+ * 边框仍是 2.57:1，肉眼根本看不出芯片有边界。
  *
  * @param selected 是否选中
  * @param onClick 点击回调

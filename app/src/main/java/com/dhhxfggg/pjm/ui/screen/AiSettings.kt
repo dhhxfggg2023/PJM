@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,14 +17,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmTextField
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
@@ -56,6 +63,8 @@ internal fun AiSettings(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val iconPack = rememberIconPack()
     var showClearHistory by remember { mutableStateOf(false) }
+    var showSearchPicker by remember { mutableStateOf(false) }
+    var showSearchKey by remember { mutableStateOf(false) }
 
     // 回调里要用到的文案在组合期先取好：
     // stringResource 只能在组合期调用，而保存结果是**回调**里才知道的。
@@ -92,6 +101,54 @@ internal fun AiSettings(
             )
         }
 
+        // ---- 联网搜索 ----
+        //
+        // 单独成组而不是并进「授权范围」：授权范围那一组管的是「准不准」，
+        // 而这里管的是「用哪家、Key 填什么」—— 一个是开关，一个是配置。
+        // 混在一起用户会以为填了 Key 就等于授权了。
+        SettingsCategory(title = stringResource(R.string.ai_search_group)) {
+            Text(
+                text = stringResource(R.string.ai_search_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            SettingsSwitch(
+                icon = iconPack.actionSearch,
+                title = stringResource(R.string.ai_search_enable),
+                description =
+                    when {
+                        state.searchSettings.isUsable -> stringResource(R.string.ai_search_ready)
+                        state.searchSettings.provider == null -> stringResource(R.string.ai_search_need_provider)
+                        else -> stringResource(R.string.ai_search_need_key)
+                    },
+                checked = state.searchSettings.enabled,
+                onCheckedChange = { viewModel.saveSearch(state.searchSettings.copy(enabled = it)) },
+            )
+            SettingsButton(
+                icon = iconPack.actionSearch,
+                title = stringResource(R.string.ai_search_provider),
+                description =
+                    state.searchSettings.provider?.title
+                        ?: stringResource(R.string.ai_search_not_configured),
+                onClick = { showSearchPicker = true },
+            )
+            // Key 那一行只在选了服务之后才有意义：没选服务时问「Key 填什么」无从说起。
+            state.searchSettings.provider?.let { provider ->
+                SettingsButton(
+                    icon = iconPack.actionOpen,
+                    title = stringResource(R.string.ai_search_key_title),
+                    description =
+                        if (state.searchSettings.apiKey.isNullOrBlank()) {
+                            stringResource(R.string.ai_search_key_unset)
+                        } else {
+                            stringResource(R.string.ai_search_key_set)
+                        },
+                    onClick = { showSearchKey = true },
+                )
+            }
+        }
+
         // ---- 授权范围 ----
         SettingsCategory(title = stringResource(R.string.ai_group_permission)) {
             Text(
@@ -126,6 +183,15 @@ internal fun AiSettings(
                 description = stringResource(R.string.ai_desc_allow_delete),
                 checked = state.policy.allowDelete,
                 onCheckedChange = viewModel::setAllowDelete,
+            )
+            // 联网是第四个方向：前三个管「动不动我手机里的东西」，
+            // 这一个管「能不能出门查东西」，所以单独一档。
+            SettingsSwitch(
+                icon = iconPack.actionSearch,
+                title = stringResource(R.string.ai_allow_search),
+                description = stringResource(R.string.ai_desc_allow_search),
+                checked = state.policy.allowSearch,
+                onCheckedChange = viewModel::setAllowSearch,
             )
             // 用户点过「始终允许」的工具：列出来让他知道自己授权了什么，并可一键撤销。
             // 没有授权项时不显示这一行 —— 空列表配一个「清除」按钮只会让人困惑。
@@ -164,6 +230,56 @@ internal fun AiSettings(
         SettingsBottomSpacer()
     }
 
+    // ---- 选搜索服务：两家都是「既能搜又能读正文」的，理由见 SearchProvider 的注释 ----
+    if (showSearchPicker) {
+        PjmAeroDialog(
+            onDismissRequest = { showSearchPicker = false },
+            title = stringResource(R.string.ai_search_pick_provider),
+            confirmButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = { showSearchPicker = false },
+                )
+            },
+        ) {
+            Column {
+                SearchProvider.entries.forEach { provider ->
+                    SettingsButton(
+                        icon = iconPack.actionSearch,
+                        title = provider.title,
+                        description = null,
+                        onClick = {
+                            showSearchPicker = false
+                            // 换服务时把旧 Key 一起清掉：两家平台的 Key 不通用，
+                            // 留着只会让新服务一直 401，而用户以为自己填过了。
+                            viewModel.saveSearch(
+                                state.searchSettings.copy(providerId = provider.id, apiKey = null),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- 搜索服务 Key ----
+    if (showSearchKey) {
+        val provider = state.searchSettings.provider
+        SearchKeyDialog(
+            provider = provider,
+            hasKey = !state.searchSettings.apiKey.isNullOrBlank(),
+            onSave = { key ->
+                showSearchKey = false
+                viewModel.saveSearch(state.searchSettings.copy(apiKey = key))
+            },
+            onClear = {
+                showSearchKey = false
+                viewModel.saveSearch(state.searchSettings.copy(apiKey = null))
+            },
+            onDismiss = { showSearchKey = false },
+        )
+    }
+
     // ---- 清除对话记录：不可逆，先二次确认 ----
     if (showClearHistory) {
         PjmAeroDialog(
@@ -192,6 +308,83 @@ internal fun AiSettings(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+        }
+    }
+}
+
+/**
+ * 搜索服务 Key 的输入弹窗。
+ *
+ * ### 为什么不复用模型 Key 的那个弹窗
+ * 两者字段一样，但**说明文字必须不同**：模型 Key 那个讲的是「这份档案的凭据」，
+ * 而这里最容易犯的错是把**对话模型的 Key** 填进来 —— 两个平台、两个账号，
+ * 填错了只会一直无权限，而错误信息完全指不到这一层。
+ */
+@Composable
+private fun SearchKeyDialog(
+    provider: SearchProvider?,
+    hasKey: Boolean,
+    onSave: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var key by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val cannotOpenMsg = stringResource(R.string.ai_providers_cannot_open_browser)
+
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.ai_search_key_title),
+        confirmButton = {
+            PrimaryActionButton(
+                text = stringResource(R.string.ai_action_save_api_key),
+                enabled = key.isNotBlank(),
+                onClick = { onSave(key.trim()) },
+            )
+        },
+        dismissButton = {
+            if (hasKey) {
+                TextActionButton(
+                    text = stringResource(R.string.ai_action_clear_api_key),
+                    onClick = onClear,
+                )
+            } else {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = onDismiss,
+                )
+            }
+        },
+    ) {
+        Column {
+            Text(
+                text = stringResource(R.string.ai_search_key_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            PjmTextField(
+                value = key,
+                onValueChange = { key = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.ai_search_key_title),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            // 「去哪拿 Key」：用户最卡的一步就是找这个页面
+            provider?.let { p ->
+                Spacer(Modifier.height(8.dp))
+                TextActionButton(
+                    text = stringResource(R.string.ai_search_get_key),
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.keyUrl)))
+                        }.onFailure {
+                            AppNoticeBus.warning(title = cannotOpenMsg)
+                        }
+                    },
+                )
+            }
         }
     }
 }

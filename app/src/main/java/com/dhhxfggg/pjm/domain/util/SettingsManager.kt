@@ -19,8 +19,7 @@ import javax.inject.Singleton
  * ### 为什么必须挂损坏处理器
  * DataStore 遇到读不懂的文件会抛 [androidx.datastore.core.CorruptionException]
  * —— 这是**普通异常**，而设置流是全应用的地基（MainActivity、各 ViewModel 都在收集），
- * 它一抛就是未捕获异常 → 进程直接死。实测日志里出现过
- * `CorruptionException: Value not set.`，表现是「应用一打开就闪退」，
+ * 它一抛就是未捕获异常 → 进程直接死。这会表现成「应用一打开就闪退」，
  * 而用户什么都没做错（断电、磁盘写满、进程被杀在写入中间都能造出这种文件）。
  *
  * 换成默认值重启的代价是「设置回到出厂」，比「应用打不开」小得多；
@@ -54,9 +53,8 @@ class SettingsManager
          * 写还挂在队列里，后续用例的 `edit{}` 就被永久堵住。
          *
          * 表现是「时长正好卡满超时」而不是「慢」——
-         * 实测 `knownSettingKeyIsActuallyPersisted` 卡满 60.088s，
-         * 紧邻的 `successfulDeletePostsNoWarningNotice` 卡满 10.027s，
-         * 正好等于各自的上限。`forkEvery = 1` 只隔离测试**类**，隔离不了类内用例。
+         * 测试 `knownSettingKeyIsActuallyPersisted` 与 `successfulDeletePostsNoWarningNotice`
+         * 会分别卡满各自的上限。`forkEvery = 1` 只隔离测试**类**，隔离不了类内用例。
          *
          * 测试通过 [useDataStoreForTest] 换成独立文件名的实例即可互不影响。
          */
@@ -149,7 +147,7 @@ class SettingsManager
                             coverRefresh = preferences[KEY_COVER_REFRESH] ?: "each",
                             // 空串与缺省都按「什么都没收起」处理：split 空串会得到 [""]，
                             // 直接 toSet() 会把一个空 id 塞进去，虽然不影响可见性判定但会污染设置快照。
-                            // 再经 sanitize 收敛：老版本允许隐藏设置页，那些用户带着坏值升级上来后
+                            // 再经 sanitize 收敛：旧的设置版本允许隐藏设置页，带坏值升级上来的用户
                             // 必须在读取时就剔除，否则设置页开关会显示成「已关闭」却又真实可见。
                             hiddenNavTabs =
                                 NavTabPolicy.sanitize(

@@ -102,8 +102,8 @@ class ThumbnailSyncManager
                 }
                 if (!syncOnce()) break
                 // 解码失败（0 字节 / 编码不支持 / 分片流）的视频永远生成不出缩略图，
-                // missing 集合不会收敛，旧实现 1.5 秒一轮无退避地反复
-                // setDataSource + getFrameAtTime，持续耗电发热。
+                // missing 集合不会收敛，1.5 秒一轮无退避地反复
+                // setDataSource + getFrameAtTime 会持续耗电发热。
                 // 连续空转时指数退避，给系统与用户一个喘息窗口。
                 idleRounds++
                 delay(backoffMs(idleRounds))
@@ -196,9 +196,9 @@ class ThumbnailSyncManager
             val batch = batchPaths.mapNotNull { batchByPath[it] }
             var generated = 0
             // 必须真的并发，否则 decodeSemaphore(3) 形同虚设（#82）：
-            // 旧实现是 batch.forEach { ... decodeSemaphore.withPermit { ... } }，
+            // batch.forEach { ... decodeSemaphore.withPermit { ... } } 是不行的，
             // forEach 本身串行 —— 同一时刻只有 1 个解码在跑，信号量的许可数毫无意义。
-            // 改成 async 并发发起、由信号量限流。
+            // 因此 async 并发发起、由信号量限流。
             coroutineScope {
                 batch
                     .map { entity ->

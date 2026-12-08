@@ -138,10 +138,10 @@ fun AppNavHost(
     pendingRoute: kotlinx.coroutines.flow.StateFlow<String?> =
         remember { kotlinx.coroutines.flow.MutableStateFlow(null) },
     // 一次性导航事件的「消费」回调（#134）：
-    // 旧实现靠 `(pendingRoute as? MutableStateFlow<String?>)` 强转来清空事件。
+    // 不能靠 `(pendingRoute as? MutableStateFlow<String?>)` 强转来清空事件：
     // 参数声明是只读 StateFlow，调用方传入只读实现时事件永不清空，
     // 配置变更后 LaunchedEffect 重启会重复跳转到同一页。
-    // 改为显式回调：调用方给什么就调什么，不依赖实现类型。
+    // 所以用显式回调：调用方给什么就调什么，不依赖实现类型。
     onPendingRouteConsumed: () -> Unit = {},
     // 被用户收起的页签 id（设置页可改）。传空集合 = 全部显示。
     hiddenTabIds: Set<String> = emptySet(),
@@ -239,14 +239,14 @@ fun AppNavHost(
             // 手势预测性返回必须**单独**声明，否则走的是 Material 的新默认值
             // （`fadeIn` + `scaleOut(0.7f)`），与上面 popEnter/popExit 的左右滑动完全是两套动画。
             //
-            // ### 这是 navigation-compose 2.10.2 的破坏性变更
-            // 2.9.8 里预测性返回没有独立参数，而是复用上面那两个 pop 转场，
+            // ### 预测性返回没有独立参数时
+            // 那种版本里预测性返回复用上面那两个 pop 转场，
             // 所以「拖边缘手势」和「点左上角箭头」看起来是同一个动作。
-            // 2.10.2 新增了 predictivePopEnterTransition / predictivePopExitTransition，
-            // 默认值直接换成 Material 的缩小淡出 —— 于是同一个「返回」有两种观感：
-            // 点按钮是左右滑动，拖手势却是整页缩小淡出。实测截图对比很明显。
+            // 一旦框架新增 predictivePopEnterTransition / predictivePopExitTransition，
+            // 默认值就是 Material 的缩小淡出 —— 于是同一个「返回」有两种观感：
+            // 点按钮是左右滑动，拖手势却是整页缩小淡出。
             //
-            // 修法就是让两者指向同一组动画。`slideInto/OutOfContainer` 本身是
+            // 所以两者必须指向同一组动画。`slideInto/OutOfContainer` 本身是
             // 可 seek 的转场，能被手势进度逐帧驱动，所以跟手效果和 pop 完全一致。
             predictivePopEnterTransition = {
                 slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
@@ -330,8 +330,8 @@ fun AppNavHost(
                 }
                 val effectiveCategory = category ?: CabinetManager.CAT_OTHERS
                 // 解析复用 SizeFilterRoute（#137）：
-                // 这里原来自己又写了一遍 toLongOrNull，与 SizeFilterRoute 的解析逻辑并存，
-                // 两套规则迟早漂移。改用 SizeFilterRoute 的单值解析。
+                // 自己再写一遍 toLongOrNull 会与 SizeFilterRoute 的解析逻辑并存，
+                // 两套规则迟早漂移。所以统一用 SizeFilterRoute 的单值解析。
                 val sizeMin = SizeFilterRoute.parseSizeValue(backStackEntry.arguments?.getString("sizeMin"))
                 val sizeMax = SizeFilterRoute.parseSizeValue(backStackEntry.arguments?.getString("sizeMax"))
                 FileViewerScreen(
@@ -359,7 +359,7 @@ fun AppNavHost(
                 // 返回时对称收回 —— 与图片浏览器、播放器那种「内容浮现」的观感一致。
                 //
                 // 缩放只到 0.94：再小会像「整页缩小」（Material 默认 predictive back
-                // 的 0.7 就明显过头，实测看起来像界面在塌缩）。
+                // 的 0.7 就明显过头，看起来像界面在塌缩）。
                 enterTransition = {
                     fadeIn(tween(FILE_OPEN_DURATION, easing = FastOutSlowInEasing)) +
                         scaleIn(

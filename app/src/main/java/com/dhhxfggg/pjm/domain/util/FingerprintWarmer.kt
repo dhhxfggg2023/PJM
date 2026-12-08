@@ -38,9 +38,9 @@ object FingerprintWarmer {
         val appContext = context.applicationContext
         MainApplication.applicationScope.launch {
             // 必须真的并发，否则 Semaphore(2) 形同虚设（#76）：
-            // 旧实现是 images.forEach { ... semaphore.withPermit { ... } }，
+            // 用 images.forEach { ... semaphore.withPermit { ... } } 是不行的，
             // forEach 本身串行 —— 同一时刻只有 1 个任务在跑，信号量的许可数毫无意义。
-            // 改成 async 并发发起、由信号量限流，2 路并行才是设计意图
+            // 因此 async 并发发起、由信号量限流，2 路并行才是设计意图
             // （入库刚结束时解码大图，占满 IO 线程会让列表滑动卡顿）。
             images
                 .map { entity ->

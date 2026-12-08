@@ -151,9 +151,9 @@ object CabinetTasks {
      * 当前是否有任何操作在进行（缩略图后台同步等据此让位）。
      *
      * 已占位但**还没首次上报进度**的任务也算在进行中（#31）：
-     * 旧实现只看 _activeTasks 里的条目，而任务在 tryBeginOperation 占位后、
+     * 只看 _activeTasks 里的条目是不够的：任务在 tryBeginOperation 占位后、
      * 第一次 updateProgress 之前不在列表里 ——
-     * 这个窗口里后台任务以为「没人占用」，抢着跑同一批 IO。
+     * 这个窗口里后台任务会以为「没人占用」，抢着跑同一批 IO。
      */
     val isOperationActive: Boolean
         get() = activeTaskIds.isNotEmpty() || _activeTasks.value.any { it.isActive }
