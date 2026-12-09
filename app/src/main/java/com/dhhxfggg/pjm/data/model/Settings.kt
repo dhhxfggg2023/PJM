@@ -21,9 +21,6 @@ object Settings {
     /** 全局 UI 缩放系数 (1.0 为默认) */
     const val KEY_GLOBAL_UI_SCALE = "global_ui_scale"
 
-    /** 自定义字体 URI */
-    const val KEY_CUSTOM_FONT_URI = "custom_font_uri"
-
     /** 文件查看模式 (grid, list) */
     const val KEY_FILE_VIEW_MODE = "file_view_mode"
 
