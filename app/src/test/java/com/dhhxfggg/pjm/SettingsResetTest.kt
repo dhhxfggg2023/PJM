@@ -2,8 +2,14 @@ package com.dhhxfggg.pjm
 
 import android.app.Application
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.util.SettingsManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertNull
@@ -12,6 +18,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
@@ -28,15 +36,29 @@ import java.util.concurrent.atomic.AtomicReference
 class SettingsResetTest {
     /** 阻塞式工作一律放后台线程（见下方说明） */
     private val background = Executors.newCachedThreadPool()
+    private val tempDataStoreDirs = mutableListOf<File>()
 
     @After
     fun tearDown() {
         background.shutdownNow()
+        tempDataStoreDirs.forEach { it.deleteRecursively() }
+        tempDataStoreDirs.clear()
     }
 
     @Test
     fun resetAllSettings_clearsAlreadyHeldSharedPreferencesInstance() {
         val context: Context = ApplicationProvider.getApplicationContext()
+        // DataStore 是进程级单例；被前一条用例的 shutdownNow() 打断的写会挂在
+        // 同一条队列上，让本用例的 clear() 永远等不到回执（超时恰好卡满上限）。
+        // 用独立文件名隔离，与 F8ViewModelTest 同一手法。
+        val dir = Files.createTempDirectory("pjm-reset-test-datastore").toFile()
+        tempDataStoreDirs += dir
+        val independent: DataStore<Preferences> =
+            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                File(dir, "app_settings.preferences_pb")
+            }
+        val settingsManager = SettingsManager(context)
+        settingsManager.useDataStoreForTest(independent)
         val prefs = context.getSharedPreferences("pjm_audio", Context.MODE_PRIVATE)
         prefs.edit().putString("stale_key", "stale_value").commit()
 
@@ -51,7 +73,7 @@ class SettingsResetTest {
         background.submit {
             // resetAllSettings 是挂起函数：后台线程里用 runBlocking 等它，
             // 阻塞的是后台线程而不是 Robolectric 的主线程。
-            runCatching { runBlocking { SettingsManager(context).resetAllSettings() } }
+            runCatching { runBlocking { settingsManager.resetAllSettings() } }
                 .onFailure { failure.set(it) }
             done.set(true)
         }

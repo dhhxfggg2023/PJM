@@ -212,8 +212,8 @@ class DatabaseMigrationTest {
             )
             execSQL(
                 "INSERT INTO files " +
-                    "(id, relativePath, name, size, category, lastModified, isImage, extension, contentHash, importedAt) " +
-                    "VALUES (9, 'images/e.jpg', 'e.jpg', 50, 'images', 5000, 1, 'jpg', NULL, 5000)",
+                    "(id, relativePath, name, size, category, lastModified, isImage, extension, contentHash, importedAt, importedDay) " +
+                    "VALUES (9, 'images/e.jpg', 'e.jpg', 50, 'images', 5000, 1, 'jpg', NULL, 5000, 0)",
             )
             close()
         }
