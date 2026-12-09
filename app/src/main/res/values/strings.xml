@@ -282,6 +282,7 @@
     <string name="chat_tool_result">工具 %1$s 的结果</string>
     <string name="chat_unavailable_title">AI 服务不可用</string>
     <string name="chat_stop">停止生成</string>
+    <string name="chat_send_interrupt">打断当前回答，立即发送这条</string>
     <string name="chat_scroll_to_bottom">回到底部</string>
 
     <!-- AI 设置 -->

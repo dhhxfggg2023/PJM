@@ -92,6 +92,24 @@ class ChatService
             chatDao.clearAllChat()
         }
 
+        /**
+         * 丢弃从某条消息起（含）到末尾的全部消息。
+         *
+         * 供「插话打断 / 停止生成」回滚被中断的那一轮：
+         * 那轮的用户提问与已执行的工具回执都已落库，但回答没生成（取消时 finish 不执行）。
+         * 从用户消息 id 起整段删掉，历史里就像这次提问没发生过。
+         *
+         * 图片文件也一并清掉：提问可能带图，消息删了图片不能成为孤儿留在目录里。
+         */
+        suspend fun discardFrom(
+            sessionId: String,
+            fromMessageId: Long,
+        ) {
+            val doomed = chatDao.messages(sessionId).filter { it.id >= fromMessageId }
+            doomed.forEach { it.imagePath?.let(imageStore::delete) }
+            chatDao.deleteMessagesFrom(sessionId, fromMessageId)
+        }
+
         /** 读一张聊天附图；文件名来自 [ChatMessageEntity.imagePath] */
         fun loadImage(name: String): ByteArray? = imageStore.load(name)
 

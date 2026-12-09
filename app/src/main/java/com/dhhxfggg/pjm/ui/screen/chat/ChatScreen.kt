@@ -313,46 +313,48 @@ fun ChatScreen(
         // 也分不清是没配置还是输入框坏了。上方已经给出「去设置」的明确出口，
         // 底部再放一个不可用的控件只会制造第二个疑问。
         if (state.configured) {
+            // 发送（普通/插话共用）：发的时候才把图读成字节 ——
+            // 选图时读进内存会让原图一直挂着，而用户可能选完又撤掉。
+            // 读图期间先占住入口，避免连点把同一张图发两遍。
+            fun doSend(payload: String) {
+                val image = pendingImage
+                if (image == null) {
+                    viewModel.send(payload)
+                } else if (!readingImage) {
+                    readingImage = true
+                    scope.launch {
+                        try {
+                            // MIME 一律按魔数判断：相册 URI 后缀不可信，资源柜文件是 UUID 无后缀。
+                            val bytes =
+                                withContext(Dispatchers.IO) {
+                                    when (image) {
+                                        is PendingImage.Album -> readImageBytes(context, image.uri)
+                                        is PendingImage.Cabinet -> readCabinetImageBytes(context, image.relativePath)
+                                    }
+                                }
+                            if (bytes == null) {
+                                AppNoticeBus.warning(title = readImageFailedMsg)
+                            } else {
+                                pendingImage = null
+                                viewModel.send(payload, bytes, guessImageMime(bytes))
+                            }
+                        } finally {
+                            readingImage = false
+                        }
+                    }
+                }
+            }
+
             ChatInputBar(
-                enabled = !state.isBusy,
+                // 生成中也允许输入（插话）：输入框常开，busy 只切换按钮区形态。
+                enabled = true,
                 busy = state.isBusy,
                 text = inputText,
                 onTextChange = { inputText = it },
                 iconPack = iconPack,
-                // 发的时候才把图读成字节：读失败（URI 失效、文件被删）要明确告知，
-                // 不能静默发一条没有图的文字 —— 用户会以为图发出去了。
-                //
-                // 读图是异步的，这期间输入框已被清空、但待发图还在，
-                // 发送按钮仍然可点 —— 连点两次会把同一张图发两遍。
-                // 所以读图期间先占住这个入口。
-                onSend = { payload ->
-                    val image = pendingImage
-                    if (image == null) {
-                        viewModel.send(payload)
-                    } else if (!readingImage) {
-                        readingImage = true
-                        scope.launch {
-                            try {
-                                // MIME 一律按魔数判断：相册 URI 的后缀不可信，资源柜文件名是 UUID 无后缀。
-                                val bytes =
-                                    withContext(Dispatchers.IO) {
-                                        when (image) {
-                                            is PendingImage.Album -> readImageBytes(context, image.uri)
-                                            is PendingImage.Cabinet -> readCabinetImageBytes(context, image.relativePath)
-                                        }
-                                    }
-                                if (bytes == null) {
-                                    AppNoticeBus.warning(title = readImageFailedMsg)
-                                } else {
-                                    pendingImage = null
-                                    viewModel.send(payload, bytes, guessImageMime(bytes))
-                                }
-                            } finally {
-                                readingImage = false
-                            }
-                        }
-                    }
-                },
+                // 生成中这条走插话：取消当前生成、立即回答新输入的这条（带图也支持）。
+                onSendInterrupt = ::doSend,
+                onSend = ::doSend,
                 onStop = viewModel::stop,
                 onPickImage =
                     if (supportsVision) {

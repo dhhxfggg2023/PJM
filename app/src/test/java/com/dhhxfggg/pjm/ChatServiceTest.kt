@@ -186,6 +186,25 @@ class ChatServiceTest {
         }
 
     @Test
+    fun discardFrom_removesInterruptedRoundButKeepsEarlierHistory() =
+        runBlocking {
+            val (service, _) = service()
+            val session = service.createSession("会话")
+            // 模拟：一轮完整问答 + 一轮被打断的提问和工具回执
+            val first = db.chatDao().insertMessage(ChatMessageEntity(sessionId = session.id, role = "user", content = "第一轮问", createdAt = 1))
+            db.chatDao().insertMessage(ChatMessageEntity(sessionId = session.id, role = "assistant", content = "第一轮答", createdAt = 2))
+            val interruptedUser = db.chatDao().insertMessage(ChatMessageEntity(sessionId = session.id, role = "user", content = "被打断的问", createdAt = 3))
+            db.chatDao().insertMessage(ChatMessageEntity(sessionId = session.id, role = "tool", content = "工具回执", createdAt = 4, toolName = "list_cabinet"))
+
+            service.discardFrom(session.id, interruptedUser)
+
+            val messages = service.messages(session.id)
+            assertEquals("只保留被中断那轮之前的完整问答", 2, messages.size)
+            assertEquals(first, messages[0].id)
+            assertEquals("assistant", messages[1].role)
+        }
+
+    @Test
     fun regenerate_doesNotDuplicateTheUserQuestion() =
         runBlocking {
             val provider = FakeProvider(answers = mutableListOf("第一个答案", "第二个答案"))

@@ -12,6 +12,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +66,25 @@ class ChatViewModel
 
         /** 当前这次请求的协程，取消生成靠它 */
         private var sendJob: Job? = null
+
+        /**
+         * 插话：生成中用户又发的一条。只保留最新一条 —— 后来的插话覆盖前面的，
+         * 避免堆一队列让用户在取消后连吃好几个旧问题。
+         */
+        private data class PendingSend(
+            val text: String,
+            val imageBytes: ByteArray?,
+            val imageMimeType: String?,
+        )
+
+        private var pendingSend: PendingSend? = null
+
+        /**
+         * 当前轮次的回滚锚点：用户消息落库后由 [onUserMessageStored] 记下它的 id。
+         * 取消/插话时用它把这一轮的提问与工具回执整段删掉。
+         */
+        private var currentRoundUserId: Long? = null
+        private var currentRoundSessionId: String? = null
 
         init {
             refresh()
@@ -227,12 +247,38 @@ class ChatViewModel
             // 只有图没有字也是合法请求，所以判定条件是「有字或有图」。
             // 但两者都空时直接返回 —— 那是误触。
             if (trimmed.isEmpty() && imageBytes == null) return
-            if (sendJob?.isActive == true || _state.value.isBusy) return
-            sendJob =
+
+            // 插话：生成中又发了一条 —— 记住最新这条，取消当前这轮，
+            // 等它真正退出后由收尾逻辑消费这条插话。
+            if (sendJob?.isActive == true || _state.value.isBusy) {
+                pendingSend = PendingSend(trimmed, imageBytes, imageMimeType)
+                sendJob?.cancel()
+                return
+            }
+            launchRound(trimmed, imageBytes, imageMimeType)
+        }
+
+        /**
+         * 真正启动一轮发送。
+         *
+         * 取消与正常结束的收尾都在这里统一处理：
+         * - 正常完成：applyResult 落状态、显示回答；
+         * - 被取消：回滚这一轮已落库的提问与工具回执（像没发生过），不显示错误；
+         * - 收尾后若 [pendingSend] 有插话，消费它启动下一轮。
+         */
+        private fun launchRound(
+            trimmed: String,
+            imageBytes: ByteArray?,
+            imageMimeType: String?,
+        ) {
+            _state.update { it.copy(isBusy = true, error = null, unavailable = null, endNote = null) }
+            buffer.reset()
+            _streaming.value = ""
+            currentRoundUserId = null
+            currentRoundSessionId = null
+
+            val job =
                 viewModelScope.launch {
-                    _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
-                    buffer.reset()
-                    _streaming.value = ""
                     // 先把用户消息显示出来：会话 id 可能还没有
                     var sessionId = _state.value.sessionId
                     if (sessionId == null) {
@@ -248,6 +294,7 @@ class ChatViewModel
                             chatService.setSessionPersona(created.id, pendingPersona)
                         }
                     }
+                    currentRoundSessionId = sessionId
                     val result =
                         chatService.send(
                             sessionId = sessionId,
@@ -263,19 +310,29 @@ class ChatViewModel
                                 buffer.reset()
                                 _streaming.value = ""
                             },
-                            // 提问一旦落库就通知界面回读 —— 见 [ChatService.send] 的回调说明。
-                            // 用户要**立刻**看到自己那句话；等请求结束再回读的话，
-                            // 提问会跟回答一起出现，用户只看到「凭空冒出一大段回答」。
+                            // 提问一旦落库就通知界面回读，并记下回滚锚点。
                             onUserMessageStored = { storedSessionId ->
+                                currentRoundUserId =
+                                    chatService.messages(storedSessionId).lastOrNull { it.role == ChatService.ROLE_USER }?.id
                                 refreshMessages(storedSessionId)
                             },
                         )
-                    // 最后一次发布：把缓冲里剩下的全发出去，不能漏尾巴
+                    // 走到这里说明请求正常完成（没被取消）：落结果。
                     flushStreaming()
-                    _state.update { it.copy(isBusy = false) }
                     applyResult(result, sessionId)
                     _sessions.value = chatService.sessions()
                 }
+            sendJob = job
+            job.invokeOnCompletion { cause ->
+                // 收尾与消费插话在同一个协程里串行，保证「先回滚完再发下一条」。
+                viewModelScope.launch(Dispatchers.Main.immediate) {
+                    // 只有「被取消」才回滚：正常完成（cause == null）不动历史。
+                    if (cause is CancellationException) {
+                        rollbackCurrentRoundSync()
+                    }
+                    drainPendingSync()
+                }
+            }
         }
 
         /**
@@ -359,7 +416,9 @@ class ChatViewModel
         fun regenerate(messageId: Long) {
             val sessionId = _state.value.sessionId ?: return
             if (sendJob?.isActive == true || _state.value.isBusy) return
-            sendJob =
+            currentRoundUserId = null
+            currentRoundSessionId = null
+            val job =
                 viewModelScope.launch {
                     _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
                     buffer.reset()
@@ -378,23 +437,58 @@ class ChatViewModel
                             },
                         )
                     flushStreaming()
-                    _state.update { it.copy(isBusy = false) }
                     applyResult(result, sessionId)
                     _sessions.value = chatService.sessions()
                 }
+            sendJob = job
+            job.invokeOnCompletion { cause ->
+                viewModelScope.launch(Dispatchers.Main.immediate) {
+                    // 重新生成被取消：旧回答还在，不回滚，只恢复空闲态并消费插话。
+                    if (cause is CancellationException) {
+                        clearStreaming()
+                        _state.update { it.copy(isBusy = false) }
+                    }
+                    drainPendingSync()
+                }
+            }
         }
 
         /**
-         * 停止生成。
+         * 停止生成：取消协程，并把这一轮已落库的提问与工具回执回滚掉。
          *
-         * 取消协程会一路传到 provider 的 `continuation.invokeOnCancellation`，
+         * 取消会一路传到 provider 的 `continuation.invokeOnCancellation`，
          * 那里会 `eventSource.cancel()` 断掉 SSE 连接 —— 所以是真停，不是假装停。
+         * 回滚在 job 的 invokeOnCompletion 里做，确保协程确实退出后才删库。
          */
         fun stop() {
+            // 用户主动停止：清掉可能排着的插话（停止就是停，不再接着发）
+            pendingSend = null
             sendJob?.cancel()
-            sendJob = null
+        }
+
+        /**
+         * 回滚被取消的那一轮：删掉提问与之后的工具回执，像没发生过。
+         *
+         * 必须在 job 真正结束后调用（invokeOnCompletion），否则可能删到一半又写进来。
+         * 是 suspend：由收尾协程串行调用，回滚完成才轮到消费插话。
+         */
+        private suspend fun rollbackCurrentRoundSync() {
+            val sessionId = currentRoundSessionId
+            val userId = currentRoundUserId
+            currentRoundSessionId = null
+            currentRoundUserId = null
+            if (sessionId == null || userId == null) return
+            runCatching { chatService.discardFrom(sessionId, userId) }
             clearStreaming()
+            refreshMessages(sessionId)
             _state.update { it.copy(isBusy = false) }
+        }
+
+        /** 当前一轮收尾后，串行消费排着的插话（回滚已完成） */
+        private fun drainPendingSync() {
+            val next = pendingSend ?: return
+            pendingSend = null
+            launchRound(next.text, next.imageBytes, next.imageMimeType)
         }
 
         /** 到了发布间隔就发布一次 */

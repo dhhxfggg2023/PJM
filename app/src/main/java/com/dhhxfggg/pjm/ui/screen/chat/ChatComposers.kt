@@ -178,6 +178,8 @@ internal fun ChatInputBar(
     iconPack: IconPack,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
+    /** 生成中插话：用户输入了新内容时点它，取消当前生成并立即发送。null = 不支持插话 */
+    onSendInterrupt: ((String) -> Unit)? = null,
     /** 选一张图随消息发出去；null = 当前模型不支持看图，不显示按钮 */
     onPickImage: (() -> Unit)? = null,
     /** 已选好、正等着随下一条消息发出去的图（缩略图 URL / 本地 URI） */
@@ -186,9 +188,13 @@ internal fun ChatInputBar(
     onClearImage: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
+    // 生成中也要能输入插话：busy 时输入框仍可编辑。
+    val inputEnabled = enabled || busy
     // 有图也算能发：「只发一张图，不带字」是完全正常的用法 ——
     // 用户拍张照问「这是什么」时，输入框就是空的。
-    val canSend = enabled && (text.isNotBlank() || pendingImageUri != null)
+    val canSend = inputEnabled && (text.isNotBlank() || pendingImageUri != null)
+    val interruptHandler = if (busy && text.isNotBlank()) onSendInterrupt else null
+    val canInterrupt = interruptHandler != null
     // 在组合期取好：drawBehind 的 lambda 不在组合作用域里，读不到 MaterialTheme。
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
 
@@ -248,7 +254,7 @@ internal fun ChatInputBar(
                 PjmIconButton(
                     icon = iconPack.actionImage,
                     contentDescription = stringResource(R.string.chat_pick_image),
-                    enabled = enabled,
+                    enabled = inputEnabled,
                     onClick = onPickImage,
                 )
                 Spacer(Modifier.width(4.dp))
@@ -258,13 +264,30 @@ internal fun ChatInputBar(
                 onValueChange = onTextChange,
                 modifier = Modifier.weight(1f),
                 placeholder = stringResource(R.string.chat_input_hint),
-                enabled = enabled,
+                enabled = inputEnabled,
                 singleLine = false,
                 maxLines = 4,
             )
             Spacer(Modifier.width(8.dp))
             // 按钮自己带一个小圆底：整行底色已去掉，图标压在壁纸上可能看不清，
             // 给按钮单独一个与输入框同色的小圆底，既保对比又不出现大色块。
+            if (busy && canInterrupt) {
+                // 生成中用户输入了插话：在停止按钮左边给一个「立即发送」，
+                // 点了取消当前生成、马上回答这条新的。
+                PjmIconButton(
+                    icon = iconPack.actionSend,
+                    contentDescription = stringResource(R.string.chat_send_interrupt),
+                    onClick = {
+                        val payload = text.trim()
+                        if (payload.isNotEmpty()) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTextChange("")
+                            interruptHandler.invoke(payload)
+                        }
+                    },
+                )
+                Spacer(Modifier.width(4.dp))
+            }
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
                 if (busy) {
                     PjmIconButton(
