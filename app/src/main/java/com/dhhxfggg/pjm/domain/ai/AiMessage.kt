@@ -112,6 +112,21 @@ data class AiTurn(
     }
 }
 
+/** 工具顺带取回的一张图片：原始字节 + MIME */
+data class ToolImage(
+    val bytes: ByteArray,
+    val mimeType: String,
+) {
+    // data class 对 ByteArray 按引用比较；这里按内容，便于测试与去重
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ToolImage) return false
+        return mimeType == other.mimeType && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int = 31 * mimeType.hashCode() + bytes.contentHashCode()
+}
+
 /**
  * 工具执行结果：**类型化信封**。
  *
@@ -140,10 +155,22 @@ sealed interface ToolEnvelope {
     /** 给模型看的正文（**已加边界包裹**） */
     val text: String
 
+    /**
+     * 工具顺带取回的图片字节 —— 只有看图工具会填，其余工具一律空。
+     *
+     * 与 [text] 分开：图片不进文本上下文（不写成 base64 塞进 payload），
+     * 而是由 [com.dhhxfggg.pjm.domain.ai.ChatService] 在本轮暂存，
+     * 装配下一次请求时作为一条独立的多模态 user 消息回喂。
+     * 默认值让现有工具无需改动。
+     */
+    val images: List<ToolImage>
+        get() = emptyList()
+
     /** 成功 */
     data class Ok(
         val toolName: String,
         val payload: JsonElement,
+        override val images: List<ToolImage> = emptyList(),
     ) : ToolEnvelope {
         override val kind: String = KIND
 

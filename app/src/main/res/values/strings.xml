@@ -298,15 +298,15 @@
     <string name="ai_key_saved">API Key 已保存</string>
     <string name="ai_key_save_failed">API Key 保存失败</string>
     <string name="ai_group_permission">授权范围</string>
-    <string name="ai_desc_permission_intro">按后果分三档。关掉的一档等于不存在；开着的一档执行前会弹卡片问你，点「始终允许这个操作」后同类操作就不再问，可随时在这里撤销（列文件清单始终静默）。</string>
+    <string name="ai_desc_permission_intro">按后果分四档。开关打开即授权，AI 直接执行，不会再弹卡片问你；关掉的一档等于不存在，AI 会收到拒绝说明。随时可在这里开关。</string>
     <string name="ai_allow_read">读取你的文件</string>
     <string name="ai_allow_modify">修改数据</string>
-    <string name="ai_desc_allow_read">文件清单、正文、诊断日志。清单直接给结果，读正文会问你，可设为始终允许。</string>
-    <string name="ai_desc_allow_modify">改设置、改显示名、写回文件。改了能改回来，会问你，可设为始终允许。</string>
+    <string name="ai_desc_allow_read">文件清单、正文、诊断日志。打开后 AI 可直接读取，不再逐次询问。</string>
+    <string name="ai_desc_allow_modify">改设置、改显示名、写回文件。打开后 AI 可直接执行，不再逐次询问。</string>
     <string name="ai_allow_delete">删除与系统操作</string>
-    <string name="ai_desc_allow_delete">删除文件、备份、导出、清缓存。这一档不可逆，会问你，也可设为始终允许。</string>
+    <string name="ai_desc_allow_delete">删除文件、备份、导出、清缓存。这一档不可逆，打开即授权 AI 直接执行。</string>
     <string name="ai_allow_search">联网搜索</string>
-    <string name="ai_desc_allow_search">让 AI 上网查资料、读网页。检索词由它自己拟，可能带上你刚才聊的内容，所以默认会问你。</string>
+    <string name="ai_desc_allow_search">让 AI 上网查资料、读网页。检索词由它自己拟，可能带上你刚才聊的内容；打开即授权，不再逐次询问。</string>
 
     <!-- 联网搜索配置 -->
     <string name="ai_search_group">联网搜索</string>
@@ -323,15 +323,6 @@
     <string name="ai_search_ready">可用</string>
     <string name="ai_search_need_provider">先选一个搜索服务</string>
     <string name="ai_search_need_key">还差一个 Key</string>
-    <string name="ai_approval_title">AI 想执行一步操作</string>
-    <string name="ai_approval_action_class">动作类别：%1$s</string>
-    <string name="ai_approval_arguments">将要传入的参数</string>
-    <string name="ai_clear_always_allowed">撤销「始终允许」授权</string>
-    <string name="ai_always_allowed_count">已记住 %1$d 个操作，以后不再询问</string>
-    <string name="ai_approval_always">始终允许这个操作</string>
-    <string name="ai_approval_allow">允许这一次</string>
-    <string name="ai_approval_deny">拒绝</string>
-    <string name="ai_approval_once_hint">只放行这一次，下次还会问。想让这个操作不再问，点下面的「始终允许这个操作」。</string>
     <string name="ai_group_history">对话记录</string>
     <string name="ai_personas_title">人格</string>
     <string name="ai_personas_manage">管理人格</string>

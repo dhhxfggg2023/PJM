@@ -157,12 +157,9 @@ internal fun AiSettings(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            // 三个开关，按「最坏能造成什么」分组。
-            // 六个细分开关排在一起时用户判断不出「改设置」和「写数据」的差别 ——
-            // 都是「AI 动我的东西」。开关越多越容易全开（图省事）或全关（怕出事）。
-            //
+            // 四个开关，按「最坏能造成什么」分组。
             // 「关」= 这条路不存在（模型收到拒绝理由）；
-            // 「开」= 走得到，但除读清单外默认弹卡问人，点过「始终允许」的工具除外。
+            // 「开」= 允许 AI 直接做这类操作，不会再弹确认卡。开关本身就是授权。
             SettingsSwitch(
                 icon = iconPack.actionOpen,
                 title = stringResource(R.string.ai_allow_read),
@@ -193,20 +190,6 @@ internal fun AiSettings(
                 checked = state.policy.allowSearch,
                 onCheckedChange = viewModel::setAllowSearch,
             )
-            // 用户点过「始终允许」的工具：列出来让他知道自己授权了什么，并可一键撤销。
-            // 没有授权项时不显示这一行 —— 空列表配一个「清除」按钮只会让人困惑。
-            if (state.alwaysAllowed.isNotEmpty()) {
-                SettingsButton(
-                    icon = iconPack.actionDelete,
-                    title = stringResource(R.string.ai_clear_always_allowed),
-                    description =
-                        stringResource(
-                            R.string.ai_always_allowed_count,
-                            state.alwaysAllowed.size,
-                        ),
-                    onClick = viewModel::clearAlwaysAllowed,
-                )
-            }
         }
 
         // ---- 对话记录 ----

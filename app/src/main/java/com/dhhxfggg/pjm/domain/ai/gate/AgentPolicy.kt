@@ -26,45 +26,41 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
  * 并进「读」会让搜索跟着读文件的开关一起被关掉；
  * 并进「外发」（恒定拒绝）则搜索永远不可用。
  *
- * ### 「开」不等于免检
- * 除读元数据外，开着的类别默认弹卡问人。开关管的是「这条路存不存在」，
- * 不是「以后都不用问了」—— 后者是用户在弹卡上点「始终允许这个操作」的授权。
- * 关掉才是真的把路封死：模型会收到拒绝理由并改用别的方式。
+ * ### 开关就是授权
+ * 打开某档开关等于允许 AI 直接做这类操作，静默执行、不再弹确认卡；
+ * 关掉才是封死这条路：模型会收到拒绝理由并改用别的方式。
+ * 设置页的四个开关是唯一的授权入口，不存在「打开还要再问一次」的二次确认。
  *
  * ### 外发不挂开关
  * [AiActionClass.SEND_OUT] 恒定拒绝：它需要每次明示目标主机，
  * 不是一个可以一直打开的布尔值。
  */
 data class AgentPolicy(
-    /** 允许 AI 读你的文件（元数据、正文、日志）—— 默认开，读正文仍需批准 */
+    /** 允许 AI 读你的文件（元数据、正文、日志） */
     val allowRead: Boolean = true,
-    /** 允许 AI 改动数据（设置、显示名、入库）—— 默认开，执行前批准 */
+    /** 允许 AI 改动数据（设置、显示名、入库） */
     val allowModify: Boolean = true,
-    /** 允许 AI 删除文件或做系统级操作 —— 默认开，但这是**不可逆**的一档，执行前批准 */
+    /** 允许 AI 删除文件或做系统级操作 */
     val allowDelete: Boolean = true,
-    /** 允许 AI 联网搜索与读网页 —— 默认开，执行前批准 */
+    /** 允许 AI 联网搜索与读网页 */
     val allowSearch: Boolean = true,
 ) {
     /**
      * 这个策略对某类动作的裁决档位。
      *
-     * 读元数据（列资源柜的名字、大小、时间）无副作用，开了就静默放行 ——
-     * 否则每次问「能不能看一眼文件列表」会把交互拖垮。
-     * 其余默认批准后才放行：它们的共同点是「改动了用户的东西」，哪怕可逆也该让人看见。
-     * 用户可以在弹卡上点「始终允许这个操作」，让常用工具以后不再询问。
+     * 开关打开即静默放行：用户已经在设置页授予了这类权限，
+     * 每次操作再弹卡确认等于把一次授权拆成无数次询问。
      */
     fun decisionFor(actionClass: AiActionClass): Verdict =
         when (actionClass) {
-            AiActionClass.READ_META ->
+            AiActionClass.READ_META, AiActionClass.READ_CONTENT ->
                 if (allowRead) Verdict.Silent else Verdict.Reject
-            AiActionClass.READ_CONTENT ->
-                if (allowRead) Verdict.Approval else Verdict.Reject
             AiActionClass.SETTINGS, AiActionClass.WRITE_CONTENT ->
-                if (allowModify) Verdict.Approval else Verdict.Reject
+                if (allowModify) Verdict.Silent else Verdict.Reject
             AiActionClass.DELETE, AiActionClass.SYSTEM ->
-                if (allowDelete) Verdict.Approval else Verdict.Reject
+                if (allowDelete) Verdict.Silent else Verdict.Reject
             AiActionClass.SEARCH ->
-                if (allowSearch) Verdict.Approval else Verdict.Reject
+                if (allowSearch) Verdict.Silent else Verdict.Reject
             AiActionClass.SEND_OUT -> Verdict.Reject
         }
 
@@ -72,9 +68,6 @@ data class AgentPolicy(
     enum class Verdict {
         /** 静默执行 */
         Silent,
-
-        /** 执行前必须用户确认 */
-        Approval,
 
         /** 拒绝 */
         Reject,

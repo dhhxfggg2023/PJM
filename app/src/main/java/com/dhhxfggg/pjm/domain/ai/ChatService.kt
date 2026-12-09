@@ -5,12 +5,10 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
-import com.dhhxfggg.pjm.domain.ai.gate.ToolApprovalBus
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
@@ -227,9 +225,8 @@ class ChatService
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
         ): ChatResult {
-            // 闸门读两处：动作类别开关 + 用户点过「始终允许」的工具名。
-            // 后者让常用的操作不再逐次弹卡（用户明确要求「授权了别一直问」）。
-            val gate = PolicyGate(policyStore.load(), policyStore.alwaysAllowed.first())
+            // 闸门只读设置页的动作类别开关：开=静默放行，关=拒绝。
+            val gate = PolicyGate(policyStore.load())
             // 联网工具只在**真的配好了**的时候才出现在清单里。
             //
             // 不过滤的后果很具体：模型会看到一个 web_search，然后兴致勃勃地调用它，
@@ -480,6 +477,8 @@ class ChatService
          *
          * **闸门裁决在执行之前**：被拒绝时不执行任何东西，只把拒绝理由回给模型，
          * 让它知道自己没有这个权限、可以改用别的方式回答。
+         *
+         * 开关即授权：设置页允许了这类操作就静默执行，没有二次确认弹卡。
          */
         private suspend fun runTool(
             call: AiToolCall,
@@ -494,30 +493,6 @@ class ChatService
             }
             return when (val decision = gate.decide(tool)) {
                 is PolicyGate.Decision.Allowed -> executeTool(call, tool)
-
-                is PolicyGate.Decision.NeedsApproval -> {
-                    // 挂起等待用户点头。超时或用户拒绝都按「不执行」处理。
-                    val answer =
-                        ToolApprovalBus.request(
-                            toolName = decision.toolName,
-                            summary = decision.summary,
-                            arguments = call.arguments,
-                            actionClassLabel = tool.actionClass.name,
-                        )
-                    if (answer?.allow == true) {
-                        // 用户勾了「始终允许」：先持久化，下次同名工具直接放行。
-                        // 持久化在前、执行在后：即使执行失败，授权也已经生效。
-                        if (answer.rememberAlways) {
-                            policyStore.rememberAlways(tool.name)
-                        }
-                        executeTool(call, tool)
-                    } else {
-                        ToolEnvelope.Denied(
-                            toolName = call.name,
-                            reason = "用户没有批准这个操作。可以改用不需要批准的方式，或者直接说明原因。",
-                        )
-                    }
-                }
 
                 is PolicyGate.Decision.Rejected ->
                     ToolEnvelope.Denied(

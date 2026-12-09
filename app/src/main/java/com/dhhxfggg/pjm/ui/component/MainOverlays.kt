@@ -48,7 +48,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
@@ -60,7 +59,6 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ShieldCheck
 import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.domain.ai.gate.ToolApprovalBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.OperationTask
@@ -104,17 +102,6 @@ internal fun GatewaysOverlay(
         onDismiss = onDismissNotice,
         modifier = Modifier.padding(top = 48.dp),
     )
-    // AI 的操作批准卡也挂在最上层：请求可能在任何页面发起（含切走页签之后），
-    // 挂在单个页面里会出现「卡在不在前台的页上」→ 用户看不到 → 超时按拒绝。
-    val approval by ToolApprovalBus.pending.collectAsStateWithLifecycle()
-    approval?.let { pending ->
-        PjmToolApprovalDialog(
-            request = pending,
-            onResolve = { id, allow, remember ->
-                ToolApprovalBus.resolve(id = id, allow = allow, rememberAlways = remember)
-            },
-        )
-    }
     shareUris?.let { uris ->
         ShareGatewayDialog(
             onStore = {

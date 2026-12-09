@@ -5,7 +5,6 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -63,35 +62,6 @@ class AgentPolicyStore
         /** 读一次策略 */
         suspend fun load(): AgentPolicy = policy.first()
 
-        /**
-         * 用户勾选过「始终允许」的工具名集合。
-         *
-         * ### 为什么按工具名，而不是按动作类别
-         * 用户说「授权了就别一直问」时，他脑子里是**这一个操作**（比如「读取日志」），
-         * 不是「所有写操作」。按类别放行等于一口气放开删文件，太宽；
-         * 按工具名记，粒度刚好——同一个工具以后不问，新工具出现仍然问。
-         *
-         * ### 为什么是 DataSet 而不是布尔开关
-         * 每一条都是用户明确点过「始终允许」的，逐条可撤销（见设置页的清除入口）。
-         */
-        val alwaysAllowed: Flow<Set<String>> =
-            dataStore.data.map { prefs -> prefs[KEY_ALWAYS_ALLOWED].orEmpty() }
-
-        /** 这个工具是否已被用户设为「始终允许」 */
-        suspend fun isAlwaysAllowed(toolName: String): Boolean = toolName in alwaysAllowed.first()
-
-        /** 记住「以后这个工具不用再问」 */
-        suspend fun rememberAlways(toolName: String) {
-            dataStore.edit { prefs ->
-                prefs[KEY_ALWAYS_ALLOWED] = (prefs[KEY_ALWAYS_ALLOWED].orEmpty() + toolName)
-            }
-        }
-
-        /** 撤销所有「始终允许」的授权 */
-        suspend fun clearAlwaysAllowed() {
-            dataStore.edit { prefs -> prefs.remove(KEY_ALWAYS_ALLOWED) }
-        }
-
         /** 保存策略 */
         suspend fun save(policy: AgentPolicy) {
             dataStore.edit { prefs ->
@@ -132,7 +102,6 @@ class AgentPolicyStore
         }
 
         companion object {
-            private val KEY_ALWAYS_ALLOWED = stringSetPreferencesKey("always_allowed_tools")
             private val KEY_ALLOW_READ = booleanPreferencesKey("allow_read")
             private val KEY_ALLOW_MODIFY = booleanPreferencesKey("allow_modify")
 
