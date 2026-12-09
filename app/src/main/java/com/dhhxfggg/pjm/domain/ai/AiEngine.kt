@@ -44,6 +44,15 @@ data class AiMessage(
     val content: String,
     val toolCallId: String? = null,
     val toolName: String? = null,
+    /**
+     * 随这条消息一同发给模型的图片（工具看图时填入）。
+     *
+     * 与 [com.dhhxfggg.pjm.domain.ai.AiRequest.inputImage] 的区别：
+     * 后者是**用户本轮**的图，只在第一轮发；这里是**工具本轮取回**的图，
+     * 作为一条独立的多模态消息在工具结果之后回喂，本轮有效、不落库。
+     * 默认空，不影响现有消息。
+     */
+    val images: List<ToolImage> = emptyList(),
 ) {
     /**
      * 是不是「工具结果」消息。

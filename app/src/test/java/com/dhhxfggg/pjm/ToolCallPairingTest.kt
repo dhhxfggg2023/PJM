@@ -4,6 +4,7 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiMessage
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiTask
+import com.dhhxfggg.pjm.domain.ai.ToolImage
 import com.dhhxfggg.pjm.domain.ai.buildMessages
 import com.dhhxfggg.pjm.domain.ai.toMessage
 import kotlinx.serialization.json.jsonArray
@@ -266,6 +267,45 @@ class ToolCallPairingTest {
         // 那一条必须是图文数组，而不是纯文本
         val parts = userMessages.single().jsonObject["content"]!!.jsonArray
         assertEquals(2, parts.size)
+    }
+
+    /**
+     * 工具看图的结果：带 images 的消息渲染成一条多模态 user 消息，
+     * content 是「文字 + N 张图」的数组，模型能真正看到这些图。
+     */
+    @Test
+    fun toolImagesAreRenderedAsMultimodalUserMessage() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system prompt",
+                    history =
+                        listOf(
+                            AiMessage(
+                                role = "user",
+                                content = "以下是工具刚取回的图片",
+                                images =
+                                    listOf(
+                                        ToolImage(byteArrayOf(1, 2, 3), "image/png"),
+                                        ToolImage(byteArrayOf(4, 5, 6), "image/jpeg"),
+                                    ),
+                            ),
+                        ),
+                ),
+            ).jsonArray
+
+        val userMessages = messages.filter { it.jsonObject["role"]?.jsonPrimitive?.content == "user" }
+        assertEquals(1, userMessages.size)
+        val parts = userMessages.single().jsonObject["content"]!!.jsonArray
+        // 一段文字 + 两张图 = 3 个 part
+        assertEquals(3, parts.size)
+        assertEquals("text", parts[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("image_url", parts[1].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("image_url", parts[2].jsonObject["type"]!!.jsonPrimitive.content)
+        val imageUrlPart = parts[1].jsonObject["image_url"]!!.jsonObject
+        val url = imageUrlPart["url"]!!.jsonPrimitive.content
+        assertTrue(url.startsWith("data:image/png;base64,"))
     }
 
     /** 没有图时行为不变：文本仍是一条普通的纯文本 user 消息 */

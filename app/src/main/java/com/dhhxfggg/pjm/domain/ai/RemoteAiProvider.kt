@@ -10,6 +10,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -1044,12 +1045,18 @@ internal fun buildMessages(request: AiRequest): JsonArray {
             }
             // 遇到非工具消息：先把攒着的工具段整体冲出去
             flushTools(this)
-            add(
-                buildJsonObject {
-                    put("role", JsonPrimitive(message.role))
-                    put("content", JsonPrimitive(message.content))
-                },
-            )
+            if (message.images.isNotEmpty()) {
+                // 工具取回的图片：作为一条多模态 user 消息，content 是文本 + 多张图。
+                // 这样模型在看到工具文本结果后能真正"看见"这些图。
+                addMultimodalUser(this, message.content, message.images)
+            } else {
+                add(
+                    buildJsonObject {
+                        put("role", JsonPrimitive(message.role))
+                        put("content", JsonPrimitive(message.content))
+                    },
+                )
+            }
         }
         flushTools(this)
         // 本轮提问：有图时由下面的多模态分支**一并**发出，
@@ -1078,35 +1085,54 @@ internal fun buildMessages(request: AiRequest): JsonArray {
         request.inputImage?.let { bytes ->
             if (bytes.isEmpty()) return@let
             val mime = request.inputMimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
-            val dataUrl = "data:$mime;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-            add(
-                buildJsonObject {
-                    put("role", JsonPrimitive("user"))
-                    put(
-                        "content",
-                        buildJsonArray {
-                            // 文本部分只在本轮真带了文字时才加，避免出现一个空文本 part
-                            request.inputText?.takeIf { it.isNotBlank() }?.let { text ->
-                                add(
-                                    buildJsonObject {
-                                        put("type", JsonPrimitive("text"))
-                                        put("text", JsonPrimitive(text))
-                                    },
-                                )
-                            }
-                            add(
-                                buildJsonObject {
-                                    put("type", JsonPrimitive("image_url"))
-                                    put(
-                                        "image_url",
-                                        buildJsonObject { put("url", JsonPrimitive(dataUrl)) },
-                                    )
-                                },
-                            )
-                        },
-                    )
-                },
+            addMultimodalUser(
+                this,
+                request.inputText?.takeIf { it.isNotBlank() },
+                listOf(ToolImage(bytes, mime)),
             )
         }
     }
+}
+
+/**
+ * 追加一条多模态 user 消息：content 是 [文本] + 若干图片 part 的数组。
+ *
+ * 文本 + 图必须在同一条消息里 —— 拆成两条会让模型把它们当成先后两次发言。
+ * 图片用 `data:` URL 承载：本机资源柜图片没有可让服务端拉取的公网地址。
+ */
+private fun addMultimodalUser(
+    sink: JsonArrayBuilder,
+    text: String?,
+    images: List<ToolImage>,
+) {
+    sink.add(
+        buildJsonObject {
+            put("role", JsonPrimitive("user"))
+            put(
+                "content",
+                buildJsonArray {
+                    if (!text.isNullOrBlank()) {
+                        add(
+                            buildJsonObject {
+                                put("type", JsonPrimitive("text"))
+                                put("text", JsonPrimitive(text))
+                            },
+                        )
+                    }
+                    images.forEach { image ->
+                        val dataUrl = "data:${image.mimeType};base64," + android.util.Base64.encodeToString(image.bytes, android.util.Base64.NO_WRAP)
+                        add(
+                            buildJsonObject {
+                                put("type", JsonPrimitive("image_url"))
+                                put(
+                                    "image_url",
+                                    buildJsonObject { put("url", JsonPrimitive(dataUrl)) },
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+        },
+    )
 }

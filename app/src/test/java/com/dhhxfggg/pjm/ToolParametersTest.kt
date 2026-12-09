@@ -45,6 +45,27 @@ class ToolParametersTest {
         assertTrue(root["required"] == null)
     }
 
+    @Test
+    fun arraySchema_rendersItemsType() {
+        val schema =
+            ToolParameters.objectSchema(
+                properties =
+                    mapOf(
+                        "paths" to prop(ToolParameters.Type.ARRAY, "图片路径", items = ToolParameters.Type.STRING),
+                    ),
+            )
+        val properties = Json.parseToJsonElement(schema).jsonObject["properties"]!!.jsonObject
+        val prop = properties["paths"]!!.jsonObject
+        assertEquals("array", prop["type"]?.jsonPrimitive?.content)
+        val items = prop["items"]!!.jsonObject
+        assertEquals("string", items["type"]?.jsonPrimitive?.content)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun arrayWithoutItems_failsAtConstruction() {
+        prop(ToolParameters.Type.ARRAY, "没有元素类型")
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun required_referencesMissingProperty_failsAtConstruction() {
         ToolParameters.objectSchema(

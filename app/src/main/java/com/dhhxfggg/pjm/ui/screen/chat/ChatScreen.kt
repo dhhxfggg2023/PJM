@@ -1,7 +1,5 @@
 package com.dhhxfggg.pjm.ui.screen.chat
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +49,7 @@ import com.dhhxfggg.pjm.domain.ai.guessImageMime
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetPaths
+import com.dhhxfggg.pjm.domain.util.ImageBytes
 import com.dhhxfggg.pjm.ui.component.CabinetImagePickerDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
@@ -477,50 +476,8 @@ internal fun readImageBytes(
         runCatching {
             context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { it.readBytes() }
         }.getOrNull() ?: return null
-    return runCatching { shrinkImage(raw) }.getOrDefault(raw)
+    return ImageBytes.shrink(raw)
 }
-
-/** 按最长边采样解码并重新编码；已经是小图时原样返回 */
-private fun shrinkImage(raw: ByteArray): ByteArray {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
-    val longest = maxOf(bounds.outWidth, bounds.outHeight)
-    // 边界读不出来说明不是它能解的画面（比如某些 HEIC）——原样交给服务端判断
-    if (longest <= 0) return raw
-    if (longest <= MAX_IMAGE_EDGE) return raw
-    var sample = 1
-    while (longest / (sample * 2) >= MAX_IMAGE_EDGE) sample *= 2
-    val bitmap =
-        BitmapFactory.decodeByteArray(
-            raw,
-            0,
-            raw.size,
-            BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: return raw
-    val scaled =
-        if (maxOf(bitmap.width, bitmap.height) > MAX_IMAGE_EDGE) {
-            val ratio = MAX_IMAGE_EDGE.toFloat() / maxOf(bitmap.width, bitmap.height)
-            Bitmap
-                .createScaledBitmap(
-                    bitmap,
-                    (bitmap.width * ratio).toInt().coerceAtLeast(1),
-                    (bitmap.height * ratio).toInt().coerceAtLeast(1),
-                    true,
-                ).also { bitmap.recycle() }
-        } else {
-            bitmap
-        }
-    val out = java.io.ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-    scaled.recycle()
-    return out.toByteArray()
-}
-
-/** 发图前把最长边缩到这个像素数以内 */
-private const val MAX_IMAGE_EDGE = 1568
-
-/** 重新编码的 JPEG 质量 */
-private const val JPEG_QUALITY = 88
 
 /**
  * 待发送图片的来源。
@@ -550,11 +507,7 @@ internal sealed interface PendingImage {
 internal fun readCabinetImageBytes(
     context: android.content.Context,
     relativePath: String,
-): ByteArray? {
-    val file = CabinetPaths.getFileByRelativePath(context, relativePath)
-    val raw = runCatching { file.takeIf { it.exists() }?.readBytes() }.getOrNull() ?: return null
-    return runCatching { shrinkImage(raw) }.getOrDefault(raw)
-}
+): ByteArray? = ImageBytes.forModel(CabinetPaths.getFileByRelativePath(context, relativePath))
 
 /**
  * 顶栏：标题 + 当前模型与人格 + 会话列表入口 + 新建会话。

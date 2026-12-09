@@ -24,6 +24,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.RandomImageTool
 import com.dhhxfggg.pjm.domain.ai.tool.ReadWebPageTool
 import com.dhhxfggg.pjm.domain.ai.tool.SettingsReadTool
 import com.dhhxfggg.pjm.domain.ai.tool.SettingsWriteTool
+import com.dhhxfggg.pjm.domain.ai.tool.ViewCabinetImageTool
 import com.dhhxfggg.pjm.domain.ai.tool.WebSearchTool
 import dagger.Binds
 import dagger.Module
@@ -139,6 +140,7 @@ abstract class AppModule {
             // 联网：搜索 / 读网页（未配置时这两个工具不会出现在清单里）
             webSearchTool: WebSearchTool,
             readWebPageTool: ReadWebPageTool,
+            viewCabinetImageTool: ViewCabinetImageTool,
         ): AiToolRegistry =
             AiToolRegistry(
                 listOf(
@@ -147,6 +149,7 @@ abstract class AppModule {
                     cabinetRenameTool,
                     cabinetDeleteTool,
                     randomImageTool,
+                    viewCabinetImageTool,
                     logTool,
                     settingsReadTool,
                     settingsWriteTool,

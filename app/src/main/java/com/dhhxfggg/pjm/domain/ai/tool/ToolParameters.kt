@@ -22,12 +22,19 @@ object ToolParameters {
         INTEGER("integer"),
         NUMBER("number"),
         BOOLEAN("boolean"),
+        ARRAY("array"),
     }
 
     data class Property(
         val type: Type,
         val description: String,
-    )
+        /** ARRAY 的元素类型；非数组属性忽略 */
+        val items: Type? = null,
+    ) {
+        init {
+            require(type != Type.ARRAY || items != null) { "ARRAY 属性必须声明 items 元素类型" }
+        }
+    }
 
     /**
      * 构造一个 object schema。
@@ -49,6 +56,9 @@ object ToolParameters {
                     putJsonObject(name) {
                         put("type", JsonPrimitive(prop.type.wire))
                         put("description", JsonPrimitive(prop.description))
+                        if (prop.items != null) {
+                            putJsonObject("items") { put("type", JsonPrimitive(prop.items.wire)) }
+                        }
                     }
                 }
             }
@@ -66,4 +76,5 @@ object ToolParameters {
 internal fun prop(
     type: ToolParameters.Type,
     description: String,
-): ToolParameters.Property = ToolParameters.Property(type, description)
+    items: ToolParameters.Type? = null,
+): ToolParameters.Property = ToolParameters.Property(type, description, items)

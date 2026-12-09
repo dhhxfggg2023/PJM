@@ -262,6 +262,9 @@ class ChatService
             // 重复提案不再执行、也不再落库，直接判定「这轮没有任何新信息」，
             // 立刻进入收尾（不带 tools），避免把轮次白白烧光。
             val executed = mutableSetOf<String>()
+            // 工具本轮取回、还没回喂给模型的图片。
+            // 每次请求带上后即清空 —— 图片很贵，只在取回后的那一轮发一次。
+            val pendingToolImages = mutableListOf<ToolImage>()
 
             // 本轮全部调用的 token 累加器。
             //
@@ -294,7 +297,9 @@ class ChatService
                                 imageMimeType = if (round == 1) imageMimeType else null,
                                 currentText = if (round == 1) currentText else null,
                                 beforeId = beforeId,
-                            ),
+                                // 带上工具刚取回的图，构建请求后立即清空（只发这一轮）
+                                toolImages = pendingToolImages.toList(),
+                            ).also { pendingToolImages.clear() },
                         onDelta = onDelta,
                         toolsJson = toolsJson,
                     )
@@ -336,6 +341,9 @@ class ChatService
                         }
                         for (call in fresh) {
                             val envelope = runTool(call, gate)
+                            // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
+                            // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
+                            pendingToolImages.addAll(envelope.images)
                             chatDao.insertMessage(
                                 ChatMessageEntity(
                                     sessionId = sessionId,
@@ -543,6 +551,11 @@ class ChatService
             currentText: String? = null,
             /** 只用 id 小于它的历史；0 = 不限（重新生成时排除旧回答） */
             beforeId: Long = 0L,
+            /**
+             * 工具本轮取回的图片，作为一条独立的多模态 user 消息回喂。
+             * 由调用方在工具执行后传入、发一次即清空 —— 本轮有效，不落库。
+             */
+            toolImages: List<ToolImage> = emptyList(),
         ): AiRequest {
             // 倒序取最近若干条，再翻回正序：正序是模型需要的方向，
             // 而「最近」只能靠倒序 + LIMIT 取到 —— 正序 + LIMIT 拿到的是最早的。
@@ -572,6 +585,19 @@ class ChatService
                         add(AiMessage(role = AiTurn.ROLE_USER, content = it))
                     }
                     packed.items.forEach { add(it.toMessage()) }
+                    // 工具取回的图：作为一条独立的多模态 user 消息附在最后，
+                    // 让模型在看到工具文本结果的同时真正"看见"图片。
+                    // 用 user 而非 tool 角色：OpenAI 协议的 tool 消息 content 是纯文本，
+                    // 只有 user 消息能用 content 数组承载 image_url。
+                    if (toolImages.isNotEmpty()) {
+                        add(
+                            AiMessage(
+                                role = AiTurn.ROLE_USER,
+                                content = "以下是工具刚取回的图片，请结合它们回答上面的问题。",
+                                images = toolImages,
+                            ),
+                        )
+                    }
                 }
 
             val base =
