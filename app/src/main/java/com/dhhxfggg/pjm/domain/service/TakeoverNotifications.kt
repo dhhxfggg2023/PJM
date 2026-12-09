@@ -59,6 +59,9 @@ object TakeoverNotifications {
                 detail = context.getString(R.string.takeover_failure_text, uris.size),
                 tone = AppNoticeBus.Tone.Warning,
                 durationMs = 4500L,
+                // 带上真实 URI 列表：界面据此提供「重试删除」入口，
+                // 用户点进去能真正重试，而不是只看到一个没有出口的数字。
+                failedUris = uris.map { it.toString() },
             ),
         )
     }

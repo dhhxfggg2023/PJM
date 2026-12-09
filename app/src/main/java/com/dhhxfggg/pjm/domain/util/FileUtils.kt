@@ -791,6 +791,35 @@ object FileUtils {
         }
     }
 
+    /**
+     * 回查一个 URI 指向的文件是否仍然存在（系统删除对话框结束后使用）。
+     *
+     * `MediaStore.createDeleteRequest` 的结果只给 RESULT_OK，不携带逐项删除的列表；
+     * 但回调送达时删除已经完成。所以「用户实际删了哪几个」只能靠回查存在性判断：
+     * 已不存在 = 已删，仍存在 = 用户取消勾选。
+     *
+     * 查询失败一律按「仍存在」返回：宁可让账本保留一条可重试的失败记录，
+     * 也不能把没删掉的文件谎报成已删除（那样原件永远失去重试机会）。
+     */
+    fun uriStillExists(
+        context: Context,
+        uri: Uri,
+    ): Boolean {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return true
+            return File(path).exists()
+        }
+        if (uri.scheme != "content") return true
+        return try {
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { cursor ->
+                cursor.moveToFirst()
+            } ?: true
+        } catch (e: Exception) {
+            PjmLogger.w(TAG, "回查删除结果失败，按「仍存在」保守处理: $uri", e)
+            true
+        }
+    }
+
     private fun getPathFromUri(
         context: Context,
         uri: Uri,

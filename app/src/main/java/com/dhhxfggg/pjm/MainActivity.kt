@@ -16,6 +16,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.dhhxfggg.pjm.domain.service.SystemDeleteWriteback
+import com.dhhxfggg.pjm.domain.service.TakeoverNotifications
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PermissionManager
@@ -136,13 +138,38 @@ class MainActivity : ComponentActivity() {
             registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
                 if (res.resultCode == RESULT_OK) {
                     PjmLogger.i("MainActivity", "System delete confirmed by user")
-                    // 删除是在 Activity 侧走系统授权完成的，后台扫描引擎无从得知：
-                    // 不回写账本的话，设置页的「N 个文件删不掉」会一直挂着到 7 天后被清理，
-                    // 用户会以为刚才的删除没生效。
-                    markTakeoverDeletesResolved(deleteCandidateUris.orEmpty())
+                    // RESULT_OK 只表示用户批准了请求，不代表每个候选都被删：
+                    // 系统对话框允许逐项取消勾选，而结果 Intent 不携带逐项删除列表。
+                    // 回调送达时删除已完成，所以回查存在性才知道真正删了哪些（A-5）。
+                    val candidates = deleteCandidateUris.orEmpty()
+                    val appContext = applicationContext
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val partition =
+                            SystemDeleteWriteback.partition(candidates.map { it.toString() }) { uri ->
+                                FileUtils.uriStillExists(appContext, Uri.parse(uri))
+                            }
+                        val deletedUris = partition.deleted.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+                        val remainingUris = partition.remaining.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+                        if (deletedUris.isNotEmpty()) markTakeoverDeletesResolved(deletedUris)
+                        if (remainingUris.isNotEmpty()) {
+                            // 未删掉的保持 DELETE_FAILED，并给一条可点开重试的失败提示（A-4）
+                            TakeoverNotifications.notifyDeleteFailures(appContext, remainingUris)
+                        }
+                        withContext(Dispatchers.Main) {
+                            when {
+                                remainingUris.isEmpty() ->
+                                    AppNoticeBus.success(title = getString(R.string.toast_original_files_deleted))
+                                deletedUris.isEmpty() ->
+                                    AppNoticeBus.warning(title = getString(R.string.toast_delete_original_manual))
+                                else ->
+                                    AppNoticeBus.warning(
+                                        title = getString(R.string.toast_takeover_partial, candidates.size, deletedUris.size),
+                                    )
+                            }
+                        }
+                    }
                     deleteCandidateUris = null
                     deletePendingUris = null
-                    AppNoticeBus.success(title = getString(R.string.toast_original_files_deleted))
                 } else {
                     PjmLogger.w("MainActivity", "System delete rejected: ${res.resultCode}")
                     // 如果系统弹窗被拦截（Code 0），则从候选池激活 PJM 自定义确认框

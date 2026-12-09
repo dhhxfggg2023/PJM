@@ -118,6 +118,13 @@ internal fun MainActivityRoot(
             AppNoticeBus.consume(n)
             return@LaunchedEffect
         }
+        // 删除失败提示带真实 URI 列表：自动进入重试流程（点通知的本意就是「重试删除」），
+        // 直接走系统删除授权，不塞进自定义弹窗 —— content:// 在 Android 11+ 仍需系统授权。
+        if (n.failedUris.isNotEmpty()) {
+            val retryUris =
+                n.failedUris.mapNotNull { raw -> runCatching { Uri.parse(raw) }.getOrNull() }
+            if (retryUris.isNotEmpty()) deleteUris(retryUris)
+        }
         showNotice(
             PjmNotice(
                 title = n.title,

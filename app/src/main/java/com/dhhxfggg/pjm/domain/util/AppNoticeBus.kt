@@ -56,6 +56,11 @@ object AppNoticeBus {
          * 带上投递时刻，界面侧可以丢弃超过 [MAX_NOTICE_AGE_MS] 的提示。
          */
         val createdAt: Long = System.currentTimeMillis(),
+        /**
+         * 这条提示关联的「待重试删除」文件 URI。仅删除失败提示会填，
+         * 界面消费时据此提供重试入口；其余提示留空，不影响任何现有构造点。
+         */
+        val failedUris: List<String> = emptyList(),
     )
 
     /**
