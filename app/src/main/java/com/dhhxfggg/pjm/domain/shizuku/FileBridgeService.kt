@@ -20,12 +20,8 @@ import java.io.FileOutputStream
 class FileBridgeService : IFileBridgeService.Stub() {
     companion object {
         private const val TAG = "FileBridgeService"
-
-        /**
-         * 单目录 list 的条目上限，与 FileServerMain.LIST_MAX_ENTRIES 保持一致：
-         * 两条通道回传的是同一种数据结构，上限不同会让「换个通道就能炸」。
-         */
-        private const val LIST_MAX_ENTRIES = 4000
+        // 上限与线路格式由 PrivilegedProtocol 唯一持有（F-5）：
+        // 两条通道回传同一种数据结构，上限不同会让「换个通道就能炸」。
     }
 
     override fun listFiles(path: String): Array<String> {
@@ -40,18 +36,14 @@ class FileBridgeService : IFileBridgeService.Stub() {
             // Binder 的 1MB 事务上限，调用方拿到的是 TransactionTooLarge 或半截数组。
             // 超限时明确返回空数组并由调用方改走 walk（walk 有 20000 条上限且带截断标志）。
             val all = dir.listFiles()
-            if (all != null && all.size > LIST_MAX_ENTRIES) {
-                Log.w(TAG, "listFiles 条目过多(${all.size} > $LIST_MAX_ENTRIES)，请改用 walk: $path")
+            if (all != null && all.size > PrivilegedProtocol.LIST_MAX_ENTRIES) {
+                Log.w(TAG, "listFiles 条目过多(${all.size} > ${PrivilegedProtocol.LIST_MAX_ENTRIES})，请改用 walk: $path")
                 return emptyArray()
             }
             all
                 ?.mapNotNull { f ->
                     try {
-                        val type = if (f.isDirectory) "D" else "F"
-                        // 字段分隔符从 `|` 改为 NUL。`|` 是合法文件名字符，
-                        // 名字里带 `|` 时客户端按 `|` split 会静默切错（路径截断 + 大小变 0）。
-                        // 客户端见 ShizukuBridge.listFiles 的同名解析。
-                        "$type\u0000${f.name}\u0000${f.length()}"
+                        PrivilegedProtocol.encodeListEntry(f.isDirectory, f.name, f.length())
                     } catch (_: Exception) {
                         null
                     }
@@ -119,8 +111,16 @@ class FileBridgeService : IFileBridgeService.Stub() {
             Log.e(TAG, "deletePath 拒绝可疑路径: $path")
             return false
         }
+        // 字符串白名单挡不住 symlink：/storage/emulated/0/DCIM/link 指向 /data 时，
+        // 以 shell 身份 deleteRecursively() 会穿过白名单删到共享存储之外。
+        // 与 copyFile 对称，打开前用 canonicalPath 再校验一次解析后的真实落点。
+        val canonical = runCatching { File(path).canonicalPath }.getOrNull() ?: return false
+        if (!PrivilegedPaths.isSafeDeleteTarget(canonical)) {
+            Log.e(TAG, "deletePath 拒绝 symlink 越界: $path -> $canonical")
+            return false
+        }
         return try {
-            val f = File(path)
+            val f = File(canonical)
             if (!f.exists()) return true
             if (f.isDirectory) f.deleteRecursively() else f.delete()
         } catch (e: Exception) {

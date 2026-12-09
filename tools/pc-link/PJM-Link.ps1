@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 $script:Path = $PSCommandPath
 if ([string]::IsNullOrEmpty($script:Path)) { $script:Path = $MyInvocation.MyCommand.Path }
@@ -568,11 +568,12 @@ $pjmToken = $script:PjmToken
 
 # 手机端每次开启传输服务都会把令牌写到外部私有目录，PC 经 adb 读到 $script:PjmToken。
 # 电脑端服务（8788/8789）用它校验所有来自手机的请求。
-# 读不到令牌时保持放行（老手机端兼容），但写日志提示；读到后严格校验，不匹配直接 401。
+# 读不到令牌时拒绝（手机端 2.1.6+ 都会写令牌，没有兼容理由再放行）。
+# 匹配手机端的 fail-closed：宁可让用户重启一次传输服务，也不让回环服务在无鉴权状态下处理文件。
 function Test-PcRequestToken {
     param($Headers, [string]$TokenFromFastChannel = $null)
     $expected = $script:PjmToken
-    if ([string]::IsNullOrEmpty($expected)) { return $true }
+    if ([string]::IsNullOrEmpty($expected)) { return $false }
     $actual = $TokenFromFastChannel
     if ([string]::IsNullOrEmpty($actual) -and $null -ne $Headers) {
         $actual = [string]$Headers['X-PJM-Token']

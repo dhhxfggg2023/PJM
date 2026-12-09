@@ -12,6 +12,6 @@
     <!-- 阅读页临时页图 -->
     <cache-path name="reader_pages" path="reader_pages/" />
 
-    <!-- 外部私有目录（仅 getExternalFilesDir()，不是整个 /sdcard） -->
-    <external-files-path name="external_files" path="." />
+    <!-- 外部私有目录不交给 FileProvider：传输 token 与特权服务队列都落在那里，
+         分享功能实际只用上面的 files-path / cache-path，不需要这一条暴露面。 -->
 </paths>
