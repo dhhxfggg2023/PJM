@@ -15,17 +15,6 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.RegistryAiEngine
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
-import com.dhhxfggg.pjm.domain.ai.tool.CabinetDeleteTool
-import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadFileTool
-import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadTool
-import com.dhhxfggg.pjm.domain.ai.tool.CabinetRenameTool
-import com.dhhxfggg.pjm.domain.ai.tool.LogReadTool
-import com.dhhxfggg.pjm.domain.ai.tool.RandomImageTool
-import com.dhhxfggg.pjm.domain.ai.tool.ReadWebPageTool
-import com.dhhxfggg.pjm.domain.ai.tool.SettingsReadTool
-import com.dhhxfggg.pjm.domain.ai.tool.SettingsWriteTool
-import com.dhhxfggg.pjm.domain.ai.tool.ViewCabinetImageTool
-import com.dhhxfggg.pjm.domain.ai.tool.WebSearchTool
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -110,52 +99,14 @@ abstract class AppModule {
         ): RemoteAiProvider = RemoteAiProvider(context, providerStore)
 
         /**
-         * 组装 AI 工具目录。
+         * 提供空的能力注册表。
          *
-         * ### 为什么工具列表在这里组装而不是在注册表里
-         * 工具列表是**一份事实**，它有两个读者：注册表本身，和组装它的这里。
-         * 两处各写一份，迟早不一致（加了工具忘了改另一处）。
-         *
-         * ### 这份目录就是「AI 能做的一切」
-         * 设计约束是**目录完整**：凡是人能做的，AI 都要有对应工具；
-         * 「人要能设置约束范围」则由 [com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy]
-         * 在**同一份目录**上挂不同的审批档位实现 —— 不是两份能力清单。
-         *
-         * 加工具时只改这一处，闸门会按动作类别自动决定放行 / 要批准 / 拒绝。
+         * 注册表的**内容**不在这里装配：能力按包注册，装配点在
+         * [CapabilityModule]（谁提供包）与 [CapabilityBootstrap]（谁把它们注册进来）。
+         * 这里只负责给出那个唯一的实例。
          */
         @Provides
         @Singleton
-        fun provideAiToolRegistry(
-            // 资源柜：读元数据 / 读内容 / 改名 / 删除 / 随机取图
-            cabinetTool: CabinetReadTool,
-            cabinetReadFileTool: CabinetReadFileTool,
-            cabinetRenameTool: CabinetRenameTool,
-            cabinetDeleteTool: CabinetDeleteTool,
-            randomImageTool: RandomImageTool,
-            // 诊断日志
-            logTool: LogReadTool,
-            // 设置：读 / 写（含壁纸、主题、缩放）
-            settingsReadTool: SettingsReadTool,
-            settingsWriteTool: SettingsWriteTool,
-            // 联网：搜索 / 读网页（未配置时这两个工具不会出现在清单里）
-            webSearchTool: WebSearchTool,
-            readWebPageTool: ReadWebPageTool,
-            viewCabinetImageTool: ViewCabinetImageTool,
-        ): AiToolRegistry =
-            AiToolRegistry(
-                listOf(
-                    cabinetTool,
-                    cabinetReadFileTool,
-                    cabinetRenameTool,
-                    cabinetDeleteTool,
-                    randomImageTool,
-                    viewCabinetImageTool,
-                    logTool,
-                    settingsReadTool,
-                    settingsWriteTool,
-                    webSearchTool,
-                    readWebPageTool,
-                ),
-            )
+        fun provideAiToolRegistry(): AiToolRegistry = AiToolRegistry()
     }
 }

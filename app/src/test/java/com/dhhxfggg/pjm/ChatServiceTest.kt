@@ -21,7 +21,6 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
-import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import org.junit.After
@@ -162,7 +161,7 @@ class ChatServiceTest {
             ChatService(
                 chatDao = db.chatDao(),
                 providerRegistry = registry,
-                toolRegistry = AiToolRegistry(listOf(FakeTool())),
+                toolRegistry = registryWith(FakeTool()),
                 policyStore = policyStore,
                 personaStore = AiPersonaStore(context),
                 searchStore = SearchSettingsStore(context),
