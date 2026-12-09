@@ -47,8 +47,11 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.MarkdownContent
+import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.rememberMarkdownBlocks
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
@@ -448,11 +451,57 @@ internal fun MarkdownBody(
     onCopyCode: (String) -> Unit = {},
 ) {
     val blocks by rememberMarkdownBlocks(text)
+    val context = LocalContext.current
+    // AI 回复里的链接是不可信内容：点一下先弹卡显示完整 URL，用户确认再用浏览器打开。
+    var pendingLink by remember { mutableStateOf<String?>(null) }
+    val cannotOpenBrowserMsg = stringResource(R.string.chat_cannot_open_link)
+    val linkPromptMsg = stringResource(R.string.chat_open_link_prompt)
+
     MarkdownContent(
         blocks = blocks,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         onCopyCode = onCopyCode,
+        onLinkClick = { link ->
+            // 只放行 http/https，拦掉 javascript: 等危险协议
+            if (isOpenableHttpUrl(link)) pendingLink = link
+        },
     )
+
+    pendingLink?.let { url ->
+        PjmAeroDialog(
+            onDismissRequest = { pendingLink = null },
+            title = stringResource(R.string.chat_open_link_title),
+            confirmButton = {
+                PrimaryActionButton(
+                    text = stringResource(R.string.action_open),
+                    onClick = {
+                        pendingLink = null
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { AppNoticeBus.warning(title = cannotOpenBrowserMsg) }
+                    },
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { pendingLink = null },
+                )
+            },
+        ) {
+            Text(
+                text = "$linkPromptMsg\n$url",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 只放行 http/https 的绝对 URL；其余协议（javascript:/file:/data: 等）一律拒绝打开 */
+internal fun isOpenableHttpUrl(link: String): Boolean {
+    val uri = runCatching { android.net.Uri.parse(link) }.getOrNull() ?: return false
+    return uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
 }
 
 /** 把文本复制到剪贴板并提示 */

@@ -250,6 +250,9 @@
     <string name="chat_image_remove">Remove this image</string>
     <string name="chat_image_sent">Attached image</string>
     <string name="chat_image_read_failed">Could not read that image</string>
+    <string name="chat_open_link_title">Open link</string>
+    <string name="chat_open_link_prompt">The reply contains this link. Open it in a browser?</string>
+    <string name="chat_cannot_open_link">No app can open this link</string>
     <string name="chat_send">Send</string>
     <string name="chat_empty_title">Ask something</string>
     <string name="chat_empty_hint">Tap one to fill the input — edit it before sending</string>
