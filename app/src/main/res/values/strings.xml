@@ -261,6 +261,10 @@
     <string name="chat_new_session">新建会话</string>
     <string name="chat_input_hint">问点什么…</string>
     <string name="chat_pick_image">发图片</string>
+    <string name="chat_pick_from_album">从相册选</string>
+    <string name="chat_pick_from_cabinet">从资源柜选</string>
+    <string name="chat_cabinet_image_empty">资源柜里还没有图片</string>
+    <string name="chat_cabinet_image_end">已经到底了</string>
     <string name="chat_image_pending">待发送的图片</string>
     <string name="chat_image_attached">图片将随下一条消息发出</string>
     <string name="chat_image_remove">撤掉这张图</string>

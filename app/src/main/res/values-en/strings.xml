@@ -241,6 +241,10 @@
     <string name="chat_new_session">New conversation</string>
     <string name="chat_input_hint">Ask something…</string>
     <string name="chat_pick_image">Send an image</string>
+    <string name="chat_pick_from_album">Choose from album</string>
+    <string name="chat_pick_from_cabinet">Choose from cabinet</string>
+    <string name="chat_cabinet_image_empty">No images in the cabinet yet</string>
+    <string name="chat_cabinet_image_end">You\'ve reached the end</string>
     <string name="chat_image_pending">Image pending</string>
     <string name="chat_image_attached">The image goes out with your next message</string>
     <string name="chat_image_remove">Remove this image</string>

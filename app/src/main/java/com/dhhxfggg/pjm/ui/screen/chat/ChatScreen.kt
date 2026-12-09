@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,7 +47,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
+import com.dhhxfggg.pjm.domain.ai.guessImageMime
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetPaths
+import com.dhhxfggg.pjm.ui.component.CabinetImagePickerDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
@@ -90,9 +97,12 @@ fun ChatScreen(
     // 会觉得应用替自己说了话。
     var inputText by remember { mutableStateOf("") }
 
-    // 待发送的图片。存 URI（给预览用）+ 懒读的字节（发请求时才读）——
+    // 待发送的图片。只存来源（预览用）+ 懒读的字节（发请求时才读）——
     // 在这里就把字节读进内存会让大图一直占着内存，而用户可能选完又撤掉。
-    var pendingImageUri by remember { mutableStateOf<String?>(null) }
+    var pendingImage by remember { mutableStateOf<PendingImage?>(null) }
+    // 图片来源菜单 / 资源柜选图弹窗的开合
+    var imageSourceMenuOpen by remember { mutableStateOf(false) }
+    var cabinetPickerOpen by remember { mutableStateOf(false) }
     // 正在把图读成字节：读图期间挡住第二次发送
     var readingImage by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -103,7 +113,7 @@ fun ChatScreen(
 
     val imagePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            pendingImageUri = uri?.toString()
+            pendingImage = uri?.let { PendingImage.Album(it.toString()) }
         }
 
     // 当前模型能不能看图：服务端声明了不支持才隐藏入口。
@@ -317,19 +327,26 @@ fun ChatScreen(
                 // 发送按钮仍然可点 —— 连点两次会把同一张图发两遍。
                 // 所以读图期间先占住这个入口。
                 onSend = { payload ->
-                    val uri = pendingImageUri
-                    if (uri == null) {
+                    val image = pendingImage
+                    if (image == null) {
                         viewModel.send(payload)
                     } else if (!readingImage) {
                         readingImage = true
                         scope.launch {
                             try {
-                                val bytes = withContext(Dispatchers.IO) { readImageBytes(context, uri) }
+                                // MIME 一律按魔数判断：相册 URI 的后缀不可信，资源柜文件名是 UUID 无后缀。
+                                val bytes =
+                                    withContext(Dispatchers.IO) {
+                                        when (image) {
+                                            is PendingImage.Album -> readImageBytes(context, image.uri)
+                                            is PendingImage.Cabinet -> readCabinetImageBytes(context, image.relativePath)
+                                        }
+                                    }
                                 if (bytes == null) {
                                     AppNoticeBus.warning(title = readImageFailedMsg)
                                 } else {
-                                    pendingImageUri = null
-                                    viewModel.send(payload, bytes, mimeTypeOf(uri))
+                                    pendingImage = null
+                                    viewModel.send(payload, bytes, guessImageMime(bytes))
                                 }
                             } finally {
                                 readingImage = false
@@ -340,13 +357,46 @@ fun ChatScreen(
                 onStop = viewModel::stop,
                 onPickImage =
                     if (supportsVision) {
-                        { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        { imageSourceMenuOpen = true }
                     } else {
                         null
                     },
-                pendingImageUri = pendingImageUri,
-                onClearImage = { pendingImageUri = null },
+                pendingImageUri = pendingImage?.previewUri,
+                onClearImage = { pendingImage = null },
             )
+
+            // 图片来源菜单：相册 / 资源柜
+            DropdownMenu(
+                expanded = imageSourceMenuOpen,
+                onDismissRequest = { imageSourceMenuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_pick_from_album)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = iconPack.actionImage,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        imageSourceMenuOpen = false
+                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_pick_from_cabinet)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = iconPack.catImages,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        imageSourceMenuOpen = false
+                        cabinetPickerOpen = true
+                    },
+                )
+            }
 
             // 统计行放在输入框**下面**（整个聊天页的最后一行）：
             // 它是「当前会话的状态栏」，不属于对话内容 —— 压在输入框上方会把
@@ -382,6 +432,21 @@ fun ChatScreen(
                 showPersonaPicker = false
             },
             onDismiss = { showPersonaPicker = false },
+        )
+    }
+
+    if (cabinetPickerOpen) {
+        CabinetImagePickerDialog(
+            iconPack = iconPack,
+            onPick = { entity ->
+                pendingImage =
+                    PendingImage.Cabinet(
+                        relativePath = entity.relativePath,
+                        absolutePath = CabinetManager.getFileFromEntity(context, entity).absolutePath,
+                    )
+                cabinetPickerOpen = false
+            },
+            onDismiss = { cabinetPickerOpen = false },
         )
     }
 }
@@ -458,19 +523,38 @@ private const val MAX_IMAGE_EDGE = 1568
 private const val JPEG_QUALITY = 88
 
 /**
- * 按 URI 猜 MIME。
+ * 待发送图片的来源。
  *
- * 猜不出时退回 `image/jpeg`：绝大多数图都能被当 jpeg 解析，
- * 而猜一个空 MIME 会让服务端直接 400。
+ * 预览统一用一个可显示的地址：相册是 content URI，资源柜是磁盘文件绝对路径。
+ * 读字节时按来源走不同通道，但都复用同一套缩图逻辑。
  */
-internal fun mimeTypeOf(uri: String): String =
-    when (uri.substringAfterLast('.', "").lowercase()) {
-        "png" -> "image/png"
-        "webp" -> "image/webp"
-        "gif" -> "image/gif"
-        "heic", "heif" -> "image/heic"
-        else -> "image/jpeg"
+internal sealed interface PendingImage {
+    val previewUri: String
+
+    data class Album(
+        val uri: String,
+    ) : PendingImage {
+        override val previewUri: String = uri
     }
+
+    data class Cabinet(
+        val relativePath: String,
+        /** 磁盘绝对路径，由选图时带 context 算好，供 Coil 直接预览 */
+        val absolutePath: String,
+    ) : PendingImage {
+        override val previewUri: String = absolutePath
+    }
+}
+
+/** 从资源柜的相对路径读图并缩图；读不到时返回 null */
+internal fun readCabinetImageBytes(
+    context: android.content.Context,
+    relativePath: String,
+): ByteArray? {
+    val file = CabinetPaths.getFileByRelativePath(context, relativePath)
+    val raw = runCatching { file.takeIf { it.exists() }?.readBytes() }.getOrNull() ?: return null
+    return runCatching { shrinkImage(raw) }.getOrDefault(raw)
+}
 
 /**
  * 顶栏：标题 + 当前模型与人格 + 会话列表入口 + 新建会话。

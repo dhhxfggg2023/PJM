@@ -100,6 +100,12 @@ class F8ViewModelTest {
 
         override fun getFilesByCategory(category: String): Flow<List<FileEntity>> = flowOf(emptyList())
 
+        override suspend fun getFilesByCategoryPage(
+            category: String,
+            afterId: Long,
+            limit: Int,
+        ): List<FileEntity> = emptyList()
+
         override fun getFilesByCategoryAndSizeRange(
             category: String,
             minSize: Long,
