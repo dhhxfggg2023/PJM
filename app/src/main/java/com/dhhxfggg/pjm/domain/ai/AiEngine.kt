@@ -111,6 +111,24 @@ data class AiRequest(
         result = 31 * result + (inputImage?.contentHashCode() ?: 0)
         return result
     }
+
+    /** 这条请求是否携带图片（本轮输入图，或历史里工具取回的图） */
+    val hasImages: Boolean
+        get() = inputImage?.isNotEmpty() == true || history.any { it.images.isNotEmpty() }
+
+    /**
+     * 去掉所有图片、并追加一段说明后的请求。
+     *
+     * 模型/网关不支持视觉时用它重试：让模型基于文字正常回答，
+     * 并按 [visionNotice] 如实告诉用户它看不到图，不编造图片内容。
+     */
+    fun withoutImages(visionNotice: String): AiRequest =
+        copy(
+            prompt = "$prompt\n\n$visionNotice",
+            inputImage = null,
+            inputMimeType = null,
+            history = history.map { if (it.images.isEmpty()) it else it.copy(images = emptyList()) },
+        )
 }
 
 /**

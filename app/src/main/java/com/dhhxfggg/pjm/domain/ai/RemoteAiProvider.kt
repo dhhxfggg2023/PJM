@@ -135,6 +135,7 @@ class RemoteAiProvider(
             // 两条路径各自写一套请求装配，迟早出现「流式能用、非流式报错」这种
             // 只在某一种模式下复现的问题。这里只把 `stream` 强制关掉，其余完全一致。
             var last: AiResult = AiResult.Failed("请求没有发出去")
+            var lastRejected = false
             STREAM_VARIANTS.forEachIndexed { index, variant ->
                 val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
                 if (redundant) return@forEachIndexed
@@ -151,11 +152,12 @@ class RemoteAiProvider(
                     )
                 val attempt = callOnce(config, body, stream = false) {}
                 last = attempt.result
+                lastRejected = attempt.rejected
                 if (last is AiResult.Success) return@withContext last
                 if (!attempt.rejected) return@withContext last
                 PjmLogger.w(TAG, "请求被服务端拒绝（${attempt.status}），降级重试：${variant.label} → 下一档")
             }
-            last
+            retryWithoutVision(config, request, {}, last, lastRejected)
         }
 
     /**
@@ -189,6 +191,7 @@ class RemoteAiProvider(
                 return@withContext AiResult.Unavailable("尚未配置 AI 服务")
             }
             var last: AiResult = AiResult.Failed("请求没有发出去")
+            var lastRejected = false
             STREAM_VARIANTS.forEachIndexed { index, variant ->
                 // 「去掉工具」这一档在没有工具清单时与上一档完全一样，跳过免得白跑
                 val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
@@ -205,12 +208,48 @@ class RemoteAiProvider(
                     )
                 val attempt = callOnce(config, body, variant.stream, onDelta)
                 last = attempt.result
+                lastRejected = attempt.rejected
                 if (last is AiResult.Success) return@withContext last
                 if (!attempt.rejected) return@withContext last
                 PjmLogger.w(TAG, "请求被服务端拒绝（${attempt.status}），降级重试：${variant.label} → 下一档")
             }
-            last
+            retryWithoutVision(config, request, onDelta, last, lastRejected)
         }
+
+    /**
+     * 视觉能力降级：请求带图、但所有档位都被服务端明确拒绝（4xx）时，
+     * 去掉图片用最保守的非流式请求再试一次，让模型基于文字回答并如实说明看不到图。
+     *
+     * ### 为什么只处理 4xx
+     * 网络断开、超时、5xx 的 `rejected=false` —— 去掉图片也救不回来，
+     * 不能把它误判成「模型不支持看图」。那些错误原样返回给用户。
+     * 只有服务端明确说「这个请求我不收」（4xx）才可能是视觉格式不被支持。
+     */
+    private suspend fun retryWithoutVision(
+        config: ResolvedConfig,
+        request: AiRequest,
+        onDelta: (String) -> Unit,
+        last: AiResult,
+        lastRejected: Boolean,
+    ): AiResult {
+        if (!shouldRetryWithoutVision(last, lastRejected, request)) return last
+        val stripped = request.withoutImages(VISION_UNAVAILABLE_NOTICE)
+        val body =
+            buildRequestBody(
+                model = config.model,
+                request = stripped,
+                stream = false,
+                toolsJson = null,
+                reasoningEffort = null,
+                includeUsage = false,
+                withMaxTokens = false,
+            )
+        val attempt = callOnce(config, body, stream = false, onDelta = {})
+        return when (attempt.result) {
+            is AiResult.Success -> attempt.result
+            else -> last // 无图重试也失败：保留原来那条更具体的错误
+        }
+    }
 
     /**
      * 一次请求的尝试结果。
@@ -825,6 +864,16 @@ class RemoteAiProvider(
     companion object {
         const val ID = "remote-openai-compatible"
 
+        /**
+         * 视觉降级时注入 system 的声明。
+         *
+         * 明确要求模型如实说明看不到图，而不是凭文字上下文编造图片内容 ——
+         * 用户需要知道「这个模型看不了图、可换支持视觉的模型」，而不是收到一段幻觉描述。
+         */
+        private const val VISION_UNAVAILABLE_NOTICE =
+            "注意：当前模型无法查看图片。请如实告诉用户你看不到随消息附带的图片，" +
+                "建议换用支持视觉的模型，不要根据文件名或上下文编造图片里的内容。"
+
         /** 请求体是 JSON */
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val TAG = "RemoteAiProvider"
@@ -1136,3 +1185,15 @@ private fun addMultimodalUser(
         },
     )
 }
+
+/**
+ * 是否该做「去掉图片」的降级重试。
+ *
+ * 三个条件缺一不可：请求确实带图、服务端明确拒绝（4xx）、且之前确实失败了。
+ * 网络错误/超时/5xx 的 [lastRejected] 是 false，不会被误判成「模型不支持看图」。
+ */
+internal fun shouldRetryWithoutVision(
+    last: AiResult,
+    lastRejected: Boolean,
+    request: AiRequest,
+): Boolean = last !is AiResult.Success && lastRejected && request.hasImages
