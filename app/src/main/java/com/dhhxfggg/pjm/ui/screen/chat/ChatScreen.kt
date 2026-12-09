@@ -254,14 +254,15 @@ fun ChatScreen(
                                         MessageBubble(
                                             message = item.message,
                                             iconPack = iconPack,
+                                            hideReasoning = item.hideReasoning,
                                             onRegenerate = viewModel::regenerate,
                                             onCopyCode = copyCode,
                                             onLoadImage = viewModel::imageOf,
                                         )
 
-                                    is ChatDisplayItem.ToolGroup ->
-                                        ToolResultGroup(
-                                            messages = item.messages,
+                                    is ChatDisplayItem.RoundProcess ->
+                                        RoundProcessBlock(
+                                            item = item,
                                             iconPack = iconPack,
                                         )
                                 }

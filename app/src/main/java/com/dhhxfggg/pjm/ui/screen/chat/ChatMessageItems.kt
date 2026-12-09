@@ -77,6 +77,8 @@ import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 internal fun MessageBubble(
     message: ChatMessageEntity,
     iconPack: IconPack,
+    /** 思考过程已被收进整轮摘要，气泡里不再重复显示 */
+    hideReasoning: Boolean = false,
     onRegenerate: (Long) -> Unit = {},
     onCopyCode: (String) -> Unit = {},
     /** 按文件名读一张聊天附图的字节；库里只存文件名，字节要按需读 */
@@ -228,7 +230,7 @@ internal fun MessageBubble(
                 //
                 // 拆成两张卡 + 卡间距之后，「上面是附加信息、下面是正文」
                 // 的层级靠形状就能立住，不依赖分隔线这种弱信号。
-                message.reasoning?.takeIf { it.isNotBlank() }?.let { reasoning ->
+                message.reasoning?.takeIf { it.isNotBlank() && !hideReasoning }?.let { reasoning ->
                     ReasoningBlock(reasoning = reasoning, iconPack = iconPack)
                     Spacer(Modifier.height(6.dp))
                 }

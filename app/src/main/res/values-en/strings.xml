@@ -792,6 +792,9 @@
     <string name="chat_tool_lines">%1$d lines</string>
     <string name="chat_tool_group">Tool %1$s results · %2$d runs</string>
     <string name="chat_tool_group_item">Run %1$d / %2$d</string>
+    <string name="chat_round_process">%1$d steps this round · expand to view</string>
+    <string name="chat_round_step_reasoning">Reasoning</string>
+    <string name="chat_round_step_tool">Tool %1$s</string>
     <string name="chat_usage_prompt">↑%1$d</string>
     <string name="chat_usage_completion">↓%1$d</string>
     <string name="chat_usage_cached">↑%1$d (%2$d cached)</string>

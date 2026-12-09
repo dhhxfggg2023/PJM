@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.ui.screen.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,8 +35,9 @@ import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 /**
  * 聊天列表里的一行。
  *
- * 消息本身是一种；连续的同名工具回执合成 [ToolGroup] 是另一种 ——
- * 否则一次排查能连出十行「工具 read_app_log 的结果」，整屏都是壳。
+ * 一轮 = 一条 user 提问 + 其后所有工具回执 + 最终 assistant 回答。
+ * 一轮里若用了工具或产生了思考过程，这些内容收成 [RoundProcess] 一行摘要，
+ * 放在回答气泡上方；点开才看每一步。回答正文本身始终正常显示。
  */
 internal sealed interface ChatDisplayItem {
     /** LazyColumn 的稳定 key */
@@ -46,83 +46,94 @@ internal sealed interface ChatDisplayItem {
     /** LazyColumn 的 contentType（结构不同的项不能复用） */
     val contentType: String
 
-    /** 单独一条消息 */
+    /** 单独一条消息（user 或 assistant） */
     data class Single(
         val message: ChatMessageEntity,
+        /** 这条 assistant 的思考过程已被收进 RoundProcess，气泡里不再重复显示 */
+        val hideReasoning: Boolean = false,
     ) : ChatDisplayItem {
         override val key: String = "m-${message.id}"
         override val contentType: String = message.role
     }
 
-    /** 连续的同名工具回执 */
-    data class ToolGroup(
-        val toolName: String,
-        val messages: List<ChatMessageEntity>,
+    /** 一轮里的过程：工具回执 + 思考过程，折叠成一行 */
+    data class RoundProcess(
+        val tools: List<ChatMessageEntity>,
+        val reasoning: String?,
+        /** 用于稳定 key 与 rememberSaveable：这一轮回答的 id（可能暂无回答） */
+        val anchorId: Long,
     ) : ChatDisplayItem {
-        override val key: String = "tg-${messages.first().id}"
-        override val contentType: String = "tool-group"
+        override val key: String = "rp-$anchorId"
+        override val contentType: String = "round-process"
+
+        val stepCount: Int get() = tools.size + if (reasoning.isNullOrBlank()) 0 else 1
     }
 }
 
 /**
- * 把消息列表里**连续且同名**的工具回执合成一组。
+ * 按「轮」分组消息。
  *
- * 只合成紧挨着的同一种工具：中间夹了别的东西就断开 ——
- * 否则「先查清单、再看日志、又查清单」会被合成一组，
- * 时间的先后顺序就丢了。
+ * 一轮从一条 user 消息开始，到下一个 user 之前结束。轮内的工具回执与
+ * assistant 的思考过程合成一条 [RoundProcess]，回答正文仍是 [Single]。
+ * 信息一条不丢，但多步排查时不再有十几行折叠壳占满屏幕。
  */
 internal fun groupToolRuns(messages: List<ChatMessageEntity>): List<ChatDisplayItem> {
     val out = mutableListOf<ChatDisplayItem>()
-    var run = mutableListOf<ChatMessageEntity>()
-    var runName: String? = null
+    var tools = mutableListOf<ChatMessageEntity>()
+    var reasoning: String? = null
+    var assistant: ChatMessageEntity? = null
+    var anchor = 0L
 
-    fun flushRun() {
-        if (run.isEmpty()) return
-        val name = runName
-        if (name != null && run.size > 1) {
-            out.add(ChatDisplayItem.ToolGroup(toolName = name, messages = run.toList()))
-        } else {
-            run.forEach { out.add(ChatDisplayItem.Single(it)) }
+    fun flushRound() {
+        val answer = assistant
+        val hasProcess = tools.isNotEmpty() || !reasoning.isNullOrBlank()
+        if (hasProcess) {
+            out.add(ChatDisplayItem.RoundProcess(tools.toList(), reasoning, anchor))
         }
-        run = mutableListOf()
-        runName = null
+        if (answer != null) {
+            out.add(ChatDisplayItem.Single(answer, hideReasoning = hasProcess))
+        }
+        tools = mutableListOf()
+        reasoning = null
+        assistant = null
+        anchor = 0L
     }
 
     messages.forEach { message ->
-        val isTool = message.role == ChatViewModel.ROLE_TOOL
-        if (isTool) {
-            val name = message.toolName.orEmpty()
-            if (runName != null && runName != name) flushRun()
-            runName = name
-            run.add(message)
-        } else {
-            flushRun()
-            out.add(ChatDisplayItem.Single(message))
+        when (message.role) {
+            ChatViewModel.ROLE_USER -> {
+                flushRound()
+                out.add(ChatDisplayItem.Single(message))
+            }
+            ChatViewModel.ROLE_TOOL -> {
+                if (anchor == 0L) anchor = message.id
+                tools.add(message)
+            }
+            else -> { // assistant
+                if (anchor == 0L) anchor = message.id
+                assistant = message
+                if (!message.reasoning.isNullOrBlank()) reasoning = message.reasoning
+            }
         }
     }
-    flushRun()
+    flushRound()
     return out
 }
 
 /**
- * 一组连续的同名工具回执。
+ * 一轮过程的折叠行：默认只占一行「本轮执行了 N 步」。
  *
- * 折叠时只占一行「工具 read_app_log ×10」；展开后按顺序列出每一段的原始输出。
- * 每段仍各自限高可滚 —— 一次贴几百行会把列表撑爆。
+ * 展开后按时间顺序列出思考过程与每一次工具回执，每段各自限高可滚 ——
+ * 一次贴几百行日志仍不会把列表撑爆。
  */
 @Composable
-internal fun ToolResultGroup(
-    messages: List<ChatMessageEntity>,
+internal fun RoundProcessBlock(
+    item: ChatDisplayItem.RoundProcess,
     iconPack: IconPack,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // 用 rememberSaveable 而不是 remember：这张卡在 LazyColumn 里，
-    // 滚出屏幕后会被回收、组合被销毁 —— 普通 remember 会跟着丢掉状态，
-    // 用户滚回来时卡片已经自己折上了（表现为「无缘无故自己关闭」）。
-    // LazyColumn 按 item key 提供了 saveable 容器，所以这里的展开状态
-    // 能跨回收存活，并且只在真的换了这一组（key 变）时才重置。
-    var expanded by rememberSaveable(messages.first().id) { mutableStateOf(false) }
-    val toolName = messages.first().toolName.orEmpty()
+    // 用 rememberSaveable：LazyColumn 回收后展开状态要保留，换轮（key 变）才重置。
+    var expanded by rememberSaveable(item.key) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Surface(
@@ -146,43 +157,62 @@ internal fun ToolResultGroup(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = stringResource(R.string.chat_tool_group, toolName, messages.size),
+                    text = stringResource(R.string.chat_round_process, item.stepCount),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         if (expanded) {
-            messages.forEachIndexed { index, message ->
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.chat_tool_group_item, index + 1, messages.size),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
-                )
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = AppShapes.inner,
-                    color = scheme.surface.copy(alpha = 0.82f),
-                    border = BorderStroke(0.5.dp, scheme.outlineVariant),
-                ) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        color = scheme.onSurfaceVariant,
-                        modifier =
-                            Modifier
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+            Spacer(Modifier.height(4.dp))
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 8.dp)) {
+                item.reasoning?.takeIf { it.isNotBlank() }?.let { text ->
+                    ProcessStep(
+                        label = stringResource(R.string.chat_round_step_reasoning),
+                        text = text,
+                    )
+                }
+                item.tools.forEach { tool ->
+                    ProcessStep(
+                        label = stringResource(R.string.chat_round_step_tool, tool.toolName.orEmpty()),
+                        text = tool.content,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProcessStep(
+    label: String,
+    text: String,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = AppShapes.inner,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(8.dp),
+            )
         }
     }
 }

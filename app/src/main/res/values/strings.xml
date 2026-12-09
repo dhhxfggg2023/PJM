@@ -803,6 +803,9 @@
     <string name="chat_tool_lines">%1$d 行</string>
     <string name="chat_tool_group">工具 %1$s 的结果 · 共 %2$d 次</string>
     <string name="chat_tool_group_item">第 %1$d / %2$d 次</string>
+    <string name="chat_round_process">本轮执行了 %1$d 步 · 展开查看</string>
+    <string name="chat_round_step_reasoning">思考过程</string>
+    <string name="chat_round_step_tool">工具 %1$s</string>
     <!-- token 用量：输入 / 输出。带轮数时提醒这是多步工具调用的固有成本 -->
     <string name="chat_usage_prompt">↑%1$d</string>
     <string name="chat_usage_completion">↓%1$d</string>
