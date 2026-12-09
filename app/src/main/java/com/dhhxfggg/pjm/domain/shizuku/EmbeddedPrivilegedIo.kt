@@ -123,12 +123,8 @@ object EmbeddedPrivilegedIo {
         }
     }
 
-    /** 简易文件信息 */
-    data class FileInfo(
-        val name: String,
-        val size: Long,
-        val isDirectory: Boolean,
-    )
+    /** 简易文件信息：格式与上限由 PrivilegedProtocol 唯一持有（F-5） */
+    typealias FileInfo = PrivilegedFileInfo
 
     /**
      * 获取共享 IO 目录（app 外部私有目录下，shell 也可读写）。
@@ -301,10 +297,7 @@ object EmbeddedPrivilegedIo {
             .lineSequence()
             .mapNotNull { line ->
                 if (line.isEmpty()) return@mapNotNull null
-                runCatching {
-                    val parts = line.split('\u0000')
-                    if (parts.size >= 2) FileInfo(parts[1], parts.getOrNull(2)?.toLongOrNull() ?: 0L, parts[0] == "D") else null
-                }.getOrNull()
+                runCatching { PrivilegedProtocol.parseListEntry(line) }.getOrNull()
             }.toList()
     }
 
@@ -403,11 +396,8 @@ object EmbeddedPrivilegedIo {
         val result = HashMap<String, Long>(payload.length / 48 + 16)
         payload.lineSequence().forEach { line ->
             if (line.isEmpty()) return@forEach
-            // 需要 F / 路径 / 大小 三段；目录项（D）在 walk 里不会出现，出现也忽略
-            val p = line.split('\u0000')
-            if (p.size >= 3 && p[0] == "F") {
-                result[p[1]] = p[2].toLongOrNull() ?: 0L
-            }
+            // 只认 F 记录；目录项（D）在 walk 里不会出现，出现也忽略
+            PrivilegedProtocol.parseWalkEntry(line)?.let { (path, size) -> result[path] = size }
         }
         return result
     }

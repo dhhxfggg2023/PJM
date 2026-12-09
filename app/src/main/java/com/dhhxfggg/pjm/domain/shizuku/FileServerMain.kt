@@ -50,7 +50,7 @@ object FileServerMain {
      * 超过就返回 `ERR` 而不是**静默截断** —— 截断会让调用方拿到一份"看起来完整、
      * 实际缺文件"的列表，那种错误比慢得多更糟。调用方收到 ERR 会退回逐目录遍历。
      */
-    private const val WALK_MAX_ENTRIES = 20000
+    private const val WALK_MAX_ENTRIES = PrivilegedProtocol.WALK_MAX_ENTRIES
 
     /**
      * 单目录 list 的条目上限。
@@ -59,7 +59,7 @@ object FileServerMain {
      * 一层目录超过这个数量几乎是「下载缓存根目录」这种极端情况，此时应改走 walk。
      * 重点是**不要**把几万行拼成一条响应：那会直接撑爆 Binder 事务。
      */
-    internal const val LIST_MAX_ENTRIES = 4000
+    internal const val LIST_MAX_ENTRIES = PrivilegedProtocol.LIST_MAX_ENTRIES
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -175,7 +175,7 @@ object FileServerMain {
                         stack.addLast(c to depth + 1)
                     } else {
                         if (out.size >= WALK_MAX_ENTRIES) return out to true
-                        out.add("F\u0000${c.absolutePath}\u0000${c.length()}")
+                        out.add(PrivilegedProtocol.encodeWalkEntry(c.absolutePath, c.length()))
                     }
                 } catch (_: Exception) {
                     // 单个条目读不到（权限/竞态）不应中断整棵树
@@ -300,8 +300,7 @@ object FileServerMain {
                                     children
                                         ?.mapNotNull { f ->
                                             try {
-                                                val type = if (f.isDirectory) "D" else "F"
-                                                "$type\u0000${f.name}\u0000${f.length()}"
+                                                PrivilegedProtocol.encodeListEntry(f.isDirectory, f.name, f.length())
                                             } catch (_: Exception) {
                                                 null
                                             }

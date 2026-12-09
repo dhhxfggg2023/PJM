@@ -264,7 +264,7 @@ object ShizukuBridge {
     // 统一入口：优先内置特权服务（无需 Shizuku App），其次 Shizuku API，最后返回 null。
 
     /** 简易文件信息（复用 EmbeddedPrivilegedIo.FileInfo） */
-    typealias FileInfo = EmbeddedPrivilegedIo.FileInfo
+    typealias FileInfo = PrivilegedFileInfo
 
     /**
      * 列出目录内容（shell 身份）。
@@ -287,16 +287,7 @@ object ShizukuBridge {
             // Shizuku 回退
             withService { svc ->
                 svc.listFiles(path)?.mapNotNull { line ->
-                    try {
-                        val parts = line.split('\u0000')
-                        if (parts.size >= 2) {
-                            FileInfo(parts[1], parts.getOrNull(2)?.toLongOrNull() ?: 0L, parts[0] == "D")
-                        } else {
-                            null
-                        }
-                    } catch (_: Exception) {
-                        null
-                    }
+                    runCatching { PrivilegedProtocol.parseListEntry(line) }.getOrNull()
                 }
             }
         }
@@ -344,16 +335,7 @@ object ShizukuBridge {
     private suspend fun listEntriesViaService(path: String): List<FileInfo>? =
         withService { svc ->
             svc.listFiles(path)?.mapNotNull { line ->
-                try {
-                    val parts = line.split('\u0000')
-                    if (parts.size >= 2) {
-                        FileInfo(parts[1], parts.getOrNull(2)?.toLongOrNull() ?: 0L, parts[0] == "D")
-                    } else {
-                        null
-                    }
-                } catch (_: Exception) {
-                    null
-                }
+                runCatching { PrivilegedProtocol.parseListEntry(line) }.getOrNull()
             }
         }
 
