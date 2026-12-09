@@ -43,7 +43,12 @@ class LogReadTool
         override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
 
         override val parameters: String =
-            """{"type":"object","properties":{"lines":{"type":"integer","description":"读末尾多少行，默认 100，上限 500"},"keyword":{"type":"string","description":"只保留含该关键字的行（可选）"}}}"""
+            ToolParameters.objectSchema(
+                mapOf(
+                    "lines" to prop(ToolParameters.Type.INTEGER, "读末尾多少行，默认 100，上限 500"),
+                    "keyword" to prop(ToolParameters.Type.STRING, "只保留含该关键字的行（可选）"),
+                ),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val lines =

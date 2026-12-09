@@ -157,9 +157,23 @@ object CryptoUtils {
             }
         }
 
-        // Kotlin 兜底实现，只在 libpjm.so 加载失败时执行。
-        // 刻意写成最直白的形式便于人工审计：与 native 的「铺密钥流块 + 64 位异或」数学等价
-        // （同一位置使用同一密钥字节），模式一致性由 CryptoRoundTripTest 保证。
+        transformBytesKotlinInPlace(b, off, len, startIndex, mode)
+    }
+
+    /**
+     * Kotlin 实现，刻意写成最直白的形式便于人工审计。
+     *
+     * 与 native 的「铺密钥流块 + 64 位异或」数学等价（同一位置使用同一密钥字节）。
+     * 抽成独立函数是为了让设备端 parity 测试能直接比对两条路径，
+     * 而不必依赖 `isNativeAvailable` 的私有状态。
+     */
+    internal fun transformBytesKotlinInPlace(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+        startIndex: Long,
+        mode: KeyStreamMode,
+    ) {
         val keyLen = XOR_KEY.size
         var currentPos = startIndex
         when (mode) {
@@ -180,6 +194,17 @@ object CryptoUtils {
                 }
             }
         }
+    }
+
+    /** 直接调用 JNI 实现，供设备端 parity 测试确认 native 真的可用（不吞异常、不回退）。 */
+    internal fun transformBytesNativeForTest(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+        startIndex: Long,
+        mode: KeyStreamMode,
+    ) {
+        transformBytesNative(b, off, len, XOR_KEY, startIndex, mode.ordinal)
     }
 
     /** 返回 XOR 密钥的副本 */

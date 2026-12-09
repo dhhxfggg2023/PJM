@@ -71,7 +71,10 @@ class ReadWebPageTool
         override val actionClass: AiActionClass = AiActionClass.SEARCH
 
         override val parameters: String =
-            """{"type":"object","properties":{"url":{"type":"string","description":"要读的网页地址，必须是 http/https 链接"}},"required":["url"]}"""
+            ToolParameters.objectSchema(
+                mapOf("url" to prop(ToolParameters.Type.STRING, "要读的网页地址，必须是 http/https 链接")),
+                required = listOf("url"),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val raw =

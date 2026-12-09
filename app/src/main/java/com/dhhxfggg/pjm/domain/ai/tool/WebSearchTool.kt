@@ -73,7 +73,13 @@ class WebSearchTool
         override val actionClass: AiActionClass = AiActionClass.SEARCH
 
         override val parameters: String =
-            """{"type":"object","properties":{"query":{"type":"string","description":"检索词"},"max_results":{"type":"integer","description":"最多返回多少条结果，默认 5，范围 1-10"}},"required":["query"]}"""
+            ToolParameters.objectSchema(
+                mapOf(
+                    "query" to prop(ToolParameters.Type.STRING, "检索词"),
+                    "max_results" to prop(ToolParameters.Type.INTEGER, "最多返回多少条结果，默认 5，范围 1-10"),
+                ),
+                required = listOf("query"),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val query =

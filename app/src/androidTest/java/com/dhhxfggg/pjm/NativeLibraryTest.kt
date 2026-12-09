@@ -18,7 +18,7 @@ import java.io.ByteArrayOutputStream
  * 在开发和 CI 环境里**从未被执行过**，它的边界校验、密钥流对齐算错了也无人察觉。
  *
  * 本用例把这条通道变成门禁：设备上没有可用的 libpjm.so 就直接失败。
- * 只覆盖「库能加载 + 加解密往返」；逐字节等价性由 CryptoNativeParityTest 保证。
+ * 只覆盖「库能加载 + 加解密往返」；两条路径的逐字节等价性由 [CryptoNativeParityTest] 保证。
  */
 @RunWith(AndroidJUnit4::class)
 class NativeLibraryTest {

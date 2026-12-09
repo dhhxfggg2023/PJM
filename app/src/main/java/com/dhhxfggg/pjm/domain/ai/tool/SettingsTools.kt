@@ -30,7 +30,7 @@ class SettingsReadTool
 
         override val actionClass: AiActionClass = AiActionClass.READ_META
 
-        override val parameters: String = """{"type":"object","properties":{}}"""
+        override val parameters: String = ToolParameters.empty()
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val s = settingsManager.settings.first()
@@ -92,7 +92,13 @@ class SettingsWriteTool
         override val actionClass: AiActionClass = AiActionClass.SETTINGS
 
         override val parameters: String =
-            """{"type":"object","properties":{"key":{"type":"string","description":"设置键名"},"value":{"type":"string","description":"新值（布尔用 true/false，数值直接写数字）"}},"required":["key","value"]}"""
+            ToolParameters.objectSchema(
+                mapOf(
+                    "key" to prop(ToolParameters.Type.STRING, "设置键名"),
+                    "value" to prop(ToolParameters.Type.STRING, "新值（布尔用 true/false，数值直接写数字）"),
+                ),
+                required = listOf("key", "value"),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val key =

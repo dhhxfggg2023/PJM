@@ -49,7 +49,13 @@ class CabinetReadFileTool
         override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
 
         override val parameters: String =
-            """{"type":"object","properties":{"path":{"type":"string","description":"库内相对路径（来自 list_cabinet 返回的 path 字段）"},"maxChars":{"type":"integer","description":"最多返回多少字符，默认 4000"}},"required":["path"]}"""
+            ToolParameters.objectSchema(
+                mapOf(
+                    "path" to prop(ToolParameters.Type.STRING, "库内相对路径（来自 list_cabinet 返回的 path 字段）"),
+                    "maxChars" to prop(ToolParameters.Type.INTEGER, "最多返回多少字符，默认 4000"),
+                ),
+                required = listOf("path"),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val path =

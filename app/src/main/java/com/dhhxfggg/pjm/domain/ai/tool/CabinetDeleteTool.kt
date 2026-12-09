@@ -37,7 +37,13 @@ class CabinetDeleteTool
         override val actionClass: AiActionClass = AiActionClass.DELETE
 
         override val parameters: String =
-            """{"type":"object","properties":{"path":{"type":"string","description":"库内相对路径"},"confirmedName":{"type":"string","description":"要删除文件的显示名，用于二次核对"}},"required":["path","confirmedName"]}"""
+            ToolParameters.objectSchema(
+                mapOf(
+                    "path" to prop(ToolParameters.Type.STRING, "库内相对路径"),
+                    "confirmedName" to prop(ToolParameters.Type.STRING, "要删除文件的显示名，用于二次核对"),
+                ),
+                required = listOf("path", "confirmedName"),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val path =

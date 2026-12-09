@@ -32,7 +32,12 @@ class CabinetReadTool
         override val actionClass: AiActionClass = AiActionClass.READ_META
 
         override val parameters: String =
-            """{"type":"object","properties":{"category":{"type":"string","description":"分类名；省略则列出全部分类"},"limit":{"type":"integer","description":"最多返回多少条，默认 50"}}}"""
+            ToolParameters.objectSchema(
+                mapOf(
+                    "category" to prop(ToolParameters.Type.STRING, "分类名；省略则列出全部分类"),
+                    "limit" to prop(ToolParameters.Type.INTEGER, "最多返回多少条，默认 50"),
+                ),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val category =

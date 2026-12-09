@@ -31,7 +31,13 @@ class CabinetRenameTool
         override val actionClass: AiActionClass = AiActionClass.WRITE_CONTENT
 
         override val parameters: String =
-            """{"type":"object","properties":{"path":{"type":"string","description":"库内相对路径"},"newName":{"type":"string","description":"新的显示名"}},"required":["path","newName"]}"""
+            ToolParameters.objectSchema(
+                mapOf(
+                    "path" to prop(ToolParameters.Type.STRING, "库内相对路径"),
+                    "newName" to prop(ToolParameters.Type.STRING, "新的显示名"),
+                ),
+                required = listOf("path", "newName"),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val path =
@@ -93,7 +99,9 @@ class RandomImageTool
         override val actionClass: AiActionClass = AiActionClass.READ_META
 
         override val parameters: String =
-            """{"type":"object","properties":{"category":{"type":"string","description":"分类，默认 images"}}}"""
+            ToolParameters.objectSchema(
+                mapOf("category" to prop(ToolParameters.Type.STRING, "分类，默认 images")),
+            )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val category =
