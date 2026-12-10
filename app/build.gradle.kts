@@ -269,6 +269,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
     implementation(libs.coil.svg)
+    implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
 
     // 图片缩放/手势（Telephoto：双指缩放、双击、惯性、与 pager 的嵌套滚动）

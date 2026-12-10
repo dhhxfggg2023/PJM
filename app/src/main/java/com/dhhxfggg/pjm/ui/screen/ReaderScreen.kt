@@ -47,8 +47,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.reader.BookDocument
+import com.dhhxfggg.pjm.domain.reader.BookLoadFailure
+import com.dhhxfggg.pjm.domain.reader.BookLoadResult
 import com.dhhxfggg.pjm.domain.reader.BookLoader
 import com.dhhxfggg.pjm.domain.reader.Paginator
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.StagedProgressBar
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
@@ -129,7 +132,11 @@ fun ReaderScreen(
     val bookmarkKey = remember(fileKey) { "bm2_" + fileKey }
 
     var book by remember(file.absolutePath) { mutableStateOf<BookDocument?>(null) }
-    var loadFailed by remember(file.absolutePath) { mutableStateOf(false) }
+    // 加载失败的原因（null = 没失败）。
+    //
+    // 记原因而不只是一个布尔，是为了给出**不同的下一步动作**：
+    // 「格式不支持」该换应用，「文件损坏」该重新拿，「有 DRM」换应用也没用。
+    var loadFailure by remember(file.absolutePath) { mutableStateOf<BookLoadFailure?>(null) }
     // 可用视口尺寸：直接量根容器，而不是读 Configuration（分屏/悬浮窗下 Configuration 会偏大）
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var viewportWidthPx by remember { mutableIntStateOf(0) }
@@ -216,9 +223,17 @@ fun ReaderScreen(
     // 1) 解析：格式识别 + 章节识别 + 编码判定都在 IO 线程完成
     LaunchedEffect(file.absolutePath) {
         cleanStalePageCaches(context)
-        val loaded = withContext(Dispatchers.IO) { BookLoader.load(file) }
-        book = loaded
-        loadFailed = loaded == null
+        val loaded = withContext(Dispatchers.IO) { BookLoader.loadWithReason(file) }
+        when (loaded) {
+            is BookLoadResult.Success -> {
+                book = loaded.book
+                loadFailure = null
+            }
+            is BookLoadResult.Failure -> {
+                book = null
+                loadFailure = loaded.reason
+            }
+        }
     }
 
     val currentBook = book
@@ -235,8 +250,15 @@ fun ReaderScreen(
 
     // 渲染用样式 = 测量样式 + 首行缩进。
     //
-    // 首行缩进只把每段第一行的**起点**右移，不改变行数与行高，
-    // 因此分页测量继续用不带缩进的 [style]（改缩进不会触发整本重排）。
+    // ### 首行缩进会改变行数
+    //
+    // Android 的排版对首行缩进是**减宽**，不是「右移起点」：
+    // `StaticLayout` 里 `firstWidth -= sp[i].getLeadingMargin(true)`，
+    // 第一行的可用宽度因此少了缩进那么多 —— 段落可能因此多占一行。
+    //
+    // 所以分页测量必须把缩进算进去（见下面的 firstLineIndentPx），
+    // 否则分页会算得偏乐观：每页底部溢出一点，最后一段被顶到可视区外。
+    //
     // 中文小说惯例是缩进两字，所以按当前字号换算成 sp，而不是固定 dp ——
     // 字号调大时缩进跟着变大，才对得上「两字」的视觉宽度。
     val paragraphStyle =
@@ -248,10 +270,10 @@ fun ReaderScreen(
             }
         }
 
-    // 2) 分页：字号/行距/边距/屏幕尺寸/可用高度任一变化都重排（带防抖）
+    // 2) 分页：字号/行距/边距/屏幕尺寸/可用高度/首行缩进任一变化都重排（带防抖）
     //
-    // 刻意**不含** indentEm：首行缩进是段落级属性，只把每段第一行的**起点**右移，
-    // 行数与每行高度都不变 —— 把它放进 key 会让用户改缩进时整本白重排一遍。
+    // 含 indentEm：首行缩进会减少首行可用宽度，从而改变段落行数。
+    // 不含它的话，改缩进后分页边界与实际排版对不上。
     LaunchedEffect(
         currentBook,
         fontSize,
@@ -260,6 +282,7 @@ fun ReaderScreen(
         viewportWidthPx,
         viewportHeightPx,
         topInsetDp,
+        indentEm,
     ) {
         val document = currentBook ?: return@LaunchedEffect
         if (viewportHeightPx <= 0 || viewportWidthPx <= 0) return@LaunchedEffect
@@ -310,6 +333,7 @@ fun ReaderScreen(
                     marginDp,
                     viewportWidthPx,
                     viewportHeightPx - with(density) { topInsetDp.toPx() }.toInt(),
+                    indentEm,
                 ),
             )
         val cached = withContext(Dispatchers.IO) { readPageCache(cacheFile, paragraphs.size) }
@@ -337,8 +361,21 @@ fun ReaderScreen(
         // 只有标点落在断行边界时才精确构建 StaticLayout）。整本行数按字号与页宽缓存，
         // 行距变化可直接复用，不必从头排版。
         val textSizePx = with(density) { fontSize.sp.toPx() }
-        // 缓存 key 只含影响断行的因素：字号与页宽。行距/边距/主题变化都不需要重算行数。
-        val measureCacheKey = "s" + textSizePx.toInt() + "w" + measureWidth
+        // 缓存 key 只含影响断行的因素：字号、页宽、首行缩进。
+        // 行距/边距/主题变化都不需要重算行数。
+        //
+        // 缩进**必须**进 key：首行缩进会减少首行可用宽度，从而改变行数。
+        // 不进的话，用户改了缩进后拿到的还是「按无缩进算的行数」，
+        // 每页底部会溢出一点，页码与实际内容也对不上。
+        val measureCacheKey = "s" + textSizePx.toInt() + "w" + measureWidth + "i" + indentEm
+        // 首行缩进的像素宽度：Android 对首行缩进是**减宽**
+        // （StaticLayout: firstWidth -= getLeadingMargin(true)），不是右移起点。
+        val firstLineIndentPx =
+            if (indentEm > 0) {
+                with(density) { (indentEm * fontSize).sp.toPx().toInt() }
+            } else {
+                0
+            }
         val heights = FloatArray(paragraphs.size)
 
         // 先查整本缓存：行距/主题切换时这里直接命中，零次断行
@@ -370,6 +407,7 @@ fun ReaderScreen(
                         measureWidth,
                         lineCache,
                         measureCacheKey,
+                        firstLineIndentPx,
                     )
                 for (index in from until to) {
                     lines[index] = estimator.measure(paragraphs[index])
@@ -525,10 +563,14 @@ fun ReaderScreen(
         // 页内容不再预切片：渲染时用 pageStarts 现切（subList 零拷贝）
         val book = currentBook
         when {
-            loadFailed ->
+            loadFailure != null ->
                 ReaderMessage(
-                    text = stringResource(R.string.reader_load_failed),
+                    text = stringResource(readerFailureMessageRes(loadFailure!!)),
                     color = Color(theme.foreground),
+                    actionText = stringResource(R.string.reader_open_with_other_app),
+                    onAction = {
+                        FileUtils.openFileWithSystemApp(context, file)
+                    },
                 )
             currentBook == null || pageCount == null ->
                 ReaderLoading(
@@ -872,3 +914,19 @@ fun ReaderScreen(
         )
     }
 }
+
+/**
+ * 加载失败原因对应的文案。
+ *
+ * 每种原因给一句「用户接下来该做什么」，而不是只描述发生了什么。
+ * 合成一句「打不开」时，用户无法判断该换应用、该重下、还是该找没加密的版本。
+ */
+private fun readerFailureMessageRes(reason: BookLoadFailure): Int =
+    when (reason) {
+        BookLoadFailure.UNSUPPORTED_FORMAT -> R.string.reader_fail_unsupported_format
+        BookLoadFailure.FILE_UNREADABLE -> R.string.reader_fail_unreadable
+        BookLoadFailure.CORRUPTED -> R.string.reader_fail_corrupted
+        BookLoadFailure.DRM_PROTECTED -> R.string.reader_fail_drm
+        BookLoadFailure.FIXED_LAYOUT -> R.string.reader_fail_fixed_layout
+        BookLoadFailure.DECODE_FAILED -> R.string.reader_fail_decode
+    }

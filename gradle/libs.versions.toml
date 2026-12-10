@@ -126,6 +126,9 @@ coil-video = { group = "io.coil-kt.coil3", name = "coil-video", version.ref = "c
 # SVG 解码器：IMAGE_EXT 一直声明支持 svg，但没有这个解码器时 SVG 会显示成空白 ——
 # 声明支持却打不开，比不声明更糟。
 coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil" }
+# 动图解码器：IMAGE_EXT 声明支持 gif/webp/heic，但动图不是默认启用的 ——
+# 没有这个解码器时 GIF 只显示第一帧，动图 WebP 也退化成静态图。
+coil-gif = { group = "io.coil-kt.coil3", name = "coil-gif", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 
 # ---- JSON ----

@@ -10,6 +10,8 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
 import coil3.request.allowHardware
 import coil3.request.crossfade
@@ -78,6 +80,29 @@ class MainApplication :
 
         /** 是否开启 7z 兼容层支持 */
         const val IS_SEVEN_ZIP_ENABLED: Boolean = true
+
+        /**
+         * 清空 Coil 的图片内存缓存。
+         *
+         * Coil 3 不提供「后台时把内存缓存降到 0%」的构建期开关
+         * （3.5.0 的 [coil3.ImageLoader.Builder] 上没有这个方法），
+         * 所以在内存压力回调里直接清 —— 效果等价，且不用等 Coil 升版本。
+         *
+         * 为什么必须自己清：Coil 的默认策略是**后台不驱逐**任何内存缓存条目，
+         * 而本应用带一个 mediaPlayback 前台服务（音频播放）——
+         * 有前台服务时进程停在 IMPORTANCE_FOREGROUND_SERVICE，
+         * 系统根本不会发 TRIM_MEMORY_UI_HIDDEN，
+         * 于是图片内存缓存（可用堆的 25%）在整个播放期间都留着不释放。
+         *
+         * 磁盘缓存不动：它是持久化的，重建要读盘，内存压力下重建比留着更糟。
+         *
+         * @param app 应用实例（取 Coil 单例要一个 Context）
+         */
+        fun clearImageMemoryCache(app: Application) {
+            runCatching {
+                SingletonImageLoader.get(app).memoryCache?.clear()
+            }
+        }
     }
 
     /**
@@ -132,6 +157,16 @@ class MainApplication :
                 // SVG 解码：IMAGE_EXT 里一直声明支持 svg，但没有这个解码器时
                 // SVG 会显示成空白 —— 「声明支持却打不开」比不声明更糟。
                 add(SvgDecoder.Factory())
+                // 动图解码：GIF 与动图 WebP 不是 Coil 的默认解码器，
+                // 缺了它们时 GIF 只显示第一帧 —— 同样是「声明支持却打不开」。
+                //
+                // AnimatedImageDecoder 走系统的 ImageDecoder，**API 28+**；
+                // 更低的版本用 GifDecoder（纯 Kotlin 实现，任何版本都能用）。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(AnimatedImageDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
             }.allowHardware(enable = true)
             .crossfade(enable = false)
             .build()
@@ -158,7 +193,7 @@ class MainApplication :
         registerActivityLifecycleCallbacks(PjmActivityCallbacks())
         // 发现页 ExoPlayer 池从不响应系统内存压力。onTrimMemory 时回收：
         // 空闲实例 release、在用实例只 stop（见 DiscoveryPlayerPool.trimMemory）。
-        registerComponentCallbacks(PjmMemoryCallbacks())
+        registerComponentCallbacks(PjmMemoryCallbacks(this))
 
         // 安装全局崩溃捕获：未捕获异常写入 error 日志，便于事后定位
         PjmLogger.installCrashHandler()
@@ -378,14 +413,22 @@ class MainApplication :
     }
 
     /**
-     * 系统内存压力回调：回收发现页 ExoPlayer。
+     * 系统内存压力回调：回收发现页 ExoPlayer 与 Coil 内存缓存。
      *
      * 只在应用不可见（UI_HIDDEN 及更严重）时回收：trimMemory() 会 stop 正在使用的实例，
      * 前台可见时调用会直接打断用户正在看的视频。
+     *
+     * 持有 Application 引用是为了清 Coil 内存缓存（取单例需要一个 Context）。
+     * Application 的生命周期与进程一致，不构成泄漏。
      */
-    private class PjmMemoryCallbacks : ComponentCallbacks2 {
+    private class PjmMemoryCallbacks(
+        private val app: Application,
+    ) : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
-            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) DiscoveryPlayerPool.trimMemory()
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                DiscoveryPlayerPool.trimMemory()
+                clearImageMemoryCache(app)
+            }
         }
 
         override fun onLowMemory() {
@@ -393,6 +436,7 @@ class MainApplication :
             // 前台可见时调用等于「看视频看到一半被系统内存回调打断」，
             // 因此这里只回收空闲池，不动在用实例。
             DiscoveryPlayerPool.releaseIdle()
+            clearImageMemoryCache(app)
         }
 
         override fun onConfigurationChanged(newConfig: Configuration) = Unit

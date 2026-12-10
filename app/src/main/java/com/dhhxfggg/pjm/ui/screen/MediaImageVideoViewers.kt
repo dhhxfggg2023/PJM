@@ -35,6 +35,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.PlaybackPositionStore
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.VideoControlBar
 import com.dhhxfggg.pjm.ui.component.VideoSurface
@@ -127,7 +128,11 @@ internal fun VideoPager(
         ) { page ->
             val entity = files.getOrNull(page) ?: return@VerticalPager
             val file = remember(entity.relativePath) { CabinetManager.getFileFromEntity(context, entity) }
-            VideoPage(file = file, isActive = pagerState.settledPage == page)
+            VideoPage(
+                file = file,
+                relativePath = entity.relativePath,
+                isActive = pagerState.settledPage == page,
+            )
         }
         val title =
             files
@@ -142,6 +147,7 @@ internal fun VideoPager(
 @Composable
 internal fun VideoPage(
     file: File,
+    relativePath: String,
     isActive: Boolean,
 ) {
     val context = LocalContext.current
@@ -158,8 +164,26 @@ internal fun VideoPage(
                 prepare()
                 playWhenReady = false
             }
+        // 续播：从上次离开的位置接着播。
+        //
+        // seek 放在 prepare 之后、起播之前：播放器复用了池里的实例，
+        // 先 seek 再 prepare 的话，prepare 会把播放位置重置回 0。
+        PlaybackPositionStore.positionOf(context, relativePath)?.let { resumeAt ->
+            runCatching { p.seekTo(resumeAt) }
+        }
         exoPlayer = p
         onDispose {
+            // 离开时记下当前位置，下次从这儿继续。
+            //
+            // 只在「确实播过一段」时才有意义（positionOf 会忽略过短的位置）。
+            runCatching {
+                PlaybackPositionStore.save(
+                    context = context,
+                    relativePath = relativePath,
+                    positionMs = p.currentPosition.coerceAtLeast(0L),
+                    durationMs = p.duration.takeIf { it > 0L } ?: 0L,
+                )
+            }
             DiscoveryPlayerPool.release(p)
             exoPlayer = null
         }

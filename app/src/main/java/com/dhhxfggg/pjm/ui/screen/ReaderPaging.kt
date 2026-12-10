@@ -73,9 +73,10 @@ internal fun readerCacheKey(
     marginDp: Int,
     widthDp: Int,
     heightDp: Int,
+    indentEm: Int = 0,
 ): String =
     listOf(
-        "v8",
+        "v9",
         readerFileKey(file.absolutePath),
         file.length(),
         file.lastModified(),
@@ -84,6 +85,9 @@ internal fun readerCacheKey(
         marginDp,
         widthDp,
         heightDp,
+        // 首行缩进会改变段落行数（首行可用宽度变窄），必须进 key：
+        // 不进的话改了缩进后拿到的还是旧缩进下的分页边界。
+        indentEm,
     ).joinToString("-")
 
 internal fun readerCacheFile(

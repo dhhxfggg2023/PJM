@@ -144,13 +144,42 @@ internal fun ReaderLoading(
     }
 }
 
+/**
+ * 居中的提示文字。
+ *
+ * @param actionText 可选的行动按钮文案（例如「用其它应用打开」）。
+ *   加载失败时给一个能改变局面的动作，比只说一句「打不开」有用 ——
+ *   用户下一步该做什么，不该由他自己猜。
+ */
 @Composable
 internal fun ReaderMessage(
     text: String,
     color: Color,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, color = color.copy(alpha = 0.75f), fontSize = 13.sp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 32.dp),
+        ) {
+            Text(
+                text = text,
+                color = color.copy(alpha = 0.75f),
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
+            if (actionText != null && onAction != null) {
+                Spacer(Modifier.height(12.dp))
+                // 阅读器有自己的配色（纸黄/护眼/夜间…），不跟主题走，
+                // 所以前景色显式给阅读器当前的文字色。
+                TextActionButton(
+                    text = actionText,
+                    onClick = onAction,
+                    contentColor = color,
+                )
+            }
+        }
     }
 }
 
