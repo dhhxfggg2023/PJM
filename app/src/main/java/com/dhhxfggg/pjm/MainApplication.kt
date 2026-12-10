@@ -26,7 +26,6 @@ import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
-import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.FingerprintBackfill
@@ -163,14 +162,6 @@ class MainApplication :
 
         // 安装全局崩溃捕获：未捕获异常写入 error 日志，便于事后定位
         PjmLogger.installCrashHandler()
-
-        // 缓存失效回调注入（#32）：
-        // domain 层的 CabinetTasks 不该直接依赖 data 层的 CategoryListCache
-        // （分层倒置）。由这里 —— 知道具体缓存实现的一方 —— 注入动作。
-        CabinetTasks.onCacheInvalidate = {
-            com.dhhxfggg.pjm.data.repository.CategoryListCache
-                .invalidate()
-        }
 
         // 初始化 Shizuku 桥接（检测服务/授权状态，用于突破 Android/data 访问限制）
         ShizukuBridge.init(this)

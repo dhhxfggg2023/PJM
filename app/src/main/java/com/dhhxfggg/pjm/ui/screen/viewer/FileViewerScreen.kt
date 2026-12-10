@@ -704,6 +704,14 @@ internal fun FileViewerScreen(
                 showBatchDeleteConfirmDialog = false
                 fileViewModel.setBatchMode(false)
                 selected = emptySet()
+                // 挂在 applicationScope 而不是 rememberCoroutineScope：
+                // 用户点完删除常常立刻退出这个页面，页面级的 scope 会随组合销毁而取消，
+                // 删到一半停住 —— 一半文件没了、一半还在，索引也得重扫。
+                // 放到进程级 scope 上让删除完整跑完。
+                //
+                // 任务占位（tryBeginOperation）的释放走 deleteFiles 的 finally，
+                // 只有进程被杀才会留下；而占位本身只存在于进程内存里，进程结束就一起没了，
+                // 不存在「下次启动被幽灵占位挡住」。
                 MainApplication.applicationScope.launch { fileViewModel.deleteFiles(checked) }
             },
         )

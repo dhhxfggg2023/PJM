@@ -133,11 +133,18 @@ class CabinetMaintenanceController(
         }
     }
 
-    fun syncDatabase() {
+    /**
+     * 重建索引。
+     *
+     * @param onFinished 结束回调：true = 重建完成，false = 失败或被杀。默认空实现 ——
+     *   单纯「点一下重建」不需要知道结果，而「修复后重新校验」必须等它真的结束。
+     */
+    fun syncDatabase(onFinished: (Boolean) -> Unit = {}) {
         scope.launch {
             // 同一任务防连点，不同任务可并行
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_SYNC)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
+                onFinished(false)
                 return@launch
             }
             CabinetManager.registerTaskJob(CabinetManager.TASK_SYNC, currentCoroutineContext().job)
@@ -153,7 +160,9 @@ class CabinetMaintenanceController(
                 CabinetManager.updateProgress(1.0f, app.getString(R.string.status_sync_complete), taskId = CabinetManager.TASK_SYNC)
                 delay(800.milliseconds)
                 CabinetManager.clearProgress(CabinetManager.TASK_SYNC)
+                onFinished(true)
             } catch (e: CancellationException) {
+                onFinished(false)
                 throw e
             } catch (e: Throwable) {
                 // 必须接住：viewModelScope 没有 CoroutineExceptionHandler，只靠 try/finally 时
@@ -161,6 +170,7 @@ class CabinetMaintenanceController(
                 // IO 错误与 OOM 都真实存在。
                 PjmLogger.e("CabinetMaintenance", "重建索引失败: ${e.javaClass.simpleName}", e as? Exception)
                 CabinetManager.updateProgress(0f, app.getString(R.string.error_processing_failed, e.message.orEmpty()), taskId = CabinetManager.TASK_SYNC, isError = true)
+                onFinished(false)
             } finally {
                 CabinetManager.endOperation(CabinetManager.TASK_SYNC)
             }
@@ -268,27 +278,29 @@ class CabinetMaintenanceController(
      * 否则弹窗关闭后界面毫无变化，用户只能猜 —— 「不完整但没有真实解决办法」
      * 说的就是这件事。
      *
-     * @param onResult 重新校验的结果；null 表示校验没跑成
+     * ### 为什么要区分「超时」与「失败」
+     * 两者对用户意味着完全不同的下一步：超时是「还没跑完，等一会儿自己会好」，
+     * 失败是「这条路走不通，别在这儿反复点」。以前两种情况都只回 null，
+     * 界面只能说一句「检查未完成」，用户分不清该等还是该换个办法，只能重复点击。
+     *
+     * @param onResult 重新校验的结果；[RepairOutcome] 明确说明没跑成时是哪一种
      */
-    fun syncDatabaseThenRecheck(onResult: (Map<String, List<FileEntity>>?) -> Unit) {
-        syncDatabase()
-        // 重建索引是异步的（内部自己起协程、自己占任务锁）。这里轮询等它跑完，
-        // 而不是直接重查：直接重查会和重建索引抢同一批文件，且校验跑在旧索引上。
-        scope.launch {
-            // 最多等 3 分钟。重建索引要读几千个文件，但「等到天荒地老」也不行 ——
-            // 超时就如实报「校验未完成」，不假装成功。
-            val deadline = System.currentTimeMillis() + 3 * 60 * 1000L
-            while (CabinetManager.activeTasks.value.any { it.taskId == CabinetManager.TASK_SYNC && it.isActive }) {
-                if (System.currentTimeMillis() > deadline) {
-                    PjmLogger.w("CabinetMaintenance", "重建索引超时，跳过重新校验")
-                    onResult(null)
-                    return@launch
-                }
-                delay(200.milliseconds)
+    fun syncDatabaseThenRecheck(onResult: (RepairOutcome) -> Unit) {
+        // 直接等重建索引的回调，而不是轮询进度列表：
+        // 那个列表在任务收尾时会被 endOperation 立刻移除，轮询窗口里根本看不到错误标志，
+        // 「重建失败」与「重建还在跑」在轮询视角下一样，只能等它超时。
+        syncDatabase { ok ->
+            if (!ok) {
+                onResult(RepairOutcome.Failed)
+                return@syncDatabase
             }
             // 索引刚写完，稍等一拍让数据库事务落盘，避免校验读到中间态
-            delay(300.milliseconds)
-            checkIntegrity(onResult)
+            scope.launch {
+                delay(300.milliseconds)
+                checkIntegrity { results ->
+                    onResult(if (results == null) RepairOutcome.CheckFailed else RepairOutcome.Done(results))
+                }
+            }
         }
     }
 
@@ -387,4 +399,30 @@ class CabinetMaintenanceController(
          */
         private val DUP_STAGE_BOUNDS = listOf(0.45f, 0.75f, 0.92f, 1f)
     }
+}
+
+/**
+ * 「立即修复」的结局。
+ *
+ * ### 为什么要分两种失败
+ * 它们对用户意味着不同的下一步，混成一个「没成功」只能让用户反复点：
+ * - [Failed]：重建索引本身失败（IO 错误、空间不足）—— 再点一次也是同样结果，
+ *   该去看日志或腾空间；
+ * - [CheckFailed]：索引重建好了，但随后的校验跑不成（任务被别的操作占着）——
+ *   等一会儿再点「检查完整性」就行。
+ *
+ * 只有这两种：重建索引跑太久不算失败。进度卡上有取消按钮，用户想停就停；
+ * 「等太久」不该由代码替他判断，也不该编一个假的超时结局出来。
+ */
+sealed interface RepairOutcome {
+    /** 重建 + 重新校验都跑完了，这是最新一次校验的结果 */
+    data class Done(
+        val results: Map<String, List<FileEntity>>,
+    ) : RepairOutcome
+
+    /** 重建索引失败 */
+    data object Failed : RepairOutcome
+
+    /** 重建成功，但随后的重新校验跑不成 */
+    data object CheckFailed : RepairOutcome
 }

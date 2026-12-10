@@ -134,16 +134,31 @@ class ThumbnailSyncManager
                     return false
                 }
 
-            // 1) 清理孤儿缩略图：白名单只含视频对应的文件名
+            // 1) 列一次目录，同时得到「哪些缩略图存在」与「哪些是孤儿」。
+            //
+            // 孤儿清理与「判缺失」本来都在目录清单里，没必要分开算：
+            // 判缺失曾经走逐条 hasThumbnail（每条一次 stat），视频上千条时
+            // 就是上千次多余的系统调用，而这个后台任务的目标恰恰是降低 IO。
+            val thumbNames = videos.mapTo(HashSet(videos.size * 2)) { ThumbnailCache.thumbName(it) }
+            val existingNames = HashSet<String>(videos.size * 2)
+            // 目录列举失败时退回逐条判：漏判会让已有的缩略图被当成缺失重新生成一遍
+            // （解码成本远高于一次 stat），所以宁可多 stat 也不能误判。
+            var listed = false
             try {
-                val validNames = videos.map { ThumbnailCache.thumbName(it) }.toHashSet()
-                ThumbnailCache.thumbDir(context).listFiles()?.forEach { f ->
-                    // 跳过正在写入的临时文件（<name>.<uuid>.tmp）：并发生成时删除它会让本次写入失败
-                    if (f.name.endsWith(".tmp")) return@forEach
-                    if (f.name !in validNames) {
-                        try {
-                            f.delete()
-                        } catch (_: Exception) {
+                val files = ThumbnailCache.thumbDir(context).listFiles()
+                if (files != null) {
+                    listed = true
+                    files.forEach { f ->
+                        val name = f.name
+                        // 跳过正在写入的临时文件（<name>.<uuid>.tmp）：并发生成时删除它会让本次写入失败
+                        if (name.endsWith(".tmp")) return@forEach
+                        if (name in thumbNames) {
+                            if (f.length() > 0) existingNames.add(name)
+                        } else {
+                            try {
+                                f.delete()
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                 }
@@ -174,8 +189,14 @@ class ThumbnailSyncManager
                 }
             }
 
-            // 2) 只处理缺缩略图的视频，数量在几十到一千量级
-            val missing = videos.filter { !ThumbnailCache.hasThumbnail(context, it) }
+            // 2) 只处理缺缩略图的视频，数量在几十到一千量级。
+            // 判据来自上面那次目录清单，不再逐条 stat；列举失败时退回逐条判。
+            val missing =
+                if (listed) {
+                    videos.filter { ThumbnailCache.thumbName(it) !in existingNames }
+                } else {
+                    videos.filter { !ThumbnailCache.hasThumbnail(context, it) }
+                }
             if (missing.isEmpty()) {
                 // 全部对齐：顺手清掉不再相关的失败计数，避免进程内无界增长
                 failedAttempts.keys.retainAll(videos.mapTo(HashSet()) { it.relativePath })

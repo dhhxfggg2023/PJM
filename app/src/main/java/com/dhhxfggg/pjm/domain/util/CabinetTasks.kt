@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - 不同 taskId 的任务可同时进行，各自维护独立进度，界面并行显示多条进度
  * - 同一 taskId 防连点：[tryBeginOperation] 返回 false
  * - 任务可请求取消：进度卡住时由界面中断
- * - 另提供全局刷新、缓存清除、操作结果三类信号
+ * - 另提供全局刷新与操作结果两类信号
  */
 object CabinetTasks {
     // 任务 id：不同 id 可并行且进度条独立，同 id 用于防连点
@@ -49,10 +49,6 @@ object CabinetTasks {
 
     private val _refreshSignal = MutableSharedFlow<Unit>(replay = 1)
     val refreshSignal = _refreshSignal.asSharedFlow()
-
-    // 缓存清除信号：清除缓存后广播，各 ViewModel 据此释放内存缓存（如缩略图 LRU）
-    private val _cacheClearedSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-    val cacheClearedSignal = _cacheClearedSignal.asSharedFlow()
 
     // 并发任务的当前进度列表（模型说明见对象级注释）
     private val _activeTasks = MutableStateFlow<List<OperationTask>>(emptyList())
@@ -229,24 +225,6 @@ object CabinetTasks {
         dataVersion.incrementAndGet()
         _refreshSignal.tryEmit(Unit)
     }
-
-    /**
-     * 广播缓存清除，并同时清掉常驻的分类列表缓存。
-     *
-     * 缓存失效动作由上层通过 [onCacheInvalidate] 回调注入（#32）：
-     * domain 层直接调用 data 层的 [CategoryListCache] 是分层倒置 ——
-     * domain 不该知道 data 层有哪个缓存实现。
-     */
-    fun notifyCacheCleared() {
-        // 必须在这里真正清空分类列表缓存：只发信号而无人调用 invalidate()，
-        // 缓存条目会一直占着内存
-        onCacheInvalidate?.invoke()
-        _cacheClearedSignal.tryEmit(Unit)
-    }
-
-    /** 缓存失效回调；由上层（知道具体缓存实现的一方）注入 */
-    @Volatile
-    var onCacheInvalidate: (() -> Unit)? = null
 
     fun notifyResult(result: OperationResult) {
         _operationResults.tryEmit(result)

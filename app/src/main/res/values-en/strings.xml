@@ -201,6 +201,7 @@
     <string name="msg_integrity_ok">System OK. All files are intact.</string>
     <string name="toast_integrity_cancelled">Integrity check cancelled before finishing</string>
     <string name="msg_integrity_failed">The integrity check did not finish (another task is running or a read failed). There is no reliable result; please retry.</string>
+    <string name="msg_integrity_repair_failed">Rebuilding the index failed (likely out of storage or a read error). No file was modified. Export the logs to see the cause, free up space, and try again.</string>
     <string name="msg_integrity_missing">Missing files: %1$d</string>
     <string name="msg_integrity_corrupted">Corrupted files: %1$d</string>
     <string name="msg_integrity_advice">Use "Repair now" to rebuild the index and re-verify. If the file was actually deleted from disk, rebuilding cannot bring it back — it must be re-imported.</string>

@@ -191,9 +191,9 @@ class SettingsViewModel
          * 所以：修完自动再查一次，把「还剩多少问题」如实报回来。修不好的继续显示，
          * 让用户知道这是重建索引解决不了的（文件确实不在了，需要重新导入）。
          *
-         * @param onResult 重新校验的结果；null 表示校验没跑成（任务占用/读取失败）
+         * @param onResult 重新校验的结果；[RepairOutcome] 说明成功或具体是哪种没跑成
          */
-        fun repairAndRecheckIntegrity(onResult: (Map<String, List<FileEntity>>?) -> Unit) {
+        fun repairAndRecheckIntegrity(onResult: (RepairOutcome) -> Unit) {
             maintenance.syncDatabaseThenRecheck(onResult)
         }
 

@@ -31,9 +31,18 @@ import com.dhhxfggg.pjm.ui.component.TextActionButton
 // orphans 排在 unchecked 之前：两者同时存在时先修索引，而重建索引不会清掉指纹，
 // 所以这个先后顺序不会让后面的补建白做。
 
-/** 检查没能跑完（任务被占用 / 读取异常）时的提示 */
+/**
+ * 检查没能跑完时的提示。
+ *
+ * @param message 具体原因。必须由调用方给出 —— 三种「没跑成」的下一步完全不同：
+ *   重建失败要去看日志或腾空间、校验被占用要等一会儿再点、
+ *   超时要交给它自己跑完。统一一句「请稍后重试」会让用户在同一处反复点。
+ */
 @Composable
-internal fun IntegrityFailedDialog(onDismiss: () -> Unit) {
+internal fun IntegrityFailedDialog(
+    message: String,
+    onDismiss: () -> Unit,
+) {
     PjmAeroDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.dialog_title_integrity_results),
@@ -41,7 +50,7 @@ internal fun IntegrityFailedDialog(onDismiss: () -> Unit) {
             TextActionButton(text = stringResource(R.string.action_dismiss), onClick = onDismiss)
         },
     ) {
-        Text(stringResource(R.string.msg_integrity_failed), style = MaterialTheme.typography.bodyMedium)
+        Text(message, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

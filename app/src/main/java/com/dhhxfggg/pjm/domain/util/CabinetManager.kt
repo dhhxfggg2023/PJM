@@ -167,7 +167,6 @@ object CabinetManager {
 
     val operationResults = CabinetTasks.operationResults
     val refreshSignal = CabinetTasks.refreshSignal
-    val cacheClearedSignal = CabinetTasks.cacheClearedSignal
     val activeTasks = CabinetTasks.activeTasks
     val isOperationActive: Boolean get() = CabinetTasks.isOperationActive
 
@@ -202,8 +201,6 @@ object CabinetManager {
     fun clearProgress(taskId: String = "default") = CabinetTasks.clearProgress(taskId)
 
     fun triggerRefresh() = CabinetTasks.triggerRefresh()
-
-    fun notifyCacheCleared() = CabinetTasks.notifyCacheCleared()
 
     fun notifyResult(result: OperationResult) = CabinetTasks.notifyResult(result)
 

@@ -84,9 +84,14 @@ internal fun DiscoveryScreen(
             // 总页数用全局页序号：包含已被裁掉的头部，裁剪不会改变当前页位置
             pageCount = { queueWindow.pageCount },
         )
-    // 正在播放/缓冲的页（按条目 id）：窗口裁剪必须避开它们，否则重建列表会打断解码器。
-    // 只有激活页会写入，切走/销毁时移除，平时最多 1 条。
-    val busyItemIds = remember { mutableStateMapOf<Long, Boolean>() }
+    // 正在播放/缓冲的条目（按条目 id）：窗口裁剪必须避开它们，否则重建列表会打断解码器。
+    //
+    // 用单个 id 而不是一个 map：只有停稳的那一页会写入（`isActive = settledPage == page`），
+    // 任何时刻真正在播的至多一条。用 map 时一旦某页的渲染器被销毁却没来得及回调「不再忙」，
+    // 那个 id 就永久留在 map 里 —— 而 `canTrim` 依赖「map 为空」，
+    // 于是一处漏回调会让发现页的窗口从此**永远不裁剪**，内存随浏览无界增长；
+    // 用单个 id 时新页写 true 会直接覆盖旧值，没有任何累积的可能。
+    var busyItemId by remember { mutableStateOf<Long?>(null) }
     var showDeleteConfirm by remember { mutableStateOf<DiscoveryItem?>(null) }
 
     // 右上角常驻「⋮」菜单的开合状态。
@@ -152,7 +157,7 @@ internal fun DiscoveryScreen(
 
     // 向左滑到窗口第一页时，把缓存的历史装回去（播放停稳后才操作，避免重建正在用的解码器）
     LaunchedEffect(settledPage, queueWindow.baseIndex) {
-        if (settledPage <= queueWindow.baseIndex && queueWindow.canLoadEarlier && busyItemIds.isEmpty()) {
+        if (settledPage <= queueWindow.baseIndex && queueWindow.canLoadEarlier && busyItemId == null) {
             viewModel.loadEarlier()
         }
     }
@@ -177,11 +182,11 @@ internal fun DiscoveryScreen(
     }
 
     // 把「全局页号 + 现在能不能裁剪」回传给 ViewModel。canTrim 用 snapshotFlow 收集，
-    // 不在组合期读 busyItemIds，播放状态变化只会唤醒这个协程，不会让整屏重组。
+    // 不在组合期读播放状态，播放状态变化只会唤醒这个协程，不会让整屏重组。
     // 播放/缓冲中传 false —— 播放中不动列表，避免重建页面打断正在用的解码器；
     // 播放一停这里会再发一次，VM 用同一个页序号把该裁的补上。
     LaunchedEffect(settledPage) {
-        snapshotFlow { busyItemIds.isEmpty() }.collect { canTrim ->
+        snapshotFlow { busyItemId == null }.collect { canTrim ->
             viewModel.onPageSettled(settledPage, canTrim)
         }
     }
@@ -267,9 +272,10 @@ internal fun DiscoveryScreen(
                             // 播放/缓冲中不让 VM 裁窗口（onPageSettled 会收到 canTrim=false）
                             onPlaybackBusyChange = { busy ->
                                 if (busy) {
-                                    busyItemIds[item.displayId] = true
+                                    busyItemId = item.displayId
                                 } else {
-                                    busyItemIds.remove(item.displayId)
+                                    // 只清自己那一条：别的页正在播时不能被无关页的回调抹掉
+                                    if (busyItemId == item.displayId) busyItemId = null
                                 }
                             },
                             // ViewModel 专门为音频模式查了一张随机图片当兜底封面，

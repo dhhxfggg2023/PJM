@@ -2,17 +2,21 @@ package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import com.dhhxfggg.pjm.data.model.FileEntity
 import java.io.File
 import java.io.FileOutputStream
 
 /**
- * 视频与图片缩略图的持久缓存。
+ * 视频缩略图的持久缓存。
  *
  * 实时解码视频帧的成本是解码图片的数十倍，因此首次生成后落盘为 JPEG，
  * 之后界面直接加载该小图；源文件不删除则缓存一直有效。
+ *
+ * ### 只管视频，不管图片
+ * 图片由 Coil 直接解码并走它自己的磁盘缓存，这里生成的图片缩略图**没有读取方**。
+ * 曾经有过一条图片缩略图生成路径，实际上无人调用、也无人读取 ——
+ * 保留它只会让后来的人误以为「图片缩略图走这里」而改错地方。
  *
  * 目录布局：filesDir/thumbnails/<CacheKeys 生成的 128 位键>.jpg
  */
@@ -39,14 +43,18 @@ object ThumbnailCache {
         entity: FileEntity,
     ): File = File(thumbDir(context), thumbName(entity))
 
-    /** 缩略图是否已缓存 */
+    /**
+     * 缩略图是否已缓存。
+     *
+     * 用 `length() > 0` 一次 stat 判两件事：文件不存在时 `length()` 返回 0，
+     * 空文件也是 0 —— 与「存在且非空」完全等价。
+     * 写成 `exists() && length() > 0` 是两次 stat，而后台同步每轮要对全库视频判一遍，
+     * 视频上千条时就是几千次多余的系统调用。
+     */
     fun hasThumbnail(
         context: Context,
         entity: FileEntity,
-    ): Boolean {
-        val f = thumbFile(context, entity)
-        return f.exists() && f.length() > 0
-    }
+    ): Boolean = thumbFile(context, entity).length() > 0
 
     /** 返回缓存的缩略图文件（存在时），否则 null */
     fun getThumbnailFile(
@@ -101,43 +109,6 @@ object ThumbnailCache {
     }
 
     /**
-     * 用 BitmapFactory 采样解码图片生成缩略图并写盘，避免每次浏览都全尺寸解码。
-     *
-     * @return 生成的缩略图文件；失败返回 null
-     */
-    fun generateImageThumbnail(
-        context: Context,
-        entity: FileEntity,
-    ): File? {
-        val source = CabinetManager.getFileFromEntity(context, entity)
-        if (!source.exists() || !FileUtils.isImageFile(entity.name)) return null
-
-        val output = thumbFile(context, entity)
-
-        var bmp: Bitmap? = null
-        var scaled: Bitmap? = null
-        return try {
-            // 先读边界算出 inSampleSize，避免全尺寸解码
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(source.absolutePath, bounds)
-            var sample = 1
-            while (bounds.outWidth / (sample * 2) >= MAX_WIDTH && bounds.outWidth > 0) sample *= 2
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-            bmp = BitmapFactory.decodeFile(source.absolutePath, decodeOpts) ?: return null
-            scaled = scaleDown(bmp, MAX_WIDTH)
-            writeAtomic(output) { fos ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos)
-            }
-            output
-        } catch (_: Throwable) {
-            null
-        } finally {
-            recycleIfDistinct(scaled, bmp)
-            bmp?.let { runCatching { it.recycle() } }
-        }
-    }
-
-    /**
      * 原子写缩略图：先写同目录随机名临时文件，再 rename 到目标。
      *
      * 不能先 delete 目标再直接写：并发生成（后台同步与入库后立即生成）会互删互写，
@@ -167,29 +138,6 @@ object ThumbnailCache {
             if (!tmp.renameTo(target)) throw java.io.IOException("rename thumbnail failed: $target")
         } finally {
             if (tmp.exists()) tmp.delete()
-        }
-    }
-
-    /** 把现成的 Bitmap 写为缩略图文件，供预生成使用 */
-    fun writeThumbnail(
-        context: Context,
-        entity: FileEntity,
-        bitmap: Bitmap,
-    ): File? {
-        val output = thumbFile(context, entity)
-        var scaled: Bitmap? = null
-        return try {
-            scaled = scaleDown(bitmap, MAX_WIDTH)
-            // 与另外两条生成路径统一走原子写：直接写目标会与并发生成互踩，
-            // 中途被杀还会留下被 hasThumbnail 当成有效缓存的截断 JPEG。
-            writeAtomic(output) { fos -> scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos) }
-            output
-        } catch (_: Throwable) {
-            // 不删 output：可能是别的写入者刚原子替换好的有效文件。writeAtomic 自己会清临时文件。
-            null
-        } finally {
-            // 只回收自己新建的那张，入参 bitmap 的归属权在调用方
-            recycleIfDistinct(scaled, bitmap)
         }
     }
 

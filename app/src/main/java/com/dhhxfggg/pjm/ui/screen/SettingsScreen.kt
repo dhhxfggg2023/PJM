@@ -47,6 +47,7 @@ import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersNavState
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersScreen
 import com.dhhxfggg.pjm.ui.viewmodel.RandomShareMode
+import com.dhhxfggg.pjm.ui.viewmodel.RepairOutcome
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
 import dagger.hilt.android.EntryPointAccessors
@@ -341,8 +342,13 @@ fun SettingsScreen(
 
     // 对话框状态
     var integrityResults by remember { mutableStateOf<Map<String, List<FileEntity>>?>(null) }
-    // 检查未完成（任务被占用 / 读取异常）时结果为空，不能走「一切正常」分支。
-    var integrityCheckFailed by remember { mutableStateOf(false) }
+    // 检查未完成时的具体原因（任务被占用 / 重建失败）。
+    //
+    // 存**资源 id** 而不是取好的字符串：这些值在 IO 回调里产生，
+    // 而 `LocalContext.current.getString` 不是配置感知的 —— 取值那一刻的语言
+    // 会被一直沿用到对话框关闭，用户中途切了语言就会看到旧语言的提示。
+    // 存 id、到组合期再用 `stringResource` 解析，才能跟着配置走。
+    var integrityFailureRes by remember { mutableStateOf<Int?>(null) }
     var showBiliAuthExplanation by remember { mutableStateOf(false) }
     var showFactoryResetConfirm by remember { mutableStateOf(false) }
     var showRandomShareDialog by remember { mutableStateOf(false) }
@@ -514,10 +520,10 @@ fun SettingsScreen(
                                             if (results == null) {
                                                 // 检查没跑完（任务占用 / 读取失败）：如实说「未完成」，
                                                 // 绝不呈现成「一切正常」（#155）
-                                                integrityCheckFailed = true
+                                                integrityFailureRes = R.string.msg_integrity_failed
                                                 integrityResults = null
                                             } else {
-                                                integrityCheckFailed = false
+                                                integrityFailureRes = null
                                                 integrityResults = results
                                             }
                                         }
@@ -864,20 +870,24 @@ fun SettingsScreen(
         UpdateDownloadFailedDialog(message = err)
     }
 
-    if (integrityCheckFailed) {
-        IntegrityFailedDialog(onDismiss = { integrityCheckFailed = false })
+    integrityFailureRes?.let { res ->
+        IntegrityFailedDialog(message = stringResource(res), onDismiss = { integrityFailureRes = null })
     }
     integrityResults?.let { results ->
         IntegrityResultDialog(
             results = results,
             onRepair = {
                 integrityResults = null
-                settingsViewModel.repairAndRecheckIntegrity { recheck ->
-                    if (recheck == null) {
-                        integrityCheckFailed = true
-                    } else {
-                        integrityCheckFailed = false
-                        integrityResults = recheck
+                settingsViewModel.repairAndRecheckIntegrity { outcome ->
+                    when (outcome) {
+                        is RepairOutcome.Done -> {
+                            integrityFailureRes = null
+                            integrityResults = outcome.results
+                        }
+                        // 两种没跑成要分开说：用户据此决定是「等一会儿再点」
+                        // 还是「换个办法（看日志 / 腾空间）」，混成一句只能反复点。
+                        RepairOutcome.Failed -> integrityFailureRes = R.string.msg_integrity_repair_failed
+                        RepairOutcome.CheckFailed -> integrityFailureRes = R.string.msg_integrity_failed
                     }
                 }
             },
@@ -889,9 +899,9 @@ fun SettingsScreen(
                     // 而不是自己去再点一次「检查完整性」。
                     settingsViewModel.checkIntegrity { recheck ->
                         if (recheck == null) {
-                            integrityCheckFailed = true
+                            integrityFailureRes = R.string.msg_integrity_failed
                         } else {
-                            integrityCheckFailed = false
+                            integrityFailureRes = null
                             integrityResults = recheck
                         }
                     }

@@ -218,6 +218,7 @@
     <string name="msg_integrity_ok">系统一切正常，所有文件完整。</string>
     <string name="toast_integrity_cancelled">完整性校验已取消，没有检查完</string>
     <string name="msg_integrity_failed">完整性检查未能完成（任务被占用或读取失败），本次没有可靠结论，请稍后重试。</string>
+    <string name="msg_integrity_repair_failed">重建索引失败（可能是存储空间不足或读盘出错），文件没有被改动。可先「导出日志」看具体原因，腾出空间后再试。</string>
     <string name="msg_integrity_missing">丢失文件: %1$d 个</string>
     <string name="msg_integrity_corrupted">损坏文件: %1$d 个</string>
     <!-- 这句原本写「建议执行“同步数据库”」，但界面上从来没有这个入口，
