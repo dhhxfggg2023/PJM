@@ -283,160 +283,37 @@ class SettingsViewModel
         ) {
             viewModelScope.launch {
                 runCatching {
-                    when (key) {
-                        Settings.KEY_CUSTOM_BACKGROUND_ENABLED ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_CUSTOM_BACKGROUND_ENABLED,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_AUTO_DELETE_ORIGINAL ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_AUTO_DELETE_ORIGINAL,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_THEME ->
-                            if (value == null ||
-                                value is String
-                            ) {
-                                settingsManager.updateStringSetting(SettingsManager.KEY_THEME, value as? String)
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_CUSTOM_BACKGROUND_URI ->
-                            if (value == null ||
-                                value is String
-                            ) {
-                                settingsManager.updateStringSetting(SettingsManager.KEY_CUSTOM_BACKGROUND_URI, value as? String)
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_FILE_VIEW_MODE ->
-                            if (value == null ||
-                                value is String
-                            ) {
-                                settingsManager.updateStringSetting(SettingsManager.KEY_FILE_VIEW_MODE, value as? String)
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_GRID_SPAN_COUNT ->
-                            if (value is Int) {
-                                settingsManager.updateIntSetting(
-                                    SettingsManager.KEY_GRID_SPAN_COUNT,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_ARCHIVE_AUTO_EXTRACTION ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_ARCHIVE_AUTO_EXTRACTION,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_BACKGROUND_OPACITY ->
-                            if (value is Float) {
-                                settingsManager.updateFloatSetting(
-                                    SettingsManager.KEY_BACKGROUND_OPACITY,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_GLOBAL_UI_SCALE ->
-                            if (value is Float) {
-                                settingsManager.updateFloatSetting(
-                                    SettingsManager.KEY_GLOBAL_UI_SCALE,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_BILI_ROOT_URI ->
-                            if (value == null ||
-                                value is String
-                            ) {
-                                settingsManager.updateStringSetting(SettingsManager.KEY_BILI_ROOT_URI, value as? String)
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_BILI_AUTO_DELETE ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_BILI_AUTO_DELETE,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_BILI_MERGED_AUTO_DELETE ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_BILI_MERGED_AUTO_DELETE,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_DISCOVERY_DEFAULT_MODE ->
-                            if (value == null || value is String) {
-                                settingsManager.updateStringSetting(SettingsManager.KEY_DISCOVERY_DEFAULT_MODE, value as? String)
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_COVER_ENABLED ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_COVER_ENABLED,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_COVER_REFRESH ->
-                            if (value == null || value is String) {
-                                settingsManager.updateStringSetting(SettingsManager.KEY_COVER_REFRESH, value as? String)
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        // 每个分支都必须真正落库：漏掉一个分支时，开关点下去没有任何写入，表现为「关闭失败」
-                        Settings.KEY_PREDICTIVE_BACK ->
-                            if (value is Boolean) {
-                                settingsManager.updateBooleanSetting(
-                                    SettingsManager.KEY_PREDICTIVE_BACK,
-                                    value,
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        Settings.KEY_HIDDEN_NAV_TABS ->
-                            if (value is Collection<*>) {
-                                // 只有被允许收起的页签才会落库：主页由 NavTabPolicy 钉死，
-                                // 这里再挡一层，防止以后 UI 出错把主页也写进隐藏集合。
-                                val ids =
-                                    value
-                                        .mapNotNull { it as? String }
-                                        .filter { id -> NavTab.ofId(id)?.let { it !in NavTabPolicy.PINNED } == true }
-                                        .distinct()
-                                        .sorted()
-                                settingsManager.updateStringSetting(
-                                    SettingsManager.KEY_HIDDEN_NAV_TABS,
-                                    ids.joinToString(","),
-                                )
-                            } else {
-                                reportSettingProblem(key)
-                            }
-                        else -> reportSettingProblem(key)
+                    // 分派由 [SettingKeys] 表驱动：键自己带着类型，
+                    // 这里不再写 `when (key)` 分派表。
+                    //
+                    // ### 为什么不能靠手写分派表
+                    // 分派表漏一个分支时，编译期不报、lint 也不报，
+                    // 界面上表现为「开关点了自己弹回去」—— 用户看到的是设置没生效，
+                    // 而不是「有个设置项没接上」。
+                    //
+                    // 唯一保留的特例是「被收起的页签」：它的值是集合，
+                    // 落库前要过滤掉不可收起的页签并排序，写在通用路径里反而会把它变成特例规则。
+                    if (key == Settings.KEY_HIDDEN_NAV_TABS) {
+                        if (value is Collection<*>) {
+                            // 只有被允许收起的页签才会落库：主页由 NavTabPolicy 钉死，
+                            // 这里再挡一层，防止以后 UI 出错把主页也写进隐藏集合。
+                            val ids =
+                                value
+                                    .mapNotNull { it as? String }
+                                    .filter { id -> NavTab.ofId(id)?.let { it !in NavTabPolicy.PINNED } == true }
+                                    .distinct()
+                                    .sorted()
+                            settingsManager.updateStringSetting(
+                                SettingsManager.KEY_HIDDEN_NAV_TABS,
+                                ids.joinToString(","),
+                            )
+                        } else {
+                            reportSettingProblem(key)
+                        }
+                    } else if (!settingsManager.updateByName(key, value)) {
+                        // 未知键名或类型不匹配：两种情况都报出来，
+                        // 否则界面上表现为「开关点了没反应」，调用方无从判断是哪一类问题。
+                        reportSettingProblem(key)
                     }
                 }.onFailure { e ->
                     // runCatching 会连 CancellationException 一起抓。

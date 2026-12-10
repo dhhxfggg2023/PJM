@@ -79,7 +79,17 @@ class SettingsWriteTool
     constructor(
         private val settingsManager: SettingsManager,
     ) : AiTool {
-        override val name: String = "update_setting"
+        override val name: String = NAME
+
+        companion object {
+            /**
+             * 工具名 —— 模型调用它的凭据。
+             *
+             * 独立成常量是为了让测试能引用它而不必实例化工具
+             * （工具需要 [SettingsManager] 构造参数）。
+             */
+            const val NAME = "update_setting"
+        }
 
         override val description: String =
             "修改一项应用设置。key 必须是白名单里的键，value 类型必须匹配。" +

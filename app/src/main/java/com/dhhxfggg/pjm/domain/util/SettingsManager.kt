@@ -78,11 +78,31 @@ class SettingsManager
              */
             fun productionStore(context: Context): DataStore<Preferences> = context.dataStore
 
-            val KEY_THEME = stringPreferencesKey(Settings.KEY_THEME)
-            val KEY_CUSTOM_BACKGROUND_ENABLED = booleanPreferencesKey(Settings.KEY_CUSTOM_BACKGROUND_ENABLED)
-            val KEY_CUSTOM_BACKGROUND_URI = stringPreferencesKey(Settings.KEY_CUSTOM_BACKGROUND_URI)
-            val KEY_BACKGROUND_OPACITY = floatPreferencesKey(Settings.KEY_BACKGROUND_OPACITY)
-            val KEY_GLOBAL_UI_SCALE = floatPreferencesKey(Settings.KEY_GLOBAL_UI_SCALE)
+            /**
+             * 键的定义在 [SettingKeys] —— 那里是**唯一所有者**。
+             *
+             * 这里保留同名常量只是为了让既有调用点不用改；
+             * 它们与 [SettingKeys] 指向同一个键对象，不存在第二份定义。
+             */
+            val KEY_THEME = SettingKeys.THEME
+            val KEY_CUSTOM_BACKGROUND_ENABLED = SettingKeys.CUSTOM_BACKGROUND_ENABLED
+            val KEY_CUSTOM_BACKGROUND_URI = SettingKeys.CUSTOM_BACKGROUND_URI
+            val KEY_BACKGROUND_OPACITY = SettingKeys.BACKGROUND_OPACITY
+            val KEY_GLOBAL_UI_SCALE = SettingKeys.GLOBAL_UI_SCALE
+            val KEY_FILE_VIEW_MODE = SettingKeys.FILE_VIEW_MODE
+            val KEY_GRID_SPAN_COUNT = SettingKeys.GRID_SPAN_COUNT
+            val KEY_AUTO_DELETE_ORIGINAL = SettingKeys.AUTO_DELETE_ORIGINAL
+            val KEY_ARCHIVE_AUTO_EXTRACTION = SettingKeys.ARCHIVE_AUTO_EXTRACTION
+            val KEY_BILI_ROOT_URI = SettingKeys.BILI_ROOT_URI
+            val KEY_BILI_AUTO_DELETE = SettingKeys.BILI_AUTO_DELETE
+            val KEY_BILI_MERGED_AUTO_DELETE = SettingKeys.BILI_MERGED_AUTO_DELETE
+            val KEY_PREDICTIVE_BACK = SettingKeys.PREDICTIVE_BACK
+            val KEY_DISCOVERY_DEFAULT_MODE = SettingKeys.DISCOVERY_DEFAULT_MODE
+            val KEY_COVER_ENABLED = SettingKeys.COVER_ENABLED
+            val KEY_COVER_REFRESH = SettingKeys.COVER_REFRESH
+
+            /** 被收起的底部页签 id（逗号分隔，见 NavTab.id） */
+            val KEY_HIDDEN_NAV_TABS = SettingKeys.HIDDEN_NAV_TABS
 
             // 标记一次性数据迁移是否已完成
             val KEY_MIGRATION_DONE = booleanPreferencesKey("migration_done")
@@ -90,21 +110,6 @@ class SettingsManager
             // 容器命名规范化迁移 v2（毫秒时间戳转可读时间戳，单卷补 .1）：
             // 独立于 KEY_MIGRATION_DONE，旧迁移已置位时本次仍会执行一次
             val KEY_PJM_NAMING_MIGRATION_V2 = booleanPreferencesKey("pjm_naming_migration_v2_done")
-
-            val KEY_FILE_VIEW_MODE = stringPreferencesKey(Settings.KEY_FILE_VIEW_MODE)
-            val KEY_GRID_SPAN_COUNT = intPreferencesKey(Settings.KEY_GRID_SPAN_COUNT)
-            val KEY_AUTO_DELETE_ORIGINAL = booleanPreferencesKey(Settings.KEY_AUTO_DELETE_ORIGINAL)
-            val KEY_ARCHIVE_AUTO_EXTRACTION = booleanPreferencesKey(Settings.KEY_ARCHIVE_AUTO_EXTRACTION)
-            val KEY_BILI_ROOT_URI = stringPreferencesKey(Settings.KEY_BILI_ROOT_URI)
-            val KEY_BILI_AUTO_DELETE = booleanPreferencesKey(Settings.KEY_BILI_AUTO_DELETE)
-            val KEY_BILI_MERGED_AUTO_DELETE = booleanPreferencesKey(Settings.KEY_BILI_MERGED_AUTO_DELETE)
-            val KEY_PREDICTIVE_BACK = booleanPreferencesKey(Settings.KEY_PREDICTIVE_BACK)
-            val KEY_DISCOVERY_DEFAULT_MODE = stringPreferencesKey(Settings.KEY_DISCOVERY_DEFAULT_MODE)
-            val KEY_COVER_ENABLED = booleanPreferencesKey(Settings.KEY_COVER_ENABLED)
-            val KEY_COVER_REFRESH = stringPreferencesKey(Settings.KEY_COVER_REFRESH)
-
-            /** 被收起的底部页签 id（逗号分隔，见 NavTab.id） */
-            val KEY_HIDDEN_NAV_TABS = stringPreferencesKey(Settings.KEY_HIDDEN_NAV_TABS)
 
             /**
              * 把 DataStore 里的偏好读成设置快照，未写入的键取默认值。
@@ -127,37 +132,37 @@ class SettingsManager
                             throw e
                         }
                     }.map { preferences ->
+                        // 空串与缺省都按「什么都没收起」处理：split 空串会得到 [""]，
+                        // 直接 toSet() 会把一个空 id 塞进去，虽然不影响可见性判定但会污染设置快照。
+                        // 再经 sanitize 收敛：旧的设置版本允许隐藏设置页，带坏值升级上来的用户
+                        // 必须在读取时就剔除，否则设置页开关会显示成「已关闭」却又真实可见。
+                        val rawHiddenTabs = preferences.read(KEY_HIDDEN_NAV_TABS)
+                        val hiddenTabs =
+                            rawHiddenTabs
+                                ?.split(",")
+                                ?.map { it.trim() }
+                                ?.filter { it.isNotEmpty() }
+                                ?.toSet()
+                                .orEmpty()
                         Settings.AppSettings(
-                            theme = preferences[KEY_THEME] ?: "system",
-                            isCustomBackgroundEnabled = preferences[KEY_CUSTOM_BACKGROUND_ENABLED] ?: false,
-                            customBackgroundUri = preferences[KEY_CUSTOM_BACKGROUND_URI],
-                            backgroundOpacity = preferences[KEY_BACKGROUND_OPACITY] ?: 1.0f,
-                            globalUiScale = preferences[KEY_GLOBAL_UI_SCALE] ?: 1.0f,
-                            fileViewMode = preferences[KEY_FILE_VIEW_MODE] ?: "grid",
-                            gridSpanCount = preferences[KEY_GRID_SPAN_COUNT] ?: 2,
-                            autoDeleteOriginal = preferences[KEY_AUTO_DELETE_ORIGINAL] ?: false,
-                            isArchiveAutoExtractionEnabled = preferences[KEY_ARCHIVE_AUTO_EXTRACTION] ?: true,
+                            theme = preferences.read(KEY_THEME) ?: "system",
+                            isCustomBackgroundEnabled = preferences.read(KEY_CUSTOM_BACKGROUND_ENABLED) ?: false,
+                            customBackgroundUri = preferences.read(KEY_CUSTOM_BACKGROUND_URI),
+                            backgroundOpacity = preferences.read(KEY_BACKGROUND_OPACITY) ?: 1.0f,
+                            globalUiScale = preferences.read(KEY_GLOBAL_UI_SCALE) ?: 1.0f,
+                            fileViewMode = preferences.read(KEY_FILE_VIEW_MODE) ?: "grid",
+                            gridSpanCount = preferences.read(KEY_GRID_SPAN_COUNT) ?: 2,
+                            autoDeleteOriginal = preferences.read(KEY_AUTO_DELETE_ORIGINAL) ?: false,
+                            isArchiveAutoExtractionEnabled = preferences.read(KEY_ARCHIVE_AUTO_EXTRACTION) ?: true,
                             isMigrationDone = preferences[KEY_MIGRATION_DONE] ?: false,
-                            biliRootUri = preferences[KEY_BILI_ROOT_URI],
-                            biliAutoDelete = preferences[KEY_BILI_AUTO_DELETE] ?: false,
-                            biliMergedAutoDelete = preferences[KEY_BILI_MERGED_AUTO_DELETE] ?: false,
-                            predictiveBackEnabled = preferences[KEY_PREDICTIVE_BACK] ?: true,
-                            discoveryDefaultMode = preferences[KEY_DISCOVERY_DEFAULT_MODE] ?: "bili_videos",
-                            coverEnabled = preferences[KEY_COVER_ENABLED] ?: true,
-                            coverRefresh = preferences[KEY_COVER_REFRESH] ?: "each",
-                            // 空串与缺省都按「什么都没收起」处理：split 空串会得到 [""]，
-                            // 直接 toSet() 会把一个空 id 塞进去，虽然不影响可见性判定但会污染设置快照。
-                            // 再经 sanitize 收敛：旧的设置版本允许隐藏设置页，带坏值升级上来的用户
-                            // 必须在读取时就剔除，否则设置页开关会显示成「已关闭」却又真实可见。
-                            hiddenNavTabs =
-                                NavTabPolicy.sanitize(
-                                    preferences[KEY_HIDDEN_NAV_TABS]
-                                        ?.split(',')
-                                        ?.map { it.trim() }
-                                        ?.filter { it.isNotEmpty() }
-                                        ?.toSet()
-                                        .orEmpty(),
-                                ),
+                            biliRootUri = preferences.read(KEY_BILI_ROOT_URI),
+                            biliAutoDelete = preferences.read(KEY_BILI_AUTO_DELETE) ?: false,
+                            biliMergedAutoDelete = preferences.read(KEY_BILI_MERGED_AUTO_DELETE) ?: false,
+                            predictiveBackEnabled = preferences.read(KEY_PREDICTIVE_BACK) ?: true,
+                            discoveryDefaultMode = preferences.read(KEY_DISCOVERY_DEFAULT_MODE) ?: "bili_videos",
+                            coverEnabled = preferences.read(KEY_COVER_ENABLED) ?: true,
+                            coverRefresh = preferences.read(KEY_COVER_REFRESH) ?: "each",
+                            hiddenNavTabs = NavTabPolicy.sanitize(hiddenTabs),
                         )
                     }
         }
@@ -187,37 +192,81 @@ class SettingsManager
         }
 
         suspend fun updateBooleanSetting(
-            key: Preferences.Key<Boolean>,
+            key: SettingKey<Boolean>,
             value: Boolean,
         ) {
-            store.edit { preferences -> preferences[key] = value }
+            store.edit { preferences -> key.write(preferences, value) }
         }
 
         suspend fun updateIntSetting(
-            key: Preferences.Key<Int>,
+            key: SettingKey<Int>,
             value: Int,
         ) {
-            store.edit { preferences -> preferences[key] = value }
+            store.edit { preferences -> key.write(preferences, value) }
         }
 
         suspend fun updateStringSetting(
-            key: Preferences.Key<String>,
+            key: SettingKey<String?>,
             value: String?,
         ) {
-            store.edit { preferences ->
-                if (value == null) {
-                    preferences.remove(key)
-                } else {
-                    preferences[key] = value
-                }
-            }
+            store.edit { preferences -> key.write(preferences, value) }
         }
 
         suspend fun updateFloatSetting(
-            key: Preferences.Key<Float>,
+            key: SettingKey<Float>,
             value: Float,
         ) {
-            store.edit { preferences -> preferences[key] = value }
+            store.edit { preferences -> key.write(preferences, value) }
+        }
+
+        /**
+         * 按**键名**写一个设置 —— 类型由键自己带着。
+         *
+         * 界面用它替代手写的 `when (key)` 分派表：
+         * 分派表漏一个分支时，界面上表现为「开关点了自己弹回去」，
+         * 而编译期不报、lint 也不报。
+         *
+         * @return null = 键名未知（调用方据此报错）；非 null = 已写入
+         */
+        suspend fun updateByName(
+            key: String,
+            value: Any?,
+        ): Boolean {
+            val typed = SettingKeys.byName(key) ?: return false
+            return when (typed) {
+                is SettingKey.BoolKey -> {
+                    if (value is Boolean) {
+                        updateBooleanSetting(typed, value)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                is SettingKey.StrKey -> {
+                    if (value == null || value is String) {
+                        updateStringSetting(typed, value as? String)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                is SettingKey.IntKey -> {
+                    if (value is Int) {
+                        updateIntSetting(typed, value)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                is SettingKey.FloatKey -> {
+                    if (value is Float) {
+                        updateFloatSetting(typed, value)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
         }
 
         suspend fun resetAllSettings() {
