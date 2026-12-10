@@ -238,6 +238,131 @@ class DatabaseMigrationTest {
         db.close()
     }
 
+    /**
+     * v25 → v26 单独一条：聊天消息新增 `toolStatus` 列，老行必须原样保留。
+     *
+     * `toolStatus` 记的是工具调用的结局（成功 / 被闸门拒绝 / 执行出错）。
+     * 老行没有这个信息，迁移后必须是 NULL —— 不能猜成「成功」，
+     * 否则历史记录里会凭空多出一批「已执行」，用户会以为那几次调用真的做过了事。
+     */
+    @Test
+    fun migrate25To26_addsToolStatusAndKeepsRows() {
+        val dbName = "pjm-migration-test-25"
+        helper.createDatabase(dbName, 25).apply {
+            execSQL(
+                "INSERT INTO chat_sessions " +
+                    "(id, title, createdAt, updatedAt, archived, personaId) " +
+                    "VALUES ('s1', '会话', 1000, 2000, 0, NULL)",
+            )
+            execSQL(
+                "INSERT INTO chat_messages " +
+                    "(sessionId, role, content, createdAt, source, toolName, toolCallId, " +
+                    "reasoning, promptTokens, completionTokens, reasoningTokens, " +
+                    "requestRounds, cachedTokens, contextTokens, imagePath) " +
+                    "VALUES ('s1', 'tool', '回执正文', 3000, 'remote', 'read_app_log', 'call_1', " +
+                    "NULL, 0, 0, 0, 0, 0, 0, NULL)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(dbName, latestVersion, true, *AppDatabase.MIGRATIONS)
+        db.query("SELECT toolStatus, toolName, content FROM chat_messages WHERE toolCallId = 'call_1'").use { cursor ->
+            cursor.moveToFirst()
+            assertTrue("toolStatus 列必须存在", cursor.getColumnIndexOrThrow("toolStatus") >= 0)
+            assertEquals("老行的 toolStatus 必须是 NULL（历史数据没有这个信息）", null, cursor.getString(0))
+            assertEquals("toolName 不能被迁移改动", "read_app_log", cursor.getString(1))
+            assertEquals("正文不能被迁移改动", "回执正文", cursor.getString(2))
+        }
+        db.close()
+    }
+
+    /**
+     * v8 → v9 → 最新：换主键的迁移，数据必须一行不少。
+     *
+     * ### 为什么这条要单独测
+     *
+     * 迁移链原本从 9→10 开始，v8 及更早的库没有对应路径 ——
+     * Room 找不到迁移就抛异常，应用启动即崩。
+     *
+     * v8 之前没有 schema JSON（那时靠 destructive migration），
+     * 所以这条测试**手工造一个 v8 的库**：主键是 `relativePath`，
+     * 索引是 `category` 与 `name`。
+     */
+    @Test
+    fun migrate8ToLatest_replacesPrimaryKeyAndKeepsRows() {
+        val dbName = "pjm-migration-test-8"
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(dbName)
+        // 手工造 v8 的库：主键是 relativePath，索引是 category 与 name
+        val legacy =
+            androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+                androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration
+                    .builder(context)
+                    .name(dbName)
+                    .callback(
+                        object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(1) {
+                            override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `files` (" +
+                                        "`relativePath` TEXT NOT NULL, " +
+                                        "`name` TEXT NOT NULL, " +
+                                        "`size` INTEGER NOT NULL, " +
+                                        "`category` TEXT NOT NULL, " +
+                                        "`lastModified` INTEGER NOT NULL, " +
+                                        "`isImage` INTEGER NOT NULL, " +
+                                        "`extension` TEXT NOT NULL, " +
+                                        "`contentHash` TEXT, " +
+                                        "PRIMARY KEY(`relativePath`))",
+                                )
+                                db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_category` ON `files` (`category`)")
+                                db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_name` ON `files` (`name`)")
+                            }
+
+                            override fun onUpgrade(
+                                db: androidx.sqlite.db.SupportSQLiteDatabase,
+                                oldVersion: Int,
+                                newVersion: Int,
+                            ) = Unit
+                        },
+                    ).build(),
+            )
+        legacy.writableDatabase.execSQL(
+            "INSERT INTO files " +
+                "(relativePath, name, size, category, lastModified, isImage, extension, contentHash) " +
+                "VALUES ('images/old.jpg', 'old.jpg', 12, 'images', 1234, 1, 'jpg', NULL)",
+        )
+        legacy.writableDatabase.execSQL(
+            "INSERT INTO files " +
+                "(relativePath, name, size, category, lastModified, isImage, extension, contentHash) " +
+                "VALUES ('videos/old.mp4', 'old.mp4', 34, 'videos', 5678, 0, 'mp4', 'abc')",
+        )
+        // 关键：把 user_version 设成 8 —— Room 用它判断库处于哪个版本。
+        // SupportSQLiteOpenHelper 的 onCreate 建完库时 user_version 是 1，
+        // 不改的话 Room 会去找「1 → 26」的迁移路径。
+        legacy.writableDatabase.execSQL("PRAGMA user_version = 8")
+        legacy.close()
+
+        val db = helper.runMigrationsAndValidate(dbName, latestVersion, true, *AppDatabase.MIGRATIONS)
+        // 数据一行都不能少
+        db.query("SELECT COUNT(*) FROM files").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("v8 的文件必须全部保留", 2, cursor.getInt(0))
+        }
+        // 主键换成了自增 id，relativePath 仍在
+        db.query("SELECT id, relativePath, contentHash FROM files WHERE relativePath = 'videos/old.mp4'").use { cursor ->
+            cursor.moveToFirst()
+            assertTrue("换主键后 id 必须存在", cursor.getLong(0) > 0)
+            assertEquals("abc", cursor.getString(2))
+        }
+        // 新索引必须在
+        assertTrue("relativePath 索引必须建好", indexExists(db, "index_files_relativePath"))
+        assertTrue("contentHash 索引必须建好", indexExists(db, "index_files_contentHash"))
+        assertTrue("lastModified 索引必须建好", indexExists(db, "index_files_lastModified"))
+        // 旧的 name 索引不该留着
+        assertTrue("旧的 name 索引必须被清掉", !indexExists(db, "index_files_name"))
+        db.close()
+    }
+
     private fun indexExists(
         db: SupportSQLiteDatabase,
         name: String,
