@@ -1,0 +1,23 @@
+# 把历史的旧作者身份映射到真实 GitHub 账号。
+#
+# ### 为什么需要这个文件
+#
+# 仓库早期（约 2026-08 至 2026-11）的提交作者身份有多种写法：
+#
+#   dhhxfggg <dhhxfggg@example.com>                        占位邮箱，无法关联账号
+#   dhhxfggg <dhhxfggg@users.noreply.github.com>          少了 "2023"，无法关联账号
+#   dhhxfggg2023 <147811551+dhhxfggg2023@users.noreply.github.com>  GitHub 网页端提交时的写法
+#
+# GitHub 按邮箱匹配账号。匹配不到账号的提交就成了「无归属」，
+# 被 GitHub 归到默认桶 —— 仓库首页的 Contributors 里因此显示出一个
+# 并不存在的贡献者。
+#
+# .mailmap 是 Git 原生机制：只影响「作者是谁」的显示，
+# **不改动任何 commit SHA、不需要强推、不影响已有 tag**。
+#
+# 格式：<正确的名字> <正确邮箱> <旧名字> <旧邮箱>
+
+dhhxfggg2023 <dhhxfggg2023@users.noreply.github.com> dhhxfggg <dhhxfggg@example.com>
+dhhxfggg2023 <dhhxfggg2023@users.noreply.github.com> dhhxfggg <dhhxfggg@users.noreply.github.com>
+dhhxfggg2023 <dhhxfggg2023@users.noreply.github.com> dhhxfggg2023 <147811551+dhhxfggg2023@users.noreply.github.com>
+dhhxfggg2023 <dhhxfggg2023@users.noreply.github.com> dhhxfggg <dhhxfggg2023@users.noreply.github.com>
