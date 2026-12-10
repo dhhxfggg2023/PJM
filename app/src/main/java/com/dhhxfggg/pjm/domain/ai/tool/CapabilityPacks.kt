@@ -18,6 +18,8 @@ class CabinetPack
         private val randomImageTool: RandomImageTool,
         private val renameTool: CabinetRenameTool,
         private val deleteTool: CabinetDeleteTool,
+        private val mediaInfoTool: MediaInfoTool,
+        private val bookSummaryTool: BookSummaryTool,
     ) : CapabilityPack {
         override val id: String = ID
 
@@ -29,6 +31,8 @@ class CabinetPack
                 randomImageTool,
                 renameTool,
                 deleteTool,
+                mediaInfoTool,
+                bookSummaryTool,
             )
 
         companion object {

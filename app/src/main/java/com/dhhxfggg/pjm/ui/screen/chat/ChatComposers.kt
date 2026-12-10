@@ -3,6 +3,8 @@ package com.dhhxfggg.pjm.ui.screen.chat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -37,12 +40,22 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
+import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+
+/** 输入框上方的快捷 Prompt 建议胶囊列表 */
+private val QUICK_PROMPTS =
+    listOf(
+        "📊 总结资源柜文件分布",
+        "🔍 查找相似与重复图片",
+        "📝 查看并分析系统日志",
+        "⚡ 检查存储分布与热力图",
+    )
 
 /**
  * 首屏示例问题。
@@ -227,6 +240,29 @@ internal fun ChatInputBar(
                     contentDescription = stringResource(R.string.chat_image_remove),
                     onClick = onClearImage,
                 )
+            }
+        }
+
+        // 当输入框为空且未在生成中时，显示快捷 Prompt 建议胶囊
+        if (text.isBlank() && !busy && pendingImageUri == null) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                QUICK_PROMPTS.forEach { prompt ->
+                    PjmChip(
+                        selected = false,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTextChange(prompt.substringAfter(" ").trim())
+                        },
+                        label = prompt,
+                    )
+                }
             }
         }
 

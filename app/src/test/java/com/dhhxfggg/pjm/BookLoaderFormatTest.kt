@@ -130,14 +130,40 @@ class BookLoaderFormatTest {
     }
 
     @Test
-    fun truncationMarkerIsSetForOversizedTextFile() {
-        // 超大单文件（> 8MB）必须标记 truncated，UI 才会提示「只加载了前一部分」。
-        // 这里生成一个 UTF-8 纯英文大文件，避免编码探测分支影响断言。
-        val file = File.createTempFile("pjm-book-large-", ".txt")
+    fun txtOverEightMegabytesIsNotTruncated() {
+        // 旧版 TXT 在 8MB 处强行截断，长篇小说看一半就断；
+        // 流式读取后 9MB 文本必须完整保留，不再标 truncated。
+        val file = File.createTempFile("pjm-book-9mb-", ".txt")
         file.deleteOnExit()
-        file.writeBytes(ByteArray((BookLoader.TEXT_READ_LIMIT_BYTES + 1024).toInt()) { 'a'.code.toByte() })
+        val line = ("夜色落在窗台上，他合上了书。\n").toByteArray(Charsets.UTF_8)
+        file.outputStream().buffered().use { out ->
+            val target = 9L * 1024 * 1024
+            var written = 0L
+            while (written < target) {
+                out.write(line)
+                written += line.size
+            }
+        }
         val doc = BookLoader.load(file)
         assertNotNull(doc)
-        assertTrue("超过读取上限必须标记截断", doc!!.truncated)
+        assertTrue("9MB TXT 不应被截断", !doc!!.truncated)
+    }
+
+    @Test
+    fun truncationMarkerIsSetForOversizedFile() {
+        // 超过读取上限时必须标记 truncated，UI 才会提示「只加载了前一部分」。
+        val txtFile = File.createTempFile("pjm-book-limit-", ".txt")
+        txtFile.deleteOnExit()
+        txtFile.writeText("A".repeat(4096))
+        val limited = BookLoader.loadText(txtFile, maxBytes = 1024L)
+        assertNotNull(limited)
+        assertTrue("超过读取上限必须标记截断", limited!!.truncated)
+
+        val mdFile = File.createTempFile("pjm-book-large-", ".md")
+        mdFile.deleteOnExit()
+        mdFile.writeBytes(ByteArray((BookLoader.TEXT_READ_LIMIT_BYTES + 1024).toInt()) { 'a'.code.toByte() })
+        val mdDoc = BookLoader.load(mdFile)
+        assertNotNull(mdDoc)
+        assertTrue("超过上限的 Markdown 必须标记截断", mdDoc!!.truncated)
     }
 }

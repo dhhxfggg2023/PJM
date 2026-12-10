@@ -36,7 +36,10 @@ object HtmlText {
         val chapters = ArrayList<BookChapter>()
         val usedIndexes = HashSet<Int>()
         H_TAG.findAll(html).forEach { m ->
-            val title = XmlText.stripTags(m.groupValues[2]).trim()
+            // 标题文本要与 XmlText.toParagraphs 走同一套还原：实体解码 + 连续空白压成空格。
+            // 旧实现只 stripTags，于是 `<h1>汤姆 &amp; 杰瑞</h1>` 的标题在正文里
+            // 是「汤姆 & 杰瑞」，精确匹配恒失败，目录直接空。
+            val title = XmlText.unescape(XmlText.stripTags(m.groupValues[2])).replace(WS, " ").trim()
             if (title.isEmpty() || title.length > 60) return@forEach
             for (i in plain.indices) {
                 if (i in usedIndexes) continue
@@ -49,6 +52,8 @@ object HtmlText {
         }
         return chapters.sortedBy { it.startParagraph }
     }
+
+    private val WS = Regex("[ \\t\\u00A0]+")
 
     fun toPlainText(html: String): List<String> = XmlText.toParagraphs(html)
 }

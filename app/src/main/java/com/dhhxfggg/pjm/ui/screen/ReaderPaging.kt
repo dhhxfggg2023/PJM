@@ -1,9 +1,11 @@
 package com.dhhxfggg.pjm.ui.screen
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.input.key.key
+import android.graphics.Typeface
+import android.text.TextPaint
+import com.dhhxfggg.pjm.domain.reader.BookChapter
+import com.dhhxfggg.pjm.domain.reader.BookDocument
+import com.dhhxfggg.pjm.domain.reader.BookFormat
+import com.dhhxfggg.pjm.domain.reader.ChapterDetection
 import com.dhhxfggg.pjm.domain.reader.Paginator
 import java.io.File
 
@@ -13,24 +15,210 @@ import java.io.File
 // 不必重排整本。缓存键必须覆盖所有影响断行的参数 —— 少一个就会读到
 // 另一种排版的结果，表现为页数对不上、跳页落错位置。
 
+/** 一次原子提交的排版结果，保证页边界与显示段落始终同步 */
+internal data class PaginatedLayout(
+    val starts: List<Int>,
+    val sourceOfDisplay: IntArray,
+    val displayParagraphs: List<String>,
+    val displayIsHeading: BooleanArray,
+    val displayRanges: List<Pair<Int, Int>>,
+    val isFullBook: Boolean,
+) {
+    val pageCount: Int get() = starts.size.coerceAtLeast(1)
+
+    override fun equals(other: Any?): Boolean = this === other
+
+    override fun hashCode(): Int = System.identityHashCode(this)
+}
+
+/**
+ * 识别哪些源段落下标应当作为「章节标题」单独排版（取消首行缩进、加粗、放大字号并增加段前段后留白）。
+ */
+internal fun detectHeadingIndices(book: BookDocument): Set<Int> {
+    if (book.chapters.isEmpty()) return emptySet()
+    val set = HashSet<Int>(book.chapters.size)
+    for (ch in book.chapters) {
+        val idx = ch.startParagraph
+        val p = book.paragraphs.getOrNull(idx) ?: continue
+        val trimmed = p.trim()
+        if (trimmed.isEmpty()) continue
+        if (trimmed == ch.title.trim() ||
+            (trimmed.length <= 60 && ChapterDetection.isChapterTitle(trimmed)) ||
+            book.format == BookFormat.MARKDOWN
+        ) {
+            set.add(idx)
+        }
+    }
+    return set
+}
+
+/**
+ * 计算大书「首屏瞬开 / 调设置瞬时响应」的局部排版窗口。
+ *
+ * 整本上万段在切换字号时先排当前阅读位置附近约 300~450 段（仅需几毫秒），
+ * 让用户立即看到调整后的结果、不再出现全屏转圈，再在后台完成全书重排。
+ */
+internal fun localWindowRange(
+    paragraphsSize: Int,
+    anchor: Int,
+    chapters: List<BookChapter>,
+): IntRange {
+    if (paragraphsSize <= 0) return IntRange.EMPTY
+    if (paragraphsSize <= 800) return 0 until paragraphsSize
+    val safeAnchor = anchor.coerceIn(0, paragraphsSize - 1)
+    var start = (safeAnchor - 120).coerceAtLeast(0)
+    var end = (safeAnchor + 260).coerceAtMost(paragraphsSize)
+    if (chapters.isNotEmpty()) {
+        val chIdx =
+            chapters.indexOfLast { it.startParagraph <= safeAnchor }.takeIf { it >= 0 } ?: 0
+        val chStart = chapters[chIdx].startParagraph
+        if (safeAnchor - chStart <= 180) start = minOf(start, chStart)
+        val nextChStart = chapters.getOrNull(chIdx + 1)?.startParagraph ?: paragraphsSize
+        if (nextChStart - safeAnchor <= 240) end = maxOf(end, nextChStart)
+    }
+    return start until end
+}
+
+/**
+ * 将给定的源段落区间 `[range.first .. range.last]` 排版成 [PaginatedLayout]。
+ *
+ * 纯计算函数，应在 `Dispatchers.Default` 上调用。
+ */
+internal fun paginateRange(
+    paragraphs: List<String>,
+    range: IntRange,
+    headingIndices: Set<Int>,
+    measureWidth: Int,
+    pageHeight: Float,
+    bodyTypeface: Typeface,
+    bodySizePx: Float,
+    firstLineIndentPx: Int,
+    oneLineHeight: Int,
+    lineStepPx: Int,
+    paragraphGapPx: Float,
+    headingSizePx: Float,
+    headingOneLineHeight: Int,
+    headingLineStepPx: Int,
+    headingExtraPadPx: Float,
+    lineCache: ReaderLineCache,
+    measureCacheKey: String,
+    cachedBodyLines: IntArray?,
+    isFullBook: Boolean,
+): PaginatedLayout {
+    if (range.isEmpty() || paragraphs.isEmpty()) {
+        return PaginatedLayout(
+            starts = listOf(0),
+            sourceOfDisplay = intArrayOf(),
+            displayParagraphs = emptyList(),
+            displayIsHeading = booleanArrayOf(),
+            displayRanges = emptyList(),
+            isFullBook = isFullBook,
+        )
+    }
+
+    fun bodyHeightOf(lines: Int): Float = (oneLineHeight + (lines - 1).coerceAtLeast(0) * lineStepPx).toFloat() + paragraphGapPx
+
+    fun headingHeightOf(lines: Int): Float = (headingOneLineHeight + (lines - 1).coerceAtLeast(0) * headingLineStepPx).toFloat() + headingExtraPadPx
+
+    val bodyPaint =
+        TextPaint().apply {
+            typeface = bodyTypeface
+            textSize = bodySizePx
+            isAntiAlias = true
+        }
+    val headingPaint =
+        TextPaint().apply {
+            typeface = Typeface.create(bodyTypeface, Typeface.BOLD)
+            textSize = headingSizePx
+            isAntiAlias = true
+        }
+    val bodyEstimator = ReaderLineEstimator(bodyPaint, measureWidth, lineCache, measureCacheKey, firstLineIndentPx)
+    val headingEstimator = ReaderLineEstimator(headingPaint, measureWidth, ReaderLineCache(), measureCacheKey + "_h", 0)
+    val maxLinesPerPage = ((pageHeight - oneLineHeight) / lineStepPx).toInt().coerceAtLeast(1)
+
+    val count = range.last - range.first + 1
+    val builtDisplay = ArrayList<String>(count)
+    val builtSources = ArrayList<Int>(count)
+    val builtHeadings = ArrayList<Boolean>(count)
+    val builtRanges = ArrayList<Pair<Int, Int>>(count)
+    val displayHeights = ArrayList<Float>(count)
+
+    for (index in range) {
+        val text = paragraphs[index]
+        val isHeading = index in headingIndices
+        if (isHeading) {
+            val hLines = headingEstimator.measure(text).coerceAtLeast(1)
+            builtDisplay.add(text)
+            builtSources.add(index)
+            builtHeadings.add(true)
+            builtRanges.add(0 to text.length)
+            displayHeights.add(headingHeightOf(hLines))
+            continue
+        }
+        val linesHere =
+            when {
+                text.isEmpty() -> 0
+                cachedBodyLines != null && index in cachedBodyLines.indices -> cachedBodyLines[index]
+                else -> bodyEstimator.measure(text)
+            }
+        if (linesHere > maxLinesPerPage) {
+            val chunks = bodyEstimator.splitToFitWithLines(text, maxLinesPerPage)
+            var cursorChar = 0
+            chunks.forEach { chunk ->
+                val startChar = text.indexOf(chunk.text, cursorChar).let { if (it >= 0) it else cursorChar }
+                val endChar = (startChar + chunk.text.length).coerceAtMost(text.length)
+                builtDisplay.add(chunk.text)
+                builtSources.add(index)
+                builtHeadings.add(false)
+                builtRanges.add(startChar to endChar)
+                displayHeights.add(bodyHeightOf(chunk.lineCount))
+                cursorChar = endChar
+            }
+        } else {
+            builtDisplay.add(text)
+            builtSources.add(index)
+            builtHeadings.add(false)
+            builtRanges.add(0 to text.length)
+            displayHeights.add(if (text.isEmpty()) paragraphGapPx * 1.5f else bodyHeightOf(linesHere))
+        }
+    }
+
+    val starts = Paginator.paginate(displayHeights.toFloatArray(), pageHeight)
+    return PaginatedLayout(
+        starts = starts,
+        sourceOfDisplay = builtSources.toIntArray(),
+        displayParagraphs = builtDisplay,
+        displayIsHeading = builtHeadings.toBooleanArray(),
+        displayRanges = builtRanges,
+        isFullBook = isFullBook,
+    )
+}
+
+/**
+ * 取出第 [pageIndex] 页的段落索引区间 `[from, to)`。
+ */
+internal fun pageBounds(
+    displayCount: Int,
+    starts: List<Int>,
+    pageIndex: Int,
+): IntRange {
+    if (starts.isEmpty() || displayCount <= 0) return IntRange.EMPTY
+    val from = (starts.getOrNull(pageIndex) ?: return IntRange.EMPTY).coerceIn(0, displayCount)
+    val to = (starts.getOrNull(pageIndex + 1) ?: displayCount).coerceIn(from, displayCount)
+    return from until to
+}
+
 /**
  * 取出第 [pageIndex] 页的段落视图。
- *
- * 返回的是 `subList` 视图而不是副本：一本书有几千页时，预先给每页建副本
- * 会在打开瞬间产生几千个 List 与整本字符串引用复制，直接卡住首帧。
- * 视图只在本次组合内被读取，不持有跨帧引用，因此不用担心底层 List 变化。
  */
 internal fun pageSlice(
     paragraphs: List<String>,
     starts: List<Int>,
     pageIndex: Int,
 ): List<String> {
-    if (starts.isEmpty()) return emptyList()
-    val from = starts.getOrNull(pageIndex) ?: return emptyList()
-    val to = starts.getOrNull(pageIndex + 1) ?: paragraphs.size
-    val safeFrom = from.coerceIn(0, paragraphs.size)
-    val safeTo = to.coerceIn(safeFrom, paragraphs.size)
-    return paragraphs.subList(safeFrom, safeTo)
+    val bounds = pageBounds(paragraphs.size, starts, pageIndex)
+    if (bounds.isEmpty()) return emptyList()
+    return paragraphs.subList(bounds.first, bounds.last + 1)
 }
 
 /**
@@ -48,9 +236,6 @@ internal fun percentOf(
 
 /**
  * 书籍的稳定键：路径 → SHA-256 前 8 字节十六进制。
- *
- * 不用 `String.hashCode()`：它只有 32 位，库到万级时按生日问题碰撞概率已约 2%，
- * 两本书撞键就会共用阅读进度与书签集合，表现为打开 A 书跳到 B 书的位置。
  */
 internal fun readerFileKey(path: String): String {
     val digest =
@@ -74,9 +259,11 @@ internal fun readerCacheKey(
     widthDp: Int,
     heightDp: Int,
     indentEm: Int = 0,
+    paragraphSpacingDp: Int = 6,
+    fontName: String = "Serif",
 ): String =
     listOf(
-        "v9",
+        "v11",
         readerFileKey(file.absolutePath),
         file.length(),
         file.lastModified(),
@@ -85,9 +272,9 @@ internal fun readerCacheKey(
         marginDp,
         widthDp,
         heightDp,
-        // 首行缩进会改变段落行数（首行可用宽度变窄），必须进 key：
-        // 不进的话改了缩进后拿到的还是旧缩进下的分页边界。
         indentEm,
+        paragraphSpacingDp,
+        fontName,
     ).joinToString("-")
 
 internal fun readerCacheFile(
@@ -95,9 +282,6 @@ internal fun readerCacheFile(
     key: String,
 ): File {
     val dir = File(context.cacheDir, "reader_pages").apply { mkdirs() }
-    // file.length()/lastModified() 已能区分绝大多数书，但 hashCode 只有 32 位，
-    // 两本书参数撞 hash 且段落数相同会读错页边界。这里复用 readerFileKey 的 SHA-256：
-    // 文件名仍是定长十六进制，缓存读取只校验段落数，不会把错误边界当成有效缓存。
     val digest =
         java.security.MessageDigest
             .getInstance("SHA-256")
@@ -108,7 +292,7 @@ internal fun readerCacheFile(
         sb.append("0123456789abcdef"[v ushr 4])
         sb.append("0123456789abcdef"[v and 0x0F])
     }
-    return File(dir, "v8-" + sb.toString() + ".pag")
+    return File(dir, "v11-" + sb.toString() + ".pag")
 }
 
 /** 只保留当前排版版本的 .pag 缓存，其余版本的文件不会被读取，启动时清掉以免占空间。 */
@@ -116,21 +300,45 @@ internal fun cleanStalePageCaches(context: android.content.Context) {
     val dir = File(context.cacheDir, "reader_pages")
     if (!dir.isDirectory) return
     dir.listFiles()?.forEach { file ->
-        if (!file.name.startsWith("v8-")) runCatching { file.delete() }
+        if (!file.name.startsWith("v11-")) runCatching { file.delete() }
     }
 }
+
+/**
+ * 页缓存。格式（v11）：
+ *  第一行：源段落数
+ *  第二行：每个显示段的切分信息，逗号分隔的 `源段落下标:起始字符:结束字符`
+ *  第三行：每页起始显示段下标（逗号分隔）
+ */
+internal data class PageCache(
+    val starts: List<Int>,
+    /** 每个显示段对应的源段落下标 */
+    val sourceOfDisplay: IntArray,
+    /** 每个显示段在源段落里的字符区间 [start, end) */
+    val displayRanges: List<Pair<Int, Int>>,
+)
 
 internal fun readPageCache(
     file: File,
     paragraphCount: Int,
-): List<Int>? {
+): PageCache? {
     if (!file.exists()) return null
     return runCatching {
         val lines = file.readLines()
-        if (lines.size < 2) return null
+        if (lines.size < 3) return null
         if (lines[0].toIntOrNull() != paragraphCount) return null
-        if (lines[1].isBlank()) return null
-        lines[1].split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.isNotEmpty() }
+        val triples =
+            lines[1]
+                .split(',')
+                .mapNotNull { part ->
+                    val p = part.split(':')
+                    if (p.size != 3) null else Triple(p[0].toIntOrNull(), p[1].toIntOrNull(), p[2].toIntOrNull())
+                }.mapNotNull { (a, b, c) ->
+                    if (a != null && b != null && c != null) Triple(a, b, c) else null
+                }
+        val starts = lines[2].split(',').mapNotNull { it.toIntOrNull() }
+        if (triples.isEmpty() || starts.isEmpty()) return null
+        PageCache(starts, triples.map { it.first }.toIntArray(), triples.map { it.second to it.third })
     }.getOrNull()
 }
 
@@ -138,13 +346,21 @@ internal fun writePageCache(
     file: File,
     paragraphCount: Int,
     starts: List<Int>,
+    sourceOfDisplay: IntArray,
+    displayRanges: List<Pair<Int, Int>>,
 ) {
     runCatching {
         val dir = file.parentFile ?: return@runCatching
-        // 只保留最近 40 本，避免缓存无限增长
         dir.listFiles()?.let { files ->
             if (files.size > 40) files.sortedBy { it.lastModified() }.take(files.size - 40).forEach { it.delete() }
         }
-        file.writeText(paragraphCount.toString() + "\n" + starts.joinToString(",") + "\n")
+        val segments =
+            sourceOfDisplay.indices.joinToString(",") { i ->
+                val (start, end) = displayRanges.getOrNull(i) ?: (0 to 0)
+                "${sourceOfDisplay[i]}:$start:$end"
+            }
+        file.writeText(
+            paragraphCount.toString() + "\n" + segments + "\n" + starts.joinToString(",") + "\n",
+        )
     }
 }

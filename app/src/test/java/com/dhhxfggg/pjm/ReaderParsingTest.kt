@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm
 
+import com.dhhxfggg.pjm.domain.reader.HtmlText
 import com.dhhxfggg.pjm.domain.reader.TextDecoding
 import com.dhhxfggg.pjm.domain.reader.XmlText
 import org.junit.Assert.assertEquals
@@ -43,6 +44,21 @@ class ReaderParsingTest {
         val text = "这是一个纯中文测试没有英文数字"
         assertEquals("UTF-16LE", text, TextDecoding.decode(text.toByteArray(Charsets.UTF_16LE)))
         assertEquals("UTF-16BE", text, TextDecoding.decode(text.toByteArray(Charsets.UTF_16BE)))
+    }
+
+    /** 标题里的 HTML 实体与多余空白必须仍能在纯文本里定位到，否则目录空。 */
+    @Test
+    fun htmlHeadingsMatchPlainTextAfterUnescape() {
+        val html =
+            "<html><body>" +
+                "<h1>第一章 汤姆 &amp; 杰瑞</h1><p>正文。</p>" +
+                "<h2>第二章  风起  云涌</h2><p>又一段。</p>" +
+                "</body></html>"
+        val chapters = HtmlText.headings(html)
+        assertEquals(2, chapters.size)
+        assertEquals("第一章 汤姆 & 杰瑞", chapters[0].title)
+        assertEquals("第二章 风起 云涌", chapters[1].title)
+        assertTrue("标题定位必须落在正文段落上", chapters[0].startParagraph < chapters[1].startParagraph)
     }
 
     @Test

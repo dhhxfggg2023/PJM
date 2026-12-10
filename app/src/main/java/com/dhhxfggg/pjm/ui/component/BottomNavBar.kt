@@ -1,5 +1,10 @@
 package com.dhhxfggg.pjm.ui.component
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -185,6 +191,22 @@ private fun NavBarItem(
     val gradient = pjmPrimaryBrush()
     val interaction = remember { MutableInteractionSource() }
 
+    val activeProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec =
+            spring(
+                stiffness = Spring.StiffnessMediumLow,
+                dampingRatio = Spring.DampingRatioNoBouncy,
+            ),
+        label = "nav_pill_progress",
+    )
+
+    val animatedTint by animateColorAsState(
+        targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 200),
+        label = "nav_item_tint",
+    )
+
     Box(
         // 整格都是点击区域但不画背景：三个 Tab 共用底栏这一张背景，
         // 视觉上是一整条，而不是三块独立按钮。
@@ -200,19 +222,24 @@ private fun NavBarItem(
                 },
         contentAlignment = Alignment.Center,
     ) {
-        // 选中与未选中使用完全相同的布局（图标在上、文字在下），只切换背景胶囊的显隐：
-        // 文字位置恒定后，切换 Tab 时视觉变化只发生在背景，不会出现文字位移。
-        val pill =
-            if (selected) {
-                Modifier.background(gradient)
-            } else {
-                Modifier
-            }
+        // 选中胶囊平滑渐变与微缩放（非突变）
+        if (activeProgress > 0.001f) {
+            Box(
+                modifier =
+                    Modifier
+                        .graphicsLayer {
+                            alpha = activeProgress
+                            scaleX = 0.88f + 0.12f * activeProgress
+                            scaleY = 0.88f + 0.12f * activeProgress
+                        }.clip(CircleShape)
+                        .background(gradient)
+                        .matchParentSize(),
+            )
+        }
         Column(
             modifier =
                 Modifier
                     .clip(CircleShape)
-                    .then(pill)
                     .padding(horizontal = 14.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -221,14 +248,12 @@ private fun NavBarItem(
                 imageVector = icon,
                 // 下方已有同文案的 Text，图标再带 contentDescription 会被 TalkBack 念两遍
                 contentDescription = null,
-                // 选中态用 onPrimary 而不是写死的白：深色方案下主色是浅蓝，
-                // 白字压上去只有 1.86:1；onPrimary 在那套方案里本身就是深色。
-                tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                tint = animatedTint,
                 modifier = Modifier.size(21.dp),
             )
             Text(
                 text = label,
-                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                color = animatedTint,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier.padding(top = 2.dp),

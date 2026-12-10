@@ -7,6 +7,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.dhhxfggg.pjm.ui.screen.ReaderLineCache
 import com.dhhxfggg.pjm.ui.screen.ReaderLineEstimator
+import com.dhhxfggg.pjm.ui.screen.paginateRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -136,5 +137,47 @@ class F8ReaderEstimatorConsistencyTest {
         val a2 = est2.measure(textA)
         assertEquals("测量顺序不得影响结果", a1, a2)
         assertTrue("短段落行数不应多于长段落", b1 <= a1)
+    }
+
+    @Test
+    fun splitToFitWithLinesPreservesTextAndExactLineCounts() {
+        val paint = paint(32f)
+        val est = estimator(paint, 320)
+        // Robolectric 下 ShadowStaticLayout 仅在换行或极限宽度断行；用多行文本钉住切分与精确行数统计
+        val longPara = "第一行正文内容。\n第二行正文内容。\n第三行正文内容。\n第四行正文内容。\n第五行正文内容。"
+        val chunks = est.splitToFitWithLines(longPara, maxLines = 2)
+        assertTrue("超长段必须被切分成多块", chunks.size == 3)
+        assertEquals(listOf(2, 2, 1), chunks.map { it.lineCount })
+        assertEquals("切分后拼接文本必须与原文一字不差", longPara, chunks.joinToString("") { it.text })
+    }
+
+    @Test
+    fun paginateRangePlacesShortTailTogetherAfterSplit() {
+        val longPara = "夜色落在窗台上，他合上了书。".repeat(60)
+        val paragraphs = listOf("第一章 风起", longPara, "紧接着的短句。")
+        val layout =
+            paginateRange(
+                paragraphs = paragraphs,
+                range = 0 until paragraphs.size,
+                headingIndices = setOf(0),
+                measureWidth = 120,
+                pageHeight = 240f,
+                bodyTypeface = Typeface.SERIF,
+                bodySizePx = 32f,
+                firstLineIndentPx = 64,
+                oneLineHeight = 36,
+                lineStepPx = 54,
+                paragraphGapPx = 12f,
+                headingSizePx = 40f,
+                headingOneLineHeight = 46,
+                headingLineStepPx = 56,
+                headingExtraPadPx = 30f,
+                lineCache = ReaderLineCache(),
+                measureCacheKey = "test_range",
+                cachedBodyLines = null,
+                isFullBook = true,
+            )
+        assertEquals("章节标题应被标记为 heading", true, layout.displayIsHeading.first())
+        assertTrue("超长段切分后最后一小段应能与后面的短句同页，不该强制独占整页", layout.starts.last() < layout.displayParagraphs.size - 1)
     }
 }

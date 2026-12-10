@@ -219,18 +219,17 @@ internal fun MessageBubble(
 
         else ->
             Column(modifier = Modifier.fillMaxWidth()) {
-                // 思考过程**独立成卡**、放在答案气泡外面。
-                //
-                // ### 为什么不能塞进同一个气泡里
-                // 把折叠的「思考过程」行放在答案正文的**同一个** Surface 里，
-                // 视觉后果很具体：折叠时那一行只有「思考过程」四个字，
-                // 紧跟着下面就是答案正文 —— 读起来是「思考过程：」**引出**了
-                // 下面那段话，而下面那段其实是**答案**，用户
-                // 会把英文答案当成思考内容的延续。
-                //
-                // 拆成两张卡 + 卡间距之后，「上面是附加信息、下面是正文」
-                // 的层级靠形状就能立住，不依赖分隔线这种弱信号。
-                message.reasoning?.takeIf { it.isNotBlank() && !hideReasoning }?.let { reasoning ->
+                // 自动解析正文中的 <think>...</think> 标签（如 DeepSeek-R1 / Ollama R1）
+                val parsed =
+                    remember(message.content, message.reasoning) {
+                        if (!message.reasoning.isNullOrBlank()) {
+                            ParsedContent(message.reasoning, message.content)
+                        } else {
+                            parseThinkTags(message.content)
+                        }
+                    }
+
+                parsed.reasoning?.takeIf { it.isNotBlank() && !hideReasoning }?.let { reasoning ->
                     ReasoningBlock(reasoning = reasoning, iconPack = iconPack)
                     Spacer(Modifier.height(6.dp))
                 }
@@ -251,16 +250,38 @@ internal fun MessageBubble(
                         // 用户能像在别的应用里一样只复制回答的一段，而不是整条。
                         // 代码块自己有复制按钮，SelectionContainer 与它不冲突。
                         SelectionContainer(modifier = Modifier.noProcessTextMenu()) {
-                            MarkdownBody(text = message.content, onCopyCode = onCopyCode)
+                            MarkdownBody(text = parsed.body, onCopyCode = onCopyCode)
                         }
                         MessageActions(
-                            content = message.content,
+                            content = parsed.body,
                             iconPack = iconPack,
                             onRegenerate = { onRegenerate(message.id) },
                         )
                     }
                 }
             }
+    }
+}
+
+/** 拆分出的思考过程与正文 */
+internal data class ParsedContent(
+    val reasoning: String?,
+    val body: String,
+)
+
+/** 从正文中解析 <think>...</think> 标签 */
+internal fun parseThinkTags(content: String): ParsedContent {
+    if (!content.contains("<think>")) return ParsedContent(null, content)
+    val start = content.indexOf("<think>")
+    val end = content.indexOf("</think>")
+    return if (end > start) {
+        val reasoning = content.substring(start + 7, end).trim()
+        val body = (content.substring(0, start) + content.substring(end + 8)).trim()
+        ParsedContent(reasoning, body)
+    } else {
+        val reasoning = content.substring(start + 7).trim()
+        val body = content.substring(0, start).trim()
+        ParsedContent(reasoning, body)
     }
 }
 
@@ -353,23 +374,33 @@ internal fun MessageActions(
 @Composable
 internal fun StreamingBubble(
     text: String,
+    iconPack: IconPack,
     onCopyCode: (String) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 与落库消息走同一套 <think> 拆分：否则流式期间思考段混在正文里，
+    // 生成完的那一刻突然抽成折叠卡片，用户看到的是一次明显的版式跳动。
+    val parsed = remember(text) { parseThinkTags(text) }
     Box(modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopStart),
-            shape =
-                RoundedCornerShape(
-                    topStart = 4.dp,
-                    topEnd = 16.dp,
-                    bottomEnd = 16.dp,
-                    bottomStart = 16.dp,
-                ),
-            color = scheme.surface.copy(alpha = 0.9f),
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant),
-        ) {
-            MarkdownBody(text = text, onCopyCode = onCopyCode)
+        Column {
+            parsed.reasoning?.takeIf { it.isNotBlank() }?.let { reasoning ->
+                ReasoningBlock(reasoning = reasoning, iconPack = iconPack)
+                Spacer(Modifier.height(6.dp))
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape =
+                    RoundedCornerShape(
+                        topStart = 4.dp,
+                        topEnd = 16.dp,
+                        bottomEnd = 16.dp,
+                        bottomStart = 16.dp,
+                    ),
+                color = scheme.surface.copy(alpha = 0.9f),
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant),
+            ) {
+                MarkdownBody(text = parsed.body, onCopyCode = onCopyCode)
+            }
         }
     }
 }

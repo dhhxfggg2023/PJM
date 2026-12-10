@@ -24,7 +24,13 @@ object ChapterDetection {
         "One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|" +
             "Eleven|Twelve|Thirteen|Fourteen|Fifteen|Sixteen|Seventeen|Eighteen|Nineteen|Twenty"
 
-    /** 强特征：明确的章节标记，标题部分不允许出现句读（避免正文被当成标题） */
+    /**
+     * 强特征：明确的章节标记。
+     *
+     * 标题部分允许内部逗号与较长文字（真实章名常有「风起，云涌」或二十来字的副标题）；
+     * 是否正文由 [BODY_TAIL]（句末标点）、[CHAPTER_NUMBER_PREFIX]（编号紧贴正文）
+     * 与 [NAMED_SECTION]（无编号词后跟正文）三道过滤共同把关，不靠「尾巴短」来判。
+     */
     private val STRONG =
         Regex(
             "^\\s*(?:" +
@@ -32,10 +38,15 @@ object ChapterDetection {
                 "|[（(]\\s*$NUM{1,4}\\s*[）)]" +
                 "|[0-9]{1,4}[、.．]\\s*[^\\s]" +
                 "|[Cc]hapter\\s+(?:[0-9IVXLCDM]{1,8}|$EN_NUM)\\b" +
-                "|序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇" +
-                ")[ \\t\u3000]*[:：、.·—\\-]?[ \\t\u3000]*[^，。！？；：,.!?;:]{0,12}\\s*$",
+                "|$NAMED_SECTION_BODY" +
+                ")[ \\t\u3000]*[:：、.·—\\-]?[ \\t\u3000]*[^。！？；：.!?;:]{0,32}\\s*$",
             RegexOption.IGNORE_CASE,
         )
+
+    /** 无编号的章名词根，覆盖「番外篇 / 番外二 / 后记（一）」这类带后缀的变体 */
+    private const val NAMED_SECTION_BODY =
+        "(?:序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇)" +
+            "(?:[篇卷部][0-9$CN_NUM]*|[0-9$CN_NUM]+|[（(][0-9$CN_NUM]{1,4}[）)])?"
 
     /**
      * 「第X章」后面**必须**有分隔符（空白或标点）。
@@ -98,15 +109,14 @@ object ChapterDetection {
      * 要么是「前缀 + 冒号 + 短标题」（「前言：写这本书的缘起」）。
      * 「词 + 正文」这种形态一律不算标题。
      */
-    private val NAMED_SECTION = Regex("^(序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇)")
+    private val NAMED_SECTION = Regex("^$NAMED_SECTION_BODY")
 
     /** 「词 + 冒号 + 短标题」—— 这是允许的标题形态 */
     private val NAMED_SECTION_WITH_TITLE =
-        Regex("^(序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇)[ \\t　]*[:：、.·—\\-][ \\t　]*[^，。！？；：,.!?;:]{1,12}$")
+        Regex("^$NAMED_SECTION_BODY[ \\t　]*[:：、.·—\\-][ \\t　]*[^，。！？；：,.!?;:]{1,32}$")
 
-    /** 整行就是那个词（「前言」「后记」）—— 也是合法的标题 */
-    private val NAMED_SECTION_ALONE =
-        Regex("^(序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇)$")
+    /** 整行就是那个词（「前言」「后记」「番外二」）—— 也是合法的标题 */
+    private val NAMED_SECTION_ALONE = Regex("^$NAMED_SECTION_BODY$")
 
     /**
      * 单行强特征判定。

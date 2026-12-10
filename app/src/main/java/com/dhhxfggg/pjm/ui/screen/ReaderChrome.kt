@@ -1,48 +1,95 @@
 package com.dhhxfggg.pjm.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.key
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ArrowUpDown
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.BookmarkCheck
+import com.composables.icons.lucide.Headphones
 import com.composables.icons.lucide.ListTodo
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Minus
+import com.composables.icons.lucide.Moon
+import com.composables.icons.lucide.Pause
+import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.Search
+import com.composables.icons.lucide.SkipBack
+import com.composables.icons.lucide.SkipForward
 import com.composables.icons.lucide.SlidersHorizontal
+import com.composables.icons.lucide.Sun
+import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.reader.BookChapter
+import com.dhhxfggg.pjm.domain.reader.BookDocument
 import com.dhhxfggg.pjm.domain.reader.Paginator
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
+import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
-// 阅读器的顶栏、目录面板与排版设置面板。
-//
-// 这些都是纯展示层：只接收状态与回调，不持有阅读进度。
-// 主文件负责状态与分页，这里负责长相，两者分开后改样式不必碰排版。
+private val CHROME_BG = Color(0xEB14161A)
 
 @Composable
 internal fun ReaderTopBar(
@@ -50,40 +97,32 @@ internal fun ReaderTopBar(
     subtitle: String?,
     bookmarked: Boolean,
     onBack: () -> Unit,
+    onOpenSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
-    onOpenToc: () -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(CHROME_BG)
                 .statusBarsPadding()
-                .padding(horizontal = 2.dp, vertical = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 返回是通用图标，不再加小字；其余功能按钮保留一行 10sp 小字。
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            PjmIconButton(
-                icon = Lucide.ArrowLeft,
-                contentDescription = stringResource(R.string.action_back),
-                onClick = onBack,
-                // 顶栏压在黑色半透明浮层上，必须显式给白色：默认的 onSurfaceVariant 会糊进背景。
-                tint = Color.White,
-            )
-        }
+        PjmIconButton(
+            icon = Lucide.ArrowLeft,
+            contentDescription = stringResource(R.string.action_back),
+            onClick = onBack,
+            tint = Color.White,
+        )
         Column(
             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-            // 标题与副标题必须显式排布：中文字形比西文高，靠 Text 默认行高时
-            // 两行会贴到一起（标题压在副标题上，看起来像两个字符串糊成一团）。
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = title,
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
-                // 显式行高：保证行盒高度不低于字号，避免字形上下超出被下一行遮住
                 lineHeight = 18.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -91,7 +130,7 @@ internal fun ReaderTopBar(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = Color.White.copy(alpha = 0.7f),
                     style = MaterialTheme.typography.labelSmall,
                     lineHeight = 14.sp,
                     maxLines = 1,
@@ -99,33 +138,255 @@ internal fun ReaderTopBar(
                 )
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            PjmIconButton(
-                icon = Lucide.ListTodo,
-                contentDescription = stringResource(R.string.reader_cd_toc),
-                onClick = onOpenToc,
-                tint = Color.White,
-            )
+        PjmIconButton(
+            icon = Lucide.Search,
+            contentDescription = stringResource(R.string.reader_search_title),
+            onClick = onOpenSearch,
+            tint = Color.White,
+        )
+        PjmIconButton(
+            icon = if (bookmarked) Lucide.BookmarkCheck else Lucide.Bookmark,
+            contentDescription =
+                stringResource(
+                    if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
+                ),
+            onClick = onToggleBookmark,
+            tint = if (bookmarked) Color(0xFFF2C14E) else Color.White,
+        )
+    }
+}
+
+@Composable
+internal fun ReaderBottomBar(
+    progress: Float,
+    progressDetail: String,
+    seekPreviewLabel: (Float) -> String,
+    hasChapters: Boolean,
+    canPrevChapter: Boolean,
+    canNextChapter: Boolean,
+    isDarkTheme: Boolean,
+    ttsActive: Boolean,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
+    onSeekCommit: (Float) -> Unit,
+    onOpenToc: () -> Unit,
+    onToggleTts: () -> Unit,
+    onToggleDayNight: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onInteracting: (Boolean) -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var draftProgress by remember(progress) { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
+    val shownProgress = if (dragging) draftProgress else progress.coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (dragging) {
+            Surface(
+                color = CHROME_BG,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = seekPreviewLabel(draftProgress),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            PjmIconButton(
-                icon = Lucide.SlidersHorizontal,
-                contentDescription = stringResource(R.string.reader_cd_settings),
-                onClick = onOpenSettings,
-                tint = Color.White,
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .background(CHROME_BG)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextActionButton(
+                    text = stringResource(R.string.reader_prev_chapter),
+                    enabled = hasChapters && canPrevChapter,
+                    contentColor = Color.White,
+                    onClick = onPrevChapter,
+                )
+                Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    PjmSlider(
+                        value = shownProgress,
+                        onValueChange = { next ->
+                            if (!dragging) {
+                                dragging = true
+                                onInteracting(true)
+                            }
+                            draftProgress = next
+                        },
+                        onValueChangeFinished = {
+                            dragging = false
+                            onInteracting(false)
+                            onSeekCommit(draftProgress)
+                        },
+                    )
+                }
+                TextActionButton(
+                    text = stringResource(R.string.reader_next_chapter),
+                    enabled = hasChapters && canNextChapter,
+                    contentColor = Color.White,
+                    onClick = onNextChapter,
+                )
+            }
+            Text(
+                text = progressDetail,
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChromeActionItem(
+                    icon = Lucide.ListTodo,
+                    label = stringResource(R.string.reader_bar_toc),
+                    onClick = onOpenToc,
+                )
+                ChromeActionItem(
+                    icon = Lucide.Headphones,
+                    label = stringResource(R.string.reader_bar_tts),
+                    highlighted = ttsActive,
+                    onClick = onToggleTts,
+                )
+                ChromeActionItem(
+                    icon = if (isDarkTheme) Lucide.Sun else Lucide.Moon,
+                    label = stringResource(if (isDarkTheme) R.string.reader_bar_day else R.string.reader_bar_night),
+                    onClick = onToggleDayNight,
+                )
+                ChromeActionItem(
+                    icon = Lucide.SlidersHorizontal,
+                    label = stringResource(R.string.reader_bar_settings),
+                    onClick = onOpenSettings,
+                )
+            }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            PjmIconButton(
-                icon = if (bookmarked) Lucide.BookmarkCheck else Lucide.Bookmark,
-                contentDescription =
-                    stringResource(
-                        if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
-                    ),
-                onClick = onToggleBookmark,
-                // 已收藏用金色而非统一的中性色：这是状态反馈，不是「又一个工具按钮」。
-                tint = if (bookmarked) Color(0xFFF2C14E) else Color.White,
+    }
+}
+
+@Composable
+private fun ChromeActionItem(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val tint = if (highlighted) Color(0xFF74C6FF) else Color.White
+    Column(
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(text = label, color = tint, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun ReaderTtsBar(
+    playing: Boolean,
+    snippet: String,
+    speechRate: Float,
+    sleepMinutes: Int,
+    errorMessage: String?,
+    onPrev: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onCycleSleep: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = CHROME_BG,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text = errorMessage ?: snippet.ifBlank { stringResource(R.string.reader_tts_reading) },
+                color = if (errorMessage != null) Color(0xFFFFB4AB) else Color.White.copy(alpha = 0.78f),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PjmIconButton(
+                        icon = Lucide.SkipBack,
+                        contentDescription = stringResource(R.string.reader_tts_prev),
+                        onClick = onPrev,
+                        tint = Color.White,
+                        containerSize = 40.dp,
+                    )
+                    PjmIconButton(
+                        icon = if (playing) Lucide.Pause else Lucide.Play,
+                        contentDescription = stringResource(if (playing) R.string.reader_tts_pause else R.string.reader_tts_play),
+                        onClick = onTogglePlay,
+                        tint = Color(0xFF74C6FF),
+                        containerSize = 44.dp,
+                    )
+                    PjmIconButton(
+                        icon = Lucide.SkipForward,
+                        contentDescription = stringResource(R.string.reader_tts_next),
+                        onClick = onNext,
+                        tint = Color.White,
+                        containerSize = 40.dp,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TextActionButton(
+                        text = String.format(Locale.US, "%.2g×", speechRate),
+                        contentColor = Color.White,
+                        onClick = onCycleSpeed,
+                    )
+                    TextActionButton(
+                        text =
+                            if (sleepMinutes > 0) {
+                                stringResource(R.string.reader_tts_sleep_val, sleepMinutes)
+                            } else {
+                                stringResource(R.string.reader_tts_sleep_off)
+                            },
+                        contentColor = if (sleepMinutes > 0) Color(0xFF74C6FF) else Color.White.copy(alpha = 0.8f),
+                        onClick = onCycleSleep,
+                    )
+                    PjmIconButton(
+                        icon = Lucide.X,
+                        contentDescription = stringResource(R.string.reader_tts_close),
+                        onClick = onClose,
+                        tint = Color.White.copy(alpha = 0.8f),
+                        containerSize = 36.dp,
+                        iconSize = 18.dp,
+                    )
+                }
+            }
         }
     }
 }
@@ -144,13 +405,6 @@ internal fun ReaderLoading(
     }
 }
 
-/**
- * 居中的提示文字。
- *
- * @param actionText 可选的行动按钮文案（例如「用其它应用打开」）。
- *   加载失败时给一个能改变局面的动作，比只说一句「打不开」有用 ——
- *   用户下一步该做什么，不该由他自己猜。
- */
 @Composable
 internal fun ReaderMessage(
     text: String,
@@ -171,8 +425,6 @@ internal fun ReaderMessage(
             )
             if (actionText != null && onAction != null) {
                 Spacer(Modifier.height(12.dp))
-                // 阅读器有自己的配色（纸黄/护眼/夜间…），不跟主题走，
-                // 所以前景色显式给阅读器当前的文字色。
                 TextActionButton(
                     text = actionText,
                     onClick = onAction,
@@ -187,16 +439,22 @@ internal fun ReaderMessage(
 @Composable
 internal fun ReaderTocSheet(
     chapters: List<BookChapter>,
+    paragraphs: List<String>,
     bookmarks: List<Int>,
     currentParagraph: Int,
     pageStarts: List<Int>,
     pageCount: Int,
+    isVerticalMode: Boolean,
+    displayIndexOf: (Int) -> Int = { it },
     onJumpToParagraph: (Int) -> Unit,
     onToggleBookmark: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         var tab by remember { mutableIntStateOf(0) }
+        var filterQuery by remember { mutableStateOf("") }
+        var reversed by remember { mutableStateOf(false) }
+
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -222,34 +480,105 @@ internal fun ReaderTocSheet(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                     )
                 } else {
-                    val keys = remember(chapters) { uniqueKeys(chapters.map { it.startParagraph.toString() }) }
-                    // 当前章只在列表外算一次（写在 item 里会 O(n²)）
                     val currentChapter by remember(chapters, currentParagraph) {
                         derivedStateOf {
                             chapters.indexOfLast { it.startParagraph <= currentParagraph }.coerceAtLeast(-1)
                         }
                     }
-                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
-                        items(chapters.size, key = { keys[it] }) { index ->
-                            val chapter = chapters[index]
-                            val isCurrent = index == currentChapter
-                            Text(
-                                text = chapter.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                    val filteredChapters by remember(chapters, filterQuery, reversed) {
+                        derivedStateOf {
+                            val q = filterQuery.trim()
+                            val indexed =
+                                chapters.mapIndexedNotNull { idx, ch ->
+                                    if (q.isEmpty() || ch.title.contains(q, ignoreCase = true)) idx to ch else null
+                                }
+                            if (reversed) indexed.reversed() else indexed
+                        }
+                    }
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(chapters, currentChapter, tab) {
+                        if (tab == 0 && filterQuery.isEmpty() && !reversed && currentChapter >= 0) {
+                            listState.scrollToItem((currentChapter - 2).coerceAtLeast(0))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PjmTextField(
+                            value = filterQuery,
+                            onValueChange = { filterQuery = it },
+                            placeholder = stringResource(R.string.reader_toc_filter_hint),
+                            leadingIcon = { Icon(Lucide.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            trailingIcon =
+                                if (filterQuery.isNotEmpty()) {
+                                    {
+                                        PjmIconButton(
+                                            icon = Lucide.X,
+                                            contentDescription = stringResource(R.string.action_clear),
+                                            onClick = { filterQuery = "" },
+                                            containerSize = 36.dp,
+                                            iconSize = 16.dp,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        PjmIconButton(
+                            icon = Lucide.ArrowUpDown,
+                            contentDescription = stringResource(R.string.reader_toc_reverse),
+                            onClick = { reversed = !reversed },
+                            tint = if (reversed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    val totalPara = paragraphs.size.coerceAtLeast(1)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    ) {
+                        items(filteredChapters, key = { (idx, ch) -> "$idx-${ch.startParagraph}" }) { (origIdx, chapter) ->
+                            val isCurrent = origIdx == currentChapter
+                            val pct = ((chapter.startParagraph.toFloat() / totalPara) * 100f).toInt().coerceIn(0, 100)
+                            Row(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
                                         .background(
-                                            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-                                        )
-                                        // 卷/部一级（level 0）多缩进一点，目录层次一眼能看出来
-                                        .padding(start = (16 + chapter.level * 8).dp, end = 20.dp, top = 12.dp, bottom = 12.dp)
-                                        .clickable { onJumpToParagraph(chapter.startParagraph) },
-                            )
+                                            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                                        ).clickable { onJumpToParagraph(chapter.startParagraph) }
+                                        .padding(
+                                            start = (16 + chapter.level * 10).dp,
+                                            end = 18.dp,
+                                            top = 12.dp,
+                                            bottom = 12.dp,
+                                        ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = chapter.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color =
+                                        if (isCurrent) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        },
+                                )
+                            }
+                            PjmDivider(strength = com.dhhxfggg.pjm.ui.component.PjmDividerStrength.Subtle)
                         }
                     }
                 }
@@ -262,31 +591,216 @@ internal fun ReaderTocSheet(
                 )
             } else {
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
-                    // bookmarks 是段落下标（不随字号变）；显示时换算成「第几页 + 百分比」
                     items(bookmarks, key = { it }) { paragraph ->
+                        val snippet = paragraphs.getOrNull(paragraph)?.trim().orEmpty()
+                        val locationText =
+                            if (isVerticalMode) {
+                                percentOf(paragraph, paragraphs.size.coerceAtLeast(1)).toString() + "%"
+                            } else {
+                                val page = Paginator.pageOf(pageStarts, displayIndexOf(paragraph))
+                                stringResource(R.string.reader_page_label, page + 1) + " · " + percentOf(page, pageCount) + "%"
+                            }
                         Row(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 20.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                                    .clickable { onJumpToParagraph(paragraph) }
+                                    .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val page = Paginator.pageOf(pageStarts, paragraph)
-                            // 「跳到这一页」是弱化的文本动作，走弱化档；
-                            // weight 直接交给组件，让整行左半侧都可点。
-                            TextActionButton(
-                                text =
-                                    stringResource(R.string.reader_page_label, page + 1) +
-                                        "  ·  " + percentOf(page, pageCount) + "%",
-                                onClick = { onJumpToParagraph(paragraph) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            // 删除书签是可撤销的破坏性操作：走危险档（淡红底 + 红字），
-                            // 裸 TextButton 只有红字、没有底色，在一列页码里几乎看不出是操作
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (snippet.isNotEmpty()) {
+                                    Text(
+                                        text = snippet,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                }
+                                Text(
+                                    text = locationText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
                             DangerActionButton(
                                 text = stringResource(R.string.action_delete),
                                 onClick = { onToggleBookmark(paragraph) },
                             )
+                        }
+                        PjmDivider(strength = com.dhhxfggg.pjm.ui.component.PjmDividerStrength.Subtle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class SearchHit(
+    val paragraphIndex: Int,
+    val chapterTitle: String?,
+    val snippet: String,
+    val matchStart: Int,
+    val matchLength: Int,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ReaderSearchSheet(
+    book: BookDocument,
+    onJumpToParagraph: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
+
+    LaunchedEffect(query, book) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            hits = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(220)
+        val result =
+            withContext(Dispatchers.Default) {
+                val out = ArrayList<SearchHit>()
+                val limit = 200
+                for (i in book.paragraphs.indices) {
+                    val p = book.paragraphs[i]
+                    val idx = p.indexOf(q, ignoreCase = true)
+                    if (idx >= 0) {
+                        val winStart = (idx - 22).coerceAtLeast(0)
+                        val winEnd = (idx + q.length + 38).coerceAtMost(p.length)
+                        val prefix = if (winStart > 0) "…" else ""
+                        val suffix = if (winEnd < p.length) "…" else ""
+                        val snippet = prefix + p.substring(winStart, winEnd) + suffix
+                        val chIdx = book.chapterIndexAt(i)
+                        val chTitle = book.chapters.getOrNull(chIdx)?.title
+                        out.add(
+                            SearchHit(
+                                paragraphIndex = i,
+                                chapterTitle = chTitle,
+                                snippet = snippet,
+                                matchStart = prefix.length + (idx - winStart),
+                                matchLength = q.length,
+                            ),
+                        )
+                        if (out.size >= limit) break
+                    }
+                }
+                out
+            }
+        hits = result
+        searching = false
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text(stringResource(R.string.reader_search_title), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(10.dp))
+            PjmTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = stringResource(R.string.reader_search_hint),
+                leadingIcon = { Icon(Lucide.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                trailingIcon =
+                    if (query.isNotEmpty()) {
+                        {
+                            PjmIconButton(
+                                icon = Lucide.X,
+                                contentDescription = stringResource(R.string.action_clear),
+                                onClick = { query = "" },
+                                containerSize = 36.dp,
+                                iconSize = 16.dp,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            when {
+                searching -> {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                        PjmCircularProgress()
+                    }
+                }
+                query.trim().isNotEmpty() && hits.isEmpty() -> {
+                    Text(
+                        text = stringResource(R.string.reader_search_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 20.dp),
+                    )
+                }
+                hits.isNotEmpty() -> {
+                    Text(
+                        text = stringResource(R.string.reader_search_count, hits.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    val totalPara = book.paragraphs.size.coerceAtLeast(1)
+                    val highlightColor = MaterialTheme.colorScheme.primary
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                        items(hits, key = { it.paragraphIndex }) { hit ->
+                            val pct = ((hit.paragraphIndex.toFloat() / totalPara) * 100f).toInt().coerceIn(0, 100)
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onJumpToParagraph(hit.paragraphIndex)
+                                            onDismiss()
+                                        }.padding(vertical = 10.dp, horizontal = 4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = hit.chapterTitle ?: stringResource(R.string.reader_search_body),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "$pct%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                val annotated =
+                                    buildAnnotatedString {
+                                        val s = hit.snippet
+                                        val start = hit.matchStart.coerceIn(0, s.length)
+                                        val end = (start + hit.matchLength).coerceIn(start, s.length)
+                                        append(s.substring(0, start))
+                                        withStyle(SpanStyle(color = highlightColor, fontWeight = FontWeight.Bold)) {
+                                            append(s.substring(start, end))
+                                        }
+                                        append(s.substring(end))
+                                    }
+                                Text(
+                                    text = annotated,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            PjmDivider(strength = com.dhhxfggg.pjm.ui.component.PjmDividerStrength.Subtle)
                         }
                     }
                 }
@@ -323,76 +837,195 @@ internal fun SheetTab(
 internal fun ReaderSettingsSheet(
     fontSize: Float,
     lineSpacing: Float,
+    paragraphSpacingDp: Int,
     marginDp: Int,
     themeIndex: Int,
+    fontFamily: ReaderFontFamily,
     volumeKeyPaging: Boolean,
+    keepScreenOn: Boolean,
+    brightness: Float,
     indentEm: Int,
     pageTurnMode: PageTurnMode,
+    tapTurnMode: TapTurnMode,
     onFontSize: (Float) -> Unit,
     onLineSpacing: (Float) -> Unit,
+    onParagraphSpacing: (Int) -> Unit,
     onMargin: (Int) -> Unit,
     onTheme: (Int) -> Unit,
+    onFontFamily: (ReaderFontFamily) -> Unit,
     onVolumeKeyPaging: (Boolean) -> Unit,
+    onKeepScreenOn: (Boolean) -> Unit,
+    onBrightness: (Float) -> Unit,
     onIndent: (Int) -> Unit,
     onPageTurnMode: (PageTurnMode) -> Unit,
+    onTapTurnMode: (TapTurnMode) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+        ) {
             Text(stringResource(R.string.reader_settings_title), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(6.dp))
-            StepperRow(
-                stringResource(R.string.reader_font_size),
-                fontSize.toInt().toString(),
-                { onFontSize((fontSize - 1f).coerceAtLeast(14f)) },
-                { onFontSize((fontSize + 1f).coerceAtMost(30f)) },
-            )
-            StepperRow(
-                stringResource(R.string.reader_line_height),
-                String.format(Locale.US, "%.1f×", lineSpacing),
-                { onLineSpacing((lineSpacing - 0.1f).coerceAtLeast(1.2f)) },
-                { onLineSpacing((lineSpacing + 0.1f).coerceAtMost(2.6f)) },
-            )
-            StepperRow(
-                stringResource(R.string.reader_margins),
-                marginDp.toString(),
-                { onMargin((marginDp - 2).coerceAtLeast(8)) },
-                { onMargin((marginDp + 2).coerceAtMost(40)) },
-            )
+            Spacer(Modifier.height(10.dp))
+
+            // 亮度控制（< 0 表示跟随系统）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.reader_brightness),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.width(56.dp),
+                )
+                Box(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                    PjmSlider(
+                        value = if (brightness < 0f) 0.5f else brightness.coerceIn(0.05f, 1f),
+                        valueRange = 0.05f..1f,
+                        onValueChange = onBrightness,
+                    )
+                }
+                PjmChip(
+                    selected = brightness < 0f,
+                    onClick = { onBrightness(if (brightness < 0f) 0.5f else -1f) },
+                    label = stringResource(R.string.reader_brightness_system),
+                )
+            }
             Spacer(Modifier.height(8.dp))
+
+            // 配色
             Text(
                 stringResource(R.string.reader_colors),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 READER_THEMES.forEachIndexed { index, item ->
+                    val selected = index == themeIndex
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             modifier =
                                 Modifier
-                                    .size(44.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
                                     .background(Color(item.background))
-                                    .clickable { onTheme(index) },
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color =
+                                            if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            },
+                                        shape = CircleShape,
+                                    ).clickable { onTheme(index) },
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             stringResource(item.nameRes),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (index == themeIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // 字体
+            Text(
+                stringResource(R.string.reader_font_family),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReaderFontFamily.entries.forEach { font ->
+                    PjmChip(
+                        selected = font == fontFamily,
+                        onClick = { onFontFamily(font) },
+                        label = stringResource(font.labelRes),
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+
+            StepperRow(
+                stringResource(R.string.reader_font_size),
+                fontSize.toInt().toString(),
+                { onFontSize((fontSize - 1f).coerceAtLeast(12f)) },
+                { onFontSize((fontSize + 1f).coerceAtMost(32f)) },
+            )
+            StepperRow(
+                stringResource(R.string.reader_line_height),
+                String.format(Locale.US, "%.1f×", lineSpacing),
+                { onLineSpacing(((lineSpacing * 10).toInt() - 1).coerceAtLeast(12) / 10f) },
+                { onLineSpacing(((lineSpacing * 10).toInt() + 1).coerceAtMost(26) / 10f) },
+            )
+            StepperRow(
+                stringResource(R.string.reader_paragraph_spacing),
+                "${paragraphSpacingDp}dp",
+                { onParagraphSpacing((paragraphSpacingDp - 2).coerceAtLeast(0)) },
+                { onParagraphSpacing((paragraphSpacingDp + 2).coerceAtMost(24)) },
+            )
+            StepperRow(
+                stringResource(R.string.reader_margins),
+                "${marginDp}dp",
+                { onMargin((marginDp - 2).coerceAtLeast(8)) },
+                { onMargin((marginDp + 2).coerceAtMost(40)) },
+            )
+            StepperRow(
+                stringResource(R.string.reader_paragraph_indent),
+                if (indentEm <= 0) stringResource(R.string.reader_indent_none) else stringResource(R.string.reader_indent_value, indentEm),
+                { onIndent((indentEm - 1).coerceAtLeast(0)) },
+                { onIndent((indentEm + 1).coerceAtMost(4)) },
+            )
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                stringResource(R.string.reader_page_turn),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PageTurnMode.entries.forEach { mode ->
+                    PjmChip(
+                        selected = mode == pageTurnMode,
+                        onClick = { onPageTurnMode(mode) },
+                        label = stringResource(mode.labelRes),
+                    )
+                }
+            }
+            if (pageTurnMode == PageTurnMode.Horizontal) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.reader_tap_mode),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TapTurnMode.entries.forEach { mode ->
+                        PjmChip(
+                            selected = mode == tapTurnMode,
+                            onClick = { onTapTurnMode(mode) },
+                            label = stringResource(mode.labelRes),
                         )
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            // 音量键翻页开关（#206）：默认开；关掉后阅读时仍能调节系统音量
-            //
-            // 这里用 PjmSwitch 而不是 SettingsSwitch：后者是「图标 + 标题 + 描述」的整行设置项，
-            // 而本行已经自带左侧文字标签，套进去会变成行中行、多出一个图标块。
-            // PjmSwitch 正是为这种「列表行尾的内嵌开关」抽出的配色实现，开关外观仍然是统一的那一套。
+
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -404,30 +1037,16 @@ internal fun ReaderSettingsSheet(
                 )
                 PjmSwitch(checked = volumeKeyPaging, onCheckedChange = onVolumeKeyPaging)
             }
-            Spacer(Modifier.height(8.dp))
-            // 首行缩进：中文小说默认两字，0 为顶格（代码/日志更适合顶格）
-            StepperRow(
-                stringResource(R.string.reader_paragraph_indent),
-                if (indentEm <= 0) stringResource(R.string.reader_indent_none) else stringResource(R.string.reader_indent_value, indentEm),
-                { onIndent((indentEm - 1).coerceAtLeast(0)) },
-                { onIndent((indentEm + 1).coerceAtMost(4)) },
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.reader_page_turn),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(6.dp))
-            // 三档翻页做成一行 chip：选项少、互斥，比下拉更直观
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PageTurnMode.entries.forEach { mode ->
-                    PjmChip(
-                        selected = mode == pageTurnMode,
-                        onClick = { onPageTurnMode(mode) },
-                        label = stringResource(mode.labelRes),
-                    )
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.reader_keep_screen_on),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                PjmSwitch(checked = keepScreenOn, onCheckedChange = onKeepScreenOn)
             }
             Spacer(Modifier.height(4.dp))
             TextActionButton(
@@ -449,10 +1068,8 @@ internal fun StepperRow(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(72.dp))
+        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(84.dp))
         Spacer(Modifier.weight(1f))
-        // 步进器的 −/+ 用图标按钮而不是「−」「+」字形：字形随字体基线偏移、读屏也拿不到可读名。
-        // 与设置页的 SettingsStepper 同一套图标与无障碍文案（cd_decrease / cd_increase）。
         PjmIconButton(icon = Lucide.Minus, contentDescription = stringResource(R.string.cd_decrease), onClick = onMinus)
         Text(
             text = valueText,

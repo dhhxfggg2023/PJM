@@ -141,8 +141,10 @@ internal class ReaderLineEstimator(
      * 这样量出来的行数与渲染出来的行数必然一致，
      * 不需要自己在外面近似「首行少几个字」。
      */
-    @Suppress("WrongConstant") // BREAK_STRATEGY_SIMPLE 值为 0，与 LineBreaker 的同名常量一致；LineBreaker 是 API 29 才有，minSdk 24 引用不了
-    private fun exact(text: String): Int {
+    private fun exact(text: String): Int = layout(text).lineCount
+
+    @Suppress("WrongConstant") // BREAK_STRATEGY_SIMPLE = 0；LineBreaker 常量要 API 29，minSdk 24 用不了
+    private fun layout(text: String): StaticLayout {
         val source: CharSequence =
             if (firstLineIndentPx > 0) {
                 SpannableString(text).apply {
@@ -163,7 +165,43 @@ internal class ReaderLineEstimator(
             .setBreakStrategy(SIMPLE_BREAK_STRATEGY)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .build()
-            .lineCount
+    }
+
+    /** 切分后的超长段片断：同时携带 StaticLayout 算出的精确行数，避免外部再拿字符数猜行数 */
+    internal data class SplitChunk(
+        val text: String,
+        val lineCount: Int,
+    )
+
+    /**
+     * 把一段超长文本按真实断行位置切成每段不超过 [maxLines] 行的若干段。
+     *
+     * 左右翻页模式不允许页内滚动，所以比一页还高的段落必须在排版阶段切开，
+     * 否则内容会被 pager 裁掉且永远翻不到。切点用 [StaticLayout] 的真实行边界，
+     * 与渲染同源，避免估算行数切完之后实际渲染又溢出。
+     */
+    fun splitToFit(
+        text: String,
+        maxLines: Int,
+    ): List<String> = splitToFitWithLines(text, maxLines).map { it.text }
+
+    fun splitToFitWithLines(
+        text: String,
+        maxLines: Int,
+    ): List<SplitChunk> {
+        if (text.isEmpty() || maxLines <= 0) return listOf(SplitChunk(text, if (text.isEmpty()) 0 else 1))
+        val layout = layout(text)
+        if (layout.lineCount <= maxLines) return listOf(SplitChunk(text, layout.lineCount))
+        val out = ArrayList<SplitChunk>()
+        var line = 0
+        while (line < layout.lineCount) {
+            val endLine = minOf(line + maxLines, layout.lineCount)
+            val startOffset = layout.getLineStart(line)
+            val endOffset = layout.getLineEnd(endLine - 1)
+            out.add(SplitChunk(text.substring(startOffset, endOffset), endLine - line))
+            line = endLine
+        }
+        return out
     }
 
     companion object {

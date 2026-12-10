@@ -177,6 +177,51 @@ class ReaderCoreTest {
         assertTrue(ChapterDetection.detect(paragraphs).isEmpty())
     }
 
+    /**
+     * 真实书里的章名经常带内部逗号、或长到 12 字以上。
+     * 旧实现把标题尾巴限制在 12 字且不允许任何句读，导致这些章直接进不了目录。
+     * 只要求「不以句末标点收尾」就够了 —— BODY_TAIL 已经在守这一条。
+     */
+    @Test
+    fun chapterDetection_acceptsLongTitlesAndInternalCommas() {
+        assertTrue(ChapterDetection.isChapterTitle("第一章 这个世界的魔法体系与修炼等级划分"))
+        assertTrue(ChapterDetection.isChapterTitle("第二章 风起，云涌"))
+        assertTrue(ChapterDetection.isChapterTitle("第三章 他终于明白了她为什么离开"))
+    }
+
+    /**
+     * 「番外篇」「番外二」「后记（一）」都是合法的无编号章名。
+     * 旧实现要求这些词要么整行只有它、要么后面紧跟冒号+短标题，
+     * 于是带数量/序号后缀的变体全被当成正文丢掉。
+     */
+    @Test
+    fun chapterDetection_acceptsNamedSectionVariants() {
+        assertTrue(ChapterDetection.isChapterTitle("番外篇"))
+        assertTrue(ChapterDetection.isChapterTitle("番外二"))
+        assertTrue(ChapterDetection.isChapterTitle("后记（一）"))
+        assertFalse(ChapterDetection.isChapterTitle("番外篇里写道他后来回去了"))
+    }
+
+    /** 章节间隔很大（长篇每章几百段）时不能因为「覆盖率 > 500」而丢掉强特征章。 */
+    @Test
+    fun chapterDetection_keepsSparseStrongChapters() {
+        val paragraphs = ArrayList<String>()
+        paragraphs.add("第一章 风起")
+        repeat(700) { paragraphs.add("正文段落。") }
+        paragraphs.add("第二章 云涌")
+        repeat(700) { paragraphs.add("又一段正文。") }
+        val titles = ChapterDetection.detect(paragraphs).map { it.title }
+        assertEquals(listOf("第一章 风起", "第二章 云涌"), titles)
+    }
+
+    /** 只有一章的书也要有目录，不能因为「不足两章」就整本空目录。 */
+    @Test
+    fun chapterDetection_keepsSingleChapter() {
+        val chapters = ChapterDetection.detect(listOf("序章", "正文一段。", "又一段正文。"))
+        assertEquals(1, chapters.size)
+        assertEquals("序章", chapters[0].title)
+    }
+
     @Test
     fun chapterDetection_recognizesVariedFormats() {
         // 三种常见写法都要认出来：中文数字、阿拉伯数字、英文 Chapter

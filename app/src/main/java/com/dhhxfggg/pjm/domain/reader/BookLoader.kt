@@ -2,8 +2,12 @@ package com.dhhxfggg.pjm.domain.reader
 
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.io.InputStreamReader
 import java.nio.charset.Charset
 import java.util.zip.ZipFile
 
@@ -16,8 +20,11 @@ import java.util.zip.ZipFile
 object BookLoader {
     private const val TAG = "BookLoader"
 
-    /** 纯文本最多读多少字节；超过只读前面部分并在界面上标注 */
+    /** 非流式格式（HTML/MD/FB2/RTF/MOBI）的单次读取上限 */
     const val TEXT_READ_LIMIT_BYTES = 8L * 1024 * 1024
+
+    /** 纯文本 TXT 流式读取上限（64 MB，足以完整装下绝大多数长篇小说） */
+    const val TXT_STREAM_LIMIT_BYTES = 64L * 1024 * 1024
 
     /** 单个压缩条目的解压上限，防 zip 炸弹 */
     private const val MAX_ENTRY_BYTES = 32L * 1024 * 1024
@@ -38,6 +45,9 @@ object BookLoader {
 
     /** 一个压缩包解压后的**总段落数**上限 */
     private const val MAX_TOTAL_PARAGRAPHS = 200_000
+
+    /** 流式 TXT 最大段落数上限 */
+    private const val MAX_TXT_PARAGRAPHS = 400_000
 
     fun load(file: File): BookDocument? =
         when (val result = loadWithReason(file)) {
@@ -148,21 +158,89 @@ object BookLoader {
 
     // ---------------- TXT ----------------
 
-    private fun loadText(file: File): BookDocument? {
-        val truncated = file.length() > TEXT_READ_LIMIT_BYTES
-        val bytes = readLimited(file, TEXT_READ_LIMIT_BYTES)
-        // 统一走 decode：它按 BOM 跳过前 2/3 字节。
-        // 旧路径用 detectCharset + String(bytes, charset) 会把 BOM 解成首字符 \uFEFF，
-        // 影响搜索/章节正则，且与同项目的其它解码路径不一致。
-        val text = TextDecoding.decode(bytes)
-        val paragraphs = toParagraphs(text)
+    internal fun loadText(
+        file: File,
+        maxBytes: Long = TXT_STREAM_LIMIT_BYTES,
+    ): BookDocument? {
+        if (file.length() <= 0L) return null
+        val head = ByteArray(4)
+        val headLen =
+            file.inputStream().use { input ->
+                var n = 0
+                while (n < head.size) {
+                    val r = input.read(head, n, head.size - n)
+                    if (r <= 0) break
+                    n += r
+                }
+                n
+            }
+        if (headLen == 0) return null
+        val headSlice = if (headLen == head.size) head else head.copyOf(headLen)
+        val bomLen = TextDecoding.bomLength(headSlice)
+        val charset = TextDecoding.bomCharset(headSlice) ?: TextDecoding.detectCharset(file)
+
+        val paragraphs = ArrayList<String>(1024)
+        var hitParagraphLimit = false
+        file.inputStream().use { raw ->
+            var toSkip = bomLen
+            while (toSkip > 0) {
+                val skipped = raw.skip(toSkip.toLong())
+                if (skipped <= 0) {
+                    if (raw.read() < 0) break else toSkip--
+                } else {
+                    toSkip -= skipped.toInt()
+                }
+            }
+            val bounded = BoundedInputStream(raw, (maxBytes - bomLen).coerceAtLeast(0L))
+            BufferedReader(InputStreamReader(bounded, charset), 64 * 1024).use { reader ->
+                while (true) {
+                    val rawLine = reader.readLine() ?: break
+                    val line = rawLine.trim().trimEnd('\u3000').trimStart('\uFEFF')
+                    if (line.isEmpty()) continue
+                    if (line.length <= MAX_PARAGRAPH_CHARS) {
+                        paragraphs.add(line)
+                    } else {
+                        paragraphs.addAll(splitLongParagraph(line))
+                    }
+                    if (paragraphs.size >= MAX_TXT_PARAGRAPHS) {
+                        hitParagraphLimit = true
+                        break
+                    }
+                }
+            }
+        }
         if (paragraphs.isEmpty()) return null
+        val truncated = file.length() > maxBytes || hitParagraphLimit
         return BookDocument(
             format = BookFormat.TXT,
             paragraphs = paragraphs,
             chapters = ChapterDetection.detect(paragraphs),
             truncated = truncated,
         )
+    }
+
+    private class BoundedInputStream(
+        input: InputStream,
+        private var remaining: Long,
+    ) : FilterInputStream(input) {
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            val b = super.read()
+            if (b >= 0) remaining--
+            return b
+        }
+
+        override fun read(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ): Int {
+            if (remaining <= 0L) return -1
+            val allowed = minOf(len.toLong(), remaining).toInt()
+            val n = super.read(b, off, allowed)
+            if (n > 0) remaining -= n
+            return n
+        }
     }
 
     private fun readLimited(

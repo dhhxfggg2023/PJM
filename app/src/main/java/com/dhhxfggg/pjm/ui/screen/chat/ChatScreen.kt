@@ -283,7 +283,7 @@ fun ChatScreen(
                             }
                             if (streaming.isNotEmpty()) {
                                 item(key = "streaming", contentType = "streaming") {
-                                    StreamingBubble(text = streaming, onCopyCode = copyCode)
+                                    StreamingBubble(text = streaming, iconPack = iconPack, onCopyCode = copyCode)
                                 }
                             }
                             if (state.isBusy && streaming.isEmpty()) {
