@@ -184,24 +184,32 @@ object ShareUtils {
      * 为一批文件构造分享 Intent：超过安全上限时先打包成单个 .pjm 容器再分享。
      *
      * 打包由调用方提供的 [pack] 回调完成（真正实现在 CabinetPackager，涉及数据库与 IO）；
-     * 打包失败时回退到原文件列表并如实返回，让调用方提示用户，绝不静默少发。
+     * 打包失败时回退到原文件列表并**如实返回**，让调用方提示用户，绝不静默少发。
      *
-     * @return chooser 与「是否已改为打包分享」标记
+     * ### 为什么把失败名单一起返回
+     * 构造分享 URI 要走一遍 ContentProvider（`fileProviderUri`），
+     * 批量分享上百项时这个开销不小。以前调用方为了拿失败名单，
+     * 会在拿到 chooser 之后再调一次 [toShareUris] —— 同一批文件走两遍 Provider。
+     * 一次调用把两件事都做掉：既省掉重复遍历，也让「哪些没发出去」
+     * 与「实际发出去的那一批」出自同一次计算，不会因为两次调用之间文件状态变化而对不上。
+     *
+     * @return chooser、是否已改为打包分享、以及无法分享的文件名
      */
     fun createShareChooserWithPacking(
         context: Context,
         files: List<File>,
         chooserTitle: String,
         pack: (List<File>) -> File?,
-    ): Pair<Intent?, Boolean> {
-        if (files.isEmpty()) return Pair<Intent?, Boolean>(null, false)
-        val (uris, _) = toShareUris(context, files)
-        if (!shouldPackBeforeShare(files)) return createShareChooser(context, uris, chooserTitle) to false
+    ): Triple<Intent?, Boolean, List<String>> {
+        if (files.isEmpty()) return Triple(null, false, emptyList())
+        val (uris, failed) = toShareUris(context, files)
+        if (!shouldPackBeforeShare(files)) return Triple(createShareChooser(context, uris, chooserTitle), false, failed)
         val packed = runCatching { pack(files) }.getOrNull()
         if (packed == null) {
             PjmLogger.w(TAG, "批量分享打包失败，回退到原文件列表（可能触发 TransactionTooLargeException）")
-            return createShareChooser(context, uris, chooserTitle) to false
+            return Triple(createShareChooser(context, uris, chooserTitle), false, failed)
         }
-        return createShareChooser(context, packed, chooserTitle, "application/octet-stream") to true
+        // 打包成功时整批都进了容器，不再有「漏掉哪几个」这回事
+        return Triple(createShareChooser(context, packed, chooserTitle, "application/octet-stream"), true, emptyList())
     }
 }

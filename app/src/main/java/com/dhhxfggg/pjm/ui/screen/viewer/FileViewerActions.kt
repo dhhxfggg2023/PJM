@@ -78,15 +78,15 @@ internal fun shareFiles(
     packFiles: (List<File>) -> File? = { null },
 ) {
     if (files.isEmpty()) return
-    val (chooser, packed) =
+    val (chooser, packed, failed) =
         ShareUtils.createShareChooserWithPacking(context, files, chooserTitle, packFiles)
     if (packed) {
         AppNoticeBus.info(title = context.getString(R.string.toast_share_packed))
-    } else {
-        val (_, failed) = ShareUtils.toShareUris(context, files)
-        if (failed.isNotEmpty()) {
-            AppNoticeBus.warning(title = context.getString(R.string.toast_share_partial_failed, failed.size))
-        }
+    } else if (failed.isNotEmpty()) {
+        // 失败名单与「实际发出去的那一批」来自同一次计算，不会对不上。
+        // 以前这里为了拿名单会再调一次 toShareUris —— 同一批文件走两遍 Provider，
+        // 上百项时白花一遍开销，两次结果之间文件状态变了还会矛盾。
+        AppNoticeBus.warning(title = context.getString(R.string.toast_share_partial_failed, failed.size))
     }
     if (chooser == null) {
         AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
