@@ -22,10 +22,28 @@ object ImageBytes {
     /** 重新编码的 JPEG 质量 */
     private const val JPEG_QUALITY = 88
 
+    /**
+     * 允许整块读进内存的原图上限。
+     *
+     * ### 为什么需要这个上限
+     * 解码要用 [BitmapFactory.decodeByteArray]，它要求整段字节在内存里 ——
+     * 也就是说不管最后缩到多小，原图都得先完整读一遍。
+     * 资源柜里可能有几万张图、单张动辄几十 MB；一次看多张时
+     * （`view_cabinet_image` 最多 5 张）这些原始字节会同时驻留，
+     * 在内存紧张的机器上会直接 OOM，而用户看到的是「AI 看图失败」。
+     *
+     * 超过上限就明确拒绝，而不是硬读：宁可这一张看不了，
+     * 也不要让整个进程陪着崩掉。上限按常见手机堆的个位数兆取。
+     */
+    private const val MAX_INPUT_BYTES = 24L * 1024 * 1024
+
     /** 读不到（文件被删/权限被撤/不是图片）时返回 null */
     fun forModel(file: File): ByteArray? {
-        val raw = runCatching { file.takeIf { it.exists() }?.readBytes() }.getOrNull() ?: return null
-        return shrink(raw)
+        val bytes =
+            runCatching {
+                file.takeIf { it.isFile && it.length() <= MAX_INPUT_BYTES }?.readBytes()
+            }.getOrNull() ?: return null
+        return shrink(bytes)
     }
 
     /** 对已有字节缩图；解码失败时原样返回（缩小是优化，不该让图发不出去） */

@@ -14,7 +14,6 @@ import com.dhhxfggg.pjm.domain.ai.AiEngine
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.RegistryAiEngine
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
-import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -97,16 +96,5 @@ abstract class AppModule {
             @ApplicationContext context: Context,
             providerStore: AiProviderStore,
         ): RemoteAiProvider = RemoteAiProvider(context, providerStore)
-
-        /**
-         * 提供空的能力注册表。
-         *
-         * 注册表的**内容**不在这里装配：能力按包注册，装配点在
-         * [CapabilityModule]（谁提供包）与 [CapabilityBootstrap]（谁把它们注册进来）。
-         * 这里只负责给出那个唯一的实例。
-         */
-        @Provides
-        @Singleton
-        fun provideAiToolRegistry(): AiToolRegistry = AiToolRegistry()
     }
 }

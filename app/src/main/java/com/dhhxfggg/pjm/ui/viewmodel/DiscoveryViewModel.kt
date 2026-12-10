@@ -544,6 +544,13 @@ class DiscoveryViewModel
                     throw e
                 } catch (e: Throwable) {
                     PjmLogger.e("DiscoveryVM", "删除文件失败: ${e.javaClass.simpleName}", e as? Exception)
+                    // 只写日志不够：失败时进度横幅停在「正在粉碎」不动，
+                    // 文件还在列表里 —— 用户看到的是一个永远不结束的操作，
+                    // 会反复点删除（每次都失败）。这里清掉横幅并明确说失败。
+                    CabinetManager.clearProgress(CabinetManager.TASK_DELETE)
+                    withContext(Dispatchers.Main) {
+                        AppNoticeBus.warning(title = application.getString(R.string.toast_delete_failed, 1))
+                    }
                 } finally {
                     CabinetManager.endOperation(CabinetManager.TASK_DELETE)
                 }

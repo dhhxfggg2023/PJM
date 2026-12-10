@@ -330,9 +330,27 @@ class ChatViewModel
                     if (cause is CancellationException) {
                         rollbackCurrentRoundSync()
                     }
+                    // 收尾必须**无条件**回到空闲态：正常完成也要清。
+                    // 这里而不是 applyResult 里清的原因见 [finishRoundSync]。
+                    finishRoundSync()
                     drainPendingSync()
                 }
             }
+        }
+
+        /**
+         * 一轮结束：把界面从「生成中」拉回空闲。
+         *
+         * 放在收尾协程里做、且不看结局，是因为「这一轮结束了」这件事
+         * 只有 `invokeOnCompletion` 说得准。写在成功分支里会漏掉两条路：
+         * - [applyResult] 在会话已切走时提前 return（结果属于别的会话）；
+         * - 被取消时 [rollbackCurrentRoundSync] 的锚点为空会提前 return。
+         * 漏掉的后果不是少个转圈：`isBusy` 卡在 true 会让输入栏一直显示停止键，
+         * 用户按「发送」走的是插话分支 —— 把消息塞进待发队列、取消一个已经结束的 job，
+         * 表现为「发出去的消息永远没有回答」。
+         */
+        private fun finishRoundSync() {
+            _state.update { it.copy(isBusy = false) }
         }
 
         /**
@@ -443,11 +461,12 @@ class ChatViewModel
             sendJob = job
             job.invokeOnCompletion { cause ->
                 viewModelScope.launch(Dispatchers.Main.immediate) {
-                    // 重新生成被取消：旧回答还在，不回滚，只恢复空闲态并消费插话。
+                    // 重新生成被取消：旧回答还在，不回滚，只清掉半截流式正文。
+                    // 恢复空闲态两种结局都要做，交给 [finishRoundSync]。
                     if (cause is CancellationException) {
                         clearStreaming()
-                        _state.update { it.copy(isBusy = false) }
                     }
+                    finishRoundSync()
                     drainPendingSync()
                 }
             }
@@ -481,7 +500,8 @@ class ChatViewModel
             runCatching { chatService.discardFrom(sessionId, userId) }
             clearStreaming()
             refreshMessages(sessionId)
-            _state.update { it.copy(isBusy = false) }
+            // 不在这里清 isBusy：恢复空闲态只有 [finishRoundSync] 一个出口，
+            // 否则「锚点为空提前 return」那条路又会被漏掉。
         }
 
         /** 当前一轮收尾后，串行消费排着的插话（回滚已完成） */

@@ -318,6 +318,10 @@ class CabinetMaintenanceController(
                 onDone(0, 0)
                 return@launch
             }
+            // 登记 job：进度卡上的取消按钮按 taskId 找 job 来 cancel。
+            // 不登记的话这个动作占着 TASK_SYNC 却取消不掉 ——
+            // 用户点取消毫无反应，只能等它把几千个文件算完。
+            CabinetManager.registerTaskJob(CabinetManager.TASK_SYNC, currentCoroutineContext().job)
             var ok = 0
             var failed = 0
             try {

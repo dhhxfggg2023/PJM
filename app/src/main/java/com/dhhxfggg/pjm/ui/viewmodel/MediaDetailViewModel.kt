@@ -10,9 +10,11 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -47,11 +49,52 @@ class MediaDetailViewModel
         /**
          * 读取指定相对路径的文件元数据。
          *
+         * ### 为什么整段都在 IO 线程
+         * 这里做三件重活：两次数据库查询（其中一次是**整分类**查询）、
+         * 以及对整个分类逐条 `File.exists()` 的磁盘 stat。
+         * 后者在几万条的分类里是几万次 stat —— 放在默认的 Main 调度器上，
+         * 表现就是「打开一张图片，界面先僵住一下」，越大的分类卡得越明显。
+         * 最后的赋值回到主线程：StateFlow 的订阅读者在界面上。
+         *
          * @param relativePath 相对 pjm_vault 的路径
          */
         fun loadFile(relativePath: String) {
             viewModelScope.launch {
-                val entity = fileDao.findByRelativePath(relativePath)
+                val loaded =
+                    withContext(Dispatchers.IO) {
+                        val entity = fileDao.findByRelativePath(relativePath)
+                        val wantsSiblings =
+                            entity != null &&
+                                (
+                                    entity.isImage ||
+                                        FileUtils.isVideoFile(entity.name) ||
+                                        FileUtils.isAudioFile(entity.name)
+                                )
+                        val siblings =
+                            if (wantsSiblings && entity != null) {
+                                // 优先用分类缓存：否则每打开一张图都要重新查一遍整张表。
+                                // 缓存里可能含已被删除的兄弟条目 —— 左右滑会打开不存在的文件，
+                                // 因此只保留磁盘上确实还在的条目（#152）。
+                                val cached =
+                                    CategoryListCache.get(entity.category)
+                                        ?: runCatching {
+                                            // 版本号在查询**之前**取：查询期间若发生入库/删除，
+                                            // 这批结果就不该被当成新版本的缓存。
+                                            val version = CabinetTasks.currentDataVersion()
+                                            fileDao.getFilesByCategoryOnce(entity.category).also {
+                                                CategoryListCache.put(entity.category, it, version)
+                                            }
+                                        }.getOrDefault(emptyList())
+                                cached.filter { sibling ->
+                                    val file = CabinetManager.getFileFromEntity(getApplication(), sibling)
+                                    file.exists()
+                                }
+                            } else {
+                                emptyList()
+                            }
+                        entity to siblings
+                    }
+                val (entity, siblings) = loaded
                 _fileEntity.value = entity
                 // 查不到就是「文件不存在或索引缺失」，必须如实说，
                 // 不能让界面一直停在加载圈（#152）
@@ -61,35 +104,7 @@ class MediaDetailViewModel
                     } else {
                         null
                     }
-                val wantsSiblings =
-                    entity != null &&
-                        (
-                            entity.isImage ||
-                                FileUtils.isVideoFile(entity.name) ||
-                                FileUtils.isAudioFile(entity.name)
-                        )
-                _categoryFiles.value =
-                    if (wantsSiblings && entity != null) {
-                        // 优先用分类缓存：否则每打开一张图都要重新查一遍整张表。
-                        // 缓存里可能含已被删除的兄弟条目 —— 左右滑会打开不存在的文件，
-                        // 因此只保留磁盘上确实还在的条目（#152）。
-                        val cached =
-                            CategoryListCache.get(entity.category)
-                                ?: runCatching {
-                                    // 版本号在查询**之前**取：查询期间若发生入库/删除，
-                                    // 这批结果就不该被当成新版本的缓存。
-                                    val version = CabinetTasks.currentDataVersion()
-                                    fileDao.getFilesByCategoryOnce(entity.category).also {
-                                        CategoryListCache.put(entity.category, it, version)
-                                    }
-                                }.getOrDefault(emptyList())
-                        cached.filter { sibling ->
-                            val file = CabinetManager.getFileFromEntity(getApplication(), sibling)
-                            file.exists()
-                        }
-                    } else {
-                        emptyList()
-                    }
+                _categoryFiles.value = siblings
             }
         }
     }

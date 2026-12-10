@@ -85,17 +85,29 @@ class ViewCabinetImageTool
 
                 val images = mutableListOf<ToolImage>()
                 val described = mutableListOf<String>()
+                // 分开记两种取不到的原因：文件没了与文件太大，对用户是两件事，
+                // 混成一句「读不出来」会让人以为图被删了，而实际只是这一张太大。
+                val missing = mutableListOf<String>()
+                val tooLarge = mutableListOf<String>()
                 for (entity in entities) {
                     val file = CabinetPaths.getFileByRelativePath(context, entity.relativePath)
-                    val bytes = ImageBytes.forModel(file) ?: continue
+                    val bytes = ImageBytes.forModel(file)
+                    if (bytes == null) {
+                        if (file.isFile) tooLarge.add(entity.name) else missing.add(entity.name)
+                        continue
+                    }
                     images.add(ToolImage(bytes = bytes, mimeType = guessImageMime(bytes)))
                     described.add("${entity.name}（${entity.relativePath}）")
                 }
                 if (images.isEmpty()) {
-                    return@withContext ToolEnvelope.Error(
-                        toolName = name,
-                        message = "图片文件都读不出来（可能已被外部删除）。",
-                    )
+                    val reason =
+                        when {
+                            missing.isNotEmpty() && tooLarge.isNotEmpty() ->
+                                "${missing.size} 张已不存在，${tooLarge.size} 张因体积过大读不了"
+                            missing.isNotEmpty() -> "${missing.size} 张图片已不存在（可能已被外部删除）"
+                            else -> "${tooLarge.size} 张图片体积过大，超出可读取上限"
+                        }
+                    return@withContext ToolEnvelope.Error(toolName = name, message = "$reason。")
                 }
 
                 val payload =
@@ -107,9 +119,32 @@ class ViewCabinetImageTool
                                 described.forEach { add(JsonPrimitive(it)) }
                             },
                         )
+                        // 部分取不到时如实说明，避免模型以为「你说的都在这」——
+                        // 它若按「已全部附上」理解，会编造出没看到的那几张的内容。
+                        if (missing.isNotEmpty() || tooLarge.isNotEmpty()) {
+                            put(
+                                "skipped",
+                                JsonPrimitive(
+                                    buildString {
+                                        if (missing.isNotEmpty()) append("${missing.size} 张已不存在")
+                                        if (tooLarge.isNotEmpty()) {
+                                            if (isNotEmpty()) append("，")
+                                            append("${tooLarge.size} 张体积过大未读取")
+                                        }
+                                    },
+                                ),
+                            )
+                        }
                         put(
                             "note",
-                            JsonPrimitive("下列图片已作为图像一同附上，请直接描述你看到的内容。"),
+                            JsonPrimitive(
+                                if (missing.isEmpty() && tooLarge.isEmpty()) {
+                                    "下列图片已作为图像一同附上，请直接描述你看到的内容。"
+                                } else {
+                                    "下列图片已作为图像一同附上，请描述看到的内容；" +
+                                        "未能附带的那几张不要臆测其内容，需要时如实说明没看到。"
+                                },
+                            ),
                         )
                     }
                 ToolEnvelope.Ok(toolName = name, payload = payload, images = images)

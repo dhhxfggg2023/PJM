@@ -59,7 +59,16 @@ class AiToolRegistry
          *   会连带把后注册的能力一起带走 —— 表现为「卸了 A，B 的某个功能也没了」。
          */
         fun register(pack: CapabilityPack) {
-            val myNames = pack.tools.map { it.name }.toSet()
+            // 包**内部**重名必须先拦：下面的冲突检测是拿本包名字去和别的包比，
+            // 而重名在 Set 里会被抹成一条，另一个包查不到冲突、注册照过。
+            // 放过去之后 all() 里出现两条同名能力，清单里就是两个同名函数 ——
+            // 服务端常以 400 拒绝，而降级路径会让它静默变成「AI 完全不用工具」。
+            val names = pack.tools.map { it.name }
+            require(names.distinct().size == names.size) {
+                "同一个包内有重复的能力名：${pack.id}"
+            }
+
+            val myNames = names.toSet()
             val takenByOthers =
                 packs
                     .filter { it.id != pack.id }
@@ -90,9 +99,20 @@ class AiToolRegistry
         /**
          * 供模型看的能力清单（OpenAI 兼容的 tools 字段）。
          *
-         * @param include 可选过滤器。**只影响「告诉模型有哪些能力」**，
-         *   不影响闸门裁决 —— 被过滤掉的能力即使模型硬报出名字，
-         *   也会在 [byName] 查不到，执行阶段直接失败。
+         * @param include 可选过滤器，**只影响「这次告诉模型有哪些能力」**。
+         *
+         * ### 过滤不等于禁用
+         * 被过滤掉的能力**仍然可以执行**：[byName] 不做同样的过滤，
+         * 模型若报出它的名字，照样过闸门、照样执行。
+         *
+         * 这种「看得见」与「做得到」的分歧是有意的：
+         * 过滤表达的是「此刻不适合推荐给你」（例如联网服务还没配好），
+         * 而不是「这个能力不存在」。把可用性混进目录会让目录变成
+         * 「随配置变化的能力集合」，闸门就不是唯一的能力边界了。
+         *
+         * 反过来说，真正不该被执行的能力必须靠**动作类别 + 闸门**拦住，
+         * 不能指望「不放进清单」——
+         * 清单只是提示，模型本来就可能报一个不在清单里的名字。
          */
         fun toolSpecsJson(include: (AiTool) -> Boolean = { true }): String = buildToolSpecs(all().filter(include))
     }

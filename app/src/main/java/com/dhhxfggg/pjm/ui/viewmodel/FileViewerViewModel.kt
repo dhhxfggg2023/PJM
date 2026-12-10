@@ -267,6 +267,11 @@ class FileViewerViewModel
                         // 取消不是失败：吞掉 CancellationException 会破坏结构化并发
                         if (e is CancellationException) throw e
                         PjmLogger.e("FileViewerViewModel", "重命名失败", e)
+                        // 必须让用户看到：对话框在点「确定」时就关了，失败时
+                        // 名字停在原样 —— 用户会以为改成功了，或者反复点。
+                        withContext(Dispatchers.Main) {
+                            AppNoticeBus.warning(title = app.getString(R.string.toast_rename_failed))
+                        }
                     }
             }
         }

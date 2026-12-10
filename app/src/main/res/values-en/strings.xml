@@ -170,6 +170,7 @@
     <string name="action_start_random">Start pick</string>
     <string name="status_random_pick">Picking random photos from the cabinet…</string>
     <string name="toast_random_pick_empty">No photos available in the PJM image cabinet</string>
+    <string name="toast_capability_partial">Some AI capabilities failed to load</string>
     <string name="toast_random_pick_done">%1$d photos obfuscated into PJM cabinet</string>
     <string name="settings_title_bili_merged_import">Import merged videos</string>
     <string name="settings_desc_bili_merged_import">Pick a folder to store merged video files (incl. subfolders) into Bili Videos category</string>
@@ -485,6 +486,7 @@
 
     <!-- Deletion -->
     <string name="toast_delete_failed">%1$d file(s) could not be deleted and were kept in the cabinet for retry</string>
+    <string name="toast_rename_failed">Rename failed; the name was left unchanged</string>
     <string name="toast_takeover_partial">%1$d original(s) pending; only the first %2$d are handled in this round</string>
 
     <!-- Archive extraction -->

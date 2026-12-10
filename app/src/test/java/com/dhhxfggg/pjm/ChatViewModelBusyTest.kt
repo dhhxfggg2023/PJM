@@ -1,0 +1,161 @@
+package com.dhhxfggg.pjm
+
+import android.content.Context
+import android.os.Looper
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.dhhxfggg.pjm.data.db.AppDatabase
+import com.dhhxfggg.pjm.domain.ai.AiAvailability
+import com.dhhxfggg.pjm.domain.ai.AiCapabilities
+import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
+import com.dhhxfggg.pjm.domain.ai.AiProvider
+import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
+import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.ai.AiRequest
+import com.dhhxfggg.pjm.domain.ai.AiResult
+import com.dhhxfggg.pjm.domain.ai.ChatImageStore
+import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
+import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
+import com.dhhxfggg.pjm.domain.ai.textPayload
+import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
+import com.dhhxfggg.pjm.domain.ai.tool.AiTool
+import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+import kotlinx.serialization.json.JsonElement
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * 一轮对话结束后，界面必须回到「空闲态」。
+ *
+ * ### 为什么这条断言值得单列一个测试
+ * 这条状态被漏掉的后果**不是**「少了个转圈」，而是聊天直接不能用：
+ * 输入栏按 `isBusy` 决定显示「发送」还是「停止」，按 `isBusy` 决定
+ * 发出去的消息是「新一轮」还是「插话」。卡在 true 时用户看到的是一个停止键，
+ * 按下去走的是插话分支 —— 消息塞进待发队列、取消一个早就结束的 job，
+ * 表现为**「发出去的消息永远没有回答」**。
+ *
+ * 这个 bug 不会抛异常、不会打日志，只是从此以后每条消息都石沉大海，
+ * 所以只能靠测试钉住。断言写的是**用户视角**：
+ * 发一条 → 有回答 → 再发一条 → 还有回答。中间任何一环把状态卡住，第二条就没了。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ChatViewModelBusyTest {
+    private lateinit var context: Context
+    private lateinit var db: AppDatabase
+    private lateinit var viewModel: ChatViewModel
+
+    /** 假提供方：只回一句可预测的答案，不联网 */
+    private class FakeProvider : AiProvider {
+        override val id: String = "fake"
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = AiResult.Success("答案", id)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            onDelta("答案")
+            return AiResult.Success("答案", id)
+        }
+    }
+
+    /** 假工具：只是让注册表非空 —— 装配请求时会枚举能力清单 */
+    private class FakeTool : AiTool {
+        override val name: String = "list_cabinet"
+        override val description: String = "列出文件"
+        override val actionClass: AiActionClass = AiActionClass.READ_META
+        override val parameters: String = """{"type":"object","properties":{}}"""
+
+        override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope = ToolEnvelope.Ok(toolName = name, payload = textPayload("ok"))
+    }
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val providers = AiProviderRegistry()
+        providers.register(FakeProvider())
+        val service =
+            ChatService(
+                chatDao = db.chatDao(),
+                providerRegistry = providers,
+                toolRegistry = registryWith(FakeTool()),
+                policyStore = AgentPolicyStore(context),
+                personaStore = AiPersonaStore(context),
+                searchStore = SearchSettingsStore(context),
+                imageStore = ChatImageStore(context),
+            )
+        viewModel = ChatViewModel(service, AiProviderStore(context), AiPersonaStore(context))
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    /** 让主 Looper 队列里已排队的任务跑完（Robolectric 的 PAUSED 模式必须显式 idle） */
+    private fun flush() {
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** 轮询等待条件成立：主线程只负责 idle 主 Looper 与让出 CPU */
+    private fun waitUntil(
+        timeoutMs: Long = 10_000,
+        predicate: () -> Boolean,
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            flush()
+            if (predicate()) return true
+            Thread.sleep(20)
+        }
+        flush()
+        return predicate()
+    }
+
+    @Test
+    fun regularCompletion_returnsToIdle() {
+        viewModel.send("你好")
+
+        assertTrue("发送后应处于生成中", viewModel.state.value.isBusy)
+        assertTrue(
+            "一轮正常结束后必须回到空闲态，否则输入栏会一直显示停止键",
+            waitUntil { viewModel.state.value.messages.size == 2 && !viewModel.state.value.isBusy },
+        )
+        assertFalse("结束后不应残留生成中标记", viewModel.state.value.isBusy)
+    }
+
+    @Test
+    fun secondSendAfterCompletion_isNotSwallowedAsInterrupt() {
+        viewModel.send("第一问")
+        assertTrue("第一轮应有回答且回到空闲态", waitUntil { viewModel.state.value.messages.size == 2 && !viewModel.state.value.isBusy })
+
+        // 若上一轮没回到空闲态，这一次会被当成「插话」：
+        // 消息进待发队列、取消一个已经结束的 job —— 界面上永远等不到回答。
+        viewModel.send("第二问")
+        assertTrue(
+            "正常结束后的下一条消息必须真的发出去并得到回答",
+            waitUntil { viewModel.state.value.messages.size == 4 },
+        )
+        val stored = viewModel.state.value.messages
+        val userQuestions = stored.count { it.role == ChatViewModel.ROLE_USER }
+        assertEquals("两条提问都应在历史里", 2, userQuestions)
+    }
+}

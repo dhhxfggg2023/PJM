@@ -189,10 +189,19 @@ class MainApplication :
         // 放在 AI 提供方注册之后：两者互相独立，但同属「启动时装配」这一件事，
         // 读代码的人应该在一处看到全部装配动作。
         runCatching {
-            EntryPointAccessors
-                .fromApplication(this, MainAppEntryPoint::class.java)
-                .capabilityBootstrap()
-                .install()
+            val failed =
+                EntryPointAccessors
+                    .fromApplication(this, MainAppEntryPoint::class.java)
+                    .capabilityBootstrap()
+                    .install()
+            // 能力缺失是「AI 莫名不会做某件事」的成因，只写日志用户永远看不见。
+            // 用应用内提示条告诉他一次 —— 这不是错误弹窗，是让静默失效变得可见。
+            if (failed.isNotEmpty()) {
+                AppNoticeBus.warning(
+                    title = getString(R.string.toast_capability_partial),
+                    detail = failed.joinToString("、"),
+                )
+            }
         }.onFailure { e -> PjmLogger.w("MainApplication", "能力包装配失败（AI 没有可用工具）: ${e.message}") }
 
         // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）

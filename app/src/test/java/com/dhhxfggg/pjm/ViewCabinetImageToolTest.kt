@@ -132,6 +132,67 @@ class ViewCabinetImageToolTest {
             assertTrue(result is ToolEnvelope.Error)
         }
 
+    @Test
+    fun missingFile_reportsMissingNotOversize() =
+        runBlocking {
+            // 库里登记了、但磁盘上没有：反馈必须说「不存在」，
+            // 不能说成「体积过大」—— 两者对用户是完全不同的下一步
+            val entity =
+                FileEntity(
+                    relativePath = "images/gone.png",
+                    name = "gone.png",
+                    size = TINY_PNG.size.toLong(),
+                    category = "images",
+                    lastModified = 1_700_000_000_000,
+                    isImage = true,
+                    extension = "png",
+                    contentHash = null,
+                )
+            db.fileDao().upsertAll(listOf(entity))
+
+            val result =
+                tool.execute(
+                    mapOf("paths" to JsonArray(listOf(JsonPrimitive(entity.relativePath)))),
+                )
+
+            assertTrue(result is ToolEnvelope.Error)
+            val message = (result as ToolEnvelope.Error).message
+            assertTrue("应说明文件不存在：$message", message.contains("不存在"))
+            assertTrue("不应误报体积问题：$message", !message.contains("体积过大"))
+        }
+
+    @Test
+    fun oversizedFile_isSkippedInsteadOfReadWhole() =
+        runBlocking {
+            // 超过读取上限的图必须**不读进内存**就放弃。
+            // 硬读的后果是进程 OOM，用户看到的是「AI 看图崩了」。
+            val entity =
+                FileEntity(
+                    relativePath = "images/huge.png",
+                    name = "huge.png",
+                    size = HUGE_SIZE,
+                    category = "images",
+                    lastModified = 1_700_000_000_000,
+                    isImage = true,
+                    extension = "png",
+                    contentHash = null,
+                )
+            db.fileDao().upsertAll(listOf(entity))
+            val file = CabinetPaths.getFileFromEntity(context, entity)
+            file.parentFile?.mkdirs()
+            // 用 setLength 造假大小，不真的写 24MB —— 测的是「按大小放弃」这个判断
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(HUGE_SIZE) }
+
+            val result =
+                tool.execute(
+                    mapOf("paths" to JsonArray(listOf(JsonPrimitive(entity.relativePath)))),
+                )
+
+            assertTrue(result is ToolEnvelope.Error)
+            val message = (result as ToolEnvelope.Error).message
+            assertTrue("应说明体积过大：$message", message.contains("体积过大"))
+        }
+
     companion object {
         // 1x1 透明 PNG（base64 解码，避免手写字节数组）
         private val TINY_PNG =
@@ -139,5 +200,8 @@ class ViewCabinetImageToolTest {
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
                 android.util.Base64.DEFAULT,
             )
+
+        /** 大于 ImageBytes 的读取上限（24MB），但不必真的占这么多内存 */
+        private const val HUGE_SIZE = 25L * 1024 * 1024
     }
 }
