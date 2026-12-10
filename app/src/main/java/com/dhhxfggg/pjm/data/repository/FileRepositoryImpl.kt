@@ -81,6 +81,18 @@ class FileRepositoryImpl
             limit: Int,
         ): List<FileEntity> = fileDao.getFilesByCategoryPage(category, afterId, limit)
 
+        override suspend fun getFilesByQueryPage(
+            category: String,
+            nameFilter: String,
+            afterId: Long,
+            limit: Int,
+        ): List<FileEntity> = fileDao.getFilesByQueryPage(category, nameFilter, afterId, limit)
+
+        override suspend fun countFilesByQuery(
+            category: String,
+            nameFilter: String,
+        ): Int = fileDao.countFilesByQuery(category, nameFilter)
+
         override fun getFilesByCategoryAndSizeRange(
             category: String,
             minSize: Long,

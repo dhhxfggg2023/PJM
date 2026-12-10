@@ -354,6 +354,50 @@ interface FileDao {
         limit: Int,
     ): List<FileEntity>
 
+    /**
+     * 键集分页 + 分类 + 名称子串过滤，供 AI 的 `list_cabinet` 用。
+     *
+     * ### 为什么要有这条
+     * AI 列清单时，库里有四万条文件是常态。把整表读进内存再 `take(limit)`
+     * 既是几 MB 的无用分配，又让「先 `.first()` 再截断」这个写法看起来像分页、其实不是。
+     * 键集游标（`id > :afterId`）配合 (category, id) 复合索引，每页只读 limit 行。
+     *
+     * ### 名称过滤为什么要 LIKE
+     * `name` 存的是**导入时的原文件名**（不是磁盘上的 UUID），所以它值得被搜。
+     * 前缀通配 `foo%` 能用上索引，`%foo%` 不能 —— 但这里要的就是「包含」，
+     * 只能全表扫。实测规模（几万行）下 SQLite 扫一遍 name 仍在几十毫秒量级，
+     * 且这条查询只在 AI 主动要求「找某个文件」时才发。
+     *
+     * @param category 分类；空串表示不限分类
+     * @param nameFilter 名称子串；空串表示不过滤
+     */
+    @Query(
+        "SELECT * FROM files WHERE (:category = '' OR category = :category) " +
+            "AND (:nameFilter = '' OR name LIKE '%' || :nameFilter || '%') " +
+            "AND id > :afterId ORDER BY id LIMIT :limit",
+    )
+    suspend fun getFilesByQueryPage(
+        category: String,
+        nameFilter: String,
+        afterId: Long,
+        limit: Int,
+    ): List<FileEntity>
+
+    /**
+     * 按同一条件数一数总数（不含分页）。
+     *
+     * 模型必须知道「一共有多少条，我看到的是第几页」——
+     * 否则它会把第一页当成全部，会基于不完整的清单下结论。
+     */
+    @Query(
+        "SELECT COUNT(*) FROM files WHERE (:category = '' OR category = :category) " +
+            "AND (:nameFilter = '' OR name LIKE '%' || :nameFilter || '%')",
+    )
+    suspend fun countFilesByQuery(
+        category: String,
+        nameFilter: String,
+    ): Int
+
     /** 取分类内 id 最大的文件，作为「最新」封面候选；走主键，O(log n) */
     @Query("SELECT * FROM files WHERE category = :category ORDER BY id DESC LIMIT 1")
     suspend fun getLatestFileByCategory(category: String): FileEntity?

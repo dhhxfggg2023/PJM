@@ -36,6 +36,31 @@ interface FileRepository {
     ): List<FileEntity>
 
     /**
+     * 键集分页 + 过滤，供 AI 列清单用。
+     *
+     * ### 为什么不直接用 [getFilesByCategory] 再 take
+     * 那个流是「整个分类的实体列表」——四万条文件时一次调用就要几 MB 分配，
+     * 而模型最终只看得见前 50 条。这条是**按页取**，每页只读 limit 行。
+     *
+     * @param category 分类；空串 = 不限分类
+     * @param nameFilter 名称子串（按原文件名匹配）；空串 = 不过滤
+     * @param afterId 只取 id 大于它的行；首页传 0
+     * @param limit 本页最多条数
+     */
+    suspend fun getFilesByQueryPage(
+        category: String,
+        nameFilter: String,
+        afterId: Long,
+        limit: Int,
+    ): List<FileEntity>
+
+    /** 按与 [getFilesByQueryPage] 相同的条件数总数（不含分页） */
+    suspend fun countFilesByQuery(
+        category: String,
+        nameFilter: String,
+    ): Int
+
+    /**
      * 分类 + 大小区间（左闭右开）的文件流。
      *
      * [maxSize] 传 [Long.MAX_VALUE] 表示无上限（热力图最后一档「X 以上」），

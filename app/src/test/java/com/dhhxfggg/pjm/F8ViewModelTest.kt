@@ -106,6 +106,18 @@ class F8ViewModelTest {
             limit: Int,
         ): List<FileEntity> = emptyList()
 
+        override suspend fun getFilesByQueryPage(
+            category: String,
+            nameFilter: String,
+            afterId: Long,
+            limit: Int,
+        ): List<FileEntity> = emptyList()
+
+        override suspend fun countFilesByQuery(
+            category: String,
+            nameFilter: String,
+        ): Int = 0
+
         override fun getFilesByCategoryAndSizeRange(
             category: String,
             minSize: Long,
