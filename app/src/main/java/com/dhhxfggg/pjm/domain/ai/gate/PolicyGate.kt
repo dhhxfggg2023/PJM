@@ -9,12 +9,28 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiTool
  * **模型只提议，闸门裁决，领域层执行。** 裁决是**确定性的本地规则**，
  * 不依赖模型判断 —— 让模型自己决定「这个操作要不要问人」等于没设防。
  *
- * ### 两档
- * - [Decision.Allowed]：设置页对应开关已打开，静默执行
- * - [Decision.Rejected]：开关关闭（或恒定拒绝的外发），不执行并把理由回给模型
+ * ### 三档
+ * - [Decision.Allowed]：静默执行
+ * - [Decision.NeedsApproval]：执行前问一次，由用户当场决定
+ * - [Decision.Rejected]：拒绝，不执行并把理由回给模型
  *
- * 开关就是授权：用户已经在设置页允许了这类操作，执行时不再弹确认卡。
- * 唯一的授权入口是 [AgentPolicy] 的四个开关。
+ * ### 为什么要有中间那档
+ *
+ * 两档模型里「允许」= 静默执行。于是「允许 AI 改设置」意味着
+ * 「AI 随时能改设置，不问」，「允许 AI 删文件」意味着「AI 说删就删」——
+ * 一个能删你文件的 AI，不该由一个布尔开关就交出全部权限。
+ *
+ * 业界也是三档：Claude Code 的 deny/ask/allow、Codex 的 sandbox×approval、
+ * MCP 的 tool annotations。
+ *
+ * ### 授权是**请求开始时的快照**
+ *
+ * [ChatService] 在一轮开始时读一次策略，整轮都用这一份。
+ * 所以用户在请求进行中关掉「允许删除」，**本轮仍然会删**。
+ *
+ * 这是有意的：闸门要在执行前**确定性地**裁决同一个动作，
+ * 不能因为用户中途改了设置而出现「同一轮里前后不一致」的结果。
+ * 下一轮开始时新设置自然生效。
  */
 class PolicyGate(
     private val policy: AgentPolicy,
@@ -23,6 +39,17 @@ class PolicyGate(
     sealed class Decision {
         /** 放行，可以执行 */
         data object Allowed : Decision()
+
+        /**
+         * 需要用户批准后才能执行。
+         *
+         * @param tool 要执行的工具（界面要显示它要做什么）
+         * @param reason 给模型看的说明：为什么需要批准
+         */
+        data class NeedsApproval(
+            val tool: AiTool,
+            val reason: String,
+        ) : Decision()
 
         /** 拒绝；[reason] 面向模型与日志，不含用户数据 */
         data class Rejected(
@@ -34,6 +61,11 @@ class PolicyGate(
     fun decide(tool: AiTool): Decision =
         when (policy.decisionFor(tool.actionClass)) {
             AgentPolicy.Verdict.Silent -> Decision.Allowed
+            AgentPolicy.Verdict.Ask ->
+                Decision.NeedsApproval(
+                    tool = tool,
+                    reason = approvalReason(tool.actionClass),
+                )
             AgentPolicy.Verdict.Reject -> Decision.Rejected(reason = reasonFor(tool.actionClass))
         }
 
@@ -48,5 +80,18 @@ class PolicyGate(
             AiActionClass.SYSTEM -> "当前设置不允许 AI 执行系统操作。可在设置里开启。"
             AiActionClass.SEND_OUT -> "该操作会把内容发送到本机之外，不在 AI 的授权范围内。"
             AiActionClass.SEARCH -> "当前设置不允许 AI 联网查询。可在设置里开启。"
+        }
+
+    /** 需要批准时给模型看的说明 */
+    private fun approvalReason(actionClass: AiActionClass): String =
+        when (actionClass) {
+            AiActionClass.READ_META, AiActionClass.READ_CONTENT ->
+                "这个操作要读取你的文件内容，需要你确认。"
+            AiActionClass.SETTINGS -> "这个操作要修改设置，需要你确认。"
+            AiActionClass.WRITE_CONTENT -> "这个操作要改动你的数据，需要你确认。"
+            AiActionClass.DELETE -> "这个操作要删除数据，需要你确认。"
+            AiActionClass.SYSTEM -> "这个操作要动系统级的东西，需要你确认。"
+            AiActionClass.SEARCH -> "这个操作要联网查询，需要你确认。"
+            AiActionClass.SEND_OUT -> "该操作会把内容发送到本机之外，不在 AI 的授权范围内。"
         }
 }

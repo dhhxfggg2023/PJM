@@ -237,25 +237,37 @@ sealed interface ToolEnvelope {
 
     companion object {
         /**
-         * 边界标记。
+         * 边界标记的盐：进程内随机一次。
          *
-         * 用**不可能出现在文件名/日志里**的字符组合：
-         * 模型常见的伪造手法是输出「<END>」之类的结束标记来提前闭合边界，
-         * 所以结束标记必须比开始标记更难伪造 —— 这里用带随机盐的结束标记。
+         * ### 为什么**开始**标记也要带盐
+         *
+         * 结束标记带盐就够了吗？不够。
+         * 模型常见的伪造手法是输出一个「像边界开始」的标记加伪造内容，
+         * 骗模型把后续的真实工具输出当成它自己的延续。
+         * 只要开始标记是公开常量（`<<<PJM_DATA_BEGIN>>>`），这个手法就是免费的 ——
+         * 任何读到过本应用 system prompt 的人都知道它长什么样。
+         *
+         * 两个标记必须**同样**不可猜，边界才对称。
+         *
+         * ### 为什么盐只到进程级
+         * 只需「模型猜不到」，不需要跨进程一致。
+         * 但要注意：同一个进程内的所有会话共用这个盐，
+         * 所以模型如果被诱使把标记原文打印出来，用户可以拿去伪造。
+         * 这一点没有更便宜的修法（per-request 盐要改整个信封的传参链），
+         * 记在这里作为已知边界。
          */
-        const val BEGIN_MARKER = "<<<PJM_DATA_BEGIN>>>"
+        private val MARKER_SALT: String =
+            java.util.UUID
+                .randomUUID()
+                .toString()
+                .replace("-", "")
+                .take(12)
+
+        /** 开始标记：带盐，与结束标记同样不可伪造 */
+        val BEGIN_MARKER: String = "<<<PJM_DATA_BEGIN_$MARKER_SALT>>>"
 
         /** 结束标记：带盐，随进程变化，让模型无法提前猜到并伪造 */
-        val END_MARKER: String = buildEndMarker()
-
-        /** 盐：进程内随机一次即可（只需「模型猜不到」，不需要跨进程一致） */
-        private fun buildEndMarker(): String =
-            "<<<PJM_DATA_END_" +
-                java.util.UUID
-                    .randomUUID()
-                    .toString()
-                    .replace("-", "")
-                    .take(12) + ">>>"
+        val END_MARKER: String = "<<<PJM_DATA_END_$MARKER_SALT>>>"
 
         /**
          * 注入防护声明：**必须**带真实的结束标记一起发给模型。
@@ -349,28 +361,84 @@ object ToolOutputLimit {
                 .filter { it.value is JsonArray }
                 .maxByOrNull { it.value.toString().length }
                 ?.key
-                ?: return payload
-        val array = obj[arrayKey] as JsonArray
-        var keep = array.size
-        var result: JsonElement? = null
-        // 从尾部删元素，直到整段放得下。线性回退比二分更好读，
-        // 而且这里的规模是几百，代价可以忽略。
-        while (keep >= 0) {
+        if (arrayKey != null) {
+            val array = obj[arrayKey] as JsonArray
+            var keep = array.size
+            var result: JsonElement? = null
+            // 从尾部删元素，直到整段放得下。线性回退比二分更好读，
+            // 而且这里的规模是几百，代价可以忽略。
+            while (keep >= 0) {
+                val candidate =
+                    buildJsonObject {
+                        obj.forEach { (key, value) -> put(key, value) }
+                        put(arrayKey, JsonArray(array.take(keep)))
+                        // 如实告诉模型「我给的不完整」，否则它会以为那就是全部
+                        put("truncated", JsonPrimitive(true))
+                        put("notShown", JsonPrimitive(array.size - keep))
+                    }
+                if (candidate.toString().length <= maxChars || keep == 0) {
+                    result = candidate
+                    break
+                }
+                keep--
+            }
+            if (result != null) return result
+        }
+        // ### 没有数组时的兜底：裁最长的字符串字段
+        //
+        // 载荷里没有数组时，上面那条路走不通 —— 而**不能**就这么把原载荷放回去：
+        // 那等于上限完全不生效。
+        // 形状为「全是标量」的载荷里，撑爆上下文的通常是某个长字符串
+        // （读文件工具的正文就是这种形状），不裁它等于没设上限。
+        return clipLongestStringField(obj, maxChars)
+    }
+
+    /**
+     * 裁掉对象里最长的字符串字段。
+     *
+     * 裁完后**如实说明**：写回被裁到多长、还有多少没给。
+     * 不说的话，模型会把半截正文当成整个文件。
+     */
+    private fun clipLongestStringField(
+        obj: JsonObject,
+        maxChars: Int,
+    ): JsonElement {
+        val stringEntries =
+            obj.entries.filter { (key, value) ->
+                key != "truncated" && key != "notShown" && value is JsonPrimitive && value.isString
+            }
+        val longestKey =
+            stringEntries
+                .maxByOrNull { (_, value) -> (value as JsonPrimitive).content.length }
+                ?.key
+                ?: return obj
+        val original = (obj[longestKey] as JsonPrimitive).content
+        // 二分找能放下的长度：比线性回退快，且这里的长度量级可能到几万
+        var low = 0
+        var high = original.length
+        var best = 0
+        while (low <= high) {
+            val mid = (low + high) ushr 1
             val candidate =
                 buildJsonObject {
                     obj.forEach { (key, value) -> put(key, value) }
-                    put(arrayKey, JsonArray(array.take(keep)))
-                    // 如实告诉模型「我给的不完整」，否则它会以为那就是全部
+                    put(longestKey, JsonPrimitive(original.take(mid)))
                     put("truncated", JsonPrimitive(true))
-                    put("notShown", JsonPrimitive(array.size - keep))
+                    put("notShown", JsonPrimitive(original.length - mid))
                 }
-            if (candidate.toString().length <= maxChars || keep == 0) {
-                result = candidate
-                break
+            if (candidate.toString().length <= maxChars) {
+                best = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
             }
-            keep--
         }
-        return result ?: payload
+        return buildJsonObject {
+            obj.forEach { (key, value) -> put(key, value) }
+            put(longestKey, JsonPrimitive(original.take(best)))
+            put("truncated", JsonPrimitive(true))
+            put("notShown", JsonPrimitive(original.length - best))
+        }
     }
 }
 

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 
@@ -122,11 +123,18 @@ internal fun EndNoteRow(note: String) {
  * 用户看到的是一行「飘在页面上的红字」，认不出这是一张错误卡。
  * 所以用实体 `errorContainer` + 一圈错误色描边：卡片边界明确，
  * 而且文字与底色是 Material 配好的一对，明暗两套都达标。
+ *
+ * ### 为什么带一个「重试」
+ * 网络抖动、限流、网关抽风这类失败是**瞬时**的 —— 用户被迫把整段问题重打一遍，
+ * 而打错字、换措辞都可能改变结果。
+ * 一个按钮就能重发上一条消息，成本极低、感知极强。
  */
 @Composable
 internal fun ErrorRow(
     error: String,
     iconPack: IconPack,
+    retryLabel: String? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -155,6 +163,17 @@ internal fun ErrorRow(
             text = error,
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onErrorContainer,
+            modifier = Modifier.weight(1f),
         )
+        if (retryLabel != null && onRetry != null) {
+            Spacer(Modifier.width(8.dp))
+            TextActionButton(
+                text = retryLabel,
+                onClick = onRetry,
+                // 错误卡的底是 errorContainer，前景色必须跟着换 ——
+                // 用主题主色压在上面，对比度不够（浅色主题约 2.6:1）。
+                contentColor = scheme.onErrorContainer,
+            )
+        }
     }
 }

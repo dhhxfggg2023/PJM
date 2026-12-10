@@ -61,6 +61,27 @@ class ChatViewModel
         private val _streaming = MutableStateFlow("")
         val streaming: StateFlow<String> = _streaming.asStateFlow()
 
+        /**
+         * 正在等待用户批准的请求；null = 没有。
+         *
+         * 闸门裁决成「要问一次」时，工具执行会**挂起**在这里，
+         * 等用户在提议卡上点「允许 / 拒绝」。
+         */
+        val pendingApproval: StateFlow<ChatService.ApprovalRequest?> = chatService.pendingApproval
+
+        /**
+         * 用户对当前待批准的请求做出决定。
+         *
+         * @param rememberForSession true = 本会话内同类操作不再询问
+         *   （删除类除外 —— 不可逆的操作永远逐次确认）
+         */
+        fun respondToApproval(
+            approved: Boolean,
+            rememberForSession: Boolean = false,
+        ) {
+            chatService.respondToApproval(approved, rememberForSession)
+        }
+
         /** 流式缓冲：攒够了再发布 */
         private val buffer = StreamingBuffer()
 
@@ -480,9 +501,28 @@ class ChatViewModel
          * 回滚在 job 的 invokeOnCompletion 里做，确保协程确实退出后才删库。
          */
         fun stop() {
-            // 用户主动停止：清掉可能排着的插话（停止就是停，不再接着发）
+            // 用户主动停止。排着的插话**不丢** —— 还原回输入框。
+            //
+            // 插话时输入框已经清空了（内容进了 pendingSend）。
+            // 直接丢掉的话，用户会看到「输入了、点了发送、什么都没发生、内容没了」，
+            // 而他完全不知道该做什么。还原回输入框至少内容还在，由他决定要不要再发。
+            val pending = pendingSend
             pendingSend = null
+            if (pending != null) {
+                _state.update { it.copy(restoredDraft = pending.text) }
+            }
             sendJob?.cancel()
+        }
+
+        /**
+         * 界面取走还原回来的草稿。
+         *
+         * 取走即清空：否则重组一次就会把同一段草稿塞回去两次。
+         */
+        fun consumeRestoredDraft(): String? {
+            val draft = _state.value.restoredDraft ?: return null
+            _state.update { it.copy(restoredDraft = null) }
+            return draft
         }
 
         /**
@@ -602,6 +642,16 @@ class ChatViewModel
              * 但也不是失败 —— 用一条独立提示告诉用户，而不是假装答完了。
              */
             val endNote: String? = null,
+            /**
+             * 需要还给用户的内容（输入框草稿）。
+             *
+             * 插话时输入框已经被清空（内容进了 `pendingSend`）。
+             * 如果用户随即点「停止」，那条插话会被丢掉 ——
+             * 用户体感是「输入了、点了发送、什么都没发生、内容没了」。
+             * 所以停止时把内容还回来：宁可留在输入框让用户自己决定，
+             * 也不能凭空消失。
+             */
+            val restoredDraft: String? = null,
         ) {
             /** 当前是否显示首屏空状态 */
             val isEmpty: Boolean get() = messages.isEmpty() && !isBusy

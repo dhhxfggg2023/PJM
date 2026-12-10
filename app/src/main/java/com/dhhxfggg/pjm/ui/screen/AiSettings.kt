@@ -190,6 +190,40 @@ internal fun AiSettings(
                 checked = state.policy.allowSearch,
                 onCheckedChange = viewModel::setAllowSearch,
             )
+            // ---- 执行前问一次 ----
+            //
+            // 上面四个开关是**上限**：关掉 = 这条路不存在。
+            // 这一组决定「开着的时候要不要问一次」——
+            // 两档模型下「允许」等于「AI 随时能做，不问」，
+            // 而一个能删文件的 AI 不该由一个布尔开关就交出全部权限。
+            Text(
+                text = stringResource(R.string.ai_desc_ask_intro),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            SettingsSwitch(
+                icon = iconPack.stateWarning,
+                title = stringResource(R.string.ai_ask_before_read),
+                description = stringResource(R.string.ai_desc_ask_before_read),
+                checked = state.policy.askBeforeRead,
+                onCheckedChange = viewModel::setAskBeforeRead,
+            )
+            SettingsSwitch(
+                icon = iconPack.stateWarning,
+                title = stringResource(R.string.ai_ask_before_modify),
+                description = stringResource(R.string.ai_desc_ask_before_modify),
+                checked = state.policy.askBeforeModify,
+                onCheckedChange = viewModel::setAskBeforeModify,
+            )
+            SettingsSwitch(
+                icon = iconPack.stateWarning,
+                title = stringResource(R.string.ai_ask_before_search),
+                description = stringResource(R.string.ai_desc_ask_before_search),
+                checked = state.policy.askBeforeSearch,
+                onCheckedChange = viewModel::setAskBeforeSearch,
+            )
+            // 删除不提供「不再问」的选项：不可逆的操作永远逐次确认。
         }
 
         // ---- 对话记录 ----

@@ -64,7 +64,61 @@ abstract class AppDatabase : RoomDatabase() {
          * 注解拿它当值（编译期常量，KSP 读得到），测试也直接引用它。
          * 不存在「忘了同步」的可能。
          */
-        const val VERSION: Int = 25
+        const val VERSION: Int = 26
+
+        /**
+         * v8 → v9：`files` 表换主键。
+         *
+         * ### 为什么要补这一条
+         *
+         * 迁移链原本从 9→10 开始，v8 及更早的库没有对应路径 ——
+         * Room 找不到迁移就抛异常，应用启动即崩。
+         *
+         * 历史背景：v9 之前 schema 演进长期依赖 destructive migration
+         * （清库重建），没有留下历史 schema JSON，所以这条迁移是**照着 git 里的
+         * v8 源码**补出来的，不是照着 schema 文件。
+         *
+         * v8 与 v9 的差异（v8 的 `FileEntity`）：
+         * - 主键是 `relativePath`（TEXT），v9 改成自增的 `id`（INTEGER）；
+         * - v8 的索引是 `category` 与 `name`，v9 改成
+         *   `relativePath`（unique）/ `category` / `contentHash` / `lastModified`；
+         * - 列本身完全一样（id 之外多一个 relativePath 已有）。
+         *
+         * 做法：建新表 → 按 relativePath 复制数据 → 删旧表 → 改名 → 建新索引。
+         * 用相对路径当新表的行序，`id` 按插入顺序自增即可（原来的主键是路径，
+         * 本来就没有独立的行号，顺序不影响任何查询）。
+         */
+        private val MIGRATION_8_9 =
+            object : Migration(8, 9) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `files_new` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`relativePath` TEXT NOT NULL, " +
+                            "`name` TEXT NOT NULL, " +
+                            "`size` INTEGER NOT NULL, " +
+                            "`category` TEXT NOT NULL, " +
+                            "`lastModified` INTEGER NOT NULL, " +
+                            "`isImage` INTEGER NOT NULL, " +
+                            "`extension` TEXT NOT NULL, " +
+                            "`contentHash` TEXT)",
+                    )
+                    db.execSQL(
+                        "INSERT INTO `files_new` " +
+                            "(`relativePath`, `name`, `size`, `category`, `lastModified`, `isImage`, `extension`, `contentHash`) " +
+                            "SELECT `relativePath`, `name`, `size`, `category`, `lastModified`, `isImage`, `extension`, `contentHash` " +
+                            "FROM `files`",
+                    )
+                    db.execSQL("DROP INDEX IF EXISTS `index_files_name`")
+                    db.execSQL("DROP INDEX IF EXISTS `index_files_category`")
+                    db.execSQL("DROP TABLE IF EXISTS `files`")
+                    db.execSQL("ALTER TABLE `files_new` RENAME TO `files`")
+                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_files_relativePath` ON `files` (`relativePath`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_category` ON `files` (`category`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_contentHash` ON `files` (`contentHash`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_lastModified` ON `files` (`lastModified`)")
+                }
+            }
 
         /**
          * v9 → v10：新增浏览历史表，供发现页做「没看过优先」。
@@ -423,10 +477,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /**
+         * v25 → v26：聊天消息新增 `toolStatus`。
+         *
+         * 记这次工具调用是**成功、被授权策略拒绝、还是执行出错**。
+         *
+         * 为什么要单独一列：这三者在正文里长得一模一样（都只是一段带边界标记的文本），
+         * 用户分不出「AI 想删文件但被闸门拦住了」与「AI 删文件失败了」。
+         * 而「闸门今天挡掉了什么」正是用户判断授权机制有没有在起作用最直接的信号 ——
+         * 埋在 JSON 文本里等于没有。
+         *
+         * 老行是 NULL：语义是「不知道」（历史数据没有这个信息），
+         * 界面按未知显示，不假装它是成功。
+         */
+        private val MIGRATION_25_26 =
+            object : Migration(25, 26) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `toolStatus` TEXT")
+                }
+            }
+
+        /**
          * 显式迁移注册表。
          */
         val MIGRATIONS: Array<Migration> =
             arrayOf(
+                MIGRATION_8_9,
                 MIGRATION_9_10,
                 MIGRATION_10_11,
                 MIGRATION_11_12,
@@ -443,6 +518,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_22_23,
                 MIGRATION_23_24,
                 MIGRATION_24_25,
+                MIGRATION_25_26,
             )
     }
 }

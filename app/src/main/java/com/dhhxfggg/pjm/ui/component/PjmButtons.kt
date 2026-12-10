@@ -218,7 +218,14 @@ fun OutlinedActionButton(
     }
 }
 
-/** 弱化（纯文字）。取消 / 跳过这类「不做任何事」的出口。 */
+/**
+ * 弱化（纯文字）。取消 / 跳过这类「不做任何事」的出口。
+ *
+ * @param contentColor 前景色；null = 用主题主色。
+ *   放在错误卡这类**非主色底**上时必须显式给 ——
+ *   主色压在 errorContainer 上对比度不足（浅色主题里主色 #0074BE 压 #FFDAD6
+ *   只有约 2.6:1，远低于 AA 的 4.5:1）。
+ */
 @Composable
 fun TextActionButton(
     text: String,
@@ -226,6 +233,7 @@ fun TextActionButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    contentColor: androidx.compose.ui.graphics.Color? = null,
 ) {
     TextButton(
         onClick = onClick,
@@ -234,7 +242,7 @@ fun TextActionButton(
         shape = BUTTON_SHAPE,
         colors =
             ButtonDefaults.textButtonColors(
-                contentColor = MaterialTheme.colorScheme.primary,
+                contentColor = contentColor ?: MaterialTheme.colorScheme.primary,
                 // 禁用态必须显式给色。只设 contentColor 时，Material 会用自己的
                 // 默认 disabled 前景（在深色底下几乎是背景色）—— 禁用项的
                 // 字和图标会糊进背景里，用户看不出那里还有一个操作，

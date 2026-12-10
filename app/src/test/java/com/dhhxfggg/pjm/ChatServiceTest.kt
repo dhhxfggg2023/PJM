@@ -16,6 +16,7 @@ import com.dhhxfggg.pjm.domain.ai.AiToolCall
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -121,6 +122,64 @@ class ChatServiceTest {
         }
     }
 
+    /** 记录每次收到的请求内容，用来断言「上下文里有什么」 */
+    private class RecordingProvider : AiProvider {
+        override val id: String = "recording"
+
+        val requests = mutableListOf<AiRequest>()
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = generateStreaming(request, {}, toolsJson)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            requests.add(request)
+            onDelta("回答")
+            return AiResult.Success("回答", id)
+        }
+    }
+
+    /** 先提议一次工具、再给答案的提供方，并记录请求 */
+    private class ToolThenAnswerRecordingProvider : AiProvider {
+        override val id: String = "tool-then-answer"
+
+        val requests = mutableListOf<AiRequest>()
+        private var round = 0
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = generateStreaming(request, {}, toolsJson)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            requests.add(request)
+            round++
+            return if (round == 1) {
+                AiResult.Success(
+                    text = "",
+                    providerId = id,
+                    toolCalls = listOf(AiToolCall(id = "call-1", name = "list_cabinet", arguments = "{}")),
+                )
+            } else {
+                onDelta("查完了")
+                AiResult.Success("查完了", id)
+            }
+        }
+    }
+
     /** 永远失败的提供方：用来验证「请求失败不能丢旧数据」 */
     private class FailingProvider : AiProvider {
         override val id: String = "failing"
@@ -150,10 +209,16 @@ class ChatServiceTest {
         db.close()
     }
 
-    /** 组一个 ChatService：真 DAO + 假提供方 + 假工具 */
+    /**
+     * 组一个 ChatService：真 DAO + 假提供方 + 假工具。
+     *
+     * @param policyStore 授权策略。默认是「全部静默放行」——
+     *   默认策略下写/删/联网类操作会**挂起等用户批准**，
+     *   而这些测试不测审批流程，会一直等下去。
+     */
     private fun service(
         provider: AiProvider = FakeProvider(),
-        policyStore: AgentPolicyStore = AgentPolicyStore(context),
+        policyStore: AgentPolicyStore = silentPolicyStore(),
     ): Pair<ChatService, AiProviderRegistry> {
         val registry = AiProviderRegistry()
         registry.register(provider)
@@ -168,6 +233,22 @@ class ChatServiceTest {
                 imageStore = ChatImageStore(context),
             )
         return chatService to registry
+    }
+
+    /** 一份「全部静默放行」的策略：这些测试不测审批 */
+    private fun silentPolicyStore(): AgentPolicyStore {
+        val store = AgentPolicyStore(context)
+        runBlocking {
+            store.save(
+                AgentPolicy(
+                    askBeforeRead = false,
+                    askBeforeModify = false,
+                    askBeforeSearch = false,
+                    askBeforeDelete = false,
+                ),
+            )
+        }
+        return store
     }
 
     @Test
@@ -383,5 +464,66 @@ class ChatServiceTest {
             val answers = service.messages(session.id).filter { it.role == "assistant" }
             assertEquals("旧答案必须被替换", 1, answers.size)
             assertEquals("新答案", answers.single().content)
+        }
+
+    /**
+     * 重新生成时，上一轮的**工具输出**不能留在请求上下文里。
+     *
+     * ### 为什么
+     * 旧工具输出排在旧回答**之前**，用 id 边界（`beforeId`）挡不住。
+     * 留着它，重新生成后的历史变成「提问 → 旧工具输出 → 新回答」，
+     * 而那条输出对应的 assistant tool_calls 是装配时**合成**的、参数为空 ——
+     * 模型会以为自己已经查过工具，并据此给出基于**已作废**数据的答案。
+     */
+    @Test
+    fun regenerate_excludesThePreviousRoundToolOutputFromTheRequest() =
+        runBlocking {
+            val provider = ToolThenAnswerRecordingProvider()
+            val (service, _) = service(provider)
+            val session = service.createSession("查一下")
+
+            // 第一轮：提议工具 → 工具输出落库 → 给答案
+            service.send(session.id, "查一下")
+            val toolMessages = service.messages(session.id).filter { it.role == "tool" }
+            assertEquals("第一轮应当有一次工具输出", 1, toolMessages.size)
+            val assistantId = service.messages(session.id).last { it.role == "assistant" }.id
+
+            // 重新生成：请求上下文里不能再有那条旧工具输出
+            provider.requests.clear()
+            service.regenerate(session.id, assistantId)
+
+            val historyContents = provider.requests.flatMap { it.history }.map { it.content }
+            assertTrue(
+                "重新生成的上下文里不能有上一轮的工具输出，实际历史: $historyContents",
+                historyContents.none { it.contains(toolMessages.single().content.take(40)) },
+            )
+        }
+
+    /**
+     * 重新生成后，提问仍然要在请求里。
+     *
+     * 排除了旧工具输出，不能把本轮提问也一起排掉 ——
+     * 模型看不到问题就会答非所问。
+     */
+    @Test
+    fun regenerate_keepsTheUserQuestionInTheRequest() =
+        runBlocking {
+            val provider = RecordingProvider()
+            val (service, _) = service(provider)
+            val session = service.createSession("这个问题")
+            service.send(session.id, "这个问题")
+            val assistantId = service.messages(session.id).last { it.role == "assistant" }.id
+
+            provider.requests.clear()
+            service.regenerate(session.id, assistantId)
+
+            val allContents =
+                provider.requests.flatMap { request ->
+                    request.history.map { it.content } + listOfNotNull(request.inputText)
+                }
+            assertTrue(
+                "重新生成的请求里必须有本轮提问",
+                allContents.any { it.contains("这个问题") },
+            )
         }
 }

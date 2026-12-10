@@ -175,12 +175,34 @@ internal fun RoundProcessBlock(
                 }
                 item.tools.forEach { tool ->
                     ProcessStep(
-                        label = stringResource(R.string.chat_round_step_tool, tool.toolName.orEmpty()),
+                        label = toolStepLabel(tool),
                         text = tool.content,
                     )
                 }
             }
         }
+    }
+}
+
+/**
+ * 一条工具回执的标题。
+ *
+ * 按**结局**给不同的说法，而不是一律「工具 X」：
+ * - 被授权策略拒绝 → 明说「被授权策略拒绝」，这是用户判断闸门有没有在起作用的唯一信号；
+ * - 执行出错 → 明说「执行失败」；
+ * - 成功 → 工具名 + 「已执行」。
+ *
+ * 三者在正文里长得一样（都是一段带边界标记的文本），
+ * 所以结局必须单独从 [ChatMessageEntity.toolStatus] 取，不能从 content 里猜。
+ */
+@Composable
+private fun toolStepLabel(tool: ChatMessageEntity): String {
+    val name = tool.toolName.orEmpty()
+    return when (tool.toolStatus) {
+        "denied" -> stringResource(R.string.chat_tool_step_denied, name)
+        "error" -> stringResource(R.string.chat_tool_step_error, name)
+        "ok" -> stringResource(R.string.chat_tool_step_ok, name)
+        else -> stringResource(R.string.chat_round_step_tool, name)
     }
 }
 

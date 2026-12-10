@@ -16,12 +16,14 @@ import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -92,12 +94,25 @@ class ChatViewModelBusyTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         val providers = AiProviderRegistry()
         providers.register(FakeProvider())
+        // 策略用「全部静默放行」：默认策略下写/删类操作会挂起等用户批准，
+        // 而这些测试不测审批流程。
+        val policyStore = AgentPolicyStore(context)
+        runBlocking {
+            policyStore.save(
+                AgentPolicy(
+                    askBeforeRead = false,
+                    askBeforeModify = false,
+                    askBeforeSearch = false,
+                    askBeforeDelete = false,
+                ),
+            )
+        }
         val service =
             ChatService(
                 chatDao = db.chatDao(),
                 providerRegistry = providers,
                 toolRegistry = registryWith(FakeTool()),
-                policyStore = AgentPolicyStore(context),
+                policyStore = policyStore,
                 personaStore = AiPersonaStore(context),
                 searchStore = SearchSettingsStore(context),
                 imageStore = ChatImageStore(context),

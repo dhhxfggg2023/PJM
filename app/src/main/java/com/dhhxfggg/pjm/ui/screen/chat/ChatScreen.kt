@@ -78,6 +78,8 @@ fun ChatScreen(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     // 流式正文单独一个流：token 到达只重组这一处
     val streaming by viewModel.streaming.collectAsStateWithLifecycle()
+    // 待批准的请求：闸门裁决成「要问一次」时，工具执行正挂起在这里等用户
+    val pendingApproval by viewModel.pendingApproval.collectAsStateWithLifecycle()
     val iconPack = rememberIconPack()
     val listState = rememberLazyListState()
     var showSessionList by remember { mutableStateOf(false) }
@@ -95,6 +97,18 @@ fun ChatScreen(
     // 而不是直接发出去 —— 用户看到一句示例就自动发出去，
     // 会觉得应用替自己说了话。
     var inputText by remember { mutableStateOf("") }
+
+    // 停止生成时把排着的插话还回输入框。
+    //
+    // 插话时输入框被清空、内容进了待发队列；用户若随即点「停止」，
+    // 那条内容会被丢掉，用户看不到任何提示 —— 「输入了、点了发送、什么都没发生」。
+    // 还原回输入框，内容就还在，由用户决定要不要再发。
+    val restoredDraft = state.restoredDraft
+    LaunchedEffect(restoredDraft) {
+        val draft = restoredDraft ?: return@LaunchedEffect
+        inputText = draft
+        viewModel.consumeRestoredDraft()
+    }
 
     // 待发送的图片。只存来源（预览用）+ 懒读的字节（发请求时才读）——
     // 在这里就把字节读进内存会让大图一直占着内存，而用户可能选完又撤掉。
@@ -285,6 +299,18 @@ fun ChatScreen(
                             state.endNote?.let { note ->
                                 item(key = "end_note", contentType = "end_note") {
                                     EndNoteRow(note = note)
+                                }
+                            }
+                            // 待批准的提议卡：闸门裁决成「要问一次」时出现在这里。
+                            // 工具执行在等用户的决定，所以这张卡必须显眼。
+                            pendingApproval?.let { request ->
+                                item(key = "approval", contentType = "approval") {
+                                    ApprovalCard(
+                                        request = request,
+                                        onApprove = { viewModel.respondToApproval(true) },
+                                        onApproveForSession = { viewModel.respondToApproval(true, rememberForSession = true) },
+                                        onReject = { viewModel.respondToApproval(false) },
+                                    )
                                 }
                             }
                         }

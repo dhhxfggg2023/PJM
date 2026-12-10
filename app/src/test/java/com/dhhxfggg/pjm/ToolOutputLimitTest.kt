@@ -87,13 +87,56 @@ class ToolOutputLimitTest {
     }
 
     @Test
-    fun payloadWithoutArrayIsLeftAlone() {
+    fun smallPayloadWithoutArrayIsLeftAlone() {
+        // 小载荷且没有数组：不该被改（也没有超限的必要）
         val payload =
             buildJsonObject {
                 put("files", JsonPrimitive("没有数组的结构"))
                 put("note", JsonPrimitive("不该被改"))
             }
         assertEquals(payload.toString(), ToolOutputLimit.clipPayload(payload).toString())
+    }
+
+    @Test
+    fun oversizedPayloadWithoutArrayIsClipped() {
+        // ### 为什么这条重要
+        // 读文件工具的载荷是「全是标量」的形状：{name, path, totalChars, truncated, content}。
+        // 旧实现只裁数组，遇到没有数组的载荷就直接放回原样 ——
+        // 于是 `content` 能带 20000 字符进上下文，而上限形同虚设。
+        // 这是上下文预算上最大的单块，且内容是**用户文件原文**。
+        val payload =
+            buildJsonObject {
+                put("name", JsonPrimitive("a.txt"))
+                put("path", JsonPrimitive("texts/a.txt"))
+                put("totalChars", JsonPrimitive(20000))
+                put("truncated", JsonPrimitive(false))
+                put("content", JsonPrimitive("x".repeat(20000)))
+            }
+        val clipped = ToolOutputLimit.clipPayload(payload)
+        assertTrue(
+            "没有数组的超限载荷也必须被裁到上限内，实际 ${clipped.toString().length}",
+            clipped.toString().length <= ToolOutputLimit.MAX_CHARS,
+        )
+        assertTrue(
+            "必须标记 truncated",
+            clipped.jsonObject["truncated"]?.jsonPrimitive?.content == "true",
+        )
+        assertNotNull(clipped.jsonObject["notShown"])
+    }
+
+    @Test
+    fun clippingWithoutArrayKeepsOtherFields() {
+        // 裁剪只动那个长字符串，其余字段必须原样保留 ——
+        // 模型要靠 name / path 知道读的是哪个文件。
+        val payload =
+            buildJsonObject {
+                put("name", JsonPrimitive("a.txt"))
+                put("path", JsonPrimitive("texts/a.txt"))
+                put("content", JsonPrimitive("x".repeat(20000)))
+            }
+        val clipped = ToolOutputLimit.clipPayload(payload).jsonObject
+        assertEquals("a.txt", clipped["name"]?.jsonPrimitive?.content)
+        assertEquals("texts/a.txt", clipped["path"]?.jsonPrimitive?.content)
     }
 
     @Test

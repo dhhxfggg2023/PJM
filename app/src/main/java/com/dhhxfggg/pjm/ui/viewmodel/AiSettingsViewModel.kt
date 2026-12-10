@@ -146,6 +146,21 @@ class AiSettingsViewModel
             updatePolicy { it.copy(allowSearch = allow) }
         }
 
+        /** 改「读取前问一次」 */
+        fun setAskBeforeRead(ask: Boolean) {
+            updatePolicy { it.copy(askBeforeRead = ask) }
+        }
+
+        /** 改「改动前问一次」 */
+        fun setAskBeforeModify(ask: Boolean) {
+            updatePolicy { it.copy(askBeforeModify = ask) }
+        }
+
+        /** 改「联网前问一次」 */
+        fun setAskBeforeSearch(ask: Boolean) {
+            updatePolicy { it.copy(askBeforeSearch = ask) }
+        }
+
         /**
          * 清除全部对话记录。
          *

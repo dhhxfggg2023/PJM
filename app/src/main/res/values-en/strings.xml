@@ -293,6 +293,14 @@
     <string name="ai_desc_allow_delete">Deleting files, backup, export, cache cleanup. Irreversible; switching on authorizes the AI to run them directly.</string>
     <string name="ai_allow_search">Web search</string>
     <string name="ai_desc_allow_search">Let the AI look things up online and read web pages. It writes the queries itself, which may include what you just discussed; switching on authorizes it with no repeated prompts.</string>
+    <!-- "Ask once before running": the switches above are the ceiling; these decide whether to ask -->
+    <string name="ai_desc_ask_intro">Switching something on does not mean the AI may do it at any time. These decide whether it asks you first.</string>
+    <string name="ai_ask_before_read">Ask before reading</string>
+    <string name="ai_desc_ask_before_read">The AI asks before reading your file contents. Off means it reads directly.</string>
+    <string name="ai_ask_before_modify">Ask before changing</string>
+    <string name="ai_desc_ask_before_modify">The AI asks before changing settings or data. Off means it changes directly.</string>
+    <string name="ai_ask_before_search">Ask before going online</string>
+    <string name="ai_desc_ask_before_search">The AI asks before looking things up online. Off means it searches directly.</string>
 
     <string name="ai_search_group">Web search</string>
     <string name="ai_search_desc">When on, the AI can search the web and read page text itself. The search service and the chat model use separate credentials.</string>
@@ -719,6 +727,15 @@
     <string name="reader_page_scroll_hint">This page is long — scroll to read the rest</string>
     <string name="reader_loading">Loading…</string>
     <string name="reader_load_failed">Cannot open this book: unrecognized format or damaged file</string>
+    <!-- Specific failure reasons: each one tells the user what to do next,
+         instead of only describing what happened. -->
+    <string name="reader_fail_unsupported_format">This app cannot read this format — try opening it in another app</string>
+    <string name="reader_fail_unreadable">Cannot read this file — it may have been moved or access was denied</string>
+    <string name="reader_fail_corrupted">The file content is damaged — you will need to get it again</string>
+    <string name="reader_fail_drm">This book is DRM-protected and this app does not decrypt — you need an unprotected copy</string>
+    <string name="reader_fail_fixed_layout">This is a fixed-layout book (pages cannot reflow) — an app that supports fixed layout will do better</string>
+    <string name="reader_fail_decode">Cannot recognize this file\'s encoding — try an app that supports multiple encodings</string>
+    <string name="reader_open_with_other_app">Open with another app</string>
     <string name="reader_truncated">Showing the first 8 MB only</string>
     <string name="reader_prev_chapter">Previous chapter</string>
     <string name="reader_next_chapter">Next chapter</string>
@@ -798,6 +815,16 @@
     <string name="chat_round_process">%1$d steps this round · expand to view</string>
     <string name="chat_round_step_reasoning">Reasoning</string>
     <string name="chat_round_step_tool">Tool %1$s</string>
+    <!-- Tool outcome: executed / blocked by the permission policy / failed.
+         Shown separately so the user can see what the policy gate blocked. -->
+    <string name="chat_tool_step_ok">%1$s · executed</string>
+    <!-- Approval card: ask the user once before a tool runs -->
+    <string name="chat_approval_title">AI wants to perform an action</string>
+    <string name="chat_approval_allow">Allow</string>
+    <string name="chat_approval_allow_session">Allow for this session</string>
+    <string name="chat_approval_reject">Reject</string>
+    <string name="chat_tool_step_denied">%1$s · blocked by the permission policy</string>
+    <string name="chat_tool_step_error">%1$s · failed</string>
     <string name="chat_usage_prompt">↑%1$d</string>
     <string name="chat_usage_completion">↓%1$d</string>
     <string name="chat_usage_cached">↑%1$d (%2$d cached)</string>

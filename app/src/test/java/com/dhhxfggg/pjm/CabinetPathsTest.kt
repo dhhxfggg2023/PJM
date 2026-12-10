@@ -6,6 +6,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetCategories
 import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,5 +30,43 @@ class CabinetPathsTest {
         assertNotEquals("同名文件必须拿到不同的物理路径", a.absolutePath, b.absolutePath)
         assertEquals("扩展名必须保留", "mp4", a.extension)
         assertEquals("分类目录必须保留", CabinetCategories.CAT_VIDEOS, a.parentFile?.name)
+    }
+
+    /**
+     * 越界路径必须被拒。
+     *
+     * `File(root, "../../databases/pjm.db")` 是裸拼接：File 本身不消解 `..`，
+     * 但后续的 `exists()` / `readBytes()` 会 —— 于是读到的是聊天数据库、凭据文件、日志。
+     *
+     * 库里的 relativePath 是受控的，所以这条当前**不可**从模型触发；
+     * 但 `getFileByRelativePath` 是公开 API，安全性不该外包给
+     * 「调用方保证参数合法」这个不成文约定。
+     */
+    @Test
+    fun pathOutsideCabinetIsRejected() {
+        var thrown = false
+        try {
+            CabinetPaths.getFileByRelativePath(context, "../databases/pjm.db")
+        } catch (e: java.io.IOException) {
+            thrown = true
+        }
+        assertTrue("越出资源柜的路径必须被拒绝", thrown)
+    }
+
+    @Test
+    fun deepPathOutsideCabinetIsRejected() {
+        var thrown = false
+        try {
+            CabinetPaths.getFileByRelativePath(context, "texts/../../shared_prefs/ai_credential_store.xml")
+        } catch (e: java.io.IOException) {
+            thrown = true
+        }
+        assertTrue("越出资源柜的路径必须被拒绝", thrown)
+    }
+
+    @Test
+    fun normalPathInsideCabinetIsAccepted() {
+        val file = CabinetPaths.getFileByRelativePath(context, "texts/a.txt")
+        assertTrue("资源柜内的正常路径必须能拿到", file.absolutePath.contains("pjm_vault"))
     }
 }

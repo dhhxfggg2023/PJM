@@ -313,6 +313,14 @@
     <string name="ai_desc_allow_delete">删除文件、备份、导出、清缓存。这一档不可逆，打开即授权 AI 直接执行。</string>
     <string name="ai_allow_search">联网搜索</string>
     <string name="ai_desc_allow_search">让 AI 上网查资料、读网页。检索词由它自己拟，可能带上你刚才聊的内容；打开即授权，不再逐次询问。</string>
+    <!-- 「执行前问一次」：上面四个开关是上限，这一组决定开着时要不要问 -->
+    <string name="ai_desc_ask_intro">开着不等于随时可以做。下面这几项决定 AI 执行前要不要问你一次。</string>
+    <string name="ai_ask_before_read">读取前问一次</string>
+    <string name="ai_desc_ask_before_read">AI 读你的文件内容前先问你。关掉就是直接读。</string>
+    <string name="ai_ask_before_modify">改动前问一次</string>
+    <string name="ai_desc_ask_before_modify">AI 改设置或改数据前先问你。关掉就是直接改。</string>
+    <string name="ai_ask_before_search">联网前问一次</string>
+    <string name="ai_desc_ask_before_search">AI 联网查询前先问你。关掉就是直接查。</string>
 
     <!-- 联网搜索配置 -->
     <string name="ai_search_group">联网搜索</string>
@@ -727,6 +735,15 @@
     <string name="reader_page_scroll_hint">本页内容较长，可上下滑动查看</string>
     <string name="reader_loading">正在读取…</string>
     <string name="reader_load_failed">这本书打不开：格式无法识别或文件已损坏</string>
+    <!-- 加载失败的具体原因：每条都告诉用户下一步该做什么，
+         而不是只描述发生了什么（换应用 / 重新拿文件 / 找未加密版本）。 -->
+    <string name="reader_fail_unsupported_format">这个格式本应用读不了，用其它应用打开试试</string>
+    <string name="reader_fail_unreadable">读不到这个文件，它可能已被移走或没有访问权限</string>
+    <string name="reader_fail_corrupted">文件内容已损坏，需要重新获取一份</string>
+    <string name="reader_fail_drm">这本书带加密保护，本应用不解密，需要找未加密的版本</string>
+    <string name="reader_fail_fixed_layout">这是固定版式的书（页面不可重排），用支持固定版式的应用打开更合适</string>
+    <string name="reader_fail_decode">认不出这个文件的编码，可以用支持多编码的应用打开</string>
+    <string name="reader_open_with_other_app">用其它应用打开</string>
     <string name="reader_truncated">仅显示前 8 MB</string>
     <string name="reader_prev_chapter">上一章</string>
     <string name="reader_next_chapter">下一章</string>
@@ -809,6 +826,16 @@
     <string name="chat_round_process">本轮执行了 %1$d 步 · 展开查看</string>
     <string name="chat_round_step_reasoning">思考过程</string>
     <string name="chat_round_step_tool">工具 %1$s</string>
+    <!-- 工具回执的结局：成功 / 被授权策略拒绝 / 执行出错。
+         分开显示是让用户看得见「闸门挡掉了什么」—— 埋在一段 JSON 里等于没有。 -->
+    <string name="chat_tool_step_ok">%1$s · 已执行</string>
+    <!-- 提议卡：工具执行前问用户一次 -->
+    <string name="chat_approval_title">AI 想执行一个操作</string>
+    <string name="chat_approval_allow">允许</string>
+    <string name="chat_approval_allow_session">本会话内都允许</string>
+    <string name="chat_approval_reject">拒绝</string>
+    <string name="chat_tool_step_denied">%1$s · 被授权策略拒绝</string>
+    <string name="chat_tool_step_error">%1$s · 执行失败</string>
     <!-- token 用量：输入 / 输出。带轮数时提醒这是多步工具调用的固有成本 -->
     <string name="chat_usage_prompt">↑%1$d</string>
     <string name="chat_usage_completion">↓%1$d</string>

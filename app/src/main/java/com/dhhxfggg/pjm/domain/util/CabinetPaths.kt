@@ -54,11 +54,29 @@ object CabinetPaths {
         entity: FileEntity,
     ): File = File(cabinetRoot(context), entity.relativePath)
 
-    /** 由相对路径定位磁盘文件 */
+    /**
+     * 由相对路径定位磁盘文件。
+     *
+     * ### 为什么这里要校验越界
+     * `File(root, relativePath)` 是**裸拼接**：传进 `"../../databases/pjm.db"`
+     * 时 `File` 不会消解 `..`，但后续的 `exists()` / `readBytes()` 会 ——
+     * 于是读到的可能是聊天数据库、凭据文件、日志。
+     *
+     * 库里的 `relativePath` 由 [getRelativePath] 生成，是受控的；
+     * 但这个函数是**公开 API**，安全性不该外包给「调用方保证参数合法」这个不成文约定。
+     * 越界直接抛异常：宁可不读，也不能读错地方。
+     */
     fun getFileByRelativePath(
         context: Context,
         relativePath: String,
-    ): File = File(cabinetRoot(context), relativePath)
+    ): File {
+        val root = cabinetRoot(context).canonicalFile
+        val target = File(root, relativePath).canonicalFile
+        if (target != root && !target.path.startsWith(root.path + File.separator)) {
+            throw java.io.IOException("路径越出资源柜，拒绝访问: $relativePath")
+        }
+        return target
+    }
 
     /**
      * 磁盘文件 → 相对 pjm_vault 的路径（供数据库索引）。

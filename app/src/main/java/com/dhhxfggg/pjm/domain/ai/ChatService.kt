@@ -9,7 +9,13 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 import javax.inject.Inject
@@ -48,6 +54,77 @@ class ChatService
         private val searchStore: SearchSettingsStore,
         private val imageStore: ChatImageStore,
     ) {
+        /**
+         * 一次待批准的请求。
+         *
+         * @property id 请求标识（用于应答时对上号）
+         * @property toolName 工具名（界面显示用）
+         * @property description 给用户看的一句话：这个操作要做什么
+         * @property impact 说明可不可逆
+         */
+        data class ApprovalRequest(
+            val id: String,
+            val toolName: String,
+            val description: String,
+            val impact: String,
+        )
+
+        /** 正在等待用户决定的请求；null = 没有 */
+        private val _pendingApproval = MutableStateFlow<ApprovalRequest?>(null)
+        val pendingApproval: StateFlow<ApprovalRequest?> = _pendingApproval.asStateFlow()
+
+        /**
+         * 等待用户对某次工具调用做出决定。
+         *
+         * 用 [CompletableDeferred] 而不是回调：等待期间协程挂起，
+         * 用户随时可能取消那一轮（协程被取消时 deferred 也被取消，
+         * 不会有「工具已经执行但状态没更新」的空档）。
+         */
+        private suspend fun awaitApproval(
+            toolName: String,
+            description: String,
+            impact: String,
+        ): Boolean {
+            val id = UUID.randomUUID().toString()
+            val deferred = CompletableDeferred<Boolean>()
+            _pendingApproval.value = ApprovalRequest(id, toolName, description, impact)
+            pendingResponder = deferred
+            try {
+                return deferred.await()
+            } finally {
+                pendingResponder = null
+                _pendingApproval.value = null
+            }
+        }
+
+        /**
+         * 用户对当前待批准的请求做出决定。
+         *
+         * @param approved true = 允许这一次
+         * @param rememberForSession true = 本会话内同类操作不再询问
+         */
+        fun respondToApproval(
+            approved: Boolean,
+            rememberForSession: Boolean = false,
+        ) {
+            val request = _pendingApproval.value ?: return
+            if (rememberForSession && approved) {
+                sessionGrants.value = sessionGrants.value + request.toolName
+            }
+            pendingResponder?.complete(approved)
+        }
+
+        /**
+         * 当前待批请求的应答通道。
+         *
+         * 同一时刻只会有一个待批请求（工具调用是串行的），用一个字段就够。
+         */
+        @Volatile
+        private var pendingResponder: CompletableDeferred<Boolean>? = null
+
+        /** 本会话内已授权的工具名（不再逐次询问） */
+        private val sessionGrants = MutableStateFlow<Set<String>>(emptySet())
+
         /** 新建会话 */
         suspend fun createSession(firstMessage: String): ChatSessionEntity {
             val now = System.currentTimeMillis()
@@ -155,6 +232,22 @@ class ChatService
             // 文本与图片都要显式带上：那条用户消息在库里记着自己的图，
             // 重生成要发的是**同一张**，而不是重新挑一张。
             val imageBytes = userMessage.imagePath?.let(imageStore::load)
+            // ### 上一轮的工具输出要整段作废
+            //
+            // 旧回答前面的工具输出不能留在上下文里：
+            // 重新生成后那条输出对应的 assistant tool_calls 是装配时**合成**的、参数为空，
+            // 模型会以为自己已经查过工具，并据此给出基于**已作废**数据的答案。
+            //
+            // 用**显式的 id 集合**排除，而不是靠 id 边界：
+            // 边界（`beforeId`）会连带挡掉新一轮自己的提问与工具输出，
+            // 而新一轮的工具输出 id 更大，边界挡不住。
+            //
+            // 排除范围 = 本轮提问之后、旧回答及之前的那一段。
+            val staleIds =
+                messages
+                    .filter { it.id > userMessage.id && it.id < target.id }
+                    .map { it.id }
+                    .toSet()
             return ask(
                 sessionId = sessionId,
                 imageBytes = imageBytes,
@@ -163,6 +256,8 @@ class ChatService
                 // 历史只带到这条提问为止：否则模型会看到那次「不算数」的旧回答，
                 // 于是开始给已有答案做补充，而不是重新回答。
                 beforeId = target.id,
+                // 旧工具输出单独排除：它排在旧回答**之前**，id 边界挡不住。
+                excludeIds = staleIds,
                 // 新回答到手后才删旧尾巴，失败时旧回答原样保留。
                 replaceFrom = target.id,
                 onDelta = onDelta,
@@ -229,6 +324,8 @@ class ChatService
          * 拆开是因为「重新生成」要复用同一段逻辑，但不能重复插入那条提问。
          *
          * @param beforeId 只用 id 小于它的历史（重新生成时把旧回答排除在外）
+         * @param excludeIds 要额外排除的消息 id（重新生成时排除上一轮的工具输出）。
+         *   它们排在旧回答**之前**，id 边界挡不住，只能显式排除。
          * @param replaceFrom 非 0 时，新回答落库前先删掉这个 id 及其之后的旧消息。
          *   「先拿到新回答、再删旧的」是这里的顺序要点：反过来的话请求失败就直接丢数据。
          */
@@ -239,6 +336,7 @@ class ChatService
             /** 本轮的用户提问；有图时要随图合并成同一条消息 */
             currentText: String? = null,
             beforeId: Long = 0L,
+            excludeIds: Set<Long> = emptySet(),
             replaceFrom: Long = 0L,
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
@@ -283,6 +381,14 @@ class ChatService
             // 工具本轮取回、还没回喂给模型的图片。
             // 每次请求带上后即清空 —— 图片很贵，只在取回后的那一轮发一次。
             val pendingToolImages = mutableListOf<ToolImage>()
+            // 本轮从**用户文件**里读到的内容片段。
+            //
+            // 用途：联网工具（搜索 / 读网页）要把参数发到第三方，
+            // 而模型可以把这里读到的内容**编进**检索词或地址 ——
+            // 那样文件内容就出了本机，而闸门只看得到「这是个搜索」。
+            //
+            // 有了这份片段，出站前就能检查载荷里有没有它。
+            val readFileFragments = mutableListOf<String>()
 
             // 本轮全部调用的 token 累加器。
             //
@@ -315,6 +421,7 @@ class ChatService
                                 imageMimeType = if (round == 1) imageMimeType else null,
                                 currentText = if (round == 1) currentText else null,
                                 beforeId = beforeId,
+                                excludeIds = excludeIds,
                                 // 带上工具刚取回的图，构建请求后立即清空（只发这一轮）
                                 toolImages = pendingToolImages.toList(),
                             ).also { pendingToolImages.clear() },
@@ -358,7 +465,7 @@ class ChatService
                             break
                         }
                         for (call in fresh) {
-                            val envelope = runTool(call, gate)
+                            val envelope = runTool(call, gate, readFileFragments)
                             // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
                             // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
                             pendingToolImages.addAll(envelope.images)
@@ -369,6 +476,9 @@ class ChatService
                                     content = envelope.text,
                                     createdAt = System.currentTimeMillis(),
                                     toolName = call.name,
+                                    // 结局单独落一列：成功 / 被闸门拒绝 / 执行出错
+                                    // 在正文里长得一样，分出来用户才看得见「闸门挡掉了什么」。
+                                    toolStatus = envelope.kind,
                                     // 原生 tool 消息要带调用标识 —— 回喂时靠它配对
                                     toolCallId = call.id.ifBlank { null },
                                 ),
@@ -382,9 +492,19 @@ class ChatService
             }
             // 轮次用完：让模型基于已有信息给最终回答。
             // **不带 tools** —— 再给工具它就会接着调，永远收不了尾。
+            //
+            // **不传 streak**：streak 的警告是「你已经连续 N 次用同样参数调用了同一个工具」。
+            // 收尾这一步模型根本没有再调工具，这条提示是**事实错误**的上下文，
+            // 反而会让模型以为自己还在重复调用，把最终答案也带上一句道歉。
             val final =
                 provider.generateStreaming(
-                    request = buildRequest(sessionId, streak, beforeId = beforeId),
+                    request =
+                        buildRequest(
+                            sessionId = sessionId,
+                            streak = null,
+                            beforeId = beforeId,
+                            excludeIds = excludeIds,
+                        ),
                     onDelta = onDelta,
                     toolsJson = null,
                 )
@@ -505,10 +625,14 @@ class ChatService
          * 让它知道自己没有这个权限、可以改用别的方式回答。
          *
          * 开关即授权：设置页允许了这类操作就静默执行，没有二次确认弹卡。
+         *
+         * @param readFileFragments 本轮从用户文件里读到的内容片段，
+         *   用于检查联网工具的外发载荷里有没有它们。
          */
         private suspend fun runTool(
             call: AiToolCall,
             gate: PolicyGate,
+            readFileFragments: MutableList<String>,
         ): ToolEnvelope {
             val tool = toolRegistry.byName(call.name)
             if (tool == null) {
@@ -518,7 +642,45 @@ class ChatService
                 )
             }
             return when (val decision = gate.decide(tool)) {
-                is PolicyGate.Decision.Allowed -> executeTool(call, tool)
+                is PolicyGate.Decision.Allowed -> {
+                    // 出站审查：联网工具的参数里不能含有本轮读到的文件内容。
+                    val outboundLeak = outboundLeakReason(call, tool, readFileFragments)
+                    if (outboundLeak != null) {
+                        ToolEnvelope.Denied(toolName = call.name, reason = outboundLeak)
+                    } else {
+                        val envelope = executeTool(call, tool)
+                        // 记下从用户文件读到的内容，供后续出站检查用。
+                        collectReadFragments(call, tool, envelope, readFileFragments)
+                        envelope
+                    }
+                }
+
+                is PolicyGate.Decision.NeedsApproval -> {
+                    // 本会话内已授权过同类操作就直接做，不再问。
+                    // 删除类不参与这一档 —— 不可逆的操作永远逐次确认。
+                    if (tool.name in sessionGrants.value && tool.actionClass != AiActionClass.DELETE) {
+                        val envelope = executeTool(call, tool)
+                        collectReadFragments(call, tool, envelope, readFileFragments)
+                        envelope
+                    } else {
+                        val approved =
+                            awaitApproval(
+                                toolName = tool.name,
+                                description = approvalDescription(tool),
+                                impact = approvalImpact(tool),
+                            )
+                        if (!approved) {
+                            ToolEnvelope.Denied(
+                                toolName = call.name,
+                                reason = "用户没有批准这个操作。",
+                            )
+                        } else {
+                            val envelope = executeTool(call, tool)
+                            collectReadFragments(call, tool, envelope, readFileFragments)
+                            envelope
+                        }
+                    }
+                }
 
                 is PolicyGate.Decision.Rejected ->
                     ToolEnvelope.Denied(
@@ -528,15 +690,134 @@ class ChatService
             }
         }
 
+        /**
+         * 提议卡上给用户看的「这个操作要做什么」。
+         *
+         * 必须说清**具体对象**：只写「AI 想修改设置」用户没法判断，
+         * 写「把显示名改成 xxx」才行。
+         */
+        private fun approvalDescription(tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool): String =
+            when (tool.actionClass) {
+                AiActionClass.READ_META, AiActionClass.READ_CONTENT ->
+                    "AI 想读取你的文件内容：" + tool.name
+                AiActionClass.SETTINGS -> "AI 想修改一项设置"
+                AiActionClass.WRITE_CONTENT -> "AI 想改动你的数据"
+                AiActionClass.DELETE -> "AI 想删除数据"
+                AiActionClass.SYSTEM -> "AI 想执行一项系统级操作"
+                AiActionClass.SEARCH -> "AI 想联网查询"
+                AiActionClass.SEND_OUT -> "AI 想把内容发送到本机之外"
+            }
+
+        /**
+         * 提议卡上给用户看的「可不可逆」。
+         *
+         * 告诉用户这一点是为了让他能**自己判断**要不要批 ——
+         * 「不可逆」与「可以改回来」的风险不是一个量级。
+         */
+        private fun approvalImpact(tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool): String =
+            when (tool.actionClass) {
+                AiActionClass.READ_META, AiActionClass.READ_CONTENT -> "只是读取，不会改动任何东西"
+                AiActionClass.SETTINGS -> "改错了可以再改回来"
+                AiActionClass.WRITE_CONTENT -> "改动通常可以撤销，但要看具体操作"
+                AiActionClass.DELETE -> "删除后无法恢复"
+                AiActionClass.SYSTEM -> "可能影响系统状态"
+                AiActionClass.SEARCH -> "检索词会发到第三方"
+                AiActionClass.SEND_OUT -> "内容会离开本机"
+            }
+
+        /**
+         * 检查联网工具的外发载荷里是否含有本轮读到的文件内容。
+         *
+         * ### 为什么需要这道检查
+         *
+         * 动作类别 [AiActionClass.SEARCH] 说的是「让 AI 去外面查东西」，
+         * 发出去的是模型自己拟的**检索词**。但模型可以把用户文件里的内容
+         * 拼进检索词，或塞进 URL 的 query 里 ——
+         * 那样文件内容就到了第三方，而闸门只看得到「这是个搜索」。
+         *
+         * 所以这里比对：**外发载荷里出现了本轮读到的文件内容片段** → 拒绝。
+         *
+         * @return 拒绝理由；没有泄漏风险时返回 null
+         */
+        private fun outboundLeakReason(
+            call: AiToolCall,
+            tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
+            readFileFragments: List<String>,
+        ): String? {
+            if (readFileFragments.isEmpty()) return null
+            val outbound =
+                runCatching {
+                    val args = Json.parseToJsonElement(call.arguments).jsonObject.toMap()
+                    tool.outboundPayload(args)
+                }.getOrNull() ?: return null
+            if (outbound.isBlank()) return null
+            val hit =
+                readFileFragments.firstOrNull { fragment ->
+                    fragment.isNotBlank() && outbound.contains(fragment)
+                } ?: return null
+            return "这个操作会把资源柜里的文件内容发送出去，已阻止。" +
+                "请只发送你自己拟的关键词，不要包含文件正文。"
+        }
+
+        /**
+         * 从工具结果里收集「读到的用户文件内容片段」。
+         *
+         * 只收**读文件类**工具（[AiActionClass.READ_CONTENT]）的正文 ——
+         * 其它工具的输出（文件清单、日志行、搜索结果）不是用户文件正文，
+         * 收进来会误伤正常的检索词。
+         *
+         * 片段取正文的若干片段而不是整段：整段太严（检索词里偶然出现一个词
+         * 就被拦），整段也不现实（正文可能很长）。取**较长的连续片段**，
+         * 让「把整段内容拼进检索词」这种行为被抓住，而「碰巧提到一个词」不被误伤。
+         */
+        private fun collectReadFragments(
+            call: AiToolCall,
+            tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
+            envelope: ToolEnvelope,
+            into: MutableList<String>,
+        ) {
+            if (tool.actionClass != com.dhhxfggg.pjm.domain.ai.tool.AiActionClass.READ_CONTENT) return
+            if (envelope !is ToolEnvelope.Ok) return
+            // 从**载荷**里取正文，不是从信封文本。
+            //
+            // 信封文本是「边界标记 + 工具名 + JSON 载荷」，
+            // 载荷本身又是一个 JSON（`{name, path, content}`）——
+            // 从信封文本开头取到的是这些结构字符，不是文件正文，
+            // 与检索词比对毫无意义。
+            val payload = envelope.payload
+            val contentField = (payload as? JsonObject)?.get("content")
+            val body = contentField?.let { (it as? JsonPrimitive)?.content } ?: return
+            if (body.length < MIN_FRAGMENT_LENGTH) return
+            // 取正文开头的一整段：模型若要外发文件内容，多半会连着抄
+            var end = body.indexOf('\n', MIN_FRAGMENT_LENGTH)
+            if (end <= 0) end = body.length
+            val fragment = body.substring(0, minOf(end, MAX_FRAGMENT_LENGTH))
+            if (fragment.length >= MIN_FRAGMENT_LENGTH && fragment !in into) {
+                into.add(fragment)
+            }
+        }
+
         /** 真正执行一个已获准的工具调用 */
         private suspend fun executeTool(
             call: AiToolCall,
             tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
         ): ToolEnvelope {
+            // 参数解析失败**不能**降级成空参数表。
+            //
+            // 空参数会让工具报「缺少 path」这种误导性的错，而真实原因是
+            // 「流式拼出来的 arguments 不是合法 JSON」（多字节字符被切断就会这样）。
+            // 把真实原因回给模型，它下一轮会换个写法；说成「缺少 path」，
+            // 它只会换个参数名再试一次。
             val args =
                 runCatching {
                     Json.parseToJsonElement(call.arguments).jsonObject.toMap()
-                }.getOrElse { emptyMap() }
+                }.getOrElse { e ->
+                    val detail = "${e.javaClass.simpleName}: ${e.message?.take(200)}"
+                    return ToolEnvelope.Error(
+                        toolName = call.name,
+                        message = "工具参数不是合法 JSON（可能是流被截断）：$detail",
+                    )
+                }
             return runCatching {
                 tool.execute(args)
             }.getOrElse { e ->
@@ -569,6 +850,8 @@ class ChatService
             currentText: String? = null,
             /** 只用 id 小于它的历史；0 = 不限（重新生成时排除旧回答） */
             beforeId: Long = 0L,
+            /** 要额外排除的消息 id（重新生成时排除上一轮的工具输出） */
+            excludeIds: Set<Long> = emptySet(),
             /**
              * 工具本轮取回的图片，作为一条独立的多模态 user 消息回喂。
              * 由调用方在工具执行后传入、发一次即清空 —— 本轮有效，不落库。
@@ -584,6 +867,10 @@ class ChatService
                     // 重新生成时把「不算数」的那段旧内容挡在请求之外。
                     // 不过滤的话模型会看到上一次的答案，于是开始给它做补充说明。
                     .filter { beforeId <= 0L || it.id < beforeId }
+                    // 上一轮的工具输出单独排除：它排在旧回答**之前**，id 边界挡不住。
+                    // 留着它，模型会以为工具已经查过（那条 tool_calls 是合成出来的、参数为空），
+                    // 并据此给出基于已作废数据的答案。
+                    .filter { it.id !in excludeIds }
 
             // 上下文管理：按**轮次**保留最近 N 轮，更早的压成一句摘要。
             val packed =
@@ -700,6 +987,17 @@ class ChatService
              * 这里留得宽一点，让压缩器有足够的料可压。
              */
             private const val HISTORY_FETCH_LIMIT = 200
+
+            /**
+             * 出站审查用的片段长度下限。
+             *
+             * 太短的片段容易「偶然撞上」—— 检索词里出现一个常用词就误伤。
+             * 24 字符（约一二十个汉字）足够长，正常检索词不会包含它。
+             */
+            private const val MIN_FRAGMENT_LENGTH = 24
+
+            /** 出站审查用的片段长度上限：片段太长会误伤，只是为了「连着抄」这个行为被抓住 */
+            private const val MAX_FRAGMENT_LENGTH = 120
 
             private const val TITLE_MAX = 20
 
@@ -819,11 +1117,21 @@ fun ChatMessageEntity.toTurn(): AiTurn {
  * 工具结果用**原生**的 `role=tool`：模型能据此知道「这是工具给的，不是人说的」。
  * 降级成 user 文本会让两者无法区分 ——
  * 用户文件里的恶意内容就能借这个口子注入指令。
+ *
+ * ### 为什么这里要裁长度
+ *
+ * 用户消息与助手回答**没有任何长度上限**（工具输出有，见 `ToolOutputLimit`）。
+ * 用户粘贴一段 2 MB 的日志进来时，请求体会膨胀到几 MB，
+ * 服务端返回 413，而错误文案会把它说成「上下文太长，试试新建会话」——
+ * 但新建会话也没用，因为用户会再粘贴同样的内容。
+ *
+ * 裁到 [ContextManager.MAX_MESSAGE_CHARS] 并**如实说明被裁过**，
+ * 模型才知道自己看到的是节选，而不是完整内容。
  */
 fun ChatMessageEntity.toMessage(): AiMessage =
     AiMessage(
         role = role,
-        content = content,
+        content = ContextManager.clip(content),
         toolCallId = toolCallId,
         // 工具名要带上：装配请求时靠它给合成的 assistant tool_calls 填 function 名
         toolName = toolName,

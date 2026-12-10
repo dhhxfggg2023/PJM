@@ -56,6 +56,12 @@ class AgentPolicyStore
                     allowDelete = prefs[KEY_ALLOW_DELETE] ?: legacyAny(prefs, KEY_LEGACY_DELETE, default = true),
                     // 联网是新增的一档：老用户没有这个键，默认开（与其它三档一致）。
                     allowSearch = prefs[KEY_ALLOW_SEARCH] ?: true,
+                    // 「要不要问一次」是新增的档位。老用户没有这些键，
+                    // 默认值按 [AgentPolicy] 的定义走（读静默、改/删/联网问一次）。
+                    askBeforeRead = prefs[KEY_ASK_READ] ?: false,
+                    askBeforeModify = prefs[KEY_ASK_MODIFY] ?: true,
+                    askBeforeSearch = prefs[KEY_ASK_SEARCH] ?: true,
+                    askBeforeDelete = prefs[KEY_ASK_DELETE] ?: true,
                 )
             }
 
@@ -69,6 +75,10 @@ class AgentPolicyStore
                 prefs[KEY_ALLOW_MODIFY] = policy.allowModify
                 prefs[KEY_ALLOW_DELETE] = policy.allowDelete
                 prefs[KEY_ALLOW_SEARCH] = policy.allowSearch
+                prefs[KEY_ASK_READ] = policy.askBeforeRead
+                prefs[KEY_ASK_MODIFY] = policy.askBeforeModify
+                prefs[KEY_ASK_SEARCH] = policy.askBeforeSearch
+                prefs[KEY_ASK_DELETE] = policy.askBeforeDelete
                 // 旧键写完后清掉：读的一侧只认新键，
                 // 留着只会让后来人以为它们还有效
                 (KEY_LEGACY_READ + KEY_LEGACY_MODIFY + KEY_LEGACY_DELETE).forEach { prefs.remove(it) }
@@ -91,12 +101,20 @@ class AgentPolicyStore
                         allowModify = prefs[KEY_ALLOW_MODIFY] ?: legacyAny(prefs, KEY_LEGACY_MODIFY, default = true),
                         allowDelete = prefs[KEY_ALLOW_DELETE] ?: legacyAny(prefs, KEY_LEGACY_DELETE, default = true),
                         allowSearch = prefs[KEY_ALLOW_SEARCH] ?: true,
+                        askBeforeRead = prefs[KEY_ASK_READ] ?: false,
+                        askBeforeModify = prefs[KEY_ASK_MODIFY] ?: true,
+                        askBeforeSearch = prefs[KEY_ASK_SEARCH] ?: true,
+                        askBeforeDelete = prefs[KEY_ASK_DELETE] ?: true,
                     )
                 val next = transform(current)
                 prefs[KEY_ALLOW_READ] = next.allowRead
                 prefs[KEY_ALLOW_MODIFY] = next.allowModify
                 prefs[KEY_ALLOW_DELETE] = next.allowDelete
                 prefs[KEY_ALLOW_SEARCH] = next.allowSearch
+                prefs[KEY_ASK_READ] = next.askBeforeRead
+                prefs[KEY_ASK_MODIFY] = next.askBeforeModify
+                prefs[KEY_ASK_SEARCH] = next.askBeforeSearch
+                prefs[KEY_ASK_DELETE] = next.askBeforeDelete
                 (KEY_LEGACY_READ + KEY_LEGACY_MODIFY + KEY_LEGACY_DELETE).forEach { prefs.remove(it) }
             }
         }
@@ -115,6 +133,12 @@ class AgentPolicyStore
              */
             private val KEY_ALLOW_DELETE = booleanPreferencesKey("allow_delete_v2")
             private val KEY_ALLOW_SEARCH = booleanPreferencesKey("allow_search")
+
+            // 「要不要问一次」四个档位
+            private val KEY_ASK_READ = booleanPreferencesKey("ask_before_read")
+            private val KEY_ASK_MODIFY = booleanPreferencesKey("ask_before_modify")
+            private val KEY_ASK_SEARCH = booleanPreferencesKey("ask_before_search")
+            private val KEY_ASK_DELETE = booleanPreferencesKey("ask_before_delete")
 
             /**
              * v1 的六个细分开关，按新分组归类。

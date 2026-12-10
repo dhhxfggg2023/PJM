@@ -66,8 +66,8 @@ class CabinetReadFileTool
             val maxChars =
                 args["maxChars"]
                     ?.let { (it as? JsonPrimitive)?.content?.toIntOrNull() }
-                    ?.coerceIn(200, 20_000)
-                    ?: 4000
+                    ?.coerceIn(200, MAX_CHARS)
+                    ?: MAX_CHARS
 
             val entity =
                 repository.getFileByPath(path)
@@ -90,6 +90,23 @@ class CabinetReadFileTool
                     return@withContext ToolEnvelope.Error(
                         toolName = name,
                         message = "文件在磁盘上不存在（可能已被外部删除）。",
+                    )
+                }
+                // ### 先看体积，再读
+                //
+                // 截断必须在**读之前**做。读完之后再截是没用的：
+                // 一个 500 MB 的 txt 全量读成 String 就是 500 MB 内存（UTF-16 还要翻倍），
+                // 峰值轻松上 GB，进程直接被系统杀掉 —— 用户看到的是「AI 一读大文件就闪退」。
+                //
+                // 上限按字节算而不是字符数：一个字符在 UTF-8 里占 1–4 字节，
+                // 用字节做闸才与实际内存占用对得上。
+                val size = file.length()
+                if (size > MAX_FILE_BYTES) {
+                    val sizeMb = size / 1024 / 1024
+                    val limitMb = MAX_FILE_BYTES / 1024 / 1024
+                    return@withContext ToolEnvelope.Error(
+                        toolName = name,
+                        message = "文件太大（$sizeMb MB），这个工具只读不超过 $limitMb MB 的文本文件。",
                     )
                 }
                 val text =
@@ -119,5 +136,18 @@ class CabinetReadFileTool
                     payload = ToolOutputLimit.clipPayload(payload),
                 )
             }
+        }
+
+        companion object {
+            /**
+             * 单个文本文件的最大字节数。
+             *
+             * 8 MB 是折中：够读完绝大多数日志、配置与代码文件，
+             * 又不至于让一次工具调用吃掉整个堆。
+             */
+            private const val MAX_FILE_BYTES = 8L * 1024 * 1024
+
+            /** 单次返回给模型的字符数上限，与工具输出的总上限对齐 */
+            private const val MAX_CHARS = 4000
         }
     }

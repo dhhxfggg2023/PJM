@@ -20,6 +20,11 @@ import androidx.room.PrimaryKey
  * @property createdAt 产生时间
  * @property source 来源标记：remote 表示来自远端模型
  * @property toolName 当 role 为 tool 时，记录这是哪个工具的输出
+ * @property toolStatus 当 role 为 tool 时，这次调用的**结局**：
+ *   "ok" 成功 / "denied" 被授权策略拒绝 / "error" 执行出错 / null = 未知（旧数据）。
+ *   单独存一列而不是从 content 里解析：被拒绝与执行失败在正文里长得一样
+ *   （都只是一段 JSON 文本），用户分不出「AI 想做什么但被拦住了」与「AI 做失败了」——
+ *   而这正是授权机制有没有在起作用最直接的信号。
  * @property toolCallId 当 role 为 tool 时，模型那次调用的标识。
  *   回喂给模型时要用**原生**的 role=tool 消息带上它（缺了部分服务端会 400），
  *   它也是「工具结果与哪次调用配对」的凭据。
@@ -60,6 +65,7 @@ data class ChatMessageEntity(
     val createdAt: Long,
     val source: String = "remote",
     val toolName: String? = null,
+    val toolStatus: String? = null,
     val toolCallId: String? = null,
     val reasoning: String? = null,
     val promptTokens: Int = 0,

@@ -89,4 +89,20 @@ interface AiTool {
      * @param args 参数，由模型给的 JSON
      */
     suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope
+
+    /**
+     * 这个工具的哪些参数会**离开本机**；null = 没有参数外发。
+     *
+     * ### 为什么需要它
+     *
+     * 动作类别 [AiActionClass.SEARCH] 说的是「让 AI 去外面查东西」，
+     * 发出去的是模型自己拟的**检索词**。但模型可以把用户文件里的内容
+     * 拼进检索词 —— 于是文件内容照样出了本机，而闸门只看得到「这是个搜索」。
+     *
+     * 声明了外发载荷之后，闸门可以在执行前检查：这份载荷里是不是
+     * 含有本轮已经从用户文件里读到的内容。含有就拒绝。
+     *
+     * 默认 null（不外发任何参数），所以绝大多数工具不用改。
+     */
+    fun outboundPayload(args: Map<String, JsonElement>): String? = null
 }

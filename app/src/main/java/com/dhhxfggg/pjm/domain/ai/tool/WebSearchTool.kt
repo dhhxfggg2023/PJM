@@ -81,6 +81,17 @@ class WebSearchTool
                 required = listOf("query"),
             )
 
+        /**
+         * 检索词会**离开本机**。
+         *
+         * 模型可以把用户文件里的内容拼进检索词 ——
+         * 那样文件内容就到了搜索服务方。闸门据此在执行前检查载荷。
+         */
+        override fun outboundPayload(args: Map<String, JsonElement>): String? {
+            val query = args["query"]?.let { (it as? JsonPrimitive)?.content }
+            return query
+        }
+
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val query =
                 args["query"]
