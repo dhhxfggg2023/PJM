@@ -112,6 +112,55 @@ class ReaderCoreTest {
         assertTrue(ChapterDetection.isChapterTitle("第二章 云涌"))
     }
 
+    /**
+     * 正文里**不带句末标点**的引用不能算章节标题。
+     *
+     * ### 为什么这条要有
+     *
+     * 中文小说里大量正文段落**不带句号**（对话、单句成段的写法），
+     * 所以「没有句末标点」不能作为「这是标题」的依据。
+     *
+     * 旧实现的标题尾巴允许 28 字，于是
+     * 「第二章他走进房间看到桌上放着一封信」会被当成章节标题 ——
+     * 目录里凭空多出一条，正文里的章节引用也混进来。
+     *
+     * 旧测试只覆盖了带句号的版本（「第二章开始的时候，他还在路上。」），
+     * 所以这个 bug 一直没被发现。
+     */
+    @Test
+    fun chapterDetection_rejectsBodySentencesWithoutEndingPunctuation() {
+        assertFalse(ChapterDetection.isChapterTitle("第二章他走进房间看到桌上放着一封信"))
+        assertFalse(ChapterDetection.isChapterTitle("第二章的内容他早已烂熟于心"))
+        assertFalse(ChapterDetection.isChapterTitle("第三章节选很长很长的一段正文没有句号"))
+        // 「前言」「后记」这类没有编号的词，后面跟正文时也不算标题
+        assertFalse(ChapterDetection.isChapterTitle("前言部分在下一章展开"))
+        assertFalse(ChapterDetection.isChapterTitle("后记里作者说了很多"))
+        // 但真正的标题仍然要认出来
+        assertTrue(ChapterDetection.isChapterTitle("第二章 云涌"))
+        assertTrue(ChapterDetection.isChapterTitle("前言"))
+        assertTrue(ChapterDetection.isChapterTitle("前言：写这本书的缘起"))
+    }
+
+    /**
+     * 正文里的章节引用不该污染目录。
+     *
+     * 这条钉的是**端到端**行为：单个判定对了，聚合起来仍可能出问题
+     * （比如聚类兜底把正文收进来）。
+     */
+    @Test
+    fun chapterDetection_doesNotAddFakeChaptersFromBodyReferences() {
+        val paragraphs =
+            listOf(
+                "第一章 起风",
+                "第二章的内容他早已烂熟于心",
+                "正文一段。",
+                "前言部分在下一章展开",
+                "又一段正文。",
+            )
+        val titles = ChapterDetection.detect(paragraphs).map { it.title }
+        assertTrue("目录里只能有真正的章节，实际: $titles", titles.all { it == "第一章 起风" })
+    }
+
     @Test
     fun chapterDetection_marksVolumeTitlesAsLevelZero() {
         val paragraphs = listOf("第一卷 风起", "第一章 开端", "正文。", "第二章 转折", "正文。")

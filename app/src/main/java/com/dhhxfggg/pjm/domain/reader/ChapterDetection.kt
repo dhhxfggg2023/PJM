@@ -33,15 +33,39 @@ object ChapterDetection {
                 "|[0-9]{1,4}[、.．]\\s*[^\\s]" +
                 "|[Cc]hapter\\s+(?:[0-9IVXLCDM]{1,8}|$EN_NUM)\\b" +
                 "|序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇" +
-                ")[ \\t\u3000]*[:：、.·—\\-]?[ \\t\u3000]*[^，。！？；：,.!?;:]{0,28}\\s*$",
+                ")[ \\t\u3000]*[:：、.·—\\-]?[ \\t\u3000]*[^，。！？；：,.!?;:]{0,12}\\s*$",
             RegexOption.IGNORE_CASE,
         )
+
+    /**
+     * 「第X章」后面**必须**有分隔符（空白或标点）。
+     *
+     * ### 为什么
+     *
+     * 真实的章节标题是「第一章 起风」「第 3 章 落雨」——
+     * 编号与标题之间有分隔。
+     * 而正文里的引用是「第二章他走进房间看到桌上放着一封信」——
+     * 编号与后面的字**紧贴**。
+     *
+     * 只靠「尾巴长度 ≤ 12」区分不了：「第二章的内容他早已烂熟于心」的尾巴
+     * 有 10 字，也在限制内。
+     *
+     * 所以这里单独要求分隔符：紧贴的一律不认。
+     */
+    private val CHAPTER_MARKER_WITH_SEPARATOR =
+        Regex(
+            "^\\s*第\\s*$NUM{1,12}\\s*[章节回集篇部卷]" +
+                "(?:[ \\t\u3000]+|[:：、.·—\\-][ \\t\u3000]*)[^\\s]",
+        )
+
+    /** 行首的「第X章」编号 —— 用于区分「紧贴正文」与「编号 + 标题」 */
+    private val CHAPTER_NUMBER_PREFIX = Regex("^\\s*第\\s*$NUM{1,12}\\s*[章节回集篇部卷]")
 
     /** 卷/部级标题，目录里缩进一层 */
     private val VOLUME =
         Regex(
             "^\\s*(?:第\\s*$NUM{1,12}\\s*[卷部篇]|卷\\s*$NUM{1,4}|[上中下]部(?:分)?)" +
-                "[ \\t\u3000]*[:：、.·—\\-]?[ \\t\u3000]*[^，。！？；：,.!?;:]{0,28}\\s*$",
+                "[ \\t\u3000]*[:：、.·—\\-]?[ \\t\u3000]*[^，。！？；：,.!?;:]{0,12}\\s*$",
         )
 
     /**
@@ -65,6 +89,26 @@ object ChapterDetection {
     private val DIALOGUE = Regex("^[\\\"“”「」『』'‘’]")
 
     /**
+     * 序章 / 前言 / 后记这一组**没有编号**，在正文里作为普通词出现很常见。
+     *
+     * 「前言部分在下一章展开」「后记里作者说了很多」都是正文，
+     * 但它们能通过 [STRONG]（尾巴 ≤ 12 字）。
+     *
+     * 真正的标题要么就是这个词本身（「前言」），
+     * 要么是「前缀 + 冒号 + 短标题」（「前言：写这本书的缘起」）。
+     * 「词 + 正文」这种形态一律不算标题。
+     */
+    private val NAMED_SECTION = Regex("^(序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇)")
+
+    /** 「词 + 冒号 + 短标题」—— 这是允许的标题形态 */
+    private val NAMED_SECTION_WITH_TITLE =
+        Regex("^(序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇)[ \\t　]*[:：、.·—\\-][ \\t　]*[^，。！？；：,.!?;:]{1,12}$")
+
+    /** 整行就是那个词（「前言」「后记」）—— 也是合法的标题 */
+    private val NAMED_SECTION_ALONE =
+        Regex("^(序章|序言|楔子|引子|前言|后记|尾声|终章|番外|开篇|大结局|完结篇)$")
+
+    /**
      * 单行强特征判定。
      * @param allowWeak 兼容旧调用：额外认「行首编号 + 极短标题」，但不认裸短句。
      */
@@ -76,6 +120,21 @@ object ChapterDetection {
         if (text.isEmpty() || text.length > MAX_TITLE_LENGTH) return false
         if (BODY_TAIL.matches(text)) return false
         if (DIALOGUE.containsMatchIn(text)) return false
+        // 「前言部分在下一章展开」这类：词后面跟的是正文，不是标题。
+        // 整行就是该词（「前言」）、或「前缀 + 冒号 + 短标题」时仍是标题。
+        if (NAMED_SECTION.containsMatchIn(text) &&
+            !NAMED_SECTION_WITH_TITLE.matches(text) &&
+            !NAMED_SECTION_ALONE.matches(text)
+        ) {
+            return false
+        }
+        // 「第二章他走进房间看到桌上放着一封信」这类：编号与后面的字紧贴，
+        // 是正文里的引用，不是标题。真实标题的编号与标题之间有分隔。
+        if (CHAPTER_NUMBER_PREFIX.containsMatchIn(text) &&
+            !CHAPTER_MARKER_WITH_SEPARATOR.containsMatchIn(text)
+        ) {
+            return false
+        }
         if (STRONG.matches(text)) return true
         if (allowWeak) {
             val marker = firstMarker(text) ?: return false
@@ -132,6 +191,13 @@ object ChapterDetection {
             val text = raw.trim()
             if (text.isEmpty() || text.length > MAX_TITLE_LENGTH) return@forEachIndexed
             if (BODY_TAIL.matches(text) || DIALOGUE.containsMatchIn(text)) return@forEachIndexed
+            // 聚类路径也要用同一套「紧贴即正文」的规则 ——
+            // 否则强特征只认出 1 章时会走聚类兜底，把正文里的引用收进目录。
+            if (CHAPTER_NUMBER_PREFIX.containsMatchIn(text) &&
+                !CHAPTER_MARKER_WITH_SEPARATOR.containsMatchIn(text)
+            ) {
+                return@forEachIndexed
+            }
             val sig = markerSignature(text) ?: return@forEachIndexed
             sigByIndex[index] = sig
             counts[sig] = (counts[sig] ?: 0) + 1

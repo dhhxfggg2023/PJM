@@ -25,26 +25,126 @@ object BookLoader {
     /** 单段最大字符数：超长行按这个切开，避免一段就占满整页导致排版畸形 */
     private const val MAX_PARAGRAPH_CHARS = 2000
 
-    fun load(file: File): BookDocument? {
+    /**
+     * 一个压缩包（EPUB/DOCX/ODT）解压后的**总字符数**上限。
+     *
+     * 单条目 32MB 的上限挡不住「条目多」：10MB 的 zip 可以解压出几 GB。
+     * 这个上限管总量。
+     *
+     * 按字符算而不是字节：内存占用与字符数同量级（UTF-16 每字符 2 字节），
+     * 而解压后的内容已经以字符串形式存在内存里。
+     */
+    private const val MAX_TOTAL_UNCOMPRESSED_CHARS = 64L * 1024 * 1024
+
+    /** 一个压缩包解压后的**总段落数**上限 */
+    private const val MAX_TOTAL_PARAGRAPHS = 200_000
+
+    fun load(file: File): BookDocument? =
+        when (val result = loadWithReason(file)) {
+            is BookLoadResult.Success -> result.book
+            is BookLoadResult.Failure -> null
+        }
+
+    /**
+     * 加载并给出失败原因。
+     *
+     * 与 [load] 的区别只在于**失败时能说清为什么**：
+     * 界面据此给不同的下一步动作（换应用 / 重新拿文件 / 手动指定编码 / 提示有 DRM）。
+     * 合成一句「打不开」等于把判断的责任推给用户。
+     */
+    fun loadWithReason(file: File): BookLoadResult {
         // 代码 / 配置 / 日志这类文件不在「书籍格式」里，但它们本来就是纯文本：
         // 退回 TXT 分支，按纯文本打开，不要因为扩展名不认识就报「打不开」。
+        val known = BookFormat.of(file.name)
         val format =
-            BookFormat.of(file.name)
-                ?: if (FileUtils.isTextFile(file.name)) BookFormat.TXT else return null
-        return runCatching {
-            when (format) {
-                BookFormat.TXT -> loadText(file)
-                BookFormat.EPUB -> loadEpub(file)
-                BookFormat.FB2 -> loadFb2(file)
-                BookFormat.HTML -> loadHtml(file)
-                BookFormat.MARKDOWN -> loadMarkdown(file)
-                BookFormat.DOCX -> loadOffice(file, docx = true)
-                BookFormat.ODT -> loadOffice(file, docx = false)
-                BookFormat.RTF -> loadRtf(file)
-                BookFormat.MOBI -> loadMobi(file)
+            if (known != null) {
+                known
+            } else if (FileUtils.isTextFile(file.name)) {
+                BookFormat.TXT
+            } else {
+                return BookLoadResult.Failure(BookLoadFailure.UNSUPPORTED_FORMAT)
             }
-        }.onFailure { PjmLogger.w(TAG, "加载失败: " + file.name, it) }.getOrNull()
+        if (!file.exists() || !file.canRead()) {
+            return BookLoadResult.Failure(BookLoadFailure.FILE_UNREADABLE)
+        }
+        return try {
+            val book =
+                when (format) {
+                    BookFormat.TXT -> loadText(file)
+                    BookFormat.EPUB -> loadEpub(file)
+                    BookFormat.FB2 -> loadFb2(file)
+                    BookFormat.HTML -> loadHtml(file)
+                    BookFormat.MARKDOWN -> loadMarkdown(file)
+                    BookFormat.DOCX -> loadOffice(file, docx = true)
+                    BookFormat.ODT -> loadOffice(file, docx = false)
+                    BookFormat.RTF -> loadRtf(file)
+                    BookFormat.MOBI -> loadMobi(file)
+                }
+            if (book != null) {
+                BookLoadResult.Success(book)
+            } else {
+                BookLoadResult.Failure(classifyFailure(file, format))
+            }
+        } catch (e: Throwable) {
+            PjmLogger.w(TAG, "加载失败: " + file.name, e)
+            BookLoadResult.Failure(classifyFailure(file, format))
+        }
     }
+
+    /**
+     * 把「加载不出来」细分成几种原因。
+     *
+     * 顺序有意义：DRM 与固定版式要在「内容损坏」之前判 ——
+     * 一本带 DRM 的书同样解不出正文，但用户拿到「损坏」的提示会去重新下载，
+     * 而正确答案是「这本书加密了，本应用打不开」。
+     */
+    private fun classifyFailure(
+        file: File,
+        format: BookFormat,
+    ): BookLoadFailure {
+        if (format == BookFormat.EPUB) {
+            if (hasEpubDrm(file)) return BookLoadFailure.DRM_PROTECTED
+            if (isFixedLayoutEpub(file)) return BookLoadFailure.FIXED_LAYOUT
+        }
+        // 纯文本读不出段落：要么是空的，要么编码完全认不出来
+        if (format == BookFormat.TXT && file.length() > 0L) {
+            return BookLoadFailure.DECODE_FAILED
+        }
+        return BookLoadFailure.CORRUPTED
+    }
+
+    /**
+     * EPUB 是否带 DRM。
+     *
+     * EPUB 的 DRM 标志写在 `META-INF/encryption.xml` 里。
+     * 带 DRM 的书不解密也能列出条目名，但正文是乱码 —— 表现为「打不开」，
+     * 而真实原因是「这本书加密了」，换个应用也未必能开。
+     */
+    private fun hasEpubDrm(file: File): Boolean =
+        runCatching {
+            ZipFile(file).use { zip ->
+                val encryption = readEntry(zip, "META-INF/encryption.xml") ?: return@use false
+                // 只要 encryption.xml 存在且列出了加密条目，就认为有 DRM。
+                // 不区分算法：判断的目的是「告诉用户这本书加密了」，不是判断能否解开。
+                XmlText.tags(encryption, "encryptedData").isNotEmpty()
+            }
+        }.getOrDefault(false)
+
+    /**
+     * EPUB 是否是固定版式（pre-paginated）。
+     *
+     * 固定版式的书每页尺寸固定、不能重排，本应用按可重排文本处理会排版全乱。
+     * 与其排出一堆错乱的页，不如直接告诉用户这本要用别的应用打开。
+     */
+    private fun isFixedLayoutEpub(file: File): Boolean =
+        runCatching {
+            ZipFile(file).use { zip ->
+                val container = readEntry(zip, "META-INF/container.xml") ?: return@use false
+                val opfPath = XmlText.attr(container, "full-path") ?: return@use false
+                val opf = readEntry(zip, opfPath) ?: return@use false
+                opf.contains("pre-paginated")
+            }
+        }.getOrDefault(false)
 
     // ---------------- TXT ----------------
 
@@ -158,9 +258,28 @@ object BookLoader {
             val navTitles = readNavTitles(zip, base, opf)
             val paragraphs = ArrayList<String>()
             val chapters = ArrayList<BookChapter>()
+            // ### 解压总量预算
+            //
+            // 单个条目有 32MB 上限（见 [readEntryBytes]），但**条目数无上限**：
+            // 一个 10MB 的 zip 可以解压出几 GB 文本，全部驻留内存 → OOM。
+            //
+            // 所以除了单条目上限，还要有**累计**上限：总字符数与总段落数。
+            // 超限时停止读取并置 truncated —— 界面上会标注「只显示前一部分」，
+            // 而不是默默崩掉。
+            //
+            // 这里按**字符**计（[readEntry] 已经把字节解成了字符串），
+            // 上限同样按字符算 —— 内存占用与字符数同量级（UTF-16 每字符 2 字节）。
+            var totalChars = 0L
+            var truncated = false
 
             order.forEach { path ->
+                if (truncated) return@forEach
                 val html = readEntry(zip, path) ?: return@forEach
+                totalChars += html.length
+                if (totalChars > MAX_TOTAL_UNCOMPRESSED_CHARS || paragraphs.size >= MAX_TOTAL_PARAGRAPHS) {
+                    truncated = true
+                    return@forEach
+                }
                 val body = HtmlText.toPlainText(html)
                 if (body.isEmpty()) return@forEach
                 val title =
@@ -178,6 +297,7 @@ object BookLoader {
                 title = meta.title,
                 author = meta.author,
                 coverBytes = readCover(zip, base, opf),
+                truncated = truncated,
             )
         }
     }
@@ -385,7 +505,11 @@ object BookLoader {
                 // Office 文件里没有可靠的「书名」，用文件名；
                 // 但文档第一段是标题样式时，它通常就是书名 —— 只在没有标题样式时用文件名。
                 title = content.chapters.firstOrNull { it.level == 0 }?.title ?: file.nameWithoutExtension,
-                truncated = file.length() > TEXT_READ_LIMIT_BYTES,
+                // truncated 必须按**解压后**的正文量判断，不能看压缩包大小 ——
+                // 一个 20MB 的 docx（压缩后）解压后可能只有 20KB 正文（不该标截断），
+                // 一个 9MB 的 docx 解压后可能有几百 MB 正文（该标）。
+                // [OfficeText] 自己有段落数上限，超了就说明确实没读全。
+                truncated = content.paragraphs.size >= MAX_TOTAL_PARAGRAPHS,
             )
         }
     }
