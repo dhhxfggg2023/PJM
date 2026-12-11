@@ -44,10 +44,14 @@ internal object DebugChatSimulator {
 
     /** 只灌一次的标记：每次启动都灌会让会话列表无限增长 */
     private const val PREFS = "debug_chat_sim"
-    private const val KEY_DONE = "seeded_v1"
+    private const val KEY_DONE = "seeded_v2"
 
     /** 会话标题：一眼能认出这是模拟数据，不会和真实对话混在一起 */
     const val SESSION_TITLE = "【模拟】全部消息形态"
+
+    /** 附件演示用的两个素材（与 `src/debug/assets/samples/` 里的文件名一致） */
+    private const val SAMPLE_PDF = "演示文档.pdf"
+    private const val SAMPLE_AUDIO = "演示音频.wav"
 
     /**
      * 第一次启动时灌入；之后不再重复。
@@ -73,6 +77,13 @@ internal object DebugChatSimulator {
         val chatDao = entry.chatDao()
         val attachmentStore = entry.chatAttachmentStore()
         val fileDao = entry.fileDao()
+
+        // 先把上一次生成的模拟会话清掉：改了标记版本再进来（比如新增了示例素材）时，
+        // 旧的模拟会话应该被替换，而不是在列表里越堆越多。
+        chatDao.allSessions().filter { it.title == SESSION_TITLE }.forEach { chatDao.deleteSession(it.id) }
+
+        // 附件演示需要库里有 PDF 与音频：素材只在调试包里，缺哪个补哪个
+        DebugSampleSeeder.seedMissing(app, listOf(SAMPLE_PDF, SAMPLE_AUDIO))
 
         val now = System.currentTimeMillis()
         val sessionId = UUID.randomUUID().toString()

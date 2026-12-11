@@ -78,4 +78,48 @@ internal object DebugSampleSeeder {
             PjmLogger.i(TAG, "示例数据灌入完成: ${entities.size}/${names.size}")
             entities.size
         }
+
+    /**
+     * 只灌**缺的那几个**示例文件（按名字判断，库里已有同名文件就跳过）。
+     *
+     * ### 为什么需要这一条
+     * [seed] 不按名字去重（那是给「验查找重复」用的），
+     * 而模拟对话需要库里有 PDF 与音频才能演示那两类附件。
+     * 直接再跑一次 [seed] 会把所有示例文件都变成两份 —— 演示数据反而更乱。
+     *
+     * 名字判断够用：这些素材名是固定的，用户不会在库里造出同名文件。
+     */
+    suspend fun seedMissing(
+        context: Context,
+        names: List<String>,
+    ): Int =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val dao =
+                EntryPointAccessors
+                    .fromApplication(app, MainApplication.MainAppEntryPoint::class.java)
+                    .fileDao()
+            val present =
+                names
+                    .filter { name -> runCatching { dao.existsByName(name) }.getOrDefault(false) }
+                    .toSet()
+            val missing = names.filterNot { it in present }
+            if (missing.isEmpty()) return@withContext 0
+            val entities = mutableListOf<FileEntity>()
+            missing.forEach { name ->
+                runCatching {
+                    app.assets.open("$ASSET_DIR/$name").use { input ->
+                        CabinetManager.digestFileToEntity(app, name, input)
+                    }
+                }.getOrNull()
+                    ?.getOrNull()
+                    ?.let { entities += it }
+            }
+            if (entities.isNotEmpty()) {
+                dao.upsertAllLocked(entities)
+                CabinetManager.triggerRefresh()
+            }
+            PjmLogger.i(TAG, "补充示例文件: ${entities.size}/${missing.size}")
+            entities.size
+        }
 }

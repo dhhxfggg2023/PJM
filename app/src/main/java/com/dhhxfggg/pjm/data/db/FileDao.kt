@@ -142,6 +142,16 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE relativePath = :relativePath LIMIT 1")
     suspend fun findByRelativePath(relativePath: String): FileEntity?
 
+    /**
+     * 某个文件名在库里是否已经存在（只看名字）。
+     *
+     * 给「按名字补灌示例素材」用（调试版）。与 [isDuplicate] 的区别：
+     * 那个是入库去重（名字 + 大小，再比内容哈希），这里只回答
+     * 「这个文件我们灌过没有」—— 两份同名不同大小的样本是两件独立的事。
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM files WHERE name = :name)")
+    suspend fun existsByName(name: String): Boolean
+
     /** 是否存在同名同大小的记录（去重预判） */
     @Query("SELECT EXISTS(SELECT 1 FROM files WHERE name = :name AND size = :size)")
     suspend fun isDuplicate(

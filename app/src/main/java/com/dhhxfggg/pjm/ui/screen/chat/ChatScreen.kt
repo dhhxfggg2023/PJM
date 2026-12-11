@@ -329,7 +329,14 @@ fun ChatScreen(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
-                            contentPadding = PaddingValues(vertical = 12.dp),
+                            // 底部留白随「回到底部」按钮出现与否变化：
+                            // 那个按钮是浮在列表上的圆形浮层，消息气泡是整行宽的 ——
+                            // 不留白时它正好压在最后一条回答的右边缘文字上。
+                            contentPadding =
+                                PaddingValues(
+                                    top = 12.dp,
+                                    bottom = if (!atBottom && !imeVisible) 64.dp else 12.dp,
+                                ),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             items(
