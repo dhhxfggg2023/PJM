@@ -1,4 +1,4 @@
-﻿package com.dhhxfggg.pjm
+package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiMessage
@@ -421,6 +421,14 @@ class ToolCallPairingTest {
                 echoReasoning = true,
             ).jsonArray
 
-        assertEquals("", messages[2].jsonObject["reasoning_content"]!!.jsonPrimitive.content)
+        // 拿不到推理过程时，这一组工具消息整体退化成一条普通 assistant 文本：
+        // 没有 tool_calls 就不会触发「必须回传 reasoning_content」的校验。
+        // 实机见到过：历史里有这种行时，同一句话必定 400，换新会话就正常。
+        assertEquals(3, messages.size)
+        val note = messages[2].jsonObject
+        assertEquals("assistant", note["role"]!!.jsonPrimitive.content)
+        assertNull(note["tool_calls"])
+        assertNull(note["reasoning_content"])
+        assertTrue(note["content"]!!.jsonPrimitive.content.contains("list_cabinet"))
     }
 }

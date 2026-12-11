@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PJM</string>
 
@@ -264,6 +264,16 @@
     <string name="chat_new_session">新建会话</string>
     <string name="chat_input_hint">问点什么…</string>
     <string name="chat_pick_image">发图片</string>
+    <string name="chat_image_source_title">添加图片</string>
+    <string name="reader_brightness_manual">手动</string>
+    <string name="reader_cat_appearance">阅读外观</string>
+    <string name="reader_cat_paging">翻页方式</string>
+    <string name="reader_cat_misc">其他</string>
+    <string name="reader_brightness_system_desc">不跟随系统亮度，自己定阅读亮度</string>
+    <string name="reader_section_typography">排版</string>
+    <string name="reader_settings_preview">预览</string>
+    <string name="reader_settings_preview_text">天色渐进，风从窗缝里挤进来，把灯芯吹得一晃。他把书页按住，等那阵风过去，才又读了一行。</string>
+    <string name="reader_settings_preview_text2">字距、行距与首行缩进都会立刻反映在这段文字上，不必退出设置再回来。</string>
     <string name="chat_pick_from_album">从相册选</string>
     <string name="chat_pick_from_cabinet">从资源柜选</string>
     <string name="chat_cabinet_image_empty">资源柜里还没有图片</string>
@@ -285,6 +295,15 @@
     <string name="chat_stop">停止生成</string>
     <string name="chat_error_expand">展开全部</string>
     <string name="chat_error_collapse">收起</string>
+    <!-- 仅调试版可见（release 变体里这一行不渲染） -->
+    <string name="debug_seed_title">填入示例数据（调试版）</string>
+    <string name="debug_seed_desc">把 12 个示例文件灌进资源柜，方便测分布/查重/读文件</string>
+    <string name="debug_seed_body">会往资源柜里写入 12 个示例文件：两份字节相同的图片、两份同内容文本、一个压缩包、一个日志、若干文档。重复点会再灌一份（正好用来验「查找重复」）。</string>
+    <string name="debug_seed_confirm">开始灌入</string>
+    <string name="debug_seed_running">正在灌入…</string>
+    <string name="debug_seed_last">上次灌入 %1$d 个文件</string>
+    <string name="debug_seed_done">已灌入 %1$d 个示例文件</string>
+    <string name="debug_seed_hint">仅调试版存在；正式包里没有这段代码与素材</string>
     <string name="chat_send_interrupt">打断当前回答，立即发送这条</string>
     <string name="chat_scroll_to_bottom">回到底部</string>
 

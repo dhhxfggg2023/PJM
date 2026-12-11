@@ -1,0 +1,6 @@
+{
+  "session": "demo",
+  "turns": 3,
+  "model": "deepseek",
+  "notes": ["用于测试 JSON 预览"]
+}

@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,6 +81,8 @@ fun PjmChatComposer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onPickImage: (() -> Unit)? = null,
+    /** 图片来源面板是否展开：展开时把按钮点亮，用户知道再点一次会收起 */
+    imageSlotActive: Boolean = false,
     onSendInterrupt: (() -> Unit)? = null,
     maxLines: Int = 5,
 ) {
@@ -104,6 +107,9 @@ fun PjmChatComposer(
         modifier =
             modifier
                 .fillMaxWidth()
+                // 多行输入时高度变化要平滑：直接跳变会让整块输入区「弹一下」，
+                // 键盘弹起/收起时尤其明显。
+                .animateContentSize(animationSpec = PjmMotion.selection())
                 .clip(AppShapes.card)
                 .background(scheme.surface)
                 .border(PjmStroke.Hairline, borderColor, AppShapes.card)
@@ -146,7 +152,8 @@ fun PjmChatComposer(
                     Icon(
                         imageVector = iconPack.actionImage,
                         contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
+                        // 面板展开时点亮：与卡片描边同一个主色，告诉用户「再点一次收起」
+                        tint = if (imageSlotActive) scheme.primary else scheme.onSurfaceVariant,
                         modifier = Modifier.size(PjmIconSize.Inline),
                     )
                 }

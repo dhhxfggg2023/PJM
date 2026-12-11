@@ -77,6 +77,8 @@ internal fun ChatInputBar(
     onSendInterrupt: ((String) -> Unit)? = null,
     /** 选一张图随消息发出去；null = 当前模型不支持看图，不显示按钮 */
     onPickImage: (() -> Unit)? = null,
+    /** 图片来源面板是否展开（按钮点亮用） */
+    imagePanelOpen: Boolean = false,
     /** 已选好、正等着随下一条消息发出去的图（缩略图 URL / 本地 URI） */
     pendingImageUri: String? = null,
     /** 撤掉待发送的图 */
@@ -130,9 +132,15 @@ internal fun ChatInputBar(
             onValueChange = onTextChange,
             iconPack = iconPack,
             placeholder = stringResource(R.string.chat_input_hint),
-            // 不加 imePadding：窗口用 adjustPan，键盘弹起时整个窗口上移，
-            // 输入区自然贴着键盘，不会在它和键盘之间留出一大片空白。
-            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    // 键盘弹起时窗口用 imePadding 让位（见 ChatScreen 顶部注释），
+                    // 这里只负责「输入卡与两侧、与底边之间」的留白：
+                    // 左右 12dp 与官方客户端的输入卡一致，比正文卡片的 16dp 略窄 ——
+                    // 输入区贴着屏幕边缘时会显得比内容还宽，视觉上「浮在外面」。
+                    .padding(horizontal = 12.dp)
+                    .padding(top = PjmSpacing.Hair, bottom = PjmSpacing.CardGap),
             enabled = inputEnabled,
             busy = busy,
             canSend = canSend,
@@ -148,6 +156,7 @@ internal fun ChatInputBar(
             },
             onStop = onStop,
             onPickImage = onPickImage,
+            imageSlotActive = imagePanelOpen,
             onSendInterrupt =
                 interruptHandler?.let { handler ->
                     {

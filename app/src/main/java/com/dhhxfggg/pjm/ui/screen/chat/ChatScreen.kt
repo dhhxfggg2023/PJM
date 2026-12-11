@@ -3,6 +3,9 @@ package com.dhhxfggg.pjm.ui.screen.chat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,11 +115,14 @@ fun ChatScreen(
     // 待发送的图片。只存来源（预览用）+ 懒读的字节（发请求时才读）——
     // 在这里就把字节读进内存会让大图一直占着内存，而用户可能选完又撤掉。
     var pendingImage by remember { mutableStateOf<PendingImage?>(null) }
-    // 图片来源菜单 / 资源柜选图弹窗的开合
+    // 图片来源面板 / 资源柜选图弹窗的开合
     var imageSourceMenuOpen by remember { mutableStateOf(false) }
     var cabinetPickerOpen by remember { mutableStateOf(false) }
     // 正在把图读成字节：读图期间挡住第二次发送
     var readingImage by remember { mutableStateOf(false) }
+    // 打开图片面板时要把键盘收起来：两者都从底部展开，会互相顶。
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     // 读图 + 发请求都要挂协程，但触发点在输入条（Composable 的深层），
     // 作用域必须提到这一层 —— 放在 if 分支里只会是那个分支的局部变量。
@@ -320,8 +325,13 @@ fun ChatScreen(
                             }
                         }
 
-                        // 「回到底部」：用户往上翻了才出现
-                        if (!atBottom) {
+                        // 「回到底部」：用户往上翻了才出现。
+                        //
+                        // 位置必须是**右下角**而不是居中：居中时它正好压在某条回答的正文上
+                        // （实机看到的是「展开」两个字被一个半透明圆盖住），
+                        // 而右下角是空白概率最高、拇指也最容易够到的地方。
+                        // 键盘弹起时不显示：那时视野本来就小，浮层只会挡字。
+                        if (!atBottom && !imeVisible) {
                             ScrollToBottomButton(
                                 iconPack = iconPack,
                                 onClick = {
@@ -332,7 +342,7 @@ fun ChatScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp),
                             )
                         }
                     }
@@ -377,6 +387,22 @@ fun ChatScreen(
                 }
             }
 
+            // 图片面板贴在输入卡正上方：从卡片里展开，而不是另开一层浮层。
+            // 键盘先收起来 —— 面板与键盘同时出现时，两者的高度会把输入卡夹在中间。
+            ChatAttachmentPanel(
+                visible = imageSourceMenuOpen,
+                iconPack = iconPack,
+                onPickAlbum = {
+                    imageSourceMenuOpen = false
+                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPickCabinet = {
+                    imageSourceMenuOpen = false
+                    cabinetPickerOpen = true
+                },
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter),
+            )
+
             ChatInputBar(
                 // 生成中也允许输入（插话）：输入框常开，busy 只切换按钮区形态。
                 enabled = true,
@@ -390,56 +416,33 @@ fun ChatScreen(
                 onStop = viewModel::stop,
                 onPickImage =
                     if (supportsVision) {
-                        { imageSourceMenuOpen = true }
+                        {
+                            // 开关面板，而不是打开系统菜单；顺手收起键盘，
+                            // 否则面板和键盘一起把消息区挤成一条缝。
+                            imageSourceMenuOpen = !imageSourceMenuOpen
+                            if (imageSourceMenuOpen) {
+                                keyboard?.hide()
+                                focusManager.clearFocus()
+                            }
+                        }
                     } else {
                         null
                     },
+                imagePanelOpen = imageSourceMenuOpen,
                 pendingImageUri = pendingImage?.previewUri,
                 onClearImage = { pendingImage = null },
             )
 
-            // 图片来源菜单：相册 / 资源柜
-            DropdownMenu(
-                expanded = imageSourceMenuOpen,
-                onDismissRequest = { imageSourceMenuOpen = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.chat_pick_from_album)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = iconPack.actionImage,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        imageSourceMenuOpen = false
-                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.chat_pick_from_cabinet)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = iconPack.catImages,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        imageSourceMenuOpen = false
-                        cabinetPickerOpen = true
-                    },
+            // 统计行：键盘弹起时**不显示** —— 它只是常驻读数，
+            // 而键盘上方每一 dp 都该留给对话与输入，多一行字会把输入卡顶得发飘。
+            AnimatedVisibility(visible = !imeVisible, enter = fadeIn(), exit = fadeOut()) {
+                ChatUsageFooter(
+                    contextWindow = state.contextWindow,
+                    lastUsage = state.lastUsage,
+                    lastRounds = state.lastRounds,
+                    totalUsage = sessionUsage,
                 )
             }
-
-            // 统计行放在输入框**下面**（整个聊天页的最后一行）：
-            // 它是「当前会话的状态栏」，不属于对话内容 —— 压在输入框上方会把
-            // 输入框和消息列表挤开，而贴着底边时视线本来就落在这一带。
-            ChatUsageFooter(
-                contextWindow = state.contextWindow,
-                lastUsage = state.lastUsage,
-                lastRounds = state.lastRounds,
-                totalUsage = sessionUsage,
-            )
         }
     }
 

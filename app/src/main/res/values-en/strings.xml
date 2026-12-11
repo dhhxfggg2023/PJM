@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PJM</string>
 
@@ -244,6 +244,16 @@
     <string name="chat_new_session">New conversation</string>
     <string name="chat_input_hint">Ask something…</string>
     <string name="chat_pick_image">Send an image</string>
+    <string name="chat_image_source_title">Add an image</string>
+    <string name="reader_brightness_manual">Manual</string>
+    <string name="reader_cat_appearance">Reading appearance</string>
+    <string name="reader_cat_paging">Paging</string>
+    <string name="reader_cat_misc">Misc</string>
+    <string name="reader_brightness_system_desc">Ignore the system brightness and set the reading brightness manually</string>
+    <string name="reader_section_typography">Typography</string>
+    <string name="reader_settings_preview">Preview</string>
+    <string name="reader_settings_preview_text">The light faded, and the wind slipped through the window, making the flame sway. He held the page down, waited for the gust to pass, and read one more line.</string>
+    <string name="reader_settings_preview_text2">Letter spacing, line height and first-line indent all show up in this paragraph right away — no need to leave the sheet.</string>
     <string name="chat_pick_from_album">Choose from album</string>
     <string name="chat_pick_from_cabinet">Choose from cabinet</string>
     <string name="chat_cabinet_image_empty">No images in the cabinet yet</string>
@@ -265,6 +275,15 @@
     <string name="chat_stop">Stop generating</string>
     <string name="chat_error_expand">Show full error</string>
     <string name="chat_error_collapse">Collapse</string>
+    <!-- Debug builds only (release variant renders nothing here) -->
+    <string name="debug_seed_title">Seed sample data (debug)</string>
+    <string name="debug_seed_desc">Write 12 sample files into the cabinet for distribution/duplicate/file-read testing</string>
+    <string name="debug_seed_body">Writes 12 sample files: two byte-identical images, two identical text files, one archive, one log, and a few documents. Tapping again seeds another copy (handy for duplicate detection).</string>
+    <string name="debug_seed_confirm">Seed now</string>
+    <string name="debug_seed_running">Seeding…</string>
+    <string name="debug_seed_last">Last run seeded %1$d files</string>
+    <string name="debug_seed_done">Seeded %1$d sample files</string>
+    <string name="debug_seed_hint">Debug builds only; release has neither the code nor the assets</string>
     <string name="chat_send_interrupt">Interrupt and send this now</string>
     <string name="chat_scroll_to_bottom">Back to bottom</string>
 

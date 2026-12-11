@@ -345,6 +345,11 @@ class RemoteAiProvider(
             client.callAwait(httpRequest).use { response ->
                 if (!response.isSuccessful) {
                     val detail = runCatching { response.body?.string()?.take(300) }.getOrNull().orEmpty()
+                    // 4xx 原文必须进日志：界面上只显示前 3 行（可展开），
+                    // 而排查「到底哪个字段不对」只看得到摘要是不够的。
+                    // 实机教训：一条 400 被我们自己的 hint 说成「不支持思考强度」，
+                    // 真因（reasoning_content 没回传）只有原文里写着。
+                    PjmLogger.w(TAG, "服务端 ${response.code} 原文: $detail")
                     Attempt(
                         result = AiResult.Failed(message = serverMessage(response.code, detail)),
                         rejected = response.code in 400..499,
@@ -577,6 +582,7 @@ class RemoteAiProvider(
                                     .getOrNull()
                                     .orEmpty()
                             if (code > 0) {
+                                PjmLogger.w(TAG, "流式请求被拒 $code 原文: $detail")
                                 rejectStatus.set(code)
                                 rejectDetail.set(detail)
                             }
@@ -1085,6 +1091,35 @@ internal fun buildMessages(
     // 正在构造的数组里，不是拼成一个独立数组再合并。
     fun flushTools(sink: kotlinx.serialization.json.JsonArrayBuilder) {
         if (pending.isEmpty()) return
+        // ### 拿不到推理过程时，这一组工具消息不能原样发
+        //
+        // 带 tools 的请求里，声明了 tool_calls 的 assistant **必须**带回
+        // `reasoning_content`（DeepSeek 思考模式）。我们没有它的两种情况：
+        // 修复前落库的老数据、以及模型这次根本没吐推理（部分网关不返回）。
+        // 这时发空串照样 400 —— 实机见到过：同一句话，历史里有这种行就必定失败，
+        // 换一个新会话就正常。
+        //
+        // 所以整组退化成**一条普通 assistant 文本**：它没有 tool_calls，
+        // 也就不触发「必须回传推理过程」的校验。工具输出会被省略 ——
+        // 这是有意的取舍：让对话能继续，而不是为了保留一段旧工具输出卡死整轮。
+        val replayable = !echoReasoning || pending.any { !it.reasoning.isNullOrBlank() }
+        if (!replayable) {
+            sink.add(
+                buildJsonObject {
+                    put("role", JsonPrimitive("assistant"))
+                    put(
+                        "content",
+                        JsonPrimitive(
+                            "（此处曾调用工具 " +
+                                pending.joinToString("、", transform = { it.toolName }) +
+                                "，但那次调用的推理过程没有留存，结果无法回放，已省略）",
+                        ),
+                    )
+                },
+            )
+            pending.clear()
+            return
+        }
         // 1. 先把「声明了这些调用的 assistant」补出来
         sink.add(
             buildJsonObject {
@@ -1095,8 +1130,6 @@ internal fun buildMessages(
                 if (echoReasoning) {
                     // 这一轮「为什么去调工具」的思考过程。DeepSeek 要求它随
                     // 声明了 tool_calls 的 assistant 一起回传，否则 400。
-                    // 老数据里没有就发空串：字段**存在**比内容重要 ——
-                    // 服务端校验的是「有没有回传」。
                     put("reasoning_content", JsonPrimitive(pending.firstNotNullOfOrNull { it.reasoning } ?: ""))
                 }
                 put(

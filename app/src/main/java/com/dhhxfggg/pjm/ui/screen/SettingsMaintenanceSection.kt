@@ -1,4 +1,4 @@
-package com.dhhxfggg.pjm.ui.screen
+﻿package com.dhhxfggg.pjm.ui.screen
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.debug.DebugSeedEntry
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +114,9 @@ internal fun MaintenanceSettings(
             )
             SettingsButton(icon = Lucide.Bug, title = stringResource(R.string.settings_title_export_logs), onClick = onExportLogs)
             SettingsButton(icon = Lucide.RotateCcw, title = stringResource(R.string.settings_title_factory_reset), onClick = onFactoryReset)
+            // 调试版才有这一行：release 变体里 DebugSeedEntry 是空实现，
+            // 连「灌示例数据」的代码与素材都不在包里。
+            DebugSeedEntry()
         }
         SettingsBottomSpacer()
     }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,7 +31,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -247,50 +245,6 @@ fun ReaderScreen(
         }
     }
 
-    // TTS 听书控制器
-    val ttsController =
-        remember(file.absolutePath) {
-            ReaderTtsController(context) { spokenParagraph ->
-                val active = layout
-                if (active != null && book != null) {
-                    if (pageTurnMode == PageTurnMode.Vertical) {
-                        val firstVis = lazyListState.firstVisibleItemIndex
-                        val lastVis =
-                            lazyListState.layoutInfo.visibleItemsInfo
-                                .lastOrNull()
-                                ?.index ?: firstVis
-                        if (spokenParagraph !in firstVis..lastVis) {
-                            scope.launch { lazyListState.animateScrollToItem(spokenParagraph) }
-                        }
-                    } else if (!active.isFullBook &&
-                        (
-                            active.sourceOfDisplay.isEmpty() ||
-                                spokenParagraph < active.sourceOfDisplay.first() ||
-                                spokenParagraph > active.sourceOfDisplay.last()
-                        )
-                    ) {
-                        anchorRequest = spokenParagraph
-                        anchorGeneration++
-                    } else {
-                        val page = paragraphToPage(active.starts, displayIndexOfIn(active, spokenParagraph))
-                        if (page != pagerState.currentPage) {
-                            scope.launch { pagerState.animateScrollToPage(page) }
-                        }
-                    }
-                }
-            }
-        }
-    DisposableEffect(ttsController) {
-        onDispose { ttsController.release() }
-    }
-    LaunchedEffect(ttsController.sleepMinutes, ttsController.playing) {
-        val mins = ttsController.sleepMinutes
-        if (mins > 0 && ttsController.playing) {
-            delay(mins * 60_000L)
-            ttsController.onSleepTimerExpired()
-        }
-    }
-
     // 1) 加载书籍并解析章节
     LaunchedEffect(file.absolutePath) {
         cleanStalePageCaches(context)
@@ -309,7 +263,6 @@ fun ReaderScreen(
                 anchorRequest = initialPara
                 book = doc
                 loadFailure = null
-                ttsController.bindBook(doc.paragraphs)
             }
             is BookLoadResult.Failure -> {
                 book = null
@@ -753,20 +706,13 @@ fun ReaderScreen(
                         ) {
                             itemsIndexed(activeLayout.displayParagraphs) { index, paragraph ->
                                 val isHeading = activeLayout.displayIsHeading.getOrNull(index) == true
-                                val isSpoken = ttsController.active && activeLayout.sourceOfDisplay.getOrNull(index) == ttsController.currentParagraph
                                 Text(
                                     text = paragraph,
                                     style = if (isHeading) headingStyle else bodyStyle,
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
-                                            .then(
-                                                if (isSpoken) {
-                                                    Modifier.background(Color(theme.foreground).copy(alpha = 0.09f), RoundedCornerShape(6.dp))
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ).padding(
+                                            .padding(
                                                 top = if (isHeading) 12.dp else 0.dp,
                                                 bottom = (if (isHeading) paragraphSpacingDp + 6 else paragraphSpacingDp).dp,
                                             ),
@@ -848,22 +794,13 @@ fun ReaderScreen(
                                 for (dIdx in bounds) {
                                     val paragraph = activeLayout.displayParagraphs[dIdx]
                                     val isHeading = activeLayout.displayIsHeading.getOrNull(dIdx) == true
-                                    val isSpoken =
-                                        ttsController.active &&
-                                            activeLayout.sourceOfDisplay.getOrNull(dIdx) == ttsController.currentParagraph
                                     Text(
                                         text = paragraph,
                                         style = if (isHeading) headingStyle else bodyStyle,
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
-                                                .then(
-                                                    if (isSpoken) {
-                                                        Modifier.background(Color(theme.foreground).copy(alpha = 0.09f), RoundedCornerShape(6.dp))
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                ).padding(
+                                                .padding(
                                                     top = if (isHeading) 12.dp else 0.dp,
                                                     bottom = (if (isHeading) paragraphSpacingDp + 6 else paragraphSpacingDp).dp,
                                                 ),
@@ -903,28 +840,6 @@ fun ReaderScreen(
                     fontSize = 11.sp,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = marginDp.dp, bottom = 10.dp),
                 )
-
-                // TTS 听书悬浮条
-                if (ttsController.active) {
-                    ReaderTtsBar(
-                        playing = ttsController.playing,
-                        snippet = currentBook.paragraphs.getOrNull(ttsController.currentParagraph).orEmpty(),
-                        speechRate = ttsController.speechRate,
-                        sleepMinutes = ttsController.sleepMinutes,
-                        errorMessage = ttsController.errorMessage,
-                        onPrev = { ttsController.previousParagraph() },
-                        onTogglePlay = { ttsController.startOrToggle(currentParagraph) },
-                        onNext = { ttsController.nextParagraph() },
-                        onCycleSpeed = { ttsController.cycleSpeed() },
-                        onCycleSleep = { ttsController.cycleSleepTimer() },
-                        onClose = { ttsController.stopAndClose() },
-                        modifier =
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(bottom = if (showChrome) 136.dp else 32.dp),
-                    )
-                }
 
                 // 顶栏与底栏浮层
                 AnimatedVisibility(
@@ -982,7 +897,6 @@ fun ReaderScreen(
                         canPrevChapter = chapterIndex > 0,
                         canNextChapter = chapterIndex < currentBook.chapters.lastIndex,
                         isDarkTheme = theme.isDark,
-                        ttsActive = ttsController.active,
                         onPrevChapter = {
                             val prev = currentBook.chapters.getOrNull(chapterIndex - 1) ?: return@ReaderBottomBar
                             jumpToSourceParagraph(prev.startParagraph)
@@ -1001,7 +915,6 @@ fun ReaderScreen(
                             }
                         },
                         onOpenToc = { showToc = true },
-                        onToggleTts = { ttsController.startOrToggle(currentParagraph) },
                         onToggleDayNight = {
                             val nextTheme =
                                 if (theme.isDark) {
@@ -1021,7 +934,7 @@ fun ReaderScreen(
     }
 
     if (showSettings) {
-        ReaderSettingsSheet(
+        ReaderSettingsPage(
             fontSize = fontSize,
             lineSpacing = lineSpacing,
             paragraphSpacingDp = paragraphSpacingDp,
@@ -1115,7 +1028,7 @@ fun ReaderScreen(
                     putFloat(PREF_BRIGHTNESS, -1f)
                 }
             },
-            onDismiss = { showSettings = false },
+            onBack = { showSettings = false },
         )
     }
 
