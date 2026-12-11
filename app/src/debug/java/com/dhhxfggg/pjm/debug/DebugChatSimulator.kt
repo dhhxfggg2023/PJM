@@ -103,7 +103,12 @@ internal object DebugChatSimulator {
         // 旧的模拟会话应该被替换，而不是在列表里越堆越多。
         chatDao.allSessions().filter { it.title == SESSION_TITLE }.forEach { chatDao.deleteSession(it.id) }
 
-        // 附件演示需要库里有 PDF 与音频：素材只在调试包里，缺哪个补哪个
+        // 附件演示需要库里有 PDF 与音频：素材只在调试包里，缺哪个补哪个。
+        // 库是空的时候连整套示例一起灌：否则「库内图片/视频附件」那几条演示
+        // 会因为库里没东西而被跳过，看的人以为这些形态没做。
+        val libraryEmpty =
+            runCatching { fileDao.getCountByCategory(CabinetManager.CAT_IMAGES) }.getOrDefault(0) == 0
+        if (libraryEmpty) DebugSampleSeeder.seed(app)
         DebugSampleSeeder.seedMissing(app, listOf(SAMPLE_PDF, SAMPLE_AUDIO))
 
         val now = System.currentTimeMillis()
