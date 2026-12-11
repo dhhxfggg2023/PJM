@@ -523,6 +523,12 @@ class ChatService
                                     toolStatus = envelope.kind,
                                     // 原生 tool 消息要带调用标识 —— 回喂时靠它配对
                                     toolCallId = call.id.ifBlank { null },
+                                    // 这一轮「为什么去调工具」的推理过程要存下来：
+                                    // 带 tools 的请求里，DeepSeek 要求声明了 tool_calls 的
+                                    // assistant 消息回传 reasoning_content，否则 400。
+                                    // 项目不落库那条 assistant，所以存在配对的工具行上，
+                                    // 装配请求时再取回来（见 `buildMessages` 的 flushTools）。
+                                    reasoning = result.reasoning?.takeIf { it.isNotBlank() },
                                 ),
                             )
                             streak.observe(call)
@@ -1216,6 +1222,9 @@ fun ChatMessageEntity.toMessage(): AiMessage =
         toolCallId = toolCallId,
         // 工具名要带上：装配请求时靠它给合成的 assistant tool_calls 填 function 名
         toolName = toolName,
+        // 推理过程是**协议字段**：带 tools 的请求里每一轮 assistant 都要回传它，
+        // 否则 DeepSeek 思考模式直接 400。界面折叠展示只是顺带的用途。
+        reasoning = reasoning,
     )
 
 /**

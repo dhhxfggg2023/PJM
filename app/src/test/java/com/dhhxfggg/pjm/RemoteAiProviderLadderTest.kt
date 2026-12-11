@@ -37,6 +37,24 @@ class RemoteAiProviderLadderTest {
         assertFalse(isReasoningRejection("""{"error":{"message":"max_completion_tokens is required"}}"""))
     }
 
+    /**
+     * `reasoning_content` 是**另一件事**，不能算「不支持思考强度」。
+     *
+     * 实机复现过：DeepSeek 思考模式下带 tools 的请求漏传上一轮的
+     * `reasoning_content`，服务端回 400「必须在思考模式里回传」。
+     * 旧判据只在原文里找 `reasoning`，于是把它当成「思考强度被拒」，
+     * 结果是跳过后面本来能用的档位，并给用户一句**错误的**建议
+     * （「改成『不指定』」）—— 照做也没用，因为真正缺的是历史里的推理过程。
+     */
+    @Test
+    fun reasoningContentProtocolError_isNotAReasoningEffortRejection() {
+        assertFalse(
+            isReasoningRejection(
+                """{"error":{"message":"The `reasoning_content` in the thinking mode must be passed back to the API.""",
+            ),
+        )
+    }
+
     @Test
     fun afterReasoningRejection_variantsThatStillSendItAreSkipped() {
         assertTrue("带思考强度的档位必须跳过", shouldSkipVariant(withReasoning = true, skipReasoning = true))

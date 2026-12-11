@@ -1,4 +1,4 @@
-package com.dhhxfggg.pjm
+﻿package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiMessage
@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -318,5 +319,108 @@ class ToolCallPairingTest {
 
         assertEquals(2, messages.size)
         assertEquals("你好", messages[1].jsonObject["content"]!!.jsonPrimitive.content)
+    }
+
+    /**
+     * 带工具时，合成的 assistant(tool_calls) 必须回填 `reasoning_content`。
+     *
+     * 这是 DeepSeek 思考模式的硬要求：请求带 `tools` 时，每一轮 assistant 的
+     * `reasoning_content` 都要回传，漏了就 400 ——
+     * 「The `reasoning_content` in the thinking mode must be passed back to the API」。
+     * 本项目不落库那条 assistant，推理过程存在配对的工具行上。
+     */
+    @Test
+    fun assistantToolCallCarriesReasoningContent() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system prompt",
+                    history =
+                        listOf(
+                            AiMessage(role = "user", content = "q"),
+                            AiMessage(
+                                role = "tool",
+                                content = "log data",
+                                toolCallId = "call_1",
+                                toolName = "read_app_log",
+                                reasoning = "我得先读日志才能回答",
+                            ),
+                        ),
+                ),
+                echoReasoning = true,
+            ).jsonArray
+
+        val assistant = messages[2].jsonObject
+        assertEquals("assistant", assistant["role"]!!.jsonPrimitive.content)
+        assertEquals(
+            "我得先读日志才能回答",
+            assistant["reasoning_content"]!!.jsonPrimitive.content,
+        )
+    }
+
+    /**
+     * 最终回答（没有 tool_calls 的那条）同样要回填 —— 官方文档明确写了
+     * 「even for turns where the model did not perform a tool call」。
+     */
+    @Test
+    fun plainAssistantMessageCarriesReasoningContentWhenToolsPresent() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system",
+                    history =
+                        listOf(
+                            AiMessage(role = "user", content = "q"),
+                            AiMessage(role = "assistant", content = "a", reasoning = "先算一下"),
+                            AiMessage(role = "user", content = "q2"),
+                        ),
+                ),
+                echoReasoning = true,
+            ).jsonArray
+
+        val assistant = messages[2].jsonObject
+        assertEquals("先算一下", assistant["reasoning_content"]!!.jsonPrimitive.content)
+    }
+
+    /** 不带工具时不发这个非标准字段：别的网关可能不认识它 */
+    @Test
+    fun reasoningContentIsOmittedWhenToolsAbsent() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system",
+                    history =
+                        listOf(
+                            AiMessage(role = "user", content = "q"),
+                            AiMessage(role = "assistant", content = "a", reasoning = "先算一下"),
+                        ),
+                ),
+            ).jsonArray
+
+        val assistant = messages[2].jsonObject
+        assertNull(assistant["reasoning_content"])
+    }
+
+    /** 老数据没有推理过程时发空串：服务端校验的是「字段有没有回传」，不是内容 */
+    @Test
+    fun assistantWithoutStoredReasoningSendsEmptyString() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system",
+                    history =
+                        listOf(
+                            AiMessage(role = "user", content = "q"),
+                            AiMessage(role = "tool", content = "d", toolCallId = "c1", toolName = "list_cabinet"),
+                        ),
+                ),
+                echoReasoning = true,
+            ).jsonArray
+
+        assertEquals("", messages[2].jsonObject["reasoning_content"]!!.jsonPrimitive.content)
     }
 }

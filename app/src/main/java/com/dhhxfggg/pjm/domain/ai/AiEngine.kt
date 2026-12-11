@@ -45,6 +45,22 @@ data class AiMessage(
     val toolCallId: String? = null,
     val toolName: String? = null,
     /**
+     * 这一条 assistant 消息产出的推理过程（`reasoning_content`）。
+     *
+     * ### 为什么必须留着，而不是只给界面折叠用
+     * 带 `tools` 的请求里，DeepSeek 的思考模式要求**把每一轮 assistant 的
+     * `reasoning_content` 原样回传**，否则直接 400：
+     * 「The `reasoning_content` in the thinking mode must be passed back to the API」。
+     *
+     * 官方文档 [Thinking Mode / Tool Calls](https://api-docs.deepseek.com/guides/thinking_mode/)
+     * 写得很明确：请求带 `tools` 时，**所有后续请求**都要完整回传，
+     * 包括「这一轮根本没调工具」的那些助手消息。不带 `tools` 时则不需要，传了也会被忽略。
+     *
+     * 所以它跟 [content] 一样是**协议字段**，不是展示用的附带信息：
+     * 装配请求时（`buildMessages`）在带工具的请求里必须回填。
+     */
+    val reasoning: String? = null,
+    /**
      * 随这条消息一同发给模型的图片（工具看图时填入）。
      *
      * 与 [com.dhhxfggg.pjm.domain.ai.AiRequest.inputImage] 的区别：

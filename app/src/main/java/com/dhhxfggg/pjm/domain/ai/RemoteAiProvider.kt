@@ -392,6 +392,9 @@ class RemoteAiProvider(
                     "这个模型可能不支持工具调用（已自动改用不带工具的请求再试）"
                 code == 400 && detail.contains("max_completion_tokens", ignoreCase = true) ->
                     "服务要求用 max_completion_tokens 而不是 max_tokens"
+                code == 400 && detail.contains("reasoning_content", ignoreCase = true) ->
+                    "网关要求把上一轮的推理过程（reasoning_content）原样回传；" +
+                        "本轮已补齐，仍失败的话换一个非思考模型试"
                 code == 400 && detail.contains("reasoning", ignoreCase = true) ->
                     "这个模型不支持所选思考强度，请在模型列表里改成「不指定」"
                 code == 401 || code == 403 -> "API Key 无效或没有权限，请到设置里重新填写"
@@ -655,7 +658,9 @@ class RemoteAiProvider(
         val payload =
             buildJsonObject {
                 put("model", JsonPrimitive(model))
-                put("messages", buildMessages(request))
+                // 带工具时必须回填 reasoning_content（DeepSeek 思考模式的硬要求），
+                // 不带工具时不发 —— 那是非标准字段，别的网关可能不认。
+                put("messages", buildMessages(request, echoReasoning = !toolsJson.isNullOrBlank()))
                 // ### `max_tokens` 的下限
                 //
                 // 推理模型的思考过程与正文**共用**这一个额度：额度给少了，
@@ -995,13 +1000,37 @@ class RemoteAiProvider(
 internal fun sanitizeDelta(raw: String): String = if (raw.equals("null", ignoreCase = true)) "" else raw
 
 /**
+ * 待配对的一条工具结果：调用标识、工具名、正文，以及**产出这次调用的推理过程**。
+ *
+ * 最后一项是为了满足 DeepSeek 思考模式的协议：声明了 tool_calls 的 assistant
+ * 必须带回 `reasoning_content`。本项目不落库那条 assistant（它只有空正文 +
+ * 调用清单），所以把推理过程存在配对的工具行上，装配时取回来。
+ */
+private data class PendingTool(
+    val callId: String,
+    val toolName: String,
+    val content: String,
+    val reasoning: String?,
+)
+
+/**
  * 服务端的拒绝原文里是否明确提到了思考强度。
  *
  * 判据故意做得**窄**：只认服务端原文里的 `reasoning`（大小写无关）。
  * 不要在这里加「猜测」——例如看到 `unsupported parameter` 就认定是它，
  * 那会把工具、max_tokens 之类的问题也误判成思考强度，跳过本来该试的档位。
+ *
+ * ### 必须排除 `reasoning_content`
+ * 这是另一件事：DeepSeek 思考模式要求把上一轮的 `reasoning_content` 回传，
+ * 漏了会 400 ——「The `reasoning_content` in the thinking mode must be passed back」。
+ * 那不是「不支持思考强度」，按不支持处理会：
+ * 1. 跳过后面本来能用的档位；
+ * 2. 给用户一句**错误**的建议（「改成『不指定』」），照做也没用。
+ * 实机复现过这条误判，见 2026-12-11 的聊天记录。
  */
-internal fun isReasoningRejection(rejectDetail: String): Boolean = rejectDetail.contains("reasoning", ignoreCase = true)
+internal fun isReasoningRejection(rejectDetail: String): Boolean =
+    rejectDetail.contains("reasoning", ignoreCase = true) &&
+        !rejectDetail.contains("reasoning_content", ignoreCase = true)
 
 /**
  * 这一档是否该被跳过：服务端已拒绝思考强度，且这一档仍然要发它。
@@ -1035,9 +1064,20 @@ internal fun shouldSkipVariant(
  *
  * 抽成顶层纯函数是为了能单独测：入参 → JSON，不需要 Context / OkHttp。
  */
-internal fun buildMessages(request: AiRequest): JsonArray {
-    // 连续工具消息的缓冲：(tool_call_id, 工具名, 正文)
-    val pending = mutableListOf<Triple<String, String, String>>()
+internal fun buildMessages(
+    request: AiRequest,
+    /**
+     * 是否回填 `reasoning_content`。
+     *
+     * **只在请求带 `tools` 时为 true** —— 这是 DeepSeek 思考模式的协议要求：
+     * 带 `tools` 时每一轮 assistant 的 `reasoning_content` 都必须完整回传，
+     * 漏了就是 400；不带 `tools` 时不需要，传了也会被忽略（但别的网关可能不认这个
+     * 非标准字段，所以不带工具时**不发**）。
+     */
+    echoReasoning: Boolean = false,
+): JsonArray {
+    // 连续工具消息的缓冲：(tool_call_id, 工具名, 正文, 这一轮产出这些调用的推理过程)
+    val pending = mutableListOf<PendingTool>()
 
     // 把攒着的工具段整体冲进 sink。
     //
@@ -1052,20 +1092,27 @@ internal fun buildMessages(request: AiRequest): JsonArray {
                 // 只调工具、还没有正文 —— 空串而不是 null，
                 // 部分网关对 null content 的容忍度不一致。
                 put("content", JsonPrimitive(""))
+                if (echoReasoning) {
+                    // 这一轮「为什么去调工具」的思考过程。DeepSeek 要求它随
+                    // 声明了 tool_calls 的 assistant 一起回传，否则 400。
+                    // 老数据里没有就发空串：字段**存在**比内容重要 ——
+                    // 服务端校验的是「有没有回传」。
+                    put("reasoning_content", JsonPrimitive(pending.firstNotNullOfOrNull { it.reasoning } ?: ""))
+                }
                 put(
                     "tool_calls",
                     buildJsonArray {
-                        pending.forEach { (callId, toolName, _) ->
+                        pending.forEach { call ->
                             add(
                                 buildJsonObject {
-                                    put("id", JsonPrimitive(callId))
+                                    put("id", JsonPrimitive(call.callId))
                                     put("type", JsonPrimitive("function"))
                                     put(
                                         "function",
                                         buildJsonObject {
                                             // 名字必须和 tool 消息背后的工具一致，
                                             // 否则网关会判成无效请求。
-                                            put("name", JsonPrimitive(toolName))
+                                            put("name", JsonPrimitive(call.toolName))
                                             // 当初的参数没有落库，给空对象不撒谎 ——
                                             // 模型靠 tool 正文本身就能继续。
                                             put("arguments", JsonPrimitive("{}"))
@@ -1079,12 +1126,12 @@ internal fun buildMessages(request: AiRequest): JsonArray {
             },
         )
         // 2. 再把这些工具结果逐条放上去
-        pending.forEach { (callId, _, content) ->
+        pending.forEach { tool ->
             sink.add(
                 buildJsonObject {
                     put("role", JsonPrimitive("tool"))
-                    put("content", JsonPrimitive(content))
-                    put("tool_call_id", JsonPrimitive(callId))
+                    put("content", JsonPrimitive(tool.content))
+                    put("tool_call_id", JsonPrimitive(tool.callId))
                 },
             )
         }
@@ -1127,10 +1174,11 @@ internal fun buildMessages(request: AiRequest): JsonArray {
                         buildJsonObject {
                             put("role", JsonPrimitive("assistant"))
                             put("content", JsonPrimitive("（此处有一条工具输出，但缺少调用标识，无法配对）"))
+                            if (echoReasoning) put("reasoning_content", JsonPrimitive(""))
                         },
                     )
                 } else {
-                    pending.add(Triple(callId, message.toolName ?: "tool", message.content))
+                    pending.add(PendingTool(callId, message.toolName ?: "tool", message.content, message.reasoning))
                 }
                 return@forEachIndexed
             }
@@ -1145,6 +1193,13 @@ internal fun buildMessages(request: AiRequest): JsonArray {
                     buildJsonObject {
                         put("role", JsonPrimitive(message.role))
                         put("content", JsonPrimitive(message.content))
+                        // 带工具时，**每一条** assistant 都要回填 reasoning_content，
+                        // 包括「这一轮没调工具」的最终回答 —— 官方文档明确要求
+                        // 「even for turns where the model did not perform a tool call」。
+                        // 老数据没有推理过程时发空串：服务端校验的是有没有回传。
+                        if (echoReasoning && message.role == AiTurn.ROLE_ASSISTANT) {
+                            put("reasoning_content", JsonPrimitive(message.reasoning ?: ""))
+                        }
                     },
                 )
             }
