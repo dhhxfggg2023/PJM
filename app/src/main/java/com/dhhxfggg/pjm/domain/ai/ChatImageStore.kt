@@ -52,6 +52,15 @@ class ChatImageStore
         /** 读回一张图；文件不在时返回 null（被清理过、或换了设备） */
         fun load(name: String): ByteArray? = runCatching { File(root, name).takeIf { it.isFile }?.readBytes() }.getOrNull()
 
+        /**
+         * 这张图的磁盘文件；不在时返回 null。
+         *
+         * 给「v27 之前的历史附件」用：那些图在 27 版之前只记在
+         * `chat_messages.imagePath` 上，字节在本目录里，而新附件在
+         * `chat_attachments/`。查看器要能同时找到两边，所以需要这个访问口。
+         */
+        fun file(name: String): File? = runCatching { File(root, name).takeIf { it.isFile } }.getOrNull()
+
         /** 删除一张图；文件不在也算成功 */
         fun delete(name: String) {
             runCatching { File(root, name).delete() }

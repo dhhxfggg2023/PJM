@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PJM</string>
 
@@ -256,6 +256,21 @@
     <string name="reader_settings_preview_text2">Letter spacing, line height and first-line indent all show up in this paragraph right away — no need to leave the sheet.</string>
     <string name="chat_pick_from_album">Choose from album</string>
     <string name="chat_pick_from_cabinet">Choose from cabinet</string>
+    <string name="chat_pick_file">Choose a file</string>
+    <string name="chat_attachment_title">Add an attachment</string>
+    <string name="chat_attachment_confirm">Send %1$d</string>
+    <string name="chat_attachment_all">All</string>
+    <string name="chat_attachment_search">Search file names</string>
+    <string name="chat_attachment_picker_empty">Nothing here can be sent</string>
+    <string name="chat_attachment_remove">Remove</string>
+    <string name="chat_attachment_read_failed">Some attachments could not be read and were skipped</string>
+    <string name="chat_attachment_too_large">Too large (over 32MB) — send it from the cabinet instead</string>
+    <string name="chat_attachment_unsupported">The AI cannot read this type, so it was not attached</string>
+    <string name="chat_attachment_missing">This file is gone</string>
+    <string name="chat_attachment_play">Play</string>
+    <string name="chat_attachment_pause">Pause</string>
+    <string name="chat_attachment_play_video">Play video</string>
+    <string name="chat_attachment_open_player">Open player</string>
     <string name="chat_cabinet_image_empty">No images in the cabinet yet</string>
     <string name="chat_cabinet_image_end">You\'ve reached the end</string>
     <string name="chat_image_pending">Image pending</string>
@@ -304,23 +319,20 @@
     <string name="ai_key_saved">API key saved</string>
     <string name="ai_key_save_failed">Could not save the API key</string>
     <string name="ai_group_permission">Permissions</string>
-    <string name="ai_desc_permission_intro">Four tiers grouped by consequence. Switching a tier on is the authorization — the AI runs those actions directly, with no confirmation card. Switch it off and the tier does not exist; the AI gets a rejection note. You can toggle any tier here at any time.</string>
-    <string name="ai_allow_read">Read your files</string>
-    <string name="ai_desc_allow_read">The listing, file contents and the diagnostic log. When on, the AI reads them directly with no repeated prompts.</string>
-    <string name="ai_allow_modify">Modify data</string>
-    <string name="ai_desc_allow_modify">Change settings, rename entries, write files back. When on, the AI runs them directly with no repeated prompts.</string>
-    <string name="ai_allow_delete">Delete and system actions</string>
-    <string name="ai_desc_allow_delete">Deleting files, backup, export, cache cleanup. Irreversible; switching on authorizes the AI to run them directly.</string>
-    <string name="ai_allow_search">Web search</string>
-    <string name="ai_desc_allow_search">Let the AI look things up online and read web pages. It writes the queries itself, which may include what you just discussed; switching on authorizes it with no repeated prompts.</string>
-    <!-- "Ask once before running": the switches above are the ceiling; these decide whether to ask -->
-    <string name="ai_desc_ask_intro">Switching something on does not mean the AI may do it at any time. These decide whether it asks you first.</string>
-    <string name="ai_ask_before_read">Ask before reading</string>
-    <string name="ai_desc_ask_before_read">The AI asks before reading your file contents. Off means it reads directly.</string>
-    <string name="ai_ask_before_modify">Ask before changing</string>
-    <string name="ai_desc_ask_before_modify">The AI asks before changing settings or data. Off means it changes directly.</string>
-    <string name="ai_ask_before_search">Ask before going online</string>
-    <string name="ai_desc_ask_before_search">The AI asks before looking things up online. Off means it searches directly.</string>
+    <string name="ai_perm_intro">Each scope is one of three: Allow means the AI just does it; Ask means a card waits for your tap every time; Deny means the path does not exist and the AI gets a rejection note. On a fresh install all four are Deny — turn on only what you want.</string>
+    <string name="ai_perm_read_title">Read your data</string>
+    <string name="ai_perm_read_desc">The listing, file contents, images, the diagnostic log and current settings. Allow reads directly; Ask shows a card first; Deny leaves it able to chat only, with no access to the vault.</string>
+    <string name="ai_perm_modify_title">Modify data</string>
+    <string name="ai_perm_modify_desc">Rename entries, change settings (theme, wallpaper, scaling), write content. Allow changes directly; Ask shows a card first; Deny leaves every setting untouched.</string>
+    <string name="ai_perm_delete_title">Delete files</string>
+    <string name="ai_perm_delete_desc">Removes files from the vault with no undo. There is deliberately no Allow here: deletions ask you every single time, or are refused outright.</string>
+    <string name="ai_perm_search_title">Go online</string>
+    <string name="ai_perm_search_desc">Search and open web pages. Queries are written by the AI and may include what you just discussed. Allow searches directly; Ask shows a card first; Deny keeps it offline.</string>
+    <string name="ai_perm_send_title">Send content off this device</string>
+    <string name="ai_perm_send_desc">Out of scope and always denied: sending content out requires naming the destination every time, which a single switch cannot express.</string>
+    <string name="ai_perm_reset">Reset permissions</string>
+    <string name="ai_perm_reset_desc">All four back to Deny — exactly the state right after installing.</string>
+    <string name="ai_perm_reset_done">Permissions reset to all denied</string>
 
     <string name="ai_search_group">Web search</string>
     <string name="ai_search_desc">When on, the AI can search the web and read page text itself. The search service and the chat model use separate credentials.</string>

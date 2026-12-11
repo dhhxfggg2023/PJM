@@ -4,6 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.data.model.FileEntity
@@ -33,6 +34,7 @@ import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
         TakeoverJobEntity::class,
         ChatSessionEntity::class,
         ChatMessageEntity::class,
+        ChatAttachmentEntity::class,
     ],
     version = AppDatabase.VERSION,
     exportSchema = true,
@@ -64,7 +66,7 @@ abstract class AppDatabase : RoomDatabase() {
          * 注解拿它当值（编译期常量，KSP 读得到），测试也直接引用它。
          * 不存在「忘了同步」的可能。
          */
-        const val VERSION: Int = 26
+        const val VERSION: Int = 27
 
         /**
          * v8 → v9：`files` 表换主键。
@@ -497,6 +499,59 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /**
+         * v26 → v27：新增 `chat_attachments` 表，并把历史上的 `imagePath` 搬成附件行。
+         *
+         * ### 为什么附件要单独成表
+         * 一条消息可以带多个附件，而消息行是整段一次读出的：
+         * 附件塞进同一行就要么限死数量、要么把 JSON 塞进 TEXT 列，
+         * 而绝大多数消息根本没有附件。独立成表后一条 join 就能取回整个会话的附件，
+         * 也不会变成「每条消息查一次」的 N+1。
+         *
+         * ### 为什么要把 imagePath 转成附件行
+         * 界面从此只有**一条**渲染路径（按附件画），不必保留
+         * 「有附件按附件画、没有附件再看 imagePath」这种两套分支 ——
+         * 两套分支里任何一套漏改，表现都是「老消息里的图突然不见了」。
+         * 转过来的行 `localName` 指向 `chat_images/` 里那份字节，
+         * 与 `imagePath` 原本指向的是同一个文件，不复制、不搬家。
+         *
+         * `name` 填一个固定占位：历史行里从来没有存过原文件名，
+         * 编一个假名字（`image.jpg`）比留空好 —— 留空时气泡里会出现一行空白。
+         */
+        private val MIGRATION_26_27 =
+            object : Migration(26, 27) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `chat_attachments` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`messageId` INTEGER NOT NULL, " +
+                            "`kind` TEXT NOT NULL, " +
+                            "`source` TEXT NOT NULL, " +
+                            "`relativePath` TEXT, " +
+                            "`localName` TEXT, " +
+                            "`name` TEXT NOT NULL, " +
+                            "`size` INTEGER NOT NULL, " +
+                            "`mime` TEXT, " +
+                            "`durationMs` INTEGER NOT NULL, " +
+                            "`createdAt` INTEGER NOT NULL, " +
+                            "`text` TEXT, " +
+                            "FOREIGN KEY(`messageId`) REFERENCES `chat_messages`(`id`) " +
+                            "ON UPDATE NO ACTION ON DELETE CASCADE )",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_chat_attachments_messageId` " +
+                            "ON `chat_attachments` (`messageId`)",
+                    )
+                    // 历史附图 → 附件行。`imagePath` 非空就是「这条消息带了一张图」。
+                    db.execSQL(
+                        "INSERT INTO `chat_attachments` " +
+                            "(`messageId`, `kind`, `source`, `relativePath`, `localName`, `name`, `size`, `mime`, `durationMs`, `createdAt`, `text`) " +
+                            "SELECT `id`, 'image', 'local', NULL, `imagePath`, '图片', 0, NULL, 0, `createdAt`, NULL " +
+                            "FROM `chat_messages` WHERE `imagePath` IS NOT NULL",
+                    )
+                }
+            }
+
+        /**
          * 显式迁移注册表。
          */
         val MIGRATIONS: Array<Migration> =
@@ -519,6 +574,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_23_24,
                 MIGRATION_24_25,
                 MIGRATION_25_26,
+                MIGRATION_26_27,
             )
     }
 }

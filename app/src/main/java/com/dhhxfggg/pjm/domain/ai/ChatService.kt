@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai
 
 import com.dhhxfggg.pjm.data.db.ChatDao
+import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
@@ -58,6 +59,8 @@ class ChatService
         private val personaStore: AiPersonaStore,
         private val searchStore: SearchSettingsStore,
         private val imageStore: ChatImageStore,
+        private val attachmentStore: ChatAttachmentStore,
+        private val cabinetFiles: CabinetFileLocator,
     ) {
         /**
          * 一次待批准的请求。
@@ -150,6 +153,29 @@ class ChatService
         /** 会话里的消息 */
         suspend fun messages(sessionId: String): List<ChatMessageEntity> = chatDao.messages(sessionId)
 
+        /**
+         * 会话里的附件，**按消息 id 分组**。
+         *
+         * 一条 join 查询取回整个会话的附件，界面按 messageId 分组渲染。
+         * 每条消息各查一次就是 N+1：一屏 50 条消息要 51 次查询，
+         * 而其中绝大多数是空的。附件数量只与消息条数有关，
+         * 与资源柜里有几万个文件无关。
+         */
+        suspend fun attachmentsOf(sessionId: String): Map<Long, List<ChatAttachment>> = chatDao.attachmentsOfSession(sessionId).groupBy({ it.messageId }, { it.toModel() })
+
+        /** 单条消息的附件 */
+        suspend fun attachmentsOfMessage(messageId: Long): List<ChatAttachment> = chatDao.attachmentsOfMessage(messageId).map { it.toModel() }
+
+        /**
+         * 本地附件的磁盘文件。
+         *
+         * ### 为什么两个目录都查
+         * v27 之前的历史附件只记在 `chat_messages.imagePath` 上，字节在
+         * `chat_images/`；新附件在 `chat_attachments/`。迁移把老行转成了附件行，
+         * 但没有搬动字节 —— 查一个目录会让老消息里的图点开变成空白。
+         */
+        fun localAttachmentFile(name: String): java.io.File? = attachmentStore.file(name) ?: imageStore.file(name)
+
         /** 某个会话指定的人格 id；null = 跟随全局默认 */
         suspend fun sessionPersonaId(sessionId: String): String? = chatDao.session(sessionId)?.personaId
 
@@ -161,9 +187,13 @@ class ChatService
 
         /** 删除会话 */
         suspend fun deleteSession(sessionId: String) {
-            // 先收图片文件名再删行：行删掉之后就查不出这个会话有哪些图了，
+            // 先收文件名再删行：行删掉之后就查不出这个会话有哪些附件了，
             // 那些文件会永远留在应用目录里。
             chatDao.imagePathsOf(sessionId).forEach(imageStore::delete)
+            chatDao.localNamesOf(sessionId).forEach { name ->
+                attachmentStore.delete(name)
+                imageStore.delete(name)
+            }
             chatDao.deleteSession(sessionId)
         }
 
@@ -171,6 +201,7 @@ class ChatService
         suspend fun clearAll() {
             // 先删文件再删行：反过来的话行没了、文件名查不出，图片会永远留在目录里。
             imageStore.clearAll()
+            attachmentStore.clearAll()
             chatDao.clearAllChat()
         }
 
@@ -189,6 +220,14 @@ class ChatService
         ) {
             val doomed = chatDao.messages(sessionId).filter { it.id >= fromMessageId }
             doomed.forEach { it.imagePath?.let(imageStore::delete) }
+            // 附件的本地字节同样要清：消息删了、文件留下就是永久占着磁盘
+            doomed
+                .flatMap { row -> chatDao.attachmentsOfMessage(row.id) }
+                .mapNotNull { it.localName }
+                .forEach { name ->
+                    attachmentStore.delete(name)
+                    imageStore.delete(name)
+                }
             chatDao.deleteMessagesFrom(sessionId, fromMessageId)
         }
 
@@ -247,9 +286,10 @@ class ChatService
                     .filter { it.id < target.id && it.role == ROLE_USER }
                     .lastOrNull() ?: return ChatResult.Failed("找不到对应的提问")
             // 用户消息还在库里（我们没删它），所以直接问，不再插一条。
-            // 文本与图片都要显式带上：那条用户消息在库里记着自己的图，
+            // 文本与图片都要显式带上：那条用户消息在库里记着自己的附件，
             // 重生成要发的是**同一张**，而不是重新挑一张。
-            val imageBytes = userMessage.imagePath?.let(imageStore::load)
+            val userAttachments = chatDao.attachmentsOfMessage(userMessage.id)
+            val imageInputs = visionInputsOf(userAttachments)
             // ### 上一轮的工具输出要整段作废
             //
             // 旧回答前面的工具输出不能留在上下文里：
@@ -268,9 +308,8 @@ class ChatService
                     .toSet()
             return ask(
                 sessionId = sessionId,
-                imageBytes = imageBytes,
-                imageMimeType = imageBytes?.let { guessImageMime(it) },
-                currentText = userMessage.content,
+                inputImages = imageInputs,
+                currentText = userContentWithAttachments(userMessage.content, userAttachments),
                 contextWindow = contextWindow,
                 // 历史只带到这条提问为止：否则模型会看到那次「不算数」的旧回答，
                 // 于是开始给已有答案做补充，而不是重新回答。
@@ -287,6 +326,9 @@ class ChatService
         /**
          * 发送一条用户消息并拿到 AI 回复。
          *
+         * @param attachments 随这条消息一起发出去的附件（0..N）。见 [OutgoingAttachment]：
+         *   资源柜来源的**只记引用**，相册/选择器来源的字节落一份到应用私有目录。
+         *   其中第一张本地图片会成为模型的视觉输入。
          * @param onDelta 流式增量回调；工具调用轮次里也会回调（模型可能边说边要工具）
          * @param onReset 清空界面上的流式缓冲：某轮正文之后紧跟工具提议时，
          *   那段正文不是最终答案，要撤掉重来，否则两段会连成一段。
@@ -300,10 +342,7 @@ class ChatService
         suspend fun send(
             sessionId: String,
             text: String,
-            /** 随这条消息一起发出去的图片（原始字节）；null = 纯文字 */
-            imageBytes: ByteArray? = null,
-            /** 图片 MIME；有图时必须有值 */
-            imageMimeType: String? = null,
+            attachments: List<OutgoingAttachment> = emptyList(),
             /** 当前模型的上下文窗口（token）；null = 模型没声明，退回纯轮数策略 */
             contextWindow: Int? = null,
             onDelta: (String) -> Unit = {},
@@ -311,21 +350,32 @@ class ChatService
             onUserMessageStored: suspend (String, Long) -> Unit = { _, _ -> },
         ): ChatResult {
             val now = System.currentTimeMillis()
-            // 图片先落盘再写行：先写行后落盘的话，落盘失败会留下一条指向不存在文件的记录，
-            // 界面每次渲染都要处理一次「读图返回 null」。
-            val imagePath = imageBytes?.let(imageStore::save)
+            // 本地附件先落盘再写行：先写行后落盘的话，落盘失败会留下一条指向不存在文件的记录，
+            // 界面每次渲染都要处理一次「读不出来」。
+            //
+            // 落盘失败不阻断发送：那一行照样建，`localName` 留空，
+            // 气泡上显示成「文件已失效」。把整条消息拒掉更糟 ——
+            // 用户看到的是「点了发送什么都没发生」，而文字其实是可以发出去的。
+            val prepared =
+                attachments.map { out ->
+                    val localName = (out as? OutgoingAttachment.Bytes)?.let { persistBytes(it) }
+                    val row = out.toRow(localName = localName, createdAt = now)
+                    // 文本类附件在**落库那一刻**把正文取下来存进行里：
+                    // 之后每轮装配请求都直接用，不再读盘、不再猜编码。
+                    row.copy(text = extractText(row, out))
+                }
+            // 消息行与附件行必须在同一个事务里：分开写的话，中间崩掉会留下
+            // 「有提问、没附件」的记录，而用户明确发过附件。
             val storedId =
-                chatDao.insertMessage(
-                    ChatMessageEntity(
-                        sessionId = sessionId,
-                        role = ROLE_USER,
-                        content = text,
-                        createdAt = now,
-                        // 图片落进应用私有目录、库里只存文件名：
-                        // 界面给的相册 URI 只在本次进程内有效，不存的话
-                        // 「重新生成」和重进应用后的历史都还原不出这张图。
-                        imagePath = imagePath,
-                    ),
+                chatDao.insertUserMessage(
+                    message =
+                        ChatMessageEntity(
+                            sessionId = sessionId,
+                            role = ROLE_USER,
+                            content = text,
+                            createdAt = now,
+                        ),
+                    attachments = prepared,
                 )
             chatDao.touchSession(sessionId, now)
             try {
@@ -333,10 +383,11 @@ class ChatService
                 onUserMessageStored(sessionId, storedId)
                 return ask(
                     sessionId = sessionId,
-                    imageBytes = imageBytes,
-                    imageMimeType = imageMimeType,
-                    // 文本交给 ask：有图时它要与图合并，无图时它已在 history 里
-                    currentText = text,
+                    inputImages = visionInputsOf(prepared),
+                    // 文本交给 ask：有图时它要与图合并，无图时它已在 history 里。
+                    // 这里带上附件说明，是为了让「有图 + 有附件」那条去重分支认得出
+                    // history 里同一句话（见 RemoteAiProvider 的 currentTurnDedupIndex）。
+                    currentText = userContentWithAttachments(text, prepared),
                     contextWindow = contextWindow,
                     onDelta = onDelta,
                     onReset = onReset,
@@ -357,6 +408,238 @@ class ChatService
         }
 
         /**
+         * 一条用户消息的视觉输入：图片 + PDF 渲染出来的页。
+         *
+         * ### 为什么 PDF 要渲染成图
+         * 这个应用说 OpenAI 兼容的 `chat/completions`，该协议里没有「文档」块
+         * （原生文件输入是另一条路，见 `AiRequest.fileParts` 的说明）。
+         * 把前几页截成图交给能看图的模型，是**不改协议**就能读到 PDF 的办法。
+         *
+         * 上限 [MAX_VISION_IMAGES]：一次丢十几张图进去，上下文会被图吃掉，
+         * 用户问一句「总结一下」就要付十几张图的 token。只取前几页并**如实告诉模型**
+         * 看到的是哪几页（说明在 `describeForModel`）。
+         */
+        private suspend fun visionInputsOf(rows: List<ChatAttachmentEntity>): List<ToolImage> {
+            val out = mutableListOf<ToolImage>()
+            for (row in rows) {
+                if (out.size >= MAX_VISION_IMAGES) break
+                when {
+                    row.kind == ChatAttachmentEntity.KIND_IMAGE -> {
+                        val bytes = localBytesOf(row) ?: row.relativePath?.let { bytesOfCabinet(it) }
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            out.add(ToolImage(bytes, row.mime ?: guessImageMime(bytes)))
+                        }
+                    }
+
+                    isPdf(row) -> {
+                        val file = fileOf(row) ?: continue
+                        out.addAll(
+                            PdfPageRenderer.render(
+                                file = file,
+                                maxPages = minOf(MAX_PDF_PAGES, MAX_VISION_IMAGES - out.size),
+                            ),
+                        )
+                    }
+                }
+            }
+            return out
+        }
+
+        /** 本地附件的字节（两个目录都查，见 [localAttachmentFile]） */
+        private fun localBytesOf(row: ChatAttachmentEntity): ByteArray? = row.localName?.let { name -> attachmentStore.readBytes(name) ?: imageStore.load(name) }
+
+        /** 库内附件的字节 */
+        private suspend fun bytesOfCabinet(relativePath: String): ByteArray? =
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { cabinetFiles.locate(relativePath)?.readBytes() }.getOrNull()
+            }
+
+        /** 附件的磁盘文件（本地或库内） */
+        private suspend fun fileOf(row: ChatAttachmentEntity): java.io.File? =
+            row.localName?.let(::localAttachmentFile)
+                ?: row.relativePath?.let { cabinetFiles.locate(it) }
+
+        private fun isPdf(row: ChatAttachmentEntity): Boolean = row.name.endsWith(".pdf", ignoreCase = true) || row.mime == "application/pdf"
+
+        /**
+         * 文本类附件的正文（截断到 [TEXT_INLINE_BYTES]）。
+         *
+         * 发送那一刻就把正文取下来存进附件行：之后每轮装配请求都直接用，
+         * 不再读盘、不再猜编码（见 `ChatAttachmentEntity.text` 的说明）。
+         */
+        private suspend fun extractText(
+            row: ChatAttachmentEntity,
+            out: OutgoingAttachment,
+        ): String? {
+            if (!isTextish(row.name, row.mime)) return null
+            val bytes =
+                when (out) {
+                    is OutgoingAttachment.Bytes -> out.bytes
+                    is OutgoingAttachment.Cabinet -> bytesOfCabinet(out.relativePath)
+                } ?: return null
+            val capped = if (bytes.size <= TEXT_INLINE_BYTES) bytes else bytes.copyOf(TEXT_INLINE_BYTES)
+            val text =
+                runCatching {
+                    com.dhhxfggg.pjm.domain.reader.TextDecoding
+                        .decode(capped)
+                }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return null
+            return if (bytes.size <= TEXT_INLINE_BYTES) text else text + TRUNCATED_MARK
+        }
+
+        /**
+         * 把一份本地字节落盘，返回文件名；失败返回 null。
+         *
+         * 扩展名从展示名里取：查看器按后缀决定用哪个界面打开，
+         * 统一写成 `.bin` 会让 PDF、压缩包全部退化成「不支持预览」。
+         */
+        private fun persistBytes(out: OutgoingAttachment.Bytes): String? = attachmentStore.save(out.bytes, out.displayName.substringAfterLast('.', ""))
+
+        /**
+         * 待落库的附件 → 数据库行。
+         *
+         * `messageId` 留 0：真实 id 由 [ChatDao.insertUserMessage] 在同一个事务里填，
+         * 这里拿不到也不该猜。
+         */
+        private fun OutgoingAttachment.toRow(
+            localName: String?,
+            createdAt: Long,
+        ): ChatAttachmentEntity =
+            when (this) {
+                is OutgoingAttachment.Cabinet ->
+                    ChatAttachmentEntity(
+                        messageId = 0,
+                        kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(displayName, mime)),
+                        source = ChatAttachmentEntity.SOURCE_CABINET,
+                        relativePath = relativePath,
+                        name = displayName,
+                        size = size,
+                        mime = mime,
+                        createdAt = createdAt,
+                    )
+
+                is OutgoingAttachment.Bytes ->
+                    ChatAttachmentEntity(
+                        messageId = 0,
+                        kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(displayName, mime)),
+                        source = ChatAttachmentEntity.SOURCE_LOCAL,
+                        localName = localName,
+                        name = displayName,
+                        size = bytes.size.toLong(),
+                        mime = mime,
+                        createdAt = createdAt,
+                    )
+            }
+
+        /**
+         * 一条用户消息在**请求里**的样子：正文 + 附件说明。
+         *
+         * ### 为什么附件说明不写进数据库的 content
+         * 气泡里要显示的是用户说的话，不是「[附件] 猫.jpg（库内路径 …）」这种系统语言。
+         * 但模型必须知道用户发了什么，所以说明只在装配请求时拼上。
+         *
+         * ### 为什么必须是同一个函数
+         * 有图时拿到的正文要作为 `inputText` 单独发，而 history 里那条提问是
+         * 另一条路径拼出来的（从库里读回来再拼）。两边拼法只要差一个字符，
+         * `RemoteAiProvider` 里「本轮提问在 history 里的副本」就认不出来，
+         * 模型会收到两遍同样的问题。所以两处都调这一个函数。
+         */
+        internal fun userContentWithAttachments(
+            content: String,
+            rows: List<ChatAttachmentEntity>,
+        ): String {
+            val notes = attachmentNotes(rows) ?: return ContextManager.clip(content)
+            // 正文先按同一条规则裁剪再拼说明：`toMessage()` 那边也是「裁剪后再拼」。
+            // 两边裁剪位置只要不同，拼出来的字符串就不相等，
+            // 而「有图时本轮提问在 history 里的副本」正是靠字符串相等来认的。
+            val body = ContextManager.clip(content)
+            return if (body.isBlank()) notes else body + "\n\n" + notes
+        }
+
+        /** 一组附件在请求里的说明；没有可说的附件（空列表/读不到路径）时返回 null */
+        internal fun attachmentNotes(rows: List<ChatAttachmentEntity>): String? =
+            rows
+                .mapNotNull { it.describeForModel() }
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString("\n")
+
+        /**
+         * 附件在请求里怎么描述 —— **只给看着有用的信息**。
+         *
+         * ### 三种情况说的是三种事实，不能混
+         * 1. **正文已经给出**（文本类）：直接附上内容，并说清有没有截断。
+         * 2. **图已经给出**（图片、PDF 渲染页）：告诉模型「你看到的图就是它」，
+         *    否则它会以为自己只知道文件名，然后要求用户再发一次。
+         * 3. **内容没给**（视频、压缩包、Word 等）：明说读不到。
+         *    假装能看到的话，模型会编一段「我看到这个视频里……」的回答。
+         *
+         * 资源柜来源额外给出库内路径：工具契约是隐性契约
+         * （`read_cabinet_file` 收的是同一个 path），写错一个字模型就查不到。
+         */
+        private fun ChatAttachmentEntity.describeForModel(): String? {
+            val body =
+                text?.takeIf { it.isNotBlank() }?.let { content ->
+                    "[附件] $name（文本文件，${formatSizeForModel(size)}，内容如下）：\n```\n$content\n```"
+                }
+            if (body != null) return body
+            val path = relativePath
+            return when {
+                kind == ChatAttachmentEntity.KIND_IMAGE ->
+                    if (path != null) {
+                        "[附件] $name（资源柜里的图片，库内路径：$path；这张图已经随消息发给你，你可以直接看到）"
+                    } else {
+                        "[附件] $name（图片已随这条消息发给你，你可以直接看到）"
+                    }
+                isPdf(this) ->
+                    "[附件] $name（PDF，${formatSizeForModel(size)}）：" +
+                        "已把前 $MAX_PDF_PAGES 页渲染成图片随消息发给你，" +
+                        "你看到的是**页面的图像**，后面的页没有给。"
+                path != null &&
+                    kind == ChatAttachmentEntity.KIND_FILE ->
+                    "[附件] $name（资源柜里的文件，库内路径：$path，${formatSizeForModel(size)}；" +
+                        "要读内容请调用 read_cabinet_file）"
+                path != null ->
+                    "[附件] $name（资源柜里的文件，库内路径：$path，${formatSizeForModel(size)}）"
+                else ->
+                    "[附件] $name（${formatSizeForModel(size)}）。" +
+                        "它的内容没有随消息发给你，你无法直接读取。" +
+                        "如果用户需要你分析它，请说明需要先把它放进资源柜。"
+            }
+        }
+
+        /** 附件大小的人话（给模型看的，不追求精度） */
+        private fun formatSizeForModel(bytes: Long): String =
+            when {
+                bytes <= 0L -> "大小未知"
+                bytes < 1024L -> "$bytes 字节"
+                bytes < 1024L * 1024L -> "${bytes / 1024} KB"
+                bytes < 1024L * 1024L * 1024L -> "${bytes / (1024L * 1024L)} MB"
+                else -> "${bytes / (1024L * 1024L * 1024L)} GB"
+            }
+
+        /**
+         * 是不是「有可读正文」的文件。
+         *
+         * 判定看**扩展名或 MIME**：系统选择器给的 MIME 有时是
+         * `application/octet-stream`（伪装的 txt、或没有类型的代码文件），
+         * 只认 MIME 会把这些当成二进制；反过来只认扩展名，
+         * 相册里那种没有后缀的文本文件又会被漏掉。两条都试。
+         */
+        private fun isTextish(
+            name: String,
+            mime: String?,
+        ): Boolean {
+            if (com.dhhxfggg.pjm.domain.util.FileUtils
+                    .isTextFile(name)
+            ) {
+                return true
+            }
+            val m = mime?.lowercase() ?: return false
+            return m.startsWith("text/") || m == "application/json" || m == "application/xml"
+        }
+
+        /**
          * 问一次模型。
          *
          * 与 [send] 的区别：**用户消息已经在库里了**。
@@ -370,8 +653,7 @@ class ChatService
          */
         private suspend fun ask(
             sessionId: String,
-            imageBytes: ByteArray? = null,
-            imageMimeType: String? = null,
+            inputImages: List<ToolImage> = emptyList(),
             /** 本轮的用户提问；有图时要随图合并成同一条消息 */
             currentText: String? = null,
             beforeId: Long = 0L,
@@ -458,8 +740,7 @@ class ChatService
                             buildRequest(
                                 sessionId = sessionId,
                                 streak = streak,
-                                imageBytes = if (round == 1) imageBytes else null,
-                                imageMimeType = if (round == 1) imageMimeType else null,
+                                inputImages = if (round == 1) inputImages else emptyList(),
                                 currentText = if (round == 1) currentText else null,
                                 contextWindow = contextWindow,
                                 beforeId = beforeId,
@@ -906,8 +1187,7 @@ class ChatService
         private suspend fun buildRequest(
             sessionId: String,
             streak: RepeatStreak? = null,
-            imageBytes: ByteArray? = null,
-            imageMimeType: String? = null,
+            inputImages: List<ToolImage> = emptyList(),
             /** 本轮的用户提问；有图时它必须随图走**同一条**消息 */
             currentText: String? = null,
             /** 只用 id 小于它的历史；0 = 不限（重新生成时排除旧回答） */
@@ -963,7 +1243,14 @@ class ChatService
                     packed.summary?.let {
                         add(AiMessage(role = AiTurn.ROLE_USER, content = it))
                     }
-                    packed.items.forEach { add(it.toMessage()) }
+                    // 附件说明按消息 id 挂回去：模型要知道用户发过哪些文件，
+                    // 而库里那段正文是干净的（气泡里显示的是用户说的话）。
+                    val attachNotes =
+                        chatDao
+                            .attachmentsOfSession(sessionId)
+                            .groupBy { it.messageId }
+                            .mapValues { (_, rows) -> attachmentNotes(rows) }
+                    packed.items.forEach { add(it.toMessage(attachNotes[it.id])) }
                     // 工具取回的图：作为一条独立的多模态 user 消息附在最后，
                     // 让模型在看到工具文本结果的同时真正"看见"图片。
                     // 用 user 而非 tool 角色：OpenAI 协议的 tool 消息 content 是纯文本，
@@ -998,14 +1285,13 @@ class ChatService
                 task = AiTask.QA,
                 prompt = PersonaComposer.compose(base, persona),
                 history = messages,
-                // 本轮提问：**有图时必须随图一起走**，见下方 inputImage 的说明。
+                // 本轮提问：**有图时必须随图一起走**，见下方 inputImages 的说明。
                 // 无图时留空 —— 这条消息已经在 history 里了，再设一次会重复。
-                inputText = currentText?.takeIf { imageBytes != null },
+                inputText = currentText?.takeIf { inputImages.isNotEmpty() },
                 // 图片走**单独的字段**，不塞进 history：
                 // 它是「这一轮的输入」，回喂历史时不需要重复带上那张图
                 // （多模态图片很贵，而且模型已经看过并写进了回答）。
-                inputImage = imageBytes,
-                inputMimeType = imageMimeType,
+                inputImages = inputImages,
             )
         }
 
@@ -1049,6 +1335,29 @@ class ChatService
 
             /** 工具调用轮次上限 */
             const val MAX_TOOL_ROUNDS = 4
+
+            /**
+             * 单个文本附件内联进请求的字节上限。
+             *
+             * 64 KB ≈ 三万字：一篇长文档/一份源码够用，又不会把上下文一次吃光。
+             * 超过只发前面这一部分，并在正文末尾注明被截断 ——
+             * 模型必须知道自己看到的是节选，否则它会按「全文」下结论。
+             */
+            internal const val TEXT_INLINE_BYTES = 64 * 1024
+
+            /** 截断标记（会原样出现在正文末尾） */
+            private const val TRUNCATED_MARK = "\n\n…（这个文件太长，只发送了前面一部分）"
+
+            /**
+             * 一次请求最多带几张图。
+             *
+             * 图片 token 很贵：一张 1600px 的图按千级 token 算。
+             * 8 张已经是「一次能看的东西」的上限，再多用户付的账单会失控。
+             */
+            internal const val MAX_VISION_IMAGES = 8
+
+            /** PDF 最多渲染几页 */
+            internal const val MAX_PDF_PAGES = 5
 
             /** 日志标签 */
             private const val TAG = "ChatService"
@@ -1215,10 +1524,21 @@ fun ChatMessageEntity.toTurn(): AiTurn {
  * 裁到 [ContextManager.MAX_MESSAGE_CHARS] 并**如实说明被裁过**，
  * 模型才知道自己看到的是节选，而不是完整内容。
  */
-fun ChatMessageEntity.toMessage(): AiMessage =
-    AiMessage(
+fun ChatMessageEntity.toMessage(attachmentNote: String? = null): AiMessage {
+    // 正文先裁、后拼附件说明：与 `ChatService.userContentWithAttachments`
+    // 的顺序必须一致，否则「有图时本轮提问的 history 副本」认不出来，模型会收到两遍。
+    val clipped = ContextManager.clip(content)
+    val merged =
+        if (attachmentNote.isNullOrBlank()) {
+            clipped
+        } else if (clipped.isBlank()) {
+            attachmentNote
+        } else {
+            clipped + "\n\n" + attachmentNote
+        }
+    return AiMessage(
         role = role,
-        content = ContextManager.clip(content),
+        content = merged,
         toolCallId = toolCallId,
         // 工具名要带上：装配请求时靠它给合成的 assistant tool_calls 填 function 名
         toolName = toolName,
@@ -1226,6 +1546,7 @@ fun ChatMessageEntity.toMessage(): AiMessage =
         // 否则 DeepSeek 思考模式直接 400。界面折叠展示只是顺带的用途。
         reasoning = reasoning,
     )
+}
 
 /**
  * 数据库行 → 摘要行。

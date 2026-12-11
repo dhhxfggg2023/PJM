@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PJM</string>
 
@@ -276,6 +276,21 @@
     <string name="reader_settings_preview_text2">字距、行距与首行缩进都会立刻反映在这段文字上，不必退出设置再回来。</string>
     <string name="chat_pick_from_album">从相册选</string>
     <string name="chat_pick_from_cabinet">从资源柜选</string>
+    <string name="chat_pick_file">从文件选</string>
+    <string name="chat_attachment_title">加附件</string>
+    <string name="chat_attachment_confirm">发送 %1$d 个</string>
+    <string name="chat_attachment_all">全部</string>
+    <string name="chat_attachment_search">搜索文件名</string>
+    <string name="chat_attachment_picker_empty">这里没有可发送的文件</string>
+    <string name="chat_attachment_remove">移除</string>
+    <string name="chat_attachment_read_failed">有附件读不出来，已跳过</string>
+    <string name="chat_attachment_too_large">文件太大（超过 32MB），请从资源柜发</string>
+    <string name="chat_attachment_unsupported">这种文件 AI 读不了，没有加进来</string>
+    <string name="chat_attachment_missing">文件已失效</string>
+    <string name="chat_attachment_play">播放</string>
+    <string name="chat_attachment_pause">暂停</string>
+    <string name="chat_attachment_play_video">播放视频</string>
+    <string name="chat_attachment_open_player">打开播放器</string>
     <string name="chat_cabinet_image_empty">资源柜里还没有图片</string>
     <string name="chat_cabinet_image_end">已经到底了</string>
     <string name="chat_image_pending">待发送的图片</string>
@@ -324,23 +339,20 @@
     <string name="ai_key_saved">API Key 已保存</string>
     <string name="ai_key_save_failed">API Key 保存失败</string>
     <string name="ai_group_permission">授权范围</string>
-    <string name="ai_desc_permission_intro">按后果分四档。开关打开即授权，AI 直接执行，不会再弹卡片问你；关掉的一档等于不存在，AI 会收到拒绝说明。随时可在这里开关。</string>
-    <string name="ai_allow_read">读取你的文件</string>
-    <string name="ai_allow_modify">修改数据</string>
-    <string name="ai_desc_allow_read">文件清单、正文、诊断日志。打开后 AI 可直接读取，不再逐次询问。</string>
-    <string name="ai_desc_allow_modify">改设置、改显示名、写回文件。打开后 AI 可直接执行，不再逐次询问。</string>
-    <string name="ai_allow_delete">删除与系统操作</string>
-    <string name="ai_desc_allow_delete">删除文件、备份、导出、清缓存。这一档不可逆，打开即授权 AI 直接执行。</string>
-    <string name="ai_allow_search">联网搜索</string>
-    <string name="ai_desc_allow_search">让 AI 上网查资料、读网页。检索词由它自己拟，可能带上你刚才聊的内容；打开即授权，不再逐次询问。</string>
-    <!-- 「执行前问一次」：上面四个开关是上限，这一组决定开着时要不要问 -->
-    <string name="ai_desc_ask_intro">开着不等于随时可以做。下面这几项决定 AI 执行前要不要问你一次。</string>
-    <string name="ai_ask_before_read">读取前问一次</string>
-    <string name="ai_desc_ask_before_read">AI 读你的文件内容前先问你。关掉就是直接读。</string>
-    <string name="ai_ask_before_modify">改动前问一次</string>
-    <string name="ai_desc_ask_before_modify">AI 改设置或改数据前先问你。关掉就是直接改。</string>
-    <string name="ai_ask_before_search">联网前问一次</string>
-    <string name="ai_desc_ask_before_search">AI 联网查询前先问你。关掉就是直接查。</string>
+    <string name="ai_perm_intro">每一档三选一：「允许」= AI 直接做，不再问你；「每次询问」= 每次执行前弹一张卡片等你点；「拒绝」= 这条路不存在，AI 会收到一句拒绝理由。新装应用时四档全部是「拒绝」，用哪项就开哪项。</string>
+    <string name="ai_perm_read_title">读取你的数据</string>
+    <string name="ai_perm_read_desc">文件清单、正文、图片、诊断日志、当前设置。允许时 AI 可直接读取；每次询问时读之前会弹卡；拒绝时它只能和你聊天，看不到库里任何东西。</string>
+    <string name="ai_perm_modify_title">修改数据</string>
+    <string name="ai_perm_modify_desc">改文件名、改设置（主题、壁纸、缩放）、写入内容。允许时直接改；每次询问时改之前会弹卡；拒绝时它动不了任何设置。</string>
+    <string name="ai_perm_delete_title">删除文件</string>
+    <string name="ai_perm_delete_desc">从资源柜里删掉文件，删了找不回来。所以这一档没有「允许」：要删就逐次问你，或者彻底拒绝。</string>
+    <string name="ai_perm_search_title">联网</string>
+    <string name="ai_perm_search_desc">搜索、打开网页。检索词由 AI 自己拟，可能带上你刚聊的内容。允许时直接查；每次询问时查之前弹卡；拒绝时它不能上网。</string>
+    <string name="ai_perm_send_title">把内容发到本机之外</string>
+    <string name="ai_perm_send_desc">不在授权范围内，固定拒绝：要外发必须每次明示目标主机，不能用一个开关一直放开。</string>
+    <string name="ai_perm_reset">恢复默认授权</string>
+    <string name="ai_perm_reset_desc">四档全部回到「拒绝」，也就是刚装好应用时的状态。</string>
+    <string name="ai_perm_reset_done">授权已恢复为全部拒绝</string>
 
     <!-- 联网搜索配置 -->
     <string name="ai_search_group">联网搜索</string>

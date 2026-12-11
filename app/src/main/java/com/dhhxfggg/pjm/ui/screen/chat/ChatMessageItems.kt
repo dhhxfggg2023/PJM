@@ -1,4 +1,4 @@
-﻿package com.dhhxfggg.pjm.ui.screen.chat
+package com.dhhxfggg.pjm.ui.screen.chat
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -59,6 +59,7 @@ import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.chatSp
+import com.dhhxfggg.pjm.ui.viewmodel.AttachmentUi
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 
 /**
@@ -107,6 +108,12 @@ internal fun MessageBubble(
     onCopyCode: (String) -> Unit = {},
     /** 按文件名读一张聊天附图的字节；库里只存文件名，字节要按需读 */
     onLoadImage: suspend (String) -> ByteArray? = { null },
+    /** 这条消息带的附件（已解析好：库内文件实体 / 本地文件都在里面） */
+    attachments: List<AttachmentUi> = emptyList(),
+    /** 气泡内音频播放器（整页一个，见 ChatAudioController） */
+    audio: ChatAudioController? = null,
+    /** 点开一个附件（全屏查看/播放） */
+    onOpenAttachment: (AttachmentUi) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     when (message.role) {
@@ -124,27 +131,37 @@ internal fun MessageBubble(
                     color = scheme.primaryContainer,
                 ) {
                     Column {
-                        // 图片随消息一起显示：只显示文字的话，用户回头翻历史时
-                        // 会看到「这个问题在问什么？」—— 提问的图才是主体，
-                        // 文字往往只是一句「这是什么」。
-                        //
-                        // 字节按需读（库里只存文件名）：列表里大部分消息的图
-                        // 根本不会被画出来，提前全读进内存纯属浪费。
-                        message.imagePath?.let { name ->
-                            val bytes by produceState<ByteArray?>(initialValue = null, name) {
-                                value = onLoadImage(name)
-                            }
-                            bytes?.let {
-                                AsyncImage(
-                                    model = it,
-                                    contentDescription = stringResource(R.string.chat_image_sent),
-                                    contentScale = ContentScale.Crop,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 220.dp)
-                                            .clip(AppShapes.inner),
-                                )
+                        // 附件在上、文字在下：用户发图时那句话往往只是「这是什么」，
+                        // 图才是主体。反过来读起来像「先解释一句，再附图」。
+                        if (attachments.isNotEmpty() && audio != null) {
+                            MessageAttachments(
+                                attachments = attachments,
+                                audio = audio,
+                                iconPack = iconPack,
+                                onOpen = onOpenAttachment,
+                                onOpenPlayer = onOpenAttachment,
+                            )
+                        }
+                        // v27 之前的历史消息只有 imagePath、没有附件行 —— 迁移已经把
+                        // 它们转成了附件，这一支只为「迁移之后才产生、但没走附件」的
+                        // 极端数据兜底：不画的话那张图会永远看不到。
+                        if (attachments.isEmpty()) {
+                            message.imagePath?.let { name ->
+                                val bytes by produceState<ByteArray?>(initialValue = null, name) {
+                                    value = onLoadImage(name)
+                                }
+                                bytes?.let {
+                                    AsyncImage(
+                                        model = it,
+                                        contentDescription = stringResource(R.string.chat_image_sent),
+                                        contentScale = ContentScale.Crop,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 220.dp)
+                                                .clip(AppShapes.inner),
+                                    )
+                                }
                             }
                         }
                         if (message.content.isNotBlank()) {

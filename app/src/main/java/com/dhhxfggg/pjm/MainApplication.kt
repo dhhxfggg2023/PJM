@@ -18,9 +18,12 @@ import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import coil3.video.VideoFrameDecoder
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.data.db.ChatDao
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
+import com.dhhxfggg.pjm.debug.DebugChatSimEntry
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
+import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityBootstrap
@@ -127,6 +130,12 @@ class MainApplication :
         fun capabilityBootstrap(): CapabilityBootstrap
 
         fun aiToolRegistry(): AiToolRegistry
+
+        /** 聊天记录（调试版的模拟对话直接往里写） */
+        fun chatDao(): ChatDao
+
+        /** 聊天附件的字节存储（模拟对话要造一张真实的图） */
+        fun chatAttachmentStore(): ChatAttachmentStore
     }
 
     /**
@@ -229,6 +238,14 @@ class MainApplication :
                 )
             }
         }.onFailure { e -> PjmLogger.w("MainApplication", "能力包装配失败（AI 没有可用工具）: ${e.message}") }
+
+        // 调试版：首次启动写入一段覆盖全部消息形态的模拟对话（release 变体是空实现）。
+        // 放在能力包装配之后：它要往数据库写附件行，而那些行引用的库内文件
+        // 只有在「填充过示例数据」时才存在 —— 不存在时模拟器自己会跳过那几条。
+        if (!isUnitTest) {
+            runCatching { DebugChatSimEntry.seedIfNeeded(this) }
+                .onFailure { e -> PjmLogger.w("MainApplication", "模拟对话写入失败: ${e.message}") }
+        }
 
         // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）
         try {

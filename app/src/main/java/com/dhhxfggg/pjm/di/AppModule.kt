@@ -12,6 +12,8 @@ import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.data.repository.FileRepositoryImpl
 import com.dhhxfggg.pjm.domain.ai.AiEngine
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.ai.AndroidCabinetFileLocator
+import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
 import com.dhhxfggg.pjm.domain.ai.RegistryAiEngine
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
 import dagger.Binds
@@ -32,6 +34,17 @@ abstract class AppModule {
     @Binds
     @Singleton
     abstract fun bindFileRepository(fileRepositoryImpl: FileRepositoryImpl): FileRepository
+
+    /**
+     * 「库内相对路径 → 磁盘文件」的定位器。
+     *
+     * 接口是为了让领域层（聊天附件要读正文、渲染 PDF 页）不必持有 Context；
+     * 实现是唯一知道「路径怎么拼」的地方（CabinetManager）。
+     * 必须显式 @Binds：构造注入只让**实现**可注入，接口本身仍然没有绑定。
+     */
+    @Binds
+    @Singleton
+    abstract fun bindCabinetFileLocator(locator: AndroidCabinetFileLocator): CabinetFileLocator
 
     /**
      * 把 [RegistryAiEngine] 绑定到 [AiEngine] 接口。

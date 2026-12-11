@@ -20,6 +20,20 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
+ * 授权范围的四个能力域。
+ *
+ * 单独定义而不是直接传 `when` 分支字符串：调用方（设置页）与状态层
+ * 必须对「有哪几档」有一致的认知。散成字符串时，页面里写错一个字
+ * 不会编译失败，只会表现为「点了没反应」。
+ */
+enum class PermissionScope {
+    Read,
+    Modify,
+    Delete,
+    Search,
+}
+
+/**
  * AI 设置页的状态层。
  *
  * ### 这一页管四份配置，四个所有者
@@ -126,39 +140,29 @@ class AiSettingsViewModel
             viewModelScope.launch { refreshSessionCount() }
         }
 
-        /** 改「允许读取文件与日志」 */
-        fun setAllowRead(allow: Boolean) {
-            updatePolicy { it.copy(allowRead = allow) }
+        /** 改一档授权（允许 / 每次询问 / 拒绝） */
+        fun setAccess(
+            scope: PermissionScope,
+            access: AgentPolicy.Access,
+        ) {
+            updatePolicy { policy ->
+                when (scope) {
+                    PermissionScope.Read -> policy.copy(read = access)
+                    PermissionScope.Modify -> policy.copy(modify = access)
+                    PermissionScope.Delete -> policy.copy(delete = access)
+                    PermissionScope.Search -> policy.copy(search = access)
+                }
+            }
         }
 
-        /** 改「允许修改数据」 */
-        fun setAllowModify(allow: Boolean) {
-            updatePolicy { it.copy(allowModify = allow) }
-        }
-
-        /** 改「允许删除与系统操作」 */
-        fun setAllowDelete(allow: Boolean) {
-            updatePolicy { it.copy(allowDelete = allow) }
-        }
-
-        /** 改「允许联网搜索」 */
-        fun setAllowSearch(allow: Boolean) {
-            updatePolicy { it.copy(allowSearch = allow) }
-        }
-
-        /** 改「读取前问一次」 */
-        fun setAskBeforeRead(ask: Boolean) {
-            updatePolicy { it.copy(askBeforeRead = ask) }
-        }
-
-        /** 改「改动前问一次」 */
-        fun setAskBeforeModify(ask: Boolean) {
-            updatePolicy { it.copy(askBeforeModify = ask) }
-        }
-
-        /** 改「联网前问一次」 */
-        fun setAskBeforeSearch(ask: Boolean) {
-            updatePolicy { it.copy(askBeforeSearch = ask) }
+        /**
+         * 恢复默认授权：四档全部拒绝。
+         *
+         * 默认值就是「全关」，所以「恢复默认」等于「把 AI 收回笼子里」——
+         * 这个动作永远朝着更安全的方向，不需要二次确认。
+         */
+        fun resetPolicy() {
+            updatePolicy { AgentPolicy() }
         }
 
         /**

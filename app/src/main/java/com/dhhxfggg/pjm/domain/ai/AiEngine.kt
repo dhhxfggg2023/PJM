@@ -101,6 +101,16 @@ data class AiRequest(
     val inputText: String? = null,
     val inputImage: ByteArray? = null,
     val inputMimeType: String? = null,
+    /**
+     * 本轮**额外的**图片输入（聊天附件里的多张图、PDF 渲染页）。
+     *
+     * ### 为什么与 [inputImage] 并存
+     * [inputImage] 是「那一张」的历史协议位，已有调用点（阅读器、工具回喂）
+     * 都在用它；多图是后加的。装配请求时两者会被**合并成同一条**多模态消息
+     * （见 `RemoteAiProvider.buildMessages`），所以对模型而言没有区别 ——
+     * 拆成两条会让模型以为用户分两次发了图。
+     */
+    val inputImages: List<ToolImage> = emptyList(),
     val maxOutputChars: Int = 4096,
 ) {
     // data class 的 equals/hashCode 对 ByteArray 按引用比较，
@@ -114,6 +124,7 @@ data class AiRequest(
             inputText == other.inputText &&
             inputMimeType == other.inputMimeType &&
             maxOutputChars == other.maxOutputChars &&
+            inputImages == other.inputImages &&
             (inputImage?.contentEquals(other.inputImage) ?: (other.inputImage == null))
     }
 
@@ -124,13 +135,14 @@ data class AiRequest(
         result = 31 * result + (inputText?.hashCode() ?: 0)
         result = 31 * result + (inputMimeType?.hashCode() ?: 0)
         result = 31 * result + maxOutputChars
+        result = 31 * result + inputImages.hashCode()
         result = 31 * result + (inputImage?.contentHashCode() ?: 0)
         return result
     }
 
     /** 这条请求是否携带图片（本轮输入图，或历史里工具取回的图） */
     val hasImages: Boolean
-        get() = inputImage?.isNotEmpty() == true || history.any { it.images.isNotEmpty() }
+        get() = inputImage?.isNotEmpty() == true || inputImages.isNotEmpty() || history.any { it.images.isNotEmpty() }
 
     /**
      * 去掉所有图片、并追加一段说明后的请求。

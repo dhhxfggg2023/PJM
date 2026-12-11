@@ -33,7 +33,7 @@ import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
 
 /**
- * 图片来源面板：贴在输入卡**正上方**，从卡片里长出来。
+ * 附件来源面板：贴在输入卡**正上方**，从卡片里长出来。
  *
  * ### 为什么不用 DropdownMenu
  * 它是「浮在锚点旁边的小菜单」，而锚点是一张占了整行的输入卡 ——
@@ -45,16 +45,20 @@ import com.dhhxfggg.pjm.ui.theme.PjmStroke
  * 把内容顶出来，收起时缩回去。动画参数取自 [com.dhhxfggg.pjm.ui.theme.PjmMotion]，
  * 与底栏胶囊、卡片描边是同一套节奏。
  *
- * ### 为什么只有两项
- * 相册与资源柜是这个应用里**仅有的**两个图片来源：没有相机权限流程，
- * 也没有「最近照片」列表（那要读媒体库权限）。列一堆点了会失败或会要权限的入口，
- * 比只给两个真能用的差。
+ * ### 为什么是这三个入口
+ * 三个入口对应三种**完全不同的存储语义**，不是三种界面：
+ *  - 相册：图片复制一份进聊天私有目录（相册 URI 出了这个进程就失效）；
+ *  - 文件：系统选择器里的文档，同样复制一份（AI 能读的那些类型）；
+ *  - 资源柜：**一个字节都不复制**，只记库内路径，点开就是库里的那份。
+ * 只给用户一个「加附件」而不区分来源的话，用户永远不知道自己发出去的东西
+ * 会不会占双份空间、删聊天时会不会连库里的一起删掉。
  */
 @Composable
 internal fun ChatAttachmentPanel(
     visible: Boolean,
     iconPack: IconPack,
     onPickAlbum: () -> Unit,
+    onPickFile: () -> Unit,
     onPickCabinet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -81,7 +85,7 @@ internal fun ChatAttachmentPanel(
         ) {
             Column(modifier = Modifier.padding(PjmSpacing.CardPadding)) {
                 Text(
-                    text = stringResource(R.string.chat_image_source_title),
+                    text = stringResource(R.string.chat_attachment_title),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -92,7 +96,7 @@ internal fun ChatAttachmentPanel(
                     AttachmentOption(
                         icon = {
                             Icon(
-                                imageVector = iconPack.actionImage,
+                                imageVector = iconPack.catImages,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(PjmIconSize.Card),
@@ -105,7 +109,20 @@ internal fun ChatAttachmentPanel(
                     AttachmentOption(
                         icon = {
                             Icon(
-                                imageVector = iconPack.catImages,
+                                imageVector = iconPack.catTexts,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(PjmIconSize.Card),
+                            )
+                        },
+                        label = stringResource(R.string.chat_pick_file),
+                        onClick = onPickFile,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AttachmentOption(
+                        icon = {
+                            Icon(
+                                imageVector = iconPack.catOthers,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(PjmIconSize.Card),

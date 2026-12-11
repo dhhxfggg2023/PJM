@@ -3,135 +3,88 @@ package com.dhhxfggg.pjm.domain.ai.gate
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 
 /**
- * 授权范围：每个动作类别一个档位。
+ * 授权范围：每个能力域一个档位。
  *
- * ### 三个档位
- * - [Verdict.Silent]：静默执行（用户已经授权这类操作）
- * - [Verdict.Ask]：执行前问一次（用户当场决定）
- * - [Verdict.Reject]：拒绝（这条路彻底封死）
+ * ### 三档，而不是「开 / 关」两个开关
  *
- * ### 为什么要三档而不是「允许 / 拒绝」两档
- *
- * 两档模型里，「允许」= 静默执行、「拒绝」= 不做。
- * 于是「允许 AI 改设置」就意味着「AI 随时能改设置，不问」。
- * 而「允许 AI 删文件」意味着「AI 说删就删」——
+ * 两档模型里「允许」= 静默执行，「拒绝」= 不做。于是「允许 AI 改设置」就意味着
+ * 「AI 随时能改设置，不问」，「允许 AI 删文件」意味着「AI 说删就删」——
  * 一个能删你文件的 AI，不该由一个布尔开关就交出全部权限。
  *
  * 业界共识也是三档：Claude Code 的 deny/ask/allow、
- * Codex 的 sandbox×approval 两个正交轴、MCP 的四个 tool annotation。
- * 它们都承认「要问 / 不问 / 不能做」是**三个不同状态**。
+ * Codex 的 sandbox × approval、MCP 的 tool annotations。
+ * 「允许 / 每次询问 / 拒绝」确实是三个不同的状态，而不是某个开关的两种表现。
  *
- * ### 默认档位按「最坏后果」定
+ * ### 默认全关（这是产品规则，不是随口定的）
+ * 新装应用时四档全部 [Access.Deny]：
+ *  - 用户没主动授予之前，AI 连「列一下资源柜」都做不了，只能纯聊天；
+ *  - 每一项能力都必须在设置里**被明确打开**，而不是装完就悄悄开着。
  *
- * | 档位 | 覆盖 | 为什么这样定 |
- * |---|---|---|
- * | Silent | 读元数据、读内容 | 读了不改，最坏是隐私；用户开了「允许读」就是想让它能查 |
- * | Ask | 改设置、写数据、联网 | 可逆或有明确外部动作，值得问一句 |
- * | Ask（永远） | 删文件、系统操作 | 不可逆；这一档**不参与**「本会话内允许」 |
- * | Reject | 外发内容 | 必须每次明示目标主机，不是能一直打开的开关 |
+ * 一条推论：默认值不能靠「界面初始为关」来体现，必须写在**数据层**这里。
+ * 否则换个入口读出来的默认值又不一样（这个坑真的踩过：设置页显示关着，
+ * 闸门却按 true 裁决）。
  *
- * ### 「开关」与「档位」的关系
- *
- * 设置页的四个开关现在管的是**上限**：开关关掉 = 该类别一律拒绝；
- * 开关打开 = 该类别至少可以是 Ask（默认档位）。
- * 用户可以在设置里把某类从 Ask 改成 Silent（「以后别问了」），
- * 也可以在提议卡上临时选「本会话内允许」。
+ * ### 删除与系统操作永远不给「允许」
+ * 它们是不可逆的：删掉的容器、清掉的数据恢复不回来。
+ * 所以这一档只有「每次询问 / 拒绝」两种合法值，
+ * 即使存储里被写成 [Access.Allow]（旧版本数据、手改配置），
+ * [decisionFor] 也会把它降级成「每次询问」—— 不变量要由裁决处兜住，
+ * 而不是指望每个写入方都记得。
  */
 data class AgentPolicy(
-    /** 允许 AI 读你的文件（元数据、正文、日志）；false = 一律拒绝 */
-    val allowRead: Boolean = true,
-    /** 允许 AI 改动数据（设置、显示名、入库）；false = 一律拒绝 */
-    val allowModify: Boolean = true,
-    /** 允许 AI 删除文件或做系统级操作；false = 一律拒绝 */
-    val allowDelete: Boolean = true,
-    /** 允许 AI 联网搜索与读网页；false = 一律拒绝 */
-    val allowSearch: Boolean = true,
-    /**
-     * 读类操作要不要问一次。
-     *
-     * 默认 false（静默）：用户开了「允许读」就是想让它能查东西，
-     * 每读一个文件弹一次卡会把这项能力变得没法用。
-     */
-    val askBeforeRead: Boolean = false,
-    /**
-     * 改动类操作要不要问一次。
-     *
-     * 默认 true：改名、换设置这类动作可逆，但用户不一定想被 AI 随手改。
-     */
-    val askBeforeModify: Boolean = true,
-    /**
-     * 联网类操作要不要问一次。
-     *
-     * 默认 true：联网会把内容发出去，用户有权知道。
-     */
-    val askBeforeSearch: Boolean = true,
-    /**
-     * 删除类操作要不要问一次。
-     *
-     * 默认 true，而且**永远**为 true —— 删除不可逆，这一档不参与
-     * 「本会话内允许」这类批量授权。
-     */
-    val askBeforeDelete: Boolean = true,
+    /** 读取你的数据：文件清单、正文、图片、日志、当前设置 */
+    val read: Access = Access.Deny,
+    /** 修改数据：改名、改设置（主题/壁纸/缩放）、写入内容 */
+    val modify: Access = Access.Deny,
+    /** 删除文件与系统级操作；只接受 [Access.Ask] / [Access.Deny] */
+    val delete: Access = Access.Deny,
+    /** 联网：搜索与读网页 */
+    val search: Access = Access.Deny,
 ) {
     /**
      * 这个策略对某类动作的裁决档位。
      *
-     * 顺序：**拒绝优先**。开关关掉时不管 Ask 标志如何，一律拒绝 ——
+     * 顺序：**拒绝优先**。档位是 `Deny` 时不管别的什么标记，一律拒绝 ——
      * 「允许」是上限，不是「必须允许」。
      */
-    fun decisionFor(actionClass: AiActionClass): Verdict =
+    fun decisionFor(actionClass: AiActionClass): Access =
         when (actionClass) {
-            AiActionClass.READ_META, AiActionClass.READ_CONTENT ->
-                if (!allowRead) {
-                    Verdict.Reject
-                } else if (askBeforeRead) {
-                    Verdict.Ask
-                } else {
-                    Verdict.Silent
-                }
-
-            AiActionClass.SETTINGS, AiActionClass.WRITE_CONTENT ->
-                if (!allowModify) {
-                    Verdict.Reject
-                } else if (askBeforeModify) {
-                    Verdict.Ask
-                } else {
-                    Verdict.Silent
-                }
-
-            // 删除与系统操作：这一档永远逐次确认，不参与批量授权。
-            AiActionClass.DELETE, AiActionClass.SYSTEM ->
-                if (!allowDelete) {
-                    Verdict.Reject
-                } else {
-                    Verdict.Ask
-                }
-
-            AiActionClass.SEARCH ->
-                if (!allowSearch) {
-                    Verdict.Reject
-                } else if (askBeforeSearch) {
-                    Verdict.Ask
-                } else {
-                    Verdict.Silent
-                }
-
+            AiActionClass.READ_META, AiActionClass.READ_CONTENT -> read
+            AiActionClass.SETTINGS, AiActionClass.WRITE_CONTENT -> modify
+            // 不可逆：不允许静默执行
+            AiActionClass.DELETE, AiActionClass.SYSTEM -> if (delete == Access.Allow) Access.Ask else delete
+            AiActionClass.SEARCH -> search
             // 外发恒定拒绝：它必须每次明示目标主机，不是一个能一直打开的开关。
-            AiActionClass.SEND_OUT -> Verdict.Reject
+            AiActionClass.SEND_OUT -> Access.Deny
         }
 
-    /** 策略档位的裁决结果（与 PolicyGate.Decision 区分：这层只说「该走哪条路」） */
-    enum class Verdict {
-        /** 静默执行 */
-        Silent,
+    /** 这个策略下允许的动作类别（供界面展示「当前授权范围」用） */
+    fun allows(actionClass: AiActionClass): Boolean = decisionFor(actionClass) != Access.Deny
 
-        /** 执行前问一次 */
+    /**
+     * 四档的裁决值，按**危险程度**从高到低排列。
+     *
+     * 设置页按这个顺序排：先让人看到「最坏能造成什么」，
+     * 再往下是越来越无害的。反过来排会让删除落在最下面，
+     * 用户滚到那里时已经点完上面三项了。
+     */
+    fun ordered(): List<Access> = listOf(delete, modify, search, read)
+
+    /** 档位 */
+    enum class Access {
+        /** 允许：静默执行，不再弹确认 */
+        Allow,
+
+        /** 每次询问：执行前弹一张卡片，由用户当场决定 */
         Ask,
 
-        /** 拒绝 */
-        Reject,
-    }
+        /** 拒绝：这条路不存在，模型会收到一句拒绝理由 */
+        Deny,
+        ;
 
-    /** 这个策略下允许的动作类别（供界面展示「当前授权范围」用） */
-    fun allows(actionClass: AiActionClass): Boolean = decisionFor(actionClass) != Verdict.Reject
+        companion object {
+            /** 落库字符串 → 档位；认不出来的一律按「拒绝」（失败方向必须是关） */
+            fun parse(raw: String?): Access = entries.firstOrNull { it.name == raw } ?: Deny
+        }
+    }
 }

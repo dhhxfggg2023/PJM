@@ -13,6 +13,8 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
+import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
+import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
@@ -100,10 +102,10 @@ class ChatViewModelBusyTest {
         runBlocking {
             policyStore.save(
                 AgentPolicy(
-                    askBeforeRead = false,
-                    askBeforeModify = false,
-                    askBeforeSearch = false,
-                    askBeforeDelete = false,
+                    read = AgentPolicy.Access.Allow,
+                    modify = AgentPolicy.Access.Allow,
+                    search = AgentPolicy.Access.Allow,
+                    delete = AgentPolicy.Access.Deny,
                 ),
             )
         }
@@ -116,8 +118,13 @@ class ChatViewModelBusyTest {
                 personaStore = AiPersonaStore(context),
                 searchStore = SearchSettingsStore(context),
                 imageStore = ChatImageStore(context),
+                attachmentStore = ChatAttachmentStore(context),
+                cabinetFiles =
+                    object : CabinetFileLocator {
+                        override suspend fun locate(relativePath: String) = null
+                    },
             )
-        viewModel = ChatViewModel(service, AiProviderStore(context), AiPersonaStore(context))
+        viewModel = ChatViewModel(service, AiProviderStore(context), AiPersonaStore(context), db.fileDao())
     }
 
     @After

@@ -2,28 +2,19 @@ package com.dhhxfggg.pjm.ui.screen.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.ui.component.PjmChatComposer
@@ -75,55 +66,20 @@ internal fun ChatInputBar(
     onStop: () -> Unit,
     /** 生成中插话：用户输入了新内容时点它，取消当前生成并立即发送。null = 不支持插话 */
     onSendInterrupt: ((String) -> Unit)? = null,
-    /** 选一张图随消息发出去；null = 当前模型不支持看图，不显示按钮 */
-    onPickImage: (() -> Unit)? = null,
-    /** 图片来源面板是否展开（按钮点亮用） */
-    imagePanelOpen: Boolean = false,
-    /** 已选好、正等着随下一条消息发出去的图（缩略图 URL / 本地 URI） */
-    pendingImageUri: String? = null,
-    /** 撤掉待发送的图 */
-    onClearImage: () -> Unit = {},
+    /** 打开附件面板（相册 / 文件 / 资源柜）。附件本身由外层持有 */
+    onPickAttachment: (() -> Unit)? = null,
+    /** 附件面板是否展开（按钮点亮用） */
+    attachmentPanelOpen: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     // 生成中也要能输入插话：busy 时输入框仍可编辑。
     val inputEnabled = enabled || busy
-    // 有图也算能发：「只发一张图，不带字」是完全正常的用法 ——
-    // 用户拍张照问「这是什么」时，输入框就是空的。
-    val canSend = inputEnabled && (text.isNotBlank() || pendingImageUri != null)
+    // 能不能发：**输入框里有没有字不看这里** —— 附件由外层的待发送列表持有。
+    // 这一层只负责「按钮是否可点」，判定条件交给外层（见 ChatScreen.doSend）。
+    val canSend = inputEnabled || busy
     val interruptHandler = if (busy && text.isNotBlank()) onSendInterrupt else null
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // 待发送的图片预览：贴在输入框上方，带一个撤掉按钮。
-        // 不做成「发出去之后才知道发了什么」—— 图片是最容易选错的东西。
-        if (pendingImageUri != null) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = PjmSpacing.ScreenGutter, end = PjmSpacing.ScreenGutter, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AsyncImage(
-                    model = pendingImageUri,
-                    contentDescription = stringResource(R.string.chat_image_pending),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.chat_image_attached),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                PjmIconButton(
-                    icon = iconPack.actionClose,
-                    contentDescription = stringResource(R.string.chat_image_remove),
-                    onClick = onClearImage,
-                )
-            }
-        }
-
         // 当输入框为空且未在生成中时，显示快捷 Prompt 建议胶囊
         // —— 已按用户要求删除：不要「教用户怎么问」的东西。
 
@@ -145,18 +101,13 @@ internal fun ChatInputBar(
             busy = busy,
             canSend = canSend,
             onSend = {
-                val payload = text.trim()
-                // 只发一张图、不带字也是合法请求：判定条件是
-                // 「有字或有图」，不是「有字」。
-                if (payload.isNotEmpty() || pendingImageUri != null) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onTextChange("")
-                    onSend(payload)
-                }
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onTextChange("")
+                onSend(text.trim())
             },
             onStop = onStop,
-            onPickImage = onPickImage,
-            imageSlotActive = imagePanelOpen,
+            onPickAttachment = onPickAttachment,
+            attachmentSlotActive = attachmentPanelOpen,
             onSendInterrupt =
                 interruptHandler?.let { handler ->
                     {

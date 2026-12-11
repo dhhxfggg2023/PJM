@@ -50,6 +50,12 @@ interface IconPack {
     /** 停止生成（方块） */
     val actionStop: ImageVector
 
+    /** 播放（聊天里的视频封面、音频气泡） */
+    val actionPlay: ImageVector
+
+    /** 暂停（音频气泡正在播时） */
+    val actionPause: ImageVector
+
     /** 向下箭头（回到底部） */
     val actionChevronDown: ImageVector
 
@@ -160,6 +166,8 @@ object LucideIconPack : IconPack {
     override val actionImage = Lucide.Image
     override val actionNewChat = Lucide.SquarePen
     override val actionStop = Lucide.Square
+    override val actionPlay = Lucide.Play
+    override val actionPause = Lucide.Pause
     override val actionChevronDown = Lucide.ChevronDown
     override val actionExternalLink = Lucide.ExternalLink
     override val actionTestTube = Lucide.Stethoscope

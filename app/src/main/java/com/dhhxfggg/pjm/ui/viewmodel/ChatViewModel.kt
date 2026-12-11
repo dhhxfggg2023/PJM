@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.domain.ai.AiEndReason
@@ -11,6 +12,7 @@ import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +48,7 @@ class ChatViewModel
         private val chatService: ChatService,
         private val providerStore: AiProviderStore,
         private val personaStore: AiPersonaStore,
+        private val fileDao: FileDao,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -94,8 +97,7 @@ class ChatViewModel
          */
         private data class PendingSend(
             val text: String,
-            val imageBytes: ByteArray?,
-            val imageMimeType: String?,
+            val attachments: List<OutgoingAttachment>,
         )
 
         private var pendingSend: PendingSend? = null
@@ -224,6 +226,7 @@ class ChatViewModel
                         lastRounds = lastUsageMsg?.requestRounds?.takeIf { r -> r > 0 } ?: 1,
                     )
                 }
+                refreshAttachments(sessionId)
                 clearStreaming()
             }
         }
@@ -263,22 +266,21 @@ class ChatViewModel
          */
         fun send(
             text: String,
-            imageBytes: ByteArray? = null,
-            imageMimeType: String? = null,
+            attachments: List<OutgoingAttachment> = emptyList(),
         ) {
             val trimmed = text.trim()
-            // 只有图没有字也是合法请求，所以判定条件是「有字或有图」。
-            // 但两者都空时直接返回 —— 那是误触。
-            if (trimmed.isEmpty() && imageBytes == null) return
+            // 只发附件不写字也是合法请求，所以判定条件是「有字或有附件」。
+            // 两者都空时直接返回 —— 那是误触。
+            if (trimmed.isEmpty() && attachments.isEmpty()) return
 
             // 插话：生成中又发了一条 —— 记住最新这条，取消当前这轮，
             // 等它真正退出后由收尾逻辑消费这条插话。
             if (sendJob?.isActive == true || _state.value.isBusy) {
-                pendingSend = PendingSend(trimmed, imageBytes, imageMimeType)
+                pendingSend = PendingSend(trimmed, attachments)
                 sendJob?.cancel()
                 return
             }
-            launchRound(trimmed, imageBytes, imageMimeType)
+            launchRound(trimmed, attachments)
         }
 
         /**
@@ -291,8 +293,7 @@ class ChatViewModel
          */
         private fun launchRound(
             trimmed: String,
-            imageBytes: ByteArray?,
-            imageMimeType: String?,
+            attachments: List<OutgoingAttachment>,
         ) {
             _state.update { it.copy(isBusy = true, error = null, unavailable = null, endNote = null) }
             buffer.reset()
@@ -304,9 +305,9 @@ class ChatViewModel
                     // 先把用户消息显示出来：会话 id 可能还没有
                     var sessionId = _state.value.sessionId
                     if (sessionId == null) {
-                        // 纯图片消息没有文字，标题得给个说法 —— 否则会话列表里
+                        // 只发附件不写字的消息没有标题可言 —— 否则会话列表里
                         // 会出现一堆空白标题，用户完全分不清哪个是哪个。
-                        val created = chatService.createSession(trimmed.ifBlank { IMAGE_ONLY_LABEL })
+                        val created = chatService.createSession(trimmed.ifBlank { attachmentTitle(attachments) })
                         sessionId = created.id
                         _state.update { it.copy(sessionId = created.id) }
                         // 新会话：把「发送前选好的人格」补写进去。
@@ -321,8 +322,7 @@ class ChatViewModel
                         chatService.send(
                             sessionId = sessionId,
                             text = trimmed,
-                            imageBytes = imageBytes,
-                            imageMimeType = imageMimeType,
+                            attachments = attachments,
                             // 窗口随模型走：涨了能多带几轮，降了要提前压掉旧轮，
                             // 否则会撞服务端的 400（用户只看到「请求被拒绝」）。
                             contextWindow = _state.value.contextWindow,
@@ -388,13 +388,56 @@ class ChatViewModel
          */
         private suspend fun refreshMessages(sessionId: String) {
             _state.update { it.copy(messages = chatService.messages(sessionId)) }
+            refreshAttachments(sessionId)
         }
 
         /**
-         * 读一张聊天附图。
+         * 回读会话里的附件并**一次性解析**成界面能直接用的形状。
          *
-         * 界面拿到的是文件名，字节要在这里按需读 —— 见 `ChatImageStore` 的说明。
-         * 放到 IO 线程：列表随手一滚会同时要好几张，同步读会卡住主线程。
+         * 三件事各做一次：查附件（一条 join）、批量查库内文件（一条 IN）、
+         * 对本地附件做 stat（只有聊天自己存的那几份）。都与资源柜规模无关 ——
+         * 库里有几万个文件不影响这里，因为只用到了消息里出现过的路径。
+         */
+        private suspend fun refreshAttachments(sessionId: String) {
+            val byMessage = chatService.attachmentsOf(sessionId)
+            if (byMessage.isEmpty()) {
+                _state.update { it.copy(attachments = emptyMap()) }
+                return
+            }
+            val resolved =
+                withContext(Dispatchers.IO) {
+                    val paths =
+                        byMessage.values
+                            .asSequence()
+                            .flatten()
+                            .mapNotNull { it.relativePath }
+                            .toList()
+                    val cabinet =
+                        if (paths.isEmpty()) {
+                            emptyMap()
+                        } else {
+                            runCatching { fileDao.getFilesByPaths(paths) }
+                                .getOrDefault(emptyList())
+                                .associateBy { it.relativePath }
+                        }
+                    byMessage.mapValues { (_, list) ->
+                        list.map { att ->
+                            AttachmentUi(
+                                model = att,
+                                cabinetFile = att.relativePath?.let(cabinet::get),
+                                localFile = att.localName?.let(chatService::localAttachmentFile),
+                            )
+                        }
+                    }
+                }
+            _state.update { it.copy(attachments = resolved) }
+        }
+
+        /**
+         * 读一张聊天附图（v27 之前的消息）。
+         *
+         * 新消息的附件已经由 [refreshAttachments] 解析成文件，
+         * 这个入口只服务历史行与「重新生成」那条路径。
          */
         suspend fun imageOf(name: String): ByteArray? = withContext(Dispatchers.IO) { chatService.loadImage(name) }
 
@@ -536,7 +579,7 @@ class ChatViewModel
         private fun drainPendingSync() {
             val next = pendingSend ?: return
             pendingSend = null
-            launchRound(next.text, next.imageBytes, next.imageMimeType)
+            launchRound(next.text, next.attachments)
         }
 
         /** 到了发布间隔就发布一次 */
@@ -603,6 +646,14 @@ class ChatViewModel
             val sessionId: String? = null,
             /** 会话里的消息（**不含**正在流式的那条） */
             val messages: List<ChatMessageEntity> = emptyList(),
+            /**
+             * 消息附件：消息 id → 已解析好的附件（库内文件实体 / 本地文件都已取到）。
+             *
+             * 与 [messages] 分开存，是因为两者的生命周期不同：
+             * 消息是整段回读的，附件是**跟着消息一起回读但按需解析**的。
+             * 合成一个类型会让「没有附件的消息」也背上一次解析开销。
+             */
+            val attachments: Map<Long, List<AttachmentUi>> = emptyMap(),
             /** 是否在等待模型 */
             val isBusy: Boolean = false,
             /** 错误信息（面向用户） */
@@ -659,8 +710,19 @@ class ChatViewModel
             private const val END_NOTE_REASONING_ONLY = "模型把额度全花在思考上，没有生成正文。试试把思考强度调低，或再问一次。"
             private const val END_NOTE_MAX_STEPS = "AI 反复调用工具后已停止，这不是完整答案。可以基于已有信息继续追问。"
 
-            /** 纯图片消息（用户只发了图、没打字）的会话标题占位 */
-            private const val IMAGE_ONLY_LABEL = "图片"
+            /**
+             * 只发附件、没打字时的会话标题。
+             *
+             * 用**附件名**而不是「图片」这种类型词：会话列表里连着几个
+             * 「图片 / 图片 / 图片」，用户完全分不清哪个是哪个。
+             * 多个附件时取第一个的名字加个「等 N 个」。
+             */
+            private fun attachmentTitle(attachments: List<OutgoingAttachment>): String {
+                val first =
+                    attachments.firstOrNull()?.displayName?.takeIf { it.isNotBlank() }
+                        ?: return "附件"
+                return if (attachments.size > 1) "$first 等 ${attachments.size} 个" else first
+            }
 
             /**
              * 消息角色。

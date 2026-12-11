@@ -276,6 +276,16 @@ interface FileDao {
     @Query("DELETE FROM files")
     suspend fun clearAll()
 
+    /**
+     * 库里**真实存在**的分类（有文件才算）。
+     *
+     * 聊天附件的选择器要按分类筛选。列出七个固定分类的话，
+     * 用户点进「音频」发现是空的 —— 而他其实只是没有音频文件。
+     * 只列有内容的分类，每一个点进去都有东西。
+     */
+    @Query("SELECT DISTINCT category FROM files ORDER BY category")
+    suspend fun getDistinctCategories(): List<String>
+
     /** 分类到文件数的映射流 */
     @Query("SELECT category, COUNT(*) as count FROM files GROUP BY category")
     fun getCategoryCountsFlow(): Flow<

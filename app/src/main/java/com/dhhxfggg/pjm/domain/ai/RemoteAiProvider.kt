@@ -1171,12 +1171,23 @@ internal fun buildMessages(
         pending.clear()
     }
 
+    // 本轮的图片输入：单图协议位 + 多图附件合并成一个清单。
+    // 合并是为了让它们落进**同一条**多模态消息；拆成两条会变成两次发言。
+    val visionImages =
+        buildList {
+            request.inputImage?.takeIf { it.isNotEmpty() }?.let {
+                val mime = request.inputMimeType?.takeIf { m -> m.isNotBlank() } ?: "image/jpeg"
+                add(ToolImage(it, mime))
+            }
+            addAll(request.inputImages)
+        }
+
     // 有图时本轮提问要随图合并发出，因此 history 中**最后一条**同内容的用户消息要跳过。
     //
     // 只认最后一条，不按内容全局去重：用户连着两次问「继续」是正常的，
     // 两条都该保留。真正要丢弃的只有「本轮那句话在 history 里的副本」。
     val currentTurnDedupIndex =
-        if (request.inputImage?.isNotEmpty() == true && !request.inputText.isNullOrBlank()) {
+        if (visionImages.isNotEmpty() && !request.inputText.isNullOrBlank()) {
             request.history.indexOfLast { it.role == AiTurn.ROLE_USER && it.content == request.inputText }
         } else {
             -1

@@ -256,6 +256,56 @@ class DatabaseMigrationTest {
     }
 
     /**
+     * v26 → v27：新增 `chat_attachments` 表，并把历史 `imagePath` 搬成附件行。
+     *
+     * ### 为什么要测「搬」
+     * 界面从 v27 起只有**一条**渲染路径（按附件画）。迁移若只建表不搬数据，
+     * 升级用户会发现所有历史提问里的图都消失了 —— 而文件其实还在磁盘上，
+     * 数据库里也有 `imagePath` 指过去，只是没人再读它。
+     *
+     * 断言的正是这三件事：表在、索引在、老图变成了指向同一份字节的附件行。
+     */
+    @Test
+    fun migration26To27_createsAttachmentsAndMovesLegacyImages() {
+        val raw = db.openHelper.writableDatabase
+        // 造出 v26 的形态：没有 chat_attachments 表，但有一条带 imagePath 的老消息
+        raw.execSQL("DROP TABLE IF EXISTS `chat_attachments`")
+        raw.execSQL("DELETE FROM `chat_messages`")
+        raw.execSQL("DELETE FROM `chat_sessions`")
+        raw.execSQL(
+            "INSERT INTO `chat_sessions` (id, title, createdAt, updatedAt, archived) " +
+                "VALUES ('s-old', '老会话', 1700000000000, 1700000000000, 0)",
+        )
+        raw.execSQL(
+            "INSERT INTO `chat_messages` " +
+                "(sessionId, role, content, createdAt, source, promptTokens, completionTokens, " +
+                "reasoningTokens, requestRounds, cachedTokens, contextTokens, imagePath) " +
+                "VALUES ('s-old', 'user', '这是什么', 1700000000000, 'remote', 0, 0, 0, 0, 0, 0, 'legacy-image.jpg')",
+        )
+
+        val migration = AppDatabase.MIGRATIONS.first { it.endVersion == 27 }
+        migration.migrate(raw)
+
+        assertTrue("chat_attachments 表必须存在", tableExists(raw, "chat_attachments"))
+        assertTrue(
+            "attachment 的 messageId 索引必须存在（回读按会话 join）",
+            indexExists(raw, "index_chat_attachments_messageId"),
+        )
+        val attachments =
+            raw.query("SELECT messageId, kind, source, localName, relativePath FROM chat_attachments")
+        attachments.use { cursor ->
+            assertTrue("历史附图必须被搬成附件行", cursor.moveToFirst())
+            assertEquals("image", cursor.getString(1))
+            assertEquals("local", cursor.getString(2))
+            // 与 imagePath 指向同一份字节：不复制、不搬家，只是多了一条记录
+            assertEquals("legacy-image.jpg", cursor.getString(3))
+            assertTrue("本地来源不该有库内路径", cursor.isNull(4))
+        }
+        // 幂等：再执行一次不能因为表已存在而报错
+        migration.migrate(raw)
+    }
+
+    /**
      * v20 → v21：聊天消息表新增四列 token 用量，且**老行为 0 而不是 NULL**。
      *
      * ### 为什么 0 与 NULL 的区别要钉住

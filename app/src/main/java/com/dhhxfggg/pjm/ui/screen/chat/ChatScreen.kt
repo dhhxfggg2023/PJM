@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -47,21 +48,17 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
-import com.dhhxfggg.pjm.domain.ai.guessImageMime
+import com.dhhxfggg.pjm.domain.ai.ChatAttachment
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
-import com.dhhxfggg.pjm.domain.util.CabinetManager
-import com.dhhxfggg.pjm.domain.util.CabinetPaths
-import com.dhhxfggg.pjm.domain.util.ImageBytes
-import com.dhhxfggg.pjm.ui.component.CabinetImagePickerDialog
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
+import com.dhhxfggg.pjm.ui.viewmodel.AttachmentUi
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 聊天页。
@@ -112,26 +109,95 @@ fun ChatScreen(
         viewModel.consumeRestoredDraft()
     }
 
-    // 待发送的图片。只存来源（预览用）+ 懒读的字节（发请求时才读）——
-    // 在这里就把字节读进内存会让大图一直占着内存，而用户可能选完又撤掉。
-    var pendingImage by remember { mutableStateOf<PendingImage?>(null) }
-    // 图片来源面板 / 资源柜选图弹窗的开合
-    var imageSourceMenuOpen by remember { mutableStateOf(false) }
+    // 待发送的附件。字节**不在这里读**（见 ChatPendingAttachments 的说明）：
+    // 选完立刻读进内存会让几十 MB 常驻，而用户可能选完又删掉几张。
+    var pending by remember { mutableStateOf<List<PendingAttachment>>(emptyList()) }
+    // 附件来源面板 / 资源柜挑选弹窗的开合
+    var attachmentMenuOpen by remember { mutableStateOf(false) }
     var cabinetPickerOpen by remember { mutableStateOf(false) }
-    // 正在把图读成字节：读图期间挡住第二次发送
-    var readingImage by remember { mutableStateOf(false) }
-    // 打开图片面板时要把键盘收起来：两者都从底部展开，会互相顶。
+    // 正在读附件：读期间挡住第二次发送，避免同一批附件发两遍
+    var readingAttachment by remember { mutableStateOf(false) }
+    // 点开查看的附件；null = 没有
+    var viewerItem by remember { mutableStateOf<AttachmentUi?>(null) }
+    // 打开面板时要把键盘收起来：两者都从底部展开，会互相顶。
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
-    // 读图 + 发请求都要挂协程，但触发点在输入条（Composable 的深层），
+    // 读附件 + 发请求都要挂协程，但触发点在输入条（Composable 的深层），
     // 作用域必须提到这一层 —— 放在 if 分支里只会是那个分支的局部变量。
     val scope = rememberCoroutineScope()
-    val readImageFailedMsg = stringResource(R.string.chat_image_read_failed)
+    val readFailedMsg = stringResource(R.string.chat_attachment_read_failed)
+    val tooLargeMsg = stringResource(R.string.chat_attachment_too_large)
+    val unsupportedMsg = stringResource(R.string.chat_attachment_unsupported)
+    // 气泡里的音频播放器：整页一个，滚动不丢状态（见 ChatAudioController）
+    val audio = remember(scope) { ChatAudioController(context.applicationContext, scope) }
+    DisposableEffect(audio) { onDispose { audio.release() } }
 
-    val imagePicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            pendingImage = uri?.let { PendingImage.Album(it.toString()) }
+    // 相册只给图片：图片是模型**真的能看**的东西。
+    // 视频/音频不从这里走 —— 它们本来就该在资源柜里，从库里发只记引用、零复制。
+    val albumPicker =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.PickMultipleVisualMedia(MAX_ALBUM_PICKS),
+        ) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            scope.launch {
+                val added =
+                    uris.mapNotNull { uri ->
+                        val meta = readPickedFileMeta(context, uri) ?: return@mapNotNull null
+                        PendingAttachment(
+                            key = nextPendingKey(),
+                            name = meta.first,
+                            kind = ChatAttachment.Kind.of(meta.first, meta.third),
+                            size = meta.second,
+                            mime = meta.third,
+                            uri = uri,
+                        )
+                    }
+                pending = pending + added
+            }
+        }
+
+    // 系统文件选择器：只要「AI 真能读」的类型。
+    // 过滤在这里做第一道（不让人选到根本发不出去的东西），
+    // 选中之后还有第二道校验（有些选择器会无视 MIME 过滤）。
+    val filePicker =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenMultipleDocuments(),
+        ) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            scope.launch {
+                val accepted = mutableListOf<PendingAttachment>()
+                var rejected = 0
+                var tooLarge = 0
+                uris.forEach { uri ->
+                    val meta = readPickedFileMeta(context, uri) ?: return@forEach
+                    val (name, size, mime) = meta
+                    val kind = ChatAttachment.Kind.of(name, mime)
+                    val readable =
+                        kind == ChatAttachment.Kind.Image ||
+                            FileUtils.isPdfFile(name) ||
+                            FileUtils.isTextFile(name) ||
+                            mime?.let { it.startsWith("text/") || it == "application/json" } == true
+                    when {
+                        !readable -> rejected++
+                        size > MAX_LOCAL_ATTACHMENT_BYTES -> tooLarge++
+                        else ->
+                            accepted.add(
+                                PendingAttachment(
+                                    key = nextPendingKey(),
+                                    name = name,
+                                    kind = kind,
+                                    size = size,
+                                    mime = mime,
+                                    uri = uri,
+                                ),
+                            )
+                    }
+                }
+                if (rejected > 0) AppNoticeBus.warning(title = unsupportedMsg)
+                if (tooLarge > 0) AppNoticeBus.warning(title = tooLargeMsg)
+                pending = pending + accepted
+            }
         }
 
     // 当前模型能不能看图：服务端声明了不支持才隐藏入口。
@@ -282,6 +348,9 @@ fun ChatScreen(
                                             onRegenerate = if (item.message.id == lastAssistantId) viewModel::regenerate else null,
                                             onCopyCode = copyCode,
                                             onLoadImage = viewModel::imageOf,
+                                            attachments = state.attachments[item.message.id].orEmpty(),
+                                            audio = audio,
+                                            onOpenAttachment = { viewerItem = it },
                                         )
 
                                     is ChatDisplayItem.RoundProcess ->
@@ -355,49 +424,58 @@ fun ChatScreen(
         // 也分不清是没配置还是输入框坏了。上方已经给出「去设置」的明确出口，
         // 底部再放一个不可用的控件只会制造第二个疑问。
         if (state.configured) {
-            // 发送（普通/插话共用）：发的时候才把图读成字节 ——
-            // 选图时读进内存会让原图一直挂着，而用户可能选完又撤掉。
-            // 读图期间先占住入口，避免连点把同一张图发两遍。
+            // 发送（普通/插话共用）：发的时候才把附件读成字节 ——
+            // 选完立刻读会让几十 MB 常驻，而用户可能选完又删掉几张。
+            // 读期间先占住入口，避免连点把同一批附件发两遍。
             fun doSend(payload: String) {
-                val image = pendingImage
-                if (image == null) {
+                if (readingAttachment) return
+                val snapshot = pending
+                if (snapshot.isEmpty()) {
                     viewModel.send(payload)
-                } else if (!readingImage) {
-                    readingImage = true
-                    scope.launch {
-                        try {
-                            // MIME 一律按魔数判断：相册 URI 后缀不可信，资源柜文件是 UUID 无后缀。
-                            val bytes =
-                                withContext(Dispatchers.IO) {
-                                    when (image) {
-                                        is PendingImage.Album -> readImageBytes(context, image.uri)
-                                        is PendingImage.Cabinet -> readCabinetImageBytes(context, image.relativePath)
-                                    }
-                                }
-                            if (bytes == null) {
-                                AppNoticeBus.warning(title = readImageFailedMsg)
-                            } else {
-                                pendingImage = null
-                                viewModel.send(payload, bytes, guessImageMime(bytes))
-                            }
-                        } finally {
-                            readingImage = false
+                    return
+                }
+                readingAttachment = true
+                scope.launch {
+                    try {
+                        val (outgoing, failed) = resolvePending(context, snapshot)
+                        if (failed > 0) AppNoticeBus.warning(title = readFailedMsg)
+                        if (outgoing.isEmpty()) {
+                            // 一个都没读出来：输入框内容不能凭空消失
+                            return@launch
                         }
+                        pending = emptyList()
+                        viewModel.send(payload, outgoing)
+                    } finally {
+                        readingAttachment = false
                     }
                 }
             }
 
-            // 图片面板贴在输入卡正上方：从卡片里展开，而不是另开一层浮层。
+            // 待发送附件排在输入卡上方：先看到「要发什么」，再看到输入框
+            PendingAttachmentStrip(
+                items = pending,
+                iconPack = iconPack,
+                onRemove = { item -> pending = pending.filterNot { it.key == item.key } },
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter),
+            )
+
+            // 附件面板贴在输入卡正上方：从卡片里展开，而不是另开一层浮层。
             // 键盘先收起来 —— 面板与键盘同时出现时，两者的高度会把输入卡夹在中间。
             ChatAttachmentPanel(
-                visible = imageSourceMenuOpen,
+                visible = attachmentMenuOpen,
                 iconPack = iconPack,
                 onPickAlbum = {
-                    imageSourceMenuOpen = false
-                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    attachmentMenuOpen = false
+                    albumPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+                onPickFile = {
+                    attachmentMenuOpen = false
+                    filePicker.launch(AI_READABLE_MIME_TYPES)
                 },
                 onPickCabinet = {
-                    imageSourceMenuOpen = false
+                    attachmentMenuOpen = false
                     cabinetPickerOpen = true
                 },
                 modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter),
@@ -410,27 +488,20 @@ fun ChatScreen(
                 text = inputText,
                 onTextChange = { inputText = it },
                 iconPack = iconPack,
-                // 生成中这条走插话：取消当前生成、立即回答新输入的这条（带图也支持）。
+                // 生成中这条走插话：取消当前生成、立即回答新输入的这条（带附件也支持）。
                 onSendInterrupt = ::doSend,
                 onSend = ::doSend,
                 onStop = viewModel::stop,
-                onPickImage =
-                    if (supportsVision) {
-                        {
-                            // 开关面板，而不是打开系统菜单；顺手收起键盘，
-                            // 否则面板和键盘一起把消息区挤成一条缝。
-                            imageSourceMenuOpen = !imageSourceMenuOpen
-                            if (imageSourceMenuOpen) {
-                                keyboard?.hide()
-                                focusManager.clearFocus()
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                imagePanelOpen = imageSourceMenuOpen,
-                pendingImageUri = pendingImage?.previewUri,
-                onClearImage = { pendingImage = null },
+                onPickAttachment = {
+                    // 开关面板，而不是打开系统菜单；顺手收起键盘，
+                    // 否则面板和键盘一起把消息区挤成一条缝。
+                    attachmentMenuOpen = !attachmentMenuOpen
+                    if (attachmentMenuOpen) {
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                    }
+                },
+                attachmentPanelOpen = attachmentMenuOpen,
             )
 
             // 统计行：键盘弹起时**不显示** —— 它只是常驻读数，
@@ -472,79 +543,59 @@ fun ChatScreen(
     }
 
     if (cabinetPickerOpen) {
-        CabinetImagePickerDialog(
+        CabinetAttachmentPicker(
             iconPack = iconPack,
-            onPick = { entity ->
-                pendingImage =
-                    PendingImage.Cabinet(
-                        relativePath = entity.relativePath,
-                        absolutePath = CabinetManager.getFileFromEntity(context, entity).absolutePath,
-                    )
-                cabinetPickerOpen = false
-            },
             onDismiss = { cabinetPickerOpen = false },
+            onConfirm = { entities ->
+                cabinetPickerOpen = false
+                // 库里的文件只记引用：不复制、不转码、不占额外空间。
+                // 名字与大小取库里那份 —— 之后即使在库里改名，气泡里显示的还是发送时的名字。
+                pending =
+                    pending +
+                    entities.map { entity ->
+                        PendingAttachment(
+                            key = nextPendingKey(),
+                            name = FileUtils.normalizedDisplayName(entity),
+                            kind = ChatAttachment.Kind.of(entity.name, null),
+                            size = entity.size,
+                            cabinetEntity = entity,
+                        )
+                    }
+            },
         )
     }
-}
 
-/**
- * 把选中的图片读成字节，并按需缩小。
- *
- * ### 为什么在发送时才读
- * 选图时读进内存会让一张原图一直挂着，而用户完全可能选完就撤掉。
- * 发送才读，读完立刻进请求，生命周期最短。
- *
- * ### 为什么要缩
- * 图片要转成 base64 塞进 JSON 请求体，体积会再涨三分之一；
- * 一张几 MB 的原图能直接把请求体顶到服务端的体积上限之外，
- * 而模型看图并不需要原始分辨率。这里按最长边 [MAX_IMAGE_EDGE] 采样解码后
- * 重新编码成 JPEG，几 MB 的照片通常落到几十到一两百 KB。
- *
- * 已经是小图、或解码失败时直接返回原始字节 —— 缩小是优化，不是前提：
- * 宁可发一张大图，也不该因为缩图失败而让用户发不出去。
- *
- * @return 读不到时返回 null（URI 失效、文件被删、权限被撤）
- */
-internal fun readImageBytes(
-    context: android.content.Context,
-    uri: String,
-): ByteArray? {
-    val raw =
-        runCatching {
-            context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { it.readBytes() }
-        }.getOrNull() ?: return null
-    return ImageBytes.shrink(raw)
-}
-
-/**
- * 待发送图片的来源。
- *
- * 预览统一用一个可显示的地址：相册是 content URI，资源柜是磁盘文件绝对路径。
- * 读字节时按来源走不同通道，但都复用同一套缩图逻辑。
- */
-internal sealed interface PendingImage {
-    val previewUri: String
-
-    data class Album(
-        val uri: String,
-    ) : PendingImage {
-        override val previewUri: String = uri
-    }
-
-    data class Cabinet(
-        val relativePath: String,
-        /** 磁盘绝对路径，由选图时带 context 算好，供 Coil 直接预览 */
-        val absolutePath: String,
-    ) : PendingImage {
-        override val previewUri: String = absolutePath
+    viewerItem?.let { item ->
+        AttachmentViewerDialog(item = item, onDismiss = { viewerItem = null })
     }
 }
 
-/** 从资源柜的相对路径读图并缩图；读不到时返回 null */
-internal fun readCabinetImageBytes(
-    context: android.content.Context,
-    relativePath: String,
-): ByteArray? = ImageBytes.forModel(CabinetPaths.getFileByRelativePath(context, relativePath))
+/**
+ * 相册一次最多选几张。
+ *
+ * 不是随便定的：图片是要 base64 进请求的，一张缩完几十到一两百 KB，
+ * 十几张就能把请求体顶到服务端上限，而模型一次也看不过来那么多张。
+ * 超过这个数用户应该分批发。
+ */
+private const val MAX_ALBUM_PICKS = 9
+
+/**
+ * 系统文件选择器只显示「AI 真能读」的类型。
+ *
+ * 过滤放在选择器这一层，是为了让用户**选不到**发不出去的东西；
+ * 选中之后还有第二道校验（有些机型的选择器会无视 MIME 过滤）。
+ * 这里只列图片、PDF、文本三类 —— Word/PPT/压缩包目前没有解析路径，
+ * 列出来只会让用户选中之后收到一句「读不了」。
+ */
+private val AI_READABLE_MIME_TYPES =
+    arrayOf("image/*", "application/pdf", "text/*", "application/json", "application/xml")
+
+/** 待发送附件的本地唯一键（同一份文件可以被选两次，键不能按名字生成） */
+private fun nextPendingKey(): Long = PENDING_KEY_SEQUENCE.incrementAndGet()
+
+private val PENDING_KEY_SEQUENCE =
+    java.util.concurrent.atomic
+        .AtomicLong(0)
 
 /**
  * 顶栏：标题 + 当前模型与人格 + 会话列表入口 + 新建会话。

@@ -64,9 +64,9 @@ import com.dhhxfggg.pjm.ui.theme.chatSp
  * 底部指示线，在 5 行以内的小输入区里全是累赘，内边距也不受控。
  * `BasicTextField` 的高度完全由内容决定，`decorationBox` 只负责画占位符。
  *
- * @param canSend 现在按发送是否有意义（有字或有图）
+ * @param canSend 现在按发送是否有意义（有字或有附件）
  * @param onSendInterrupt 生成中插话：非 null 时在停止键左边多一个立即发送
- * @param onPickImage 选图入口；null = 当前模型不支持看图，不显示按钮
+ * @param onPickAttachment 附件入口；null = 不显示按钮
  */
 @Composable
 fun PjmChatComposer(
@@ -80,9 +80,9 @@ fun PjmChatComposer(
     canSend: Boolean = false,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onPickImage: (() -> Unit)? = null,
-    /** 图片来源面板是否展开：展开时把按钮点亮，用户知道再点一次会收起 */
-    imageSlotActive: Boolean = false,
+    onPickAttachment: (() -> Unit)? = null,
+    /** 附件面板是否展开：展开时把按钮点亮，用户知道再点一次会收起 */
+    attachmentSlotActive: Boolean = false,
     onSendInterrupt: (() -> Unit)? = null,
     maxLines: Int = 5,
 ) {
@@ -145,15 +145,15 @@ fun PjmChatComposer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Hair),
         ) {
-            // 发图入口放在卡片内部左下：它属于「这次输入」的一部分。
-            // 模型不看图时不显示 —— 而不是显示一个点了必然失败的按钮。
-            if (onPickImage != null) {
-                ComposerSlot(enabled = enabled, onClick = onPickImage) {
+            // 附件入口放在卡片内部左下：它属于「这次输入」的一部分。
+            // 现在的说法是「加号」而不是「图片」图标 —— 里面能选的不只是图。
+            if (onPickAttachment != null) {
+                ComposerSlot(enabled = enabled, onClick = onPickAttachment) {
                     Icon(
-                        imageVector = iconPack.actionImage,
+                        imageVector = iconPack.actionPlus,
                         contentDescription = null,
                         // 面板展开时点亮：与卡片描边同一个主色，告诉用户「再点一次收起」
-                        tint = if (imageSlotActive) scheme.primary else scheme.onSurfaceVariant,
+                        tint = if (attachmentSlotActive) scheme.primary else scheme.onSurfaceVariant,
                         modifier = Modifier.size(PjmIconSize.Inline),
                     )
                 }

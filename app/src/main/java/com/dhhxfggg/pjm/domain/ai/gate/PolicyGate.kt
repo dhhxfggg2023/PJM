@@ -60,13 +60,13 @@ class PolicyGate(
     /** 裁决一次工具调用 */
     fun decide(tool: AiTool): Decision =
         when (policy.decisionFor(tool.actionClass)) {
-            AgentPolicy.Verdict.Silent -> Decision.Allowed
-            AgentPolicy.Verdict.Ask ->
+            AgentPolicy.Access.Allow -> Decision.Allowed
+            AgentPolicy.Access.Ask ->
                 Decision.NeedsApproval(
                     tool = tool,
                     reason = approvalReason(tool.actionClass),
                 )
-            AgentPolicy.Verdict.Reject -> Decision.Rejected(reason = reasonFor(tool.actionClass))
+            AgentPolicy.Access.Deny -> Decision.Rejected(reason = reasonFor(tool.actionClass))
         }
 
     /** 拒绝时给模型看的说明 */

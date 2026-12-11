@@ -13,8 +13,12 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
+import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
+import com.dhhxfggg.pjm.domain.ai.ChatAttachment
+import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
@@ -279,6 +283,11 @@ class ChatServiceTest {
                 personaStore = AiPersonaStore(context),
                 searchStore = SearchSettingsStore(context),
                 imageStore = ChatImageStore(context),
+                attachmentStore = ChatAttachmentStore(context),
+                cabinetFiles =
+                    object : CabinetFileLocator {
+                        override suspend fun locate(relativePath: String) = null
+                    },
             )
         return chatService to registry
     }
@@ -289,10 +298,12 @@ class ChatServiceTest {
         runBlocking {
             store.save(
                 AgentPolicy(
-                    askBeforeRead = false,
-                    askBeforeModify = false,
-                    askBeforeSearch = false,
-                    askBeforeDelete = false,
+                    // 默认全关（新用户的产品规则），测试要显式打开才能走到工具路径
+                    read = AgentPolicy.Access.Allow,
+                    modify = AgentPolicy.Access.Allow,
+                    search = AgentPolicy.Access.Allow,
+                    // 删除永远要问，这里给「拒绝」以免测试里挂起等审批
+                    delete = AgentPolicy.Access.Deny,
                 ),
             )
         }
@@ -526,7 +537,7 @@ class ChatServiceTest {
         }
 
     @Test
-    fun send_storesImageAndRegenerateReusesIt() =
+    fun send_storesImageAttachmentAndRegenerateReusesIt() =
         runBlocking {
             // 重生成要发**同一张图**。图片来源是相册选择器给的临时 URI，
             // 不把字节存下来，重进应用后就再也取不到了。
@@ -534,31 +545,43 @@ class ChatServiceTest {
             val (service, _) = service(provider)
             val session = service.createSession("看图")
             val image = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
-            service.send(session.id, "这是什么", image, "image/jpeg")
+            service.send(
+                sessionId = session.id,
+                text = "这是什么",
+                attachments = listOf(OutgoingAttachment.Bytes("photo.jpg", image, "image/jpeg")),
+            )
 
             val userMessage = service.messages(session.id).first { it.role == "user" }
-            assertTrue("用户消息必须记住自己的图", !userMessage.imagePath.isNullOrBlank())
-            assertTrue("图必须真的落了盘", service.loadImage(userMessage.imagePath!!) != null)
+            val attachment = service.attachmentsOfMessage(userMessage.id).single()
+            assertEquals(ChatAttachment.Kind.Image, attachment.kind)
+            val name = attachment.localName
+            assertTrue("本地图片必须有落盘文件名", !name.isNullOrBlank())
+            assertTrue("图必须真的落了盘", service.localAttachmentFile(name!!) != null)
 
             val assistantId = service.messages(session.id).last { it.role == "assistant" }.id
             service.regenerate(session.id, assistantId)
-            // 重生成后那条图片记录仍指向同一个文件，说明它没有被删
-            assertTrue(service.loadImage(userMessage.imagePath!!) != null)
+            // 重生成后那份字节仍然在：它属于**提问**，不属于回答
+            assertTrue(service.localAttachmentFile(name) != null)
         }
 
     @Test
-    fun deleteSession_removesItsImageFiles() =
+    fun deleteSession_removesItsAttachmentFiles() =
         runBlocking {
             val (service, _) = service()
             val session = service.createSession("看图")
             val image = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 9, 9)
-            service.send(session.id, "看图", image, "image/jpeg")
-            val name = service.messages(session.id).first { it.role == "user" }.imagePath!!
-            assertTrue(service.loadImage(name) != null)
+            service.send(
+                sessionId = session.id,
+                text = "看图",
+                attachments = listOf(OutgoingAttachment.Bytes("shot.jpg", image, "image/jpeg")),
+            )
+            val userMessage = service.messages(session.id).first { it.role == "user" }
+            val name = service.attachmentsOfMessage(userMessage.id).single().localName!!
+            assertTrue(service.localAttachmentFile(name) != null)
 
             service.deleteSession(session.id)
-            // 记录没了、图还在的话，应用目录会单调增长
-            assertTrue("删会话必须一并删掉附图", service.loadImage(name) == null)
+            // 记录没了、文件还在的话，应用目录会单调增长
+            assertTrue("删会话必须一并删掉附件字节", service.localAttachmentFile(name) == null)
         }
 
     @Test

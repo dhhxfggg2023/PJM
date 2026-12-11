@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 
@@ -122,6 +123,72 @@ interface ChatDao {
      */
     @Query("SELECT imagePath FROM chat_messages WHERE sessionId = :sessionId AND imagePath IS NOT NULL")
     suspend fun imagePathsOf(sessionId: String): List<String>
+
+    // ---- 附件 ----
+
+    @Insert
+    suspend fun insertAttachments(rows: List<ChatAttachmentEntity>)
+
+    /**
+     * 插入一条用户消息和它的附件，**一个事务**。
+     *
+     * ### 为什么必须原子
+     * 分两次写的话，中间崩掉会留下「有提问、没附件」的行：
+     * 用户明明发了一张图，界面上却只有一句「这是什么」，而附件永远补不回来。
+     *
+     * 附件行的 messageId 只能在这里填 —— 消息 id 由插入产生，
+     * 调用方拿不到（先插消息再查 id 会多一次查询，而且中间可能插入别人的消息）。
+     */
+    @Transaction
+    suspend fun insertUserMessage(
+        message: ChatMessageEntity,
+        attachments: List<ChatAttachmentEntity>,
+    ): Long {
+        val id = insertMessage(message)
+        if (attachments.isNotEmpty()) {
+            insertAttachments(attachments.map { it.copy(messageId = id) })
+        }
+        return id
+    }
+
+    /**
+     * 一个会话的全部附件，**一条查询**。
+     *
+     * ### 为什么不是「每条消息查一次」
+     * 界面回读一个会话时先拿消息列表、再逐条查附件，就是典型的 N+1：
+     * 一屏 50 条消息要 51 次查询，而其中 49 次是空的。
+     * 这里用 join 一次取全会话的附件，调用方按 messageId 分组即可。
+     *
+     * 走 `chat_messages(sessionId)` 索引 + `chat_attachments(messageId)` 索引，
+     * 与「库里有几万个文件」无关 —— 附件只和消息数量有关。
+     */
+    @Query(
+        "SELECT a.* FROM chat_attachments a " +
+            "INNER JOIN chat_messages m ON a.messageId = m.id " +
+            "WHERE m.sessionId = :sessionId ORDER BY a.id ASC",
+    )
+    suspend fun attachmentsOfSession(sessionId: String): List<ChatAttachmentEntity>
+
+    /** 单条消息的附件（新消息落库后立刻回读用） */
+    @Query("SELECT * FROM chat_attachments WHERE messageId = :messageId ORDER BY id ASC")
+    suspend fun attachmentsOfMessage(messageId: Long): List<ChatAttachmentEntity>
+
+    /**
+     * 会话里全部本地附件的文件名。
+     *
+     * 删会话前先取走：行被 CASCADE 删掉之后就查不出这个会话有哪些本地文件了，
+     * 它们会永远留在应用私有目录里。
+     */
+    @Query(
+        "SELECT a.localName FROM chat_attachments a " +
+            "INNER JOIN chat_messages m ON a.messageId = m.id " +
+            "WHERE m.sessionId = :sessionId AND a.localName IS NOT NULL",
+    )
+    suspend fun localNamesOf(sessionId: String): List<String>
+
+    /** 全部本地附件的文件名（一键清除聊天记录时用） */
+    @Query("SELECT localName FROM chat_attachments WHERE localName IS NOT NULL")
+    suspend fun allLocalNames(): List<String>
 
     /** 清空全部聊天记录 */
     @Query("DELETE FROM chat_messages")

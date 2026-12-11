@@ -2,13 +2,19 @@ package com.dhhxfggg.pjm.ui.screen
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,24 +22,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmSegmented
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.PermissionScope
 
 /**
  * AI 助手设置页 —— **总线页**，不是编辑页。
@@ -69,6 +86,7 @@ internal fun AiSettings(
     // 回调里要用到的文案在组合期先取好：
     // stringResource 只能在组合期调用，而保存结果是**回调**里才知道的。
     val historyClearedMsg = stringResource(R.string.ai_clear_history_done)
+    val resetDoneMsg = stringResource(R.string.ai_perm_reset_done)
     val sessionCount = state.sessionCount
     val defaultPersona = state.defaultPersona
 
@@ -150,80 +168,72 @@ internal fun AiSettings(
         }
 
         // ---- 授权范围 ----
+        //
+        // 四个能力域 × 三档，一个域一行。
+        //
+        // ### 为什么不是一排开关
+        // 上一版是「四个允许开关 + 三个要问一次开关」：同一个能力域要靠两个开关的
+        // 组合才能表达出三种状态，其中还有一格（允许=关、要问=开）根本没有意义。
+        // 用户看到七行开关时，无法回答「AI 现在到底能不能删我的文件」。
+        // 三档分段控件把「一个域的三种可能状态」画成一个控件，一眼可读。
+        //
+        // ### 默认全关
+        // 新装应用时四档都是「拒绝」：不主动打开，AI 连列清单都做不了。
+        // 每一行的说明同时写清「开着会怎样」和「关掉会怎样」——
+        // 只说一半的开关，用户只能靠试。
         SettingsCategory(title = stringResource(R.string.ai_group_permission)) {
             Text(
-                text = stringResource(R.string.ai_desc_permission_intro),
+                text = stringResource(R.string.ai_perm_intro),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            // 四个开关，按「最坏能造成什么」分组。
-            // 「关」= 这条路不存在（模型收到拒绝理由）；
-            // 「开」= 允许 AI 直接做这类操作，不会再弹确认卡。开关本身就是授权。
-            SettingsSwitch(
+            PermissionRow(
                 icon = iconPack.actionOpen,
-                title = stringResource(R.string.ai_allow_read),
-                description = stringResource(R.string.ai_desc_allow_read),
-                checked = state.policy.allowRead,
-                onCheckedChange = viewModel::setAllowRead,
+                title = stringResource(R.string.ai_perm_read_title),
+                description = stringResource(R.string.ai_perm_read_desc),
+                access = state.policy.read,
+                onSelect = { viewModel.setAccess(PermissionScope.Read, it) },
             )
-            SettingsSwitch(
+            PermissionRow(
                 icon = iconPack.actionRename,
-                title = stringResource(R.string.ai_allow_modify),
-                description = stringResource(R.string.ai_desc_allow_modify),
-                checked = state.policy.allowModify,
-                onCheckedChange = viewModel::setAllowModify,
+                title = stringResource(R.string.ai_perm_modify_title),
+                description = stringResource(R.string.ai_perm_modify_desc),
+                access = state.policy.modify,
+                onSelect = { viewModel.setAccess(PermissionScope.Modify, it) },
             )
-            SettingsSwitch(
+            PermissionRow(
                 icon = iconPack.actionDelete,
-                title = stringResource(R.string.ai_allow_delete),
-                description = stringResource(R.string.ai_desc_allow_delete),
-                checked = state.policy.allowDelete,
-                onCheckedChange = viewModel::setAllowDelete,
+                title = stringResource(R.string.ai_perm_delete_title),
+                description = stringResource(R.string.ai_perm_delete_desc),
+                access = state.policy.delete,
+                // 删除不给「允许」：不可逆的操作永远逐次确认
+                options = listOf(ASK_LABEL, DENY_LABEL),
+                onSelect = { access -> viewModel.setAccess(PermissionScope.Delete, access) },
+                dangerLast = true,
             )
-            // 联网是第四个方向：前三个管「动不动我手机里的东西」，
-            // 这一个管「能不能出门查东西」，所以单独一档。
-            SettingsSwitch(
+            PermissionRow(
                 icon = iconPack.actionSearch,
-                title = stringResource(R.string.ai_allow_search),
-                description = stringResource(R.string.ai_desc_allow_search),
-                checked = state.policy.allowSearch,
-                onCheckedChange = viewModel::setAllowSearch,
+                title = stringResource(R.string.ai_perm_search_title),
+                description = stringResource(R.string.ai_perm_search_desc),
+                access = state.policy.search,
+                onSelect = { viewModel.setAccess(PermissionScope.Search, it) },
             )
-            // ---- 执行前问一次 ----
-            //
-            // 上面四个开关是**上限**：关掉 = 这条路不存在。
-            // 这一组决定「开着的时候要不要问一次」——
-            // 两档模型下「允许」等于「AI 随时能做，不问」，
-            // 而一个能删文件的 AI 不该由一个布尔开关就交出全部权限。
-            Text(
-                text = stringResource(R.string.ai_desc_ask_intro),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            // 外发恒定为拒绝，不是一个开关：它的语义是「每次都要明示目标主机」，
+            // 做成开关就会出现「开着 = 可以一直往外发」，那不成立。
+            LockedPermissionRow(
+                title = stringResource(R.string.ai_perm_send_title),
+                description = stringResource(R.string.ai_perm_send_desc),
             )
-            SettingsSwitch(
-                icon = iconPack.stateWarning,
-                title = stringResource(R.string.ai_ask_before_read),
-                description = stringResource(R.string.ai_desc_ask_before_read),
-                checked = state.policy.askBeforeRead,
-                onCheckedChange = viewModel::setAskBeforeRead,
+            SettingsButton(
+                icon = iconPack.actionRotate,
+                title = stringResource(R.string.ai_perm_reset),
+                description = stringResource(R.string.ai_perm_reset_desc),
+                onClick = {
+                    viewModel.resetPolicy()
+                    AppNoticeBus.info(title = resetDoneMsg)
+                },
             )
-            SettingsSwitch(
-                icon = iconPack.stateWarning,
-                title = stringResource(R.string.ai_ask_before_modify),
-                description = stringResource(R.string.ai_desc_ask_before_modify),
-                checked = state.policy.askBeforeModify,
-                onCheckedChange = viewModel::setAskBeforeModify,
-            )
-            SettingsSwitch(
-                icon = iconPack.stateWarning,
-                title = stringResource(R.string.ai_ask_before_search),
-                description = stringResource(R.string.ai_desc_ask_before_search),
-                checked = state.policy.askBeforeSearch,
-                onCheckedChange = viewModel::setAskBeforeSearch,
-            )
-            // 删除不提供「不再问」的选项：不可逆的操作永远逐次确认。
         }
 
         // ---- 对话记录 ----
@@ -328,6 +338,132 @@ internal fun AiSettings(
         }
     }
 }
+
+/**
+ * 一档授权：标题 + 说明 + 三档分段控件。
+ *
+ * 说明文字分两行写：「允许时会发生什么」「拒绝时会发生什么」。
+ * 只写一面的开关，用户只能靠试才知道关掉之后是什么样。
+ */
+@Composable
+private fun PermissionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    description: String,
+    access: AgentPolicy.Access,
+    onSelect: (AgentPolicy.Access) -> Unit,
+    options: List<String> = listOf(ALLOW_LABEL, ASK_LABEL, DENY_LABEL),
+    dangerLast: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(PjmSpacing.IconBox)
+                        .clip(AppShapes.iconBox)
+                        .background(scheme.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(PjmIconSize.Card),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        val index =
+            when {
+                // 删除那一档只有两项：允许/询问/拒绝里它在 options 里是「每次询问 / 拒绝」
+                options.size == 2 -> if (access == AgentPolicy.Access.Deny) 1 else 0
+                access == AgentPolicy.Access.Allow -> 0
+                access == AgentPolicy.Access.Ask -> 1
+                else -> 2
+            }
+        PjmSegmented(
+            options = options,
+            selectedIndex = index,
+            // 删除那一档不让选「允许」：这里把它映射回两个合法值
+            onSelect = { picked ->
+                if (options.size == 2) {
+                    onSelect(if (picked == 1) AgentPolicy.Access.Deny else AgentPolicy.Access.Ask)
+                } else {
+                    onSelect(
+                        when (picked) {
+                            0 -> AgentPolicy.Access.Allow
+                            1 -> AgentPolicy.Access.Ask
+                            else -> AgentPolicy.Access.Deny
+                        },
+                    )
+                }
+            },
+            dangerIndex = if (dangerLast) options.lastIndex else null,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+/** 不可配置的一档：只说明「它恒为拒绝」，不给控件 */
+@Composable
+private fun LockedPermissionRow(
+    title: String,
+    description: String,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(PjmSpacing.IconBox)
+                    .clip(AppShapes.iconBox)
+                    .background(scheme.surfaceVariant.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Lucide.Lock,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(PjmIconSize.Card),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = DENY_LABEL,
+            style = MaterialTheme.typography.labelLarge,
+            color = scheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 三档的文案：与授权页、提议卡共用同一套说法，避免两处各叫一个名字 */
+private val ALLOW_LABEL = "允许"
+private val ASK_LABEL = "每次询问"
+private val DENY_LABEL = "拒绝"
 
 /**
  * 搜索服务 Key 的输入弹窗。

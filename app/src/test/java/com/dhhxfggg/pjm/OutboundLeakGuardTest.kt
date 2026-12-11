@@ -12,6 +12,8 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
+import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
+import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
@@ -162,10 +164,10 @@ class OutboundLeakGuardTest {
         runBlocking {
             policyStore.save(
                 AgentPolicy(
-                    askBeforeRead = false,
-                    askBeforeModify = false,
-                    askBeforeSearch = false,
-                    askBeforeDelete = false,
+                    read = AgentPolicy.Access.Allow,
+                    modify = AgentPolicy.Access.Allow,
+                    search = AgentPolicy.Access.Allow,
+                    delete = AgentPolicy.Access.Deny,
                 ),
             )
         }
@@ -177,6 +179,11 @@ class OutboundLeakGuardTest {
             personaStore = AiPersonaStore(context),
             searchStore = SearchSettingsStore(context),
             imageStore = ChatImageStore(context),
+            attachmentStore = ChatAttachmentStore(context),
+            cabinetFiles =
+                object : CabinetFileLocator {
+                    override suspend fun locate(relativePath: String) = null
+                },
         )
     }
 

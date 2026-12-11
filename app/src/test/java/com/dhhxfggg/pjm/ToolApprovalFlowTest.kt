@@ -12,6 +12,8 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
+import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
+import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
@@ -122,15 +124,15 @@ class ToolApprovalFlowTest {
                 override val tools: List<AiTool> = listOf(tool)
             },
         )
-        // 默认策略：写类操作要先问一次
+        // 只有「改」这一类是「每次询问」，其余拒绝或放行都不影响这条流程
         val policyStore = AgentPolicyStore(context)
         runBlocking {
             policyStore.save(
                 AgentPolicy(
-                    askBeforeRead = false,
-                    askBeforeModify = true,
-                    askBeforeSearch = false,
-                    askBeforeDelete = false,
+                    read = AgentPolicy.Access.Allow,
+                    modify = AgentPolicy.Access.Ask,
+                    search = AgentPolicy.Access.Allow,
+                    delete = AgentPolicy.Access.Deny,
                 ),
             )
         }
@@ -142,6 +144,11 @@ class ToolApprovalFlowTest {
             personaStore = AiPersonaStore(context),
             searchStore = SearchSettingsStore(context),
             imageStore = ChatImageStore(context),
+            attachmentStore = ChatAttachmentStore(context),
+            cabinetFiles =
+                object : CabinetFileLocator {
+                    override suspend fun locate(relativePath: String) = null
+                },
         )
     }
 
