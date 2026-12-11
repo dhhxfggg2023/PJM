@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,6 +179,7 @@ private fun ProviderIconBox(profile: AiProviderProfile) {
             PresetBiliPink,
         )
     val color = palette[(profile.presetId.hashCode().absoluteValue) % palette.size]
+    val brand = providerBrandIcon(profile.presetId)
     Box(
         modifier =
             Modifier
@@ -186,14 +188,62 @@ private fun ProviderIconBox(profile: AiProviderProfile) {
                 .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.70f)))),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = rememberIconPack().setAi,
-            contentDescription = null,
-            tint = iconTintOnBlock(color),
-            modifier = Modifier.size(21.dp),
-        )
+        if (brand != null) {
+            // 品牌标识：白色单色压在同色渐变块上 ——
+            // 各家标志本身是单色的，填白后与「一家的服务永远同一种颜色」这套规则共存。
+            Icon(
+                painter = painterResource(brand),
+                contentDescription = null,
+                tint = iconTintOnBlock(color),
+                modifier = Modifier.size(22.dp),
+            )
+        } else {
+            // 没有品牌标识的服务（自定义、以及还没收进来的厂商）用**首字母**：
+            // 比所有服务共用一个机器人图标强得多 —— 一眼能区分「这是哪一份档案」。
+            Text(
+                text = providerInitial(profile),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = iconTintOnBlock(color),
+            )
+        }
     }
 }
+
+/**
+ * 首字母：优先取显示名，其次取域名。
+ *
+ * 中文名（「智谱」「自定义」）取第一个字；英文名取首字母大写。
+ * 两者都不是时用「·」占位，而不是画一个空框。
+ */
+internal fun providerInitial(profile: AiProviderProfile): String {
+    val name = profile.displayName.trim()
+    val host =
+        profile.baseUrl
+            .substringAfter("://")
+            .substringBefore('/')
+    val source =
+        name.takeIf { it.isNotEmpty() }
+            ?: host.takeIf { it.isNotEmpty() }
+            ?: return "·"
+    return source.first().uppercaseChar().toString()
+}
+
+/**
+ * 预设 id → 品牌图标。
+ *
+ * 图标来自 simple-icons（CC0），商标归各公司，仅用于标识服务来源。
+ * 新增预设时在这里加一行即可；没有对应图标就返回 null，界面回落到首字母。
+ */
+internal fun providerBrandIcon(presetId: String): Int? =
+    when (presetId) {
+        "deepseek" -> R.drawable.ic_provider_deepseek
+        "moonshot" -> R.drawable.ic_provider_moonshot
+        "openai" -> R.drawable.ic_provider_openai
+        "ollama" -> R.drawable.ic_provider_ollama
+        "lmstudio" -> R.drawable.ic_provider_lmstudio
+        else -> null
+    }
 
 /**
  * 一行里要提示的异常状态；没有就返回 null。
