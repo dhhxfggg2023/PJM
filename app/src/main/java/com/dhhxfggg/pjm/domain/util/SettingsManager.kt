@@ -100,6 +100,8 @@ class SettingsManager
             val KEY_COVER_ENABLED = SettingKeys.COVER_ENABLED
             val KEY_COVER_REFRESH = SettingKeys.COVER_REFRESH
 
+            val KEY_AI_FONT_SCALE = SettingKeys.AI_FONT_SCALE
+
             /** 被收起的底部页签 id（逗号分隔，见 NavTab.id） */
             val KEY_HIDDEN_NAV_TABS = SettingKeys.HIDDEN_NAV_TABS
 
@@ -149,6 +151,7 @@ class SettingsManager
                             customBackgroundUri = preferences.read(KEY_CUSTOM_BACKGROUND_URI),
                             backgroundOpacity = preferences.read(KEY_BACKGROUND_OPACITY) ?: 1.0f,
                             globalUiScale = preferences.read(KEY_GLOBAL_UI_SCALE) ?: 1.0f,
+                            aiFontScale = preferences.read(KEY_AI_FONT_SCALE) ?: 1.0f,
                             fileViewMode = preferences.read(KEY_FILE_VIEW_MODE) ?: "grid",
                             gridSpanCount = preferences.read(KEY_GRID_SPAN_COUNT) ?: 2,
                             autoDeleteOriginal = preferences.read(KEY_AUTO_DELETE_ORIGINAL) ?: false,

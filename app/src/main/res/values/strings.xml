@@ -170,6 +170,7 @@
     <string name="action_confirm_reset">确认重置</string>
     <string name="settings_title_bg_opacity">背景亮度</string>
     <string name="settings_title_ui_scale">全局 UI 缩放</string>
+    <string name="settings_title_ai_font_scale">AI 文字大小</string>
     <string name="settings_label_grid_columns">文件柜宫格列数</string>
     <string name="settings_title_auto_extract">压缩包自动提取入库</string>
     <string name="settings_desc_auto_extract">存入 ZIP/7z/RAR 时自动将其解压并分类存储</string>
@@ -276,14 +277,14 @@
     <string name="chat_open_link_prompt">AI 回复里包含以下链接，确认要用浏览器打开吗？</string>
     <string name="chat_cannot_open_link">没有能打开这个链接的应用</string>
     <string name="chat_send">发送</string>
-    <string name="chat_empty_title">问点什么</string>
-    <string name="chat_empty_hint">点一条填进输入框，可以改完再发</string>
     <string name="chat_not_configured_title">尚未配置 AI 服务</string>
     <string name="chat_not_configured_desc">在设置里填入服务地址与模型名，就可以开始对话。</string>
     <string name="chat_go_settings">去设置</string>
     <string name="chat_tool_result">工具 %1$s 的结果</string>
     <string name="chat_unavailable_title">AI 服务不可用</string>
     <string name="chat_stop">停止生成</string>
+    <string name="chat_error_expand">展开全部</string>
+    <string name="chat_error_collapse">收起</string>
     <string name="chat_send_interrupt">打断当前回答，立即发送这条</string>
     <string name="chat_scroll_to_bottom">回到底部</string>
 

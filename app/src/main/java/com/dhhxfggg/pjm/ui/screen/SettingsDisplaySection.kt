@@ -16,6 +16,8 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
+import com.dhhxfggg.pjm.ui.theme.MAX_CHAT_FONT_SCALE
+import com.dhhxfggg.pjm.ui.theme.MIN_CHAT_FONT_SCALE
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 
@@ -219,6 +221,16 @@ internal fun AppearanceSettings(
                     0.8f..1.2f,
                 step = 0.01f,
                 onValueChange = { settingsViewModel.updateSetting(Settings.KEY_GLOBAL_UI_SCALE, it) },
+            )
+            // AI 版块的文字大小：只放大「读的东西」（回答正文、气泡、错误提示、输入框），
+            // 不动卡片与图标 —— 与上面的全局缩放是两件事。
+            SettingsStepper(
+                icon = Lucide.Type,
+                title = stringResource(R.string.settings_title_ai_font_scale),
+                value = settings.aiFontScale,
+                valueRange = MIN_CHAT_FONT_SCALE..MAX_CHAT_FONT_SCALE,
+                step = 0.05f,
+                onValueChange = { settingsViewModel.updateSetting(Settings.KEY_AI_FONT_SCALE, it) },
             )
         }
         // 「库封面」：首页分类卡片上使用的随机封面图。

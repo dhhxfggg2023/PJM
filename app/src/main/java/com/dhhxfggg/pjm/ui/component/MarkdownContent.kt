@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -34,8 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dhhxfggg.pjm.ui.theme.LucideIconPack
+import com.dhhxfggg.pjm.ui.theme.chatSp
 
 /**
  * Markdown 渲染器：把 [MarkdownBlock] 画成 Compose 界面。
@@ -61,7 +62,17 @@ fun MarkdownContent(
 ) {
     Column(modifier = modifier) {
         blocks.forEachIndexed { index, block ->
-            if (index > 0) Spacer(Modifier.height(BLOCK_GAP))
+            // 两段正文之间留得比「其他块」更宽：段与段的呼吸感全靠这一处，
+            // 全都用同一个间距时，换段和换行看起来没区别。
+            if (index > 0) {
+                val gap =
+                    if (block is MarkdownBlock.Paragraph && blocks[index - 1] is MarkdownBlock.Paragraph) {
+                        PARAGRAPH_GAP
+                    } else {
+                        BLOCK_GAP
+                    }
+                Spacer(Modifier.height(gap))
+            }
             MarkdownBlockView(
                 block = block,
                 onLinkClick = onLinkClick,
@@ -72,7 +83,32 @@ fun MarkdownContent(
 }
 
 /** 块间距 */
-private val BLOCK_GAP = 8.dp
+private val BLOCK_GAP = 10.dp
+
+/**
+ * 正文排版。
+ *
+ * ### 为什么不是 bodyMedium（14sp / 20sp）
+ * 聊天里的回答是**成段读的**：一段话五六行、还要夹代码与列表。
+ * 14sp 在 411dp 宽的屏上偏小，20sp 行高对中文偏挤 —— 段与段之间只靠 10dp 空隙区分，
+ * 读起来是一整块灰。DeepSeek 官方客户端这块用的是 17sp / 28sp。
+ *
+ * 这里取 **16sp / 27sp**：中文比拉丁字母需要更大的字面，
+ * 但 17sp 在本项目的字号阶梯里会与 `titleMedium` 抢层级，
+ * 所以矮一档、行高给足（1.69 倍），读整段时行不会粘在一起。
+ *
+ * 字号与行高都乘 [LocalChatFontScale]：用户在设置里调「AI 文字大小」时，
+ * 两者按同一倍数走，行距比例不变。
+ */
+@Composable
+private fun bodyStyle(): TextStyle =
+    TextStyle(
+        fontSize = chatSp(16f),
+        lineHeight = chatSp(27f),
+    )
+
+/** 段落之间的实际间距：比块间距大一点，否则「换段」和「换行」看起来一样 */
+private val PARAGRAPH_GAP = 12.dp
 
 /** 画一个块 */
 @Composable
@@ -212,9 +248,9 @@ private fun MarkdownHeading(
 ) {
     val size =
         when (block.level) {
-            1 -> 18.sp
-            2 -> 16.sp
-            else -> 15.sp
+            1 -> chatSp(19f)
+            2 -> chatSp(17f)
+            else -> chatSp(16f)
         }
     Text(
         text =
@@ -225,9 +261,9 @@ private fun MarkdownHeading(
                 onLinkClick = onLinkClick,
             ),
         style =
-            MaterialTheme.typography.titleLarge.copy(
+            bodyStyle().copy(
                 fontSize = size,
-                lineHeight = size * 1.35f,
+                lineHeight = size * 1.45f,
                 fontWeight = FontWeight.Bold,
             ),
     )
@@ -247,7 +283,7 @@ private fun MarkdownParagraph(
                 codeColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 onLinkClick = onLinkClick,
             ),
-        style = MaterialTheme.typography.bodyMedium,
+        style = bodyStyle(),
     )
 }
 
@@ -308,10 +344,12 @@ private fun MarkdownCode(
             Text(
                 text = block.code,
                 style =
-                    MaterialTheme.typography.bodySmall.copy(
+                    bodyStyle().copy(
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        // 代码比正文小 3sp 是等宽字体的常规做法：
+                        // 等宽字形在相同字号下看起来比正文更大，不加差会显得乱。
+                        fontSize = chatSp(13f),
+                        lineHeight = chatSp(19f),
                     ),
                 color = scheme.onSurface,
             )
@@ -337,9 +375,11 @@ private fun MarkdownList(
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = marker,
-                    style = MaterialTheme.typography.bodyMedium,
+                    // 序号与正文同字号：小一档会让「1.」贴着上方行，
+                    // 而它对应的正文从第二行开始，读起来像两段。
+                    style = bodyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(22.dp),
+                    modifier = Modifier.width(24.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     item.blocks.forEachIndexed { blockIndex, child ->

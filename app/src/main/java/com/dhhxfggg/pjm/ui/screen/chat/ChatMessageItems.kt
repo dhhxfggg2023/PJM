@@ -1,4 +1,4 @@
-package com.dhhxfggg.pjm.ui.screen.chat
+﻿package com.dhhxfggg.pjm.ui.screen.chat
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -58,7 +58,22 @@ import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
+import com.dhhxfggg.pjm.ui.theme.chatSp
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+
+/**
+ * 用户气泡的正文样式。
+ *
+ * 15sp / 24sp（乘用户设置的字号倍数）：比模型回答（16sp / 27sp）小一档 ——
+ * 用户说的话通常是一两句，不需要长段阅读的行高；比 14sp 大是因为它同样是
+ * 「内容」，不是说明文字。
+ */
+@Composable
+private fun userBodyStyle() =
+    androidx.compose.ui.text.TextStyle(
+        fontSize = chatSp(15f),
+        lineHeight = chatSp(24f),
+    )
 
 /**
  * 一条消息的气泡。
@@ -136,7 +151,7 @@ internal fun MessageBubble(
                             SelectionContainer {
                                 Text(
                                     text = message.content,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = userBodyStyle(),
                                     color = scheme.onPrimaryContainer,
                                     modifier =
                                         Modifier

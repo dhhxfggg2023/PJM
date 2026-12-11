@@ -153,6 +153,7 @@
     <string name="action_confirm_reset">Reset</string>
     <string name="settings_title_bg_opacity">Background opacity</string>
     <string name="settings_title_ui_scale">Global UI Scale</string>
+    <string name="settings_title_ai_font_scale">AI text size</string>
     <string name="settings_label_grid_columns">Grid columns</string>
     <string name="settings_title_auto_extract">Auto-extract archives</string>
     <string name="settings_desc_auto_extract">Auto-extract and classify ZIP/7z/RAR upon ingestion</string>
@@ -256,14 +257,14 @@
     <string name="chat_open_link_prompt">The reply contains this link. Open it in a browser?</string>
     <string name="chat_cannot_open_link">No app can open this link</string>
     <string name="chat_send">Send</string>
-    <string name="chat_empty_title">Ask something</string>
-    <string name="chat_empty_hint">Tap one to fill the input — edit it before sending</string>
     <string name="chat_not_configured_title">AI service not configured</string>
     <string name="chat_not_configured_desc">Add the service URL and model name in Settings to start chatting.</string>
     <string name="chat_go_settings">Open Settings</string>
     <string name="chat_tool_result">Result from tool %1$s</string>
     <string name="chat_unavailable_title">AI service unavailable</string>
     <string name="chat_stop">Stop generating</string>
+    <string name="chat_error_expand">Show full error</string>
+    <string name="chat_error_collapse">Collapse</string>
     <string name="chat_send_interrupt">Interrupt and send this now</string>
     <string name="chat_scroll_to_bottom">Back to bottom</string>
 

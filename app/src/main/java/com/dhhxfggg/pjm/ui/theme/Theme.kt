@@ -204,7 +204,10 @@ fun PJMTheme(
             fontScale = LocalDensity.current.fontScale,
         )
 
-    CompositionLocalProvider(LocalDensity provides customDensity) {
+    CompositionLocalProvider(
+        LocalDensity provides customDensity,
+        LocalChatFontScale provides resolveChatFontScale(settings.aiFontScale),
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,

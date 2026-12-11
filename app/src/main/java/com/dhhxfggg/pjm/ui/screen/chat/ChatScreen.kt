@@ -231,10 +231,8 @@ fun ChatScreen(
                         )
                     }
 
-                // 已配置但还没有对话：给示例问题，别让人自己想第一句
-                state.isEmpty ->
-                    EmptyChatPrompts(iconPack = iconPack, onPick = { inputText = it })
-
+                // 已配置但还没有对话：什么都不画。
+                // 原来这里铺「示例问题 + 引导文案」，用户明确说过不要教他怎么问。
                 else ->
                     Box(modifier = Modifier.fillMaxSize()) {
                         val copyCode = rememberCopyAction()

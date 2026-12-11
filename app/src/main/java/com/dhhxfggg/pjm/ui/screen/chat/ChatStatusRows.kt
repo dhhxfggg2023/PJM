@@ -1,4 +1,4 @@
-package com.dhhxfggg.pjm.ui.screen.chat
+﻿package com.dhhxfggg.pjm.ui.screen.chat
 
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,16 +25,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
+import com.dhhxfggg.pjm.ui.theme.chatSp
 
 /**
  * 「模型正在思考」的三点动画（自绘，不引第三方动效库）。
@@ -118,20 +126,23 @@ internal fun EndNoteRow(note: String) {
 }
 
 /**
- * 出错行：图标 + 原因。失败与「不可用」分开表达（见 ChatViewModel 的注释）。
+ * 出错行：图标 + 原因（长错误可展开）+ 可选的重试。
+ *
+ * ### 为什么不再把整段错误一次性铺开
+ * 服务端的 400 原文是一整段 JSON（几百字符、没有空格）。原样铺进聊天流时：
+ * 一屏被这一块占满，真正的对话被顶走；而且那段 JSON 对用户**没有可读性**，
+ * 他要的是「哪里错了、我该改什么」。所以默认只给 3 行，
+ * 超过就收起来，想看原文点「展开」。
  *
  * ### 底色必须够实
  * 用 `errorContainer @ 0.55` 不行：半透明压到页面底上，浅色主题里
- * 混合后是接近白的中粉，而文字用的是 `onErrorContainer`（#410002 近黑）——
- * 单看对比度够，但整块行**与背景的分离度**只有约 1.3:1，
- * 用户看到的是一行「飘在页面上的红字」，认不出这是一张错误卡。
- * 所以用实体 `errorContainer` + 一圈错误色描边：卡片边界明确，
- * 而且文字与底色是 Material 配好的一对，明暗两套都达标。
+ * 混合后是接近白的中粉，与页面背景的分离度只有约 1.3:1 ——
+ * 用户看到的是一行「飘着的红字」，认不出这是张错误卡。
+ * 所以用实体 `errorContainer` + 一圈错误色描边。
  *
  * ### 为什么带一个「重试」
  * 网络抖动、限流、网关抽风这类失败是**瞬时**的 —— 用户被迫把整段问题重打一遍，
- * 而打错字、换措辞都可能改变结果。
- * 一个按钮就能重发上一条消息，成本极低、感知极强。
+ * 而打错字、换措辞都可能改变结果。一个按钮就能重发上一条消息。
  */
 @Composable
 internal fun ErrorRow(
@@ -141,6 +152,10 @@ internal fun ErrorRow(
     onRetry: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 长到需要折叠的判据用字符数：错误文案里既有中文也有 JSON，
+    // 按行数判断要先测量，反而更绕。80 字符约等于两行中文。
+    val collapsible = error.length > COLLAPSIBLE_CHARS
+    var expanded by rememberSaveable(error) { mutableStateOf(false) }
     Row(
         modifier =
             Modifier
@@ -154,23 +169,33 @@ internal fun ErrorRow(
                         shape = AppShapes.inner,
                     ),
                 ).padding(horizontal = PjmSpacing.CardPadding, vertical = PjmSpacing.CardGap),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         Icon(
             imageVector = iconPack.stateWarning,
             contentDescription = null,
             tint = scheme.onErrorContainer,
-            modifier = Modifier.size(PjmIconSize.Button),
+            modifier = Modifier.size(PjmIconSize.Button).padding(top = 1.dp),
         )
         Spacer(Modifier.width(PjmSpacing.Small))
-        Text(
-            text = error,
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onErrorContainer,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = error,
+                style = errorBodyStyle(),
+                color = scheme.onErrorContainer,
+                maxLines = if (expanded) Int.MAX_VALUE else COLLAPSED_LINES,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (collapsible) {
+                TextActionButton(
+                    text = stringResource(if (expanded) R.string.chat_error_collapse else R.string.chat_error_expand),
+                    onClick = { expanded = !expanded },
+                    contentColor = scheme.onErrorContainer,
+                )
+            }
+        }
         if (retryLabel != null && onRetry != null) {
-            Spacer(Modifier.width(PjmSpacing.Small))
+            Spacer(Modifier.width(PjmSpacing.Hair))
             TextActionButton(
                 text = retryLabel,
                 onClick = onRetry,
@@ -181,3 +206,17 @@ internal fun ErrorRow(
         }
     }
 }
+
+/** 错误正文样式：14sp / 21sp（乘用户字号倍数），比正文小半档但仍能读中文 */
+@Composable
+private fun errorBodyStyle() =
+    androidx.compose.ui.text.TextStyle(
+        fontSize = chatSp(14f),
+        lineHeight = chatSp(21f),
+    )
+
+/** 折叠时显示的行数 */
+private const val COLLAPSED_LINES = 3
+
+/** 超过这个字符数才给「展开」 */
+private const val COLLAPSIBLE_CHARS = 80

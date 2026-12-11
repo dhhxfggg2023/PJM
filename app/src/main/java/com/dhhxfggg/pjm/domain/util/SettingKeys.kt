@@ -137,6 +137,15 @@ object SettingKeys {
 
     val GLOBAL_UI_SCALE = SettingKey.FloatKey("global_ui_scale")
 
+    /**
+     * AI 版块的文字放大倍数（1.0 = 设计稿原尺寸）。
+     *
+     * 与 [GLOBAL_UI_SCALE] 是两件事：全局缩放会连卡片、图标、按钮一起放大，
+     * 而这里只放大**读的东西**（回答正文、气泡、错误提示、输入框）。
+     * 用户「字太小看不清」时通常只想调这个，不想整个界面变大。
+     */
+    val AI_FONT_SCALE = SettingKey.FloatKey("ai_font_scale")
+
     val FILE_VIEW_MODE = SettingKey.StrKey("file_view_mode")
 
     val GRID_SPAN_COUNT = SettingKey.IntKey("grid_span_count")
@@ -170,6 +179,7 @@ object SettingKeys {
             CUSTOM_BACKGROUND_URI,
             BACKGROUND_OPACITY,
             GLOBAL_UI_SCALE,
+            AI_FONT_SCALE,
             FILE_VIEW_MODE,
             GRID_SPAN_COUNT,
             AUTO_DELETE_ORIGINAL,

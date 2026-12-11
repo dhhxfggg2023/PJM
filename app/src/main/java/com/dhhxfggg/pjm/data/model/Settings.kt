@@ -32,6 +32,9 @@ object Settings {
     /** 全局 UI 缩放系数 (1.0 为默认) */
     val KEY_GLOBAL_UI_SCALE = SettingKeys.GLOBAL_UI_SCALE.name
 
+    /** AI 版块文字放大倍数 (1.0 为默认) */
+    val KEY_AI_FONT_SCALE = SettingKeys.AI_FONT_SCALE.name
+
     /** 文件查看模式 (grid, list) */
     val KEY_FILE_VIEW_MODE = SettingKeys.FILE_VIEW_MODE.name
 
@@ -80,6 +83,8 @@ object Settings {
         val customBackgroundUri: String? = null,
         val backgroundOpacity: Float = 1.0f,
         val globalUiScale: Float = 1.0f,
+        /** AI 版块文字放大倍数；只影响「读的东西」，不放大卡片与图标 */
+        val aiFontScale: Float = 1.0f,
         val fileViewMode: String = "grid",
         val gridSpanCount: Int = 2,
         val autoDeleteOriginal: Boolean = false,

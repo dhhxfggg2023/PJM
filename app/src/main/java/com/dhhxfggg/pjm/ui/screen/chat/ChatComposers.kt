@@ -1,24 +1,14 @@
 package com.dhhxfggg.pjm.ui.screen.chat
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,129 +16,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
-import com.dhhxfggg.pjm.ui.component.PjmChip
+import com.dhhxfggg.pjm.ui.component.PjmChatComposer
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
-import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
-import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
-
-/** 输入框上方的快捷 Prompt 建议胶囊列表 */
-private val QUICK_PROMPTS =
-    listOf(
-        "📊 总结资源柜文件分布",
-        "🔍 查找相似与重复图片",
-        "📝 查看并分析系统日志",
-        "⚡ 检查存储分布与热力图",
-    )
-
-/**
- * 首屏示例问题。
- *
- * ### 为什么不是「居中一个大图标 + 几句话」
- * 聊天页首屏的空白本来是最显眼的位置。把图标和标题居中摆在正中、
- * 示例均匀铺开，看起来像一张「还没有内容」的占位页 —— 用户读完标题就卡住，
- * 不知道该干什么，也不会意识到那几条是**可以点的**。
- *
- * 所以：顶部一段引导（图标 + 标题 + 一句说明「点一条填进输入框」），
- * 下面三条示例做成**带箭头的行卡片**，一眼看出是可点的入口。
- * 下方用 weight 把内容顶到偏上位置，而不是整块居中 ——
- * 居中会让它和底部输入框之间留出一大段死白。
- */
-@Composable
-internal fun EmptyChatPrompts(
-    iconPack: IconPack,
-    onPick: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(24.dp))
-        Box(
-            modifier =
-                Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.secondaryContainer,
-                            ),
-                        ),
-                    ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = iconPack.stateSparkle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = stringResource(R.string.chat_empty_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.chat_empty_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(20.dp))
-        ChatViewModel.SAMPLE_PROMPTS.forEach { prompt ->
-            Surface(
-                shape = AppShapes.inner,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clickable { onPick(prompt) },
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = prompt,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = iconPack.actionChevron,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.weight(1f))
-    }
-}
 
 /** 「回到底部」按钮 */
 @Composable
@@ -207,9 +89,6 @@ internal fun ChatInputBar(
     // 用户拍张照问「这是什么」时，输入框就是空的。
     val canSend = inputEnabled && (text.isNotBlank() || pendingImageUri != null)
     val interruptHandler = if (busy && text.isNotBlank()) onSendInterrupt else null
-    val canInterrupt = interruptHandler != null
-    // 在组合期取好：drawBehind 的 lambda 不在组合作用域里，读不到 MaterialTheme。
-    val dividerColor = MaterialTheme.colorScheme.outlineVariant
 
     Column(modifier = Modifier.fillMaxWidth()) {
         // 待发送的图片预览：贴在输入框上方，带一个撤掉按钮。
@@ -244,112 +123,43 @@ internal fun ChatInputBar(
         }
 
         // 当输入框为空且未在生成中时，显示快捷 Prompt 建议胶囊
-        if (text.isBlank() && !busy && pendingImageUri == null) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                QUICK_PROMPTS.forEach { prompt ->
-                    PjmChip(
-                        selected = false,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTextChange(prompt.substringAfter(" ").trim())
-                        },
-                        label = prompt,
-                    )
-                }
-            }
-        }
+        // —— 已按用户要求删除：不要「教用户怎么问」的东西。
 
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    // 不加 imePadding：窗口用 adjustPan，键盘弹起时整个窗口上移，
-                    // 输入行自然贴着键盘，不会在它和键盘之间留出一大片空白。
-                    .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 8.dp)
-                    // 上边一条细分隔线，把「输入区」和「内容区」分开。
-                    .drawBehind {
-                        val strokeWidth = 1.dp.toPx()
-                        drawLine(
-                            color = dividerColor,
-                            start = Offset(0f, strokeWidth / 2f),
-                            end = Offset(size.width, strokeWidth / 2f),
-                            strokeWidth = strokeWidth,
-                        )
-                    },
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            // 发图入口：模型不看图时**不显示**，而不是显示一个点了必然失败的按钮。
-            if (onPickImage != null) {
-                PjmIconButton(
-                    icon = iconPack.actionImage,
-                    contentDescription = stringResource(R.string.chat_pick_image),
-                    enabled = inputEnabled,
-                    onClick = onPickImage,
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-            PjmTextField(
-                value = text,
-                onValueChange = onTextChange,
-                modifier = Modifier.weight(1f),
-                placeholder = stringResource(R.string.chat_input_hint),
-                enabled = inputEnabled,
-                singleLine = false,
-                maxLines = 4,
-            )
-            Spacer(Modifier.width(8.dp))
-            // 按钮自己带一个小圆底：整行底色已去掉，图标压在壁纸上可能看不清，
-            // 给按钮单独一个与输入框同色的小圆底，既保对比又不出现大色块。
-            if (busy && canInterrupt) {
-                // 生成中用户输入了插话：在停止按钮左边给一个「立即发送」，
-                // 点了取消当前生成、马上回答这条新的。
-                PjmIconButton(
-                    icon = iconPack.actionSend,
-                    contentDescription = stringResource(R.string.chat_send_interrupt),
-                    onClick = {
+        PjmChatComposer(
+            value = text,
+            onValueChange = onTextChange,
+            iconPack = iconPack,
+            placeholder = stringResource(R.string.chat_input_hint),
+            // 不加 imePadding：窗口用 adjustPan，键盘弹起时整个窗口上移，
+            // 输入区自然贴着键盘，不会在它和键盘之间留出一大片空白。
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
+            enabled = inputEnabled,
+            busy = busy,
+            canSend = canSend,
+            onSend = {
+                val payload = text.trim()
+                // 只发一张图、不带字也是合法请求：判定条件是
+                // 「有字或有图」，不是「有字」。
+                if (payload.isNotEmpty() || pendingImageUri != null) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTextChange("")
+                    onSend(payload)
+                }
+            },
+            onStop = onStop,
+            onPickImage = onPickImage,
+            onSendInterrupt =
+                interruptHandler?.let { handler ->
+                    {
                         val payload = text.trim()
                         if (payload.isNotEmpty()) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTextChange("")
-                            interruptHandler.invoke(payload)
+                            handler.invoke(payload)
                         }
-                    },
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
-                if (busy) {
-                    PjmIconButton(
-                        icon = iconPack.actionStop,
-                        contentDescription = stringResource(R.string.chat_stop),
-                        onClick = onStop,
-                    )
-                } else {
-                    PjmIconButton(
-                        icon = iconPack.actionSend,
-                        contentDescription = stringResource(R.string.chat_send),
-                        enabled = canSend,
-                        onClick = {
-                            val payload = text.trim()
-                            // 只发一张图、不带字也是合法请求：判定条件是
-                            // 「有字或有图」，不是「有字」。
-                            if (payload.isNotEmpty() || pendingImageUri != null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onTextChange("")
-                                onSend(payload)
-                            }
-                        },
-                    )
-                }
-            }
-        }
+                    }
+                },
+        )
     }
 }
 
