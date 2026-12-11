@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -26,7 +25,7 @@ import javax.inject.Singleton
  * 而且 [getSettingsFlow] 里本来就有 IOException 的降级路径，
  * 这里补上的是损坏（读得懂结构、但内容非法）这一支。
  */
-private val Context.dataStore by preferencesDataStore(
+private val Context.dataStore by contextScopedDataStore(
     name = "app_settings",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )

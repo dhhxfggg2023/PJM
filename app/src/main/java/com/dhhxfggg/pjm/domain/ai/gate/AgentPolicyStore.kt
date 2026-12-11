@@ -5,7 +5,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.preferencesDataStore
+import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -26,7 +26,7 @@ import javax.inject.Singleton
  * 降级成默认策略 = 「只允许读元数据、不允许读日志」——
  * 这是**更严**的一档，降级方向本身也是安全的。
  */
-private val Context.aiPolicyDataStore by preferencesDataStore(
+private val Context.aiPolicyDataStore by contextScopedDataStore(
     name = "ai_policy",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )

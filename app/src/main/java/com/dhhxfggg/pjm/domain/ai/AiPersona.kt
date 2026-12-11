@@ -5,7 +5,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -30,7 +30,7 @@ import javax.inject.Singleton
  * 损坏时必须降级成「空人格」而不是崩：人格流被 AI 设置页与聊天装配逻辑读取，
  * 抛出去就是闪退。空人格等价于「用户没写过」，行为上是安全的默认。
  */
-private val Context.aiPersonaDataStore by preferencesDataStore(
+private val Context.aiPersonaDataStore by contextScopedDataStore(
     name = "ai_persona",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )

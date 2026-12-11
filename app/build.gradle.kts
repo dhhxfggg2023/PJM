@@ -146,16 +146,18 @@ android {
         }
     }
 
-    // 每个测试类用独立的 JVM 跑（#261）：
+    // 单测**不再**按测试类 fork JVM。
     //
-    // Robolectric 把 `preferencesDataStore` 这类**进程级单例**缓存了下来，
-    // 同一 JVM 里跑第二个用到它的测试类时，会与第一个类遗留的
-    // DataStore 文件锁互相等待 —— 表现为「单跑每个类都过，一起跑就挂死」。
-    // 按类隔离 JVM 后，每个类都拿到干净的单例状态与文件锁。
-    // 代价是每次多启动一个 JVM（本项目测试类不多，可接受）。
-    tasks.withType<Test>().configureEach {
-        forkEvery = 1
-    }
+    // 原来的 `forkEvery = 1` 是为了绕开 Robolectric 里 `preferencesDataStore` 的
+    // 进程级单例：同一 JVM 里第二个用到它的测试类会拿到第一个类遗留的 DataStore，
+    // 轻则设置互相污染，重则等同一个文件的锁卡死（「单跑都过、一起跑就挂」）。
+    //
+    // 根因已在 `domain/util/ContextDataStore.kt` 修掉：DataStore 改成按 Context
+    // 实例缓存，每个测试类自己的 Application 都有自己的 DataStore，进程内隔离就够了。
+    // 实测：全量单测 6m50s → 1m58s（930 条、136 个类，改前要 136 次 JVM 启动）。
+    //
+    // 若将来又出现「单跑过、合跑挂」，先怀疑有新代码用了 `preferencesDataStore`
+    // 或别的进程级单例，而不是把 forkEvery 加回来。
 
     // Room 迁移测试需要把导出的 schema JSON 作为 androidTest assets（MigrationTestHelper 读取）
     sourceSets {
@@ -662,4 +664,118 @@ tasks.register<SourceEncodingGuard>("checkSourceEncoding") {
     description = "守卫：源文件必须是合法 UTF-8，且不得含编码损坏残留字符"
     sourceRoot.set(layout.projectDirectory.dir("src/main"))
     reportFile.set(layout.buildDirectory.file("reports/source-encoding.txt"))
+}
+
+/**
+ * 设计令牌守卫（当前为**报告模式**）。
+ *
+ * ### 为什么先只统计、不失败
+ * 全应用 UI 现状：约 1091 处裸 dp 字面量、令牌引用 114 处，73 个文件里 49 个
+ * 一处令牌都没用。直接开成阻塞会把门禁全线打红，然后就只剩「关掉它」这一条路 ——
+ * 一个永远红的守卫等于没有守卫。
+ *
+ * 所以这一版只做两件事：给出**逐文件的量化账单**，以及一个随时可打开的闸门。
+ * 迁移到「新增/改动的文件不再出现裸间距」之后，用 `-PdesignTokensBlocking=true`
+ * 把它切成阻塞（CI 里固定打开）。
+ *
+ * ### 为什么只统计间距类，不统计内容尺寸
+ * `widthIn(max = 300.dp)`、`heightIn(max = 220.dp)` 这类是**内容约束**，
+ * 表达的是「这张图最高多高」，不是「两个东西隔多远」。把它们也塞进令牌，
+ * 只会造出一堆 `PjmSpacing.MaxImageHeight` 这种把具体数字改成具体名字的假抽象。
+ */
+abstract class DesignTokenGuard : DefaultTask() {
+    @get:InputDirectory
+    abstract val uiSourceDir: DirectoryProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @get:Input
+    abstract val blocking: Property<Boolean>
+
+    /** 令牌引用：出现任意一个就算这个文件接入了令牌体系 */
+    private val tokenUse = Regex("""PjmSpacing\.|AppShapes\.|PjmIconSize\.|PjmStroke\.|PjmMotion\.|PjmTouchTarget\.""")
+
+    /** 裸 dp 字面量 */
+    private val rawDp = Regex("""\b\d+(?:\.\d+)?\.dp\b""")
+
+    /** 内容约束：这些 modifier 里的 dp 是设计意图，不要求令牌化 */
+    private val contentConstraint = Regex("""(widthIn|heightIn|requiredWidth|requiredHeight|defaultMinSize)\s*\(""")
+
+    @TaskAction
+    fun scan() {
+        val root = uiSourceDir.get().asFile
+
+        // ktlint 要求多行参数声明与上方语句隔一个空行
+        data class Row(
+            val file: String,
+            val dp: Int,
+            val tokens: Int,
+            val lines: Int,
+        )
+
+        val rows =
+            root
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .map { file ->
+                    val text = file.readText()
+                    // 内容约束那一行里的 dp 不算「没接入令牌」：它不是间距。
+                    val dp =
+                        text
+                            .lineSequence()
+                            .filterNot { contentConstraint.containsMatchIn(it) }
+                            .sumOf { rawDp.findAll(it).count() }
+                    Row(
+                        file = file.relativeTo(root).invariantSeparatorsPath,
+                        dp = dp,
+                        tokens = tokenUse.findAll(text).count(),
+                        lines = text.count { it == '\n' } + 1,
+                    )
+                }.sortedWith(compareByDescending<Row> { it.dp }.thenBy { it.file })
+                .toList()
+
+        val totalDp = rows.sumOf { it.dp }
+        val totalTokens = rows.sumOf { it.tokens }
+        val untouched = rows.count { it.dp > 0 && it.tokens == 0 }
+
+        val report =
+            buildString {
+                appendLine("设计令牌账单（裸 dp 字面量 / 令牌引用）")
+                appendLine("=".repeat(60))
+                appendLine("文件数=${rows.size}  裸dp=$totalDp  令牌引用=$totalTokens  一处令牌都没用的文件=$untouched")
+                appendLine()
+                rows.filter { it.dp > 0 }.forEach { row ->
+                    appendLine("%-48s dp=%-4d 令牌=%-4d 行=%d".format(row.file, row.dp, row.tokens, row.lines))
+                }
+            }
+
+        val reportFile = reportFile.get().asFile
+        reportFile.parentFile.mkdirs()
+        reportFile.writeText(report)
+
+        logger.lifecycle("设计令牌：裸dp=$totalDp 令牌引用=$totalTokens 未接入文件=$untouched")
+        rows.take(5).forEach { logger.lifecycle("  偏移最大：${it.file}（dp=${it.dp} 令牌=${it.tokens}）") }
+        logger.lifecycle("完整账单：${reportFile.absolutePath}")
+
+        if (blocking.get() && untouched > 0) {
+            throw GradleException(
+                "还有 $untouched 个 UI 文件一处令牌都没用（详见 ${reportFile.absolutePath}）。\n" +
+                    "把间距/圆角/图标尺寸换成 PjmSpacing、AppShapes、PjmIconSize、PjmStroke 后再打开这个闸门。",
+            )
+        }
+    }
+}
+
+tasks.register<DesignTokenGuard>("checkDesignTokens") {
+    group = "verification"
+    description = "设计令牌账单：统计 UI 层的裸 dp 与令牌引用（默认只统计；-PdesignTokensBlocking=true 时阻塞）"
+    uiSourceDir.set(layout.projectDirectory.dir("src/main/java/com/dhhxfggg/pjm/ui"))
+    reportFile.set(layout.buildDirectory.file("reports/design-tokens.txt"))
+    blocking.set(
+        providers
+            .gradleProperty("designTokensBlocking")
+            .map { it.toBoolean() }
+            .orElse(false),
+    )
 }

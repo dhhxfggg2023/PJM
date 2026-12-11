@@ -5,7 +5,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -25,7 +25,7 @@ import javax.inject.Singleton
  * 降级成空档案后，用户看到的是「还没添加服务」，重新配一次即可，
  * 而不是应用打不开。
  */
-private val Context.aiProvidersDataStore by preferencesDataStore(
+private val Context.aiProvidersDataStore by contextScopedDataStore(
     name = "ai_providers",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )

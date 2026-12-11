@@ -6,7 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -70,7 +70,7 @@ enum class SearchProvider(
     }
 }
 
-private val Context.aiSearchDataStore by preferencesDataStore(
+private val Context.aiSearchDataStore by contextScopedDataStore(
     name = "ai_search",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
