@@ -1,10 +1,7 @@
 package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,6 +45,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmMotion
 
 /** 底栏胶囊本身的高度（不含上下留白与系统导航条） */
 val BottomNavBarContentHeight: Dp = 60.dp
@@ -193,17 +191,13 @@ private fun NavBarItem(
 
     val activeProgress by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec =
-            spring(
-                stiffness = Spring.StiffnessMediumLow,
-                dampingRatio = Spring.DampingRatioNoBouncy,
-            ),
+        animationSpec = PjmMotion.selection(),
         label = "nav_pill_progress",
     )
 
     val animatedTint by animateColorAsState(
         targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = PjmMotion.color(),
         label = "nav_item_tint",
     )
 

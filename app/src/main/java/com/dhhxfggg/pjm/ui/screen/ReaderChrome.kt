@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ArrowUpDown
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.BookmarkCheck
@@ -83,6 +81,7 @@ import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.component.PjmTextField
+import com.dhhxfggg.pjm.ui.component.PjmTopBar
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -100,60 +99,33 @@ internal fun ReaderTopBar(
     onOpenSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(CHROME_BG)
-                .statusBarsPadding()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PjmIconButton(
-            icon = Lucide.ArrowLeft,
-            contentDescription = stringResource(R.string.action_back),
-            onClick = onBack,
-            tint = Color.White,
-        )
-        Column(
-            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                lineHeight = 18.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    // 结构与内缩交给统一的 PjmTopBar；颜色**暂时保持原样**。
+    // 下一步单独一批把它换成主题派生色（半透明 surface），
+    // 那时再截图对比阅读器与主应用的顶部是否同一族。
+    PjmTopBar(
+        title = title,
+        subtitle = subtitle,
+        onBack = onBack,
+        containerColor = CHROME_BG,
+        contentColor = Color.White,
+        actions = {
+            PjmIconButton(
+                icon = Lucide.Search,
+                contentDescription = stringResource(R.string.reader_search_title),
+                onClick = onOpenSearch,
+                tint = Color.White,
             )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    color = Color.White.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.labelSmall,
-                    lineHeight = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        PjmIconButton(
-            icon = Lucide.Search,
-            contentDescription = stringResource(R.string.reader_search_title),
-            onClick = onOpenSearch,
-            tint = Color.White,
-        )
-        PjmIconButton(
-            icon = if (bookmarked) Lucide.BookmarkCheck else Lucide.Bookmark,
-            contentDescription =
-                stringResource(
-                    if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
-                ),
-            onClick = onToggleBookmark,
-            tint = if (bookmarked) Color(0xFFF2C14E) else Color.White,
-        )
-    }
+            PjmIconButton(
+                icon = if (bookmarked) Lucide.BookmarkCheck else Lucide.Bookmark,
+                contentDescription =
+                    stringResource(
+                        if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
+                    ),
+                onClick = onToggleBookmark,
+                tint = if (bookmarked) Color(0xFFF2C14E) else Color.White,
+            )
+        },
+    )
 }
 
 @Composable
