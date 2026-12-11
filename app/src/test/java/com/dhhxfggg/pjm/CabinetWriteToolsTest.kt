@@ -105,14 +105,20 @@ class CabinetWriteToolsTest {
         val entries = Json.parseToJsonElement(buildToolSpecs(tools)).jsonArray
         assertEquals(tools.size, entries.size)
 
-        entries.forEachIndexed { index, entry ->
-            val function = entry.jsonObject["function"]!!.jsonObject
-            val name = function["name"]!!.jsonPrimitive.content
-            assertEquals("工具名应与实现一致", tools[index].name, name)
-            assertTrue("$name 必须有说明", function["description"]!!.jsonPrimitive.content.isNotBlank())
+        // 清单**按名字排序**（稳定前缀，见 buildToolSpecs），所以按名字配对，不按位置。
+        val byName =
+            entries.associate { entry ->
+                val function = entry.jsonObject["function"]!!.jsonObject
+                function["name"]!!.jsonPrimitive.content to function
+            }
+        assertEquals("每个工具都要出现且只出现一次", tools.map { it.name }.toSet(), byName.keys)
+
+        tools.forEach { tool ->
+            val function = byName[tool.name]!!
+            assertTrue("${tool.name} 必须有说明", function["description"]!!.jsonPrimitive.content.isNotBlank())
             val params = function["parameters"]!!.jsonObject
-            assertEquals("$name 的参数必须是 object", "object", params["type"]!!.jsonPrimitive.content)
-            assertNotNull("$name 必须有 properties 段", params["properties"])
+            assertEquals("${tool.name} 的参数必须是 object", "object", params["type"]!!.jsonPrimitive.content)
+            assertNotNull("${tool.name} 必须有 properties 段", params["properties"])
         }
     }
 

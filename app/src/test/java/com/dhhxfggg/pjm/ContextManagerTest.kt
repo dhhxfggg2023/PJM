@@ -146,6 +146,87 @@ class ContextManagerTest {
     }
 
     @Test
+    fun pack_dropsOldestRoundsUntilItFitsTheTokenBudget() {
+        // 6 轮、每轮约 500 字，保留轮数给到 6（等于「按轮数不裁」），
+        // 只靠预算裁：必须从**最旧端整轮**丢。
+        val items = mutableListOf<Msg>()
+        repeat(6) { round ->
+            items.add(user("问$round" + "字".repeat(500)))
+            items.add(assistant("答$round"))
+        }
+        val sizeOf: (Msg) -> Int = { ContextManager.estimateTokens(it.content) }
+        val packed =
+            ContextManager.pack(
+                items = items,
+                isNewRound = isNewRound,
+                summarize = summarize,
+                keepRecent = 6,
+                maxTokens = 2000,
+                sizeOf = sizeOf,
+            )
+        assertTrue("超预算时必须真的丢轮", packed.droppedByBudget > 0)
+        assertEquals("留下的必须是原序列的尾部", items.takeLast(packed.items.size), packed.items)
+        assertEquals("保留部分必须从一个提问开始", "user", packed.items.first().role)
+        assertNotNull("丢掉的轮次要进摘要", packed.summary)
+        assertTrue("摘要里要能看到最早那一轮", packed.summary!!.contains("问0"))
+        // 摘要本身也占预算：只算正文会得到一个「看着没超、实际超了」的假安全。
+        val used = packed.items.sumOf(sizeOf) + ContextManager.estimateTokens(packed.summary.orEmpty())
+        assertTrue("正文加摘要必须落在预算内（除非只剩最后一轮）", used <= 2000 || packed.items.size <= 2)
+    }
+
+    @Test
+    fun pack_keepsTheLastRoundEvenWhenItAloneExceedsTheBudget() {
+        // 最后一轮是用户刚问的这一句：丢了这次请求就没意义了。
+        val items =
+            mutableListOf(
+                user("问0"),
+                user("问1"),
+                user("最后一问" + "字".repeat(5000)),
+                assistant("最后答"),
+            )
+        val packed =
+            ContextManager.pack(
+                items = items,
+                isNewRound = isNewRound,
+                summarize = summarize,
+                keepRecent = 2,
+                maxTokens = 100,
+                sizeOf = { ContextManager.estimateTokens(it.content) },
+            )
+        assertEquals(listOf("最后一问", "最后答"), packed.items.map { it.content.take(4) })
+    }
+
+    @Test
+    fun pack_budgetTrimmingNeverLeavesAnOrphanToolResult() {
+        // 按条截断会把 tool 消息留在开头而它对应的 assistant tool_calls 被丢掉，
+        // 那种请求部分 API 直接 400。按轮丢必须保证保留部分从一个提问开始。
+        val items = mutableListOf<Msg>()
+        repeat(4) { round ->
+            items.add(user("问$round" + "字".repeat(600)))
+            items.add(tool("工具$round" + "字".repeat(600)))
+            items.add(assistant("答$round" + "字".repeat(600)))
+        }
+        val packed =
+            ContextManager.pack(
+                items = items,
+                isNewRound = isNewRound,
+                summarize = summarize,
+                keepRecent = 4,
+                maxTokens = 700,
+                sizeOf = { ContextManager.estimateTokens(it.content) },
+            )
+        assertEquals("保留部分必须以提问开头", "user", packed.items.first().role)
+    }
+
+    @Test
+    fun estimateTokens_isConservativeForChinese() {
+        assertEquals(0, ContextManager.estimateTokens(""))
+        // 英文 4 字 1 token；中文 1 字 1 token —— 估多只是少带一轮，估少会直接 400。
+        assertEquals(1, ContextManager.estimateTokens("abcd"))
+        assertEquals(4, ContextManager.estimateTokens("一二三四"))
+    }
+
+    @Test
     fun compress_listsEachMessage() {
         val summary =
             ContextManager.compress(

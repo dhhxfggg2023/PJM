@@ -91,6 +91,22 @@ interface AiTool {
     suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope
 
     /**
+     * 单次执行的时间上限（毫秒）。
+     *
+     * ### 为什么每个工具自己声明，而不是全局一个数
+     * 「读一个文本文件」和「解几百 MB 的压缩包」不是一个量级。统一写死只能取
+     * 最大公约数：要么把合法的慢工具判成超时，要么让卡死的快工具挂上几分钟。
+     *
+     * ### 为什么必须有上限
+     * 工具里跑的是 IO 与解析。没有上限，一个卡住的工具就让整轮对话**再也回不来** ——
+     * 而界面上的停止键要等这一轮结束才生效。
+     *
+     * 默认 120 秒，与 AstrBot 的 `ContextWrapper.tool_call_timeout`（其 agent run
+     * 上下文的默认值）一致；超时由 ChatService 统一执行与上报，工具自己不用管。
+     */
+    val timeoutMs: Long get() = DEFAULT_TOOL_TIMEOUT_MS
+
+    /**
      * 这个工具的哪些参数会**离开本机**；null = 没有参数外发。
      *
      * ### 为什么需要它
@@ -105,4 +121,9 @@ interface AiTool {
      * 默认 null（不外发任何参数），所以绝大多数工具不用改。
      */
     fun outboundPayload(args: Map<String, JsonElement>): String? = null
+
+    companion object {
+        /** 默认执行上限：够慢工具跑完，又不至于让一次卡死变成永久挂起 */
+        const val DEFAULT_TOOL_TIMEOUT_MS = 120_000L
+    }
 }

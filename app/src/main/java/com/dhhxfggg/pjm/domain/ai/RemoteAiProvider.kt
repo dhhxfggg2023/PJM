@@ -136,9 +136,13 @@ class RemoteAiProvider(
             // 只在某一种模式下复现的问题。这里只把 `stream` 强制关掉，其余完全一致。
             var last: AiResult = AiResult.Failed("请求没有发出去")
             var lastRejected = false
+            // 服务端已经明确拒绝思考强度：后面带它的档位一律跳过
+            var skipReasoning = false
             STREAM_VARIANTS.forEachIndexed { index, variant ->
                 val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
                 if (redundant) return@forEachIndexed
+                // 已经被明确拒绝的字段不再重复发送（见 [Attempt.rejectDetail]）
+                if (shouldSkipVariant(variant.withReasoning, skipReasoning)) return@forEachIndexed
                 val body =
                     buildRequestBody(
                         model = config.model,
@@ -153,6 +157,7 @@ class RemoteAiProvider(
                 val attempt = callOnce(config, body, stream = false) {}
                 last = attempt.result
                 lastRejected = attempt.rejected
+                if (isReasoningRejection(attempt.rejectDetail)) skipReasoning = true
                 if (last is AiResult.Success) return@withContext last
                 if (!attempt.rejected) return@withContext last
                 PjmLogger.w(TAG, "请求被服务端拒绝（${attempt.status}），降级重试：${variant.label} → 下一档")
@@ -192,10 +197,14 @@ class RemoteAiProvider(
             }
             var last: AiResult = AiResult.Failed("请求没有发出去")
             var lastRejected = false
+            // 服务端已经明确拒绝思考强度：后面带它的档位一律跳过
+            var skipReasoning = false
             STREAM_VARIANTS.forEachIndexed { index, variant ->
                 // 「去掉工具」这一档在没有工具清单时与上一档完全一样，跳过免得白跑
                 val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
                 if (redundant) return@forEachIndexed
+                // 已经被明确拒绝的字段不再重复发送（见 [Attempt.rejectDetail]）
+                if (shouldSkipVariant(variant.withReasoning, skipReasoning)) return@forEachIndexed
                 val body =
                     buildRequestBody(
                         model = config.model,
@@ -209,6 +218,7 @@ class RemoteAiProvider(
                 val attempt = callOnce(config, body, variant.stream, onDelta)
                 last = attempt.result
                 lastRejected = attempt.rejected
+                if (isReasoningRejection(attempt.rejectDetail)) skipReasoning = true
                 if (last is AiResult.Success) return@withContext last
                 if (!attempt.rejected) return@withContext last
                 PjmLogger.w(TAG, "请求被服务端拒绝（${attempt.status}），降级重试：${variant.label} → 下一档")
@@ -261,6 +271,15 @@ class RemoteAiProvider(
         val result: AiResult,
         val rejected: Boolean = false,
         val status: Int = 0,
+        /**
+         * 被拒时服务端原文（截断）。
+         *
+         * 阶梯靠它**跳档**而不是逐级撞：服务端说 `reasoning` 不接受时，
+         * 后面每一档只要还带着思考强度就必然同样被拒 —— 白撞两三次 400，
+         * 而这几次请求里任何一次换成 5xx/断流，都会让阶梯提前返回那条错误，
+         * 表现为「时不时提示不支持思考强度」。
+         */
+        val rejectDetail: String = "",
     )
 
     /**
@@ -330,6 +349,7 @@ class RemoteAiProvider(
                         result = AiResult.Failed(message = serverMessage(response.code, detail)),
                         rejected = response.code in 400..499,
                         status = response.code,
+                        rejectDetail = detail,
                     )
                 } else {
                     val raw = response.body?.string().orEmpty()
@@ -582,6 +602,7 @@ class RemoteAiProvider(
             // 只有 4xx 才值得换请求形状重试；5xx 与网络错误换什么形状都一样
             rejected = outcome is AiResult.Failed && status in 400..499,
             status = status,
+            rejectDetail = rejectDetail.get(),
         )
     }
 
@@ -972,6 +993,27 @@ class RemoteAiProvider(
  * 是合法内容，"null" 不会独占整个 delta，不会被误删。
  */
 internal fun sanitizeDelta(raw: String): String = if (raw.equals("null", ignoreCase = true)) "" else raw
+
+/**
+ * 服务端的拒绝原文里是否明确提到了思考强度。
+ *
+ * 判据故意做得**窄**：只认服务端原文里的 `reasoning`（大小写无关）。
+ * 不要在这里加「猜测」——例如看到 `unsupported parameter` 就认定是它，
+ * 那会把工具、max_tokens 之类的问题也误判成思考强度，跳过本来该试的档位。
+ */
+internal fun isReasoningRejection(rejectDetail: String): Boolean = rejectDetail.contains("reasoning", ignoreCase = true)
+
+/**
+ * 这一档是否该被跳过：服务端已拒绝思考强度，且这一档仍然要发它。
+ *
+ * 单独抽成函数是为了**能被测试钉住**：阶梯的整体行为依赖 HTTP 假网关，
+ * 但「哪一档该跳过」这个判断是可以脱离网络验证的，而且它正是
+ * 「时不时提示不支持思考强度」那条缺陷的修复点。
+ */
+internal fun shouldSkipVariant(
+    withReasoning: Boolean,
+    skipReasoning: Boolean,
+): Boolean = skipReasoning && withReasoning
 
 /**
  * 把 [AiRequest] 装配成 OpenAI 协议的 `messages` 数组。

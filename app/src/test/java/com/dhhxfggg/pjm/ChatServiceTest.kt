@@ -22,7 +22,13 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -79,6 +85,24 @@ class ChatServiceTest {
         }
     }
 
+    /** 永远挂起的提供方：模拟「回答还没到，用户按了停止」 */
+    private class SuspendingProvider : AiProvider {
+        override val id: String = "suspending"
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = suspendCancellableCoroutine { }
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult = suspendCancellableCoroutine { }
+    }
+
     /** 假工具：不需要真实实现，只是让注册表非空 */
     private class FakeTool(
         override val name: String = "list_cabinet",
@@ -91,7 +115,9 @@ class ChatServiceTest {
     }
 
     /** 提议调工具的提供方：第一轮提议工具，第二轮给答案 */
-    private class ToolProposingProvider : AiProvider {
+    private class ToolProposingProvider(
+        private val toolName: String = "list_cabinet",
+    ) : AiProvider {
         private var round = 0
 
         override val id: String = "tool-proposer"
@@ -113,12 +139,33 @@ class ChatServiceTest {
                 AiResult.Success(
                     text = "",
                     providerId = id,
-                    toolCalls = listOf(AiToolCall(id = "call-1", name = "list_cabinet", arguments = "{}")),
+                    toolCalls = listOf(AiToolCall(id = "call-1", name = toolName, arguments = "{}")),
                 )
             } else {
                 onDelta("查完了")
                 AiResult.Success("查完了", id)
             }
+        }
+    }
+
+    /**
+     * 慢工具：卡在「执行」里不出来。
+     *
+     * 用来验证两件事：超时会被如实报给模型、用户取消不会被当成工具失败。
+     */
+    private class SlowTool(
+        override val name: String = "slow_tool",
+        override val timeoutMs: Long = 50L,
+        private val started: CompletableDeferred<Unit>? = null,
+    ) : AiTool {
+        override val description: String = "很慢的工具"
+        override val actionClass: AiActionClass = AiActionClass.READ_META
+        override val parameters: String = """{"type":"object","properties":{}}"""
+
+        override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
+            started?.complete(Unit)
+            delay(10_000)
+            return ToolEnvelope.Ok(toolName = name, payload = textPayload("太晚了"))
         }
     }
 
@@ -219,6 +266,7 @@ class ChatServiceTest {
     private fun service(
         provider: AiProvider = FakeProvider(),
         policyStore: AgentPolicyStore = silentPolicyStore(),
+        tools: List<AiTool> = listOf(FakeTool()),
     ): Pair<ChatService, AiProviderRegistry> {
         val registry = AiProviderRegistry()
         registry.register(provider)
@@ -226,7 +274,7 @@ class ChatServiceTest {
             ChatService(
                 chatDao = db.chatDao(),
                 providerRegistry = registry,
-                toolRegistry = registryWith(FakeTool()),
+                toolRegistry = registryWith(*tools.toTypedArray()),
                 policyStore = policyStore,
                 personaStore = AiPersonaStore(context),
                 searchStore = SearchSettingsStore(context),
@@ -382,13 +430,99 @@ class ChatServiceTest {
             // 回调晚于请求的话，用户要等整段回答生成完才看到自己问了什么。
             val (service, _) = service()
             val session = service.createSession("你好")
-            var stored = false
+            var storedId = 0L
             service.send(
                 sessionId = session.id,
                 text = "你好",
-                onUserMessageStored = { stored = true },
+                onUserMessageStored = { _, id -> storedId = id },
             )
-            assertTrue("提问落库后必须回调", stored)
+            assertTrue("提问落库后必须回调", storedId > 0L)
+            // 回调给的 id 必须就是那条提问 —— 界面拿它当取消时的回滚锚点，
+            // 给错了会删到别的消息（或者一条都删不掉，留下没有回答的提问）。
+            assertEquals(storedId, service.messages(session.id).first { it.role == "user" }.id)
+        }
+
+    @Test
+    fun toolTimeout_isReportedToTheModelAndTheRoundStillFinishes() =
+        runBlocking {
+            // 工具卡住不能把整轮拖死。超时要如实告诉模型，让它换个做法接着答，
+            // 而不是让它对着一个永远不返回的调用干等。
+            val (service, _) = service(ToolProposingProvider(toolName = "slow_tool"), tools = listOf(SlowTool()))
+            val session = service.createSession("会话")
+            val result = service.send(session.id, "查一下")
+
+            assertTrue("超时不能让整轮失败", result is ChatService.ChatResult.Success)
+            val toolRows = service.messages(session.id).filter { it.role == "tool" }
+            assertEquals("超时也要留下一条工具回执", 1, toolRows.size)
+            assertTrue("模型必须知道自己撞了超时：${toolRows.first().content}", toolRows.first().content.contains("超过"))
+        }
+
+    @Test
+    fun cancellingWhileAToolRuns_isNotSwallowedAsAToolFailure() =
+        runBlocking {
+            // 用户按停止时工具正在跑：取消必须原样抛出去。
+            // 以前这里被 runCatching 兜成一个「工具执行失败」的信封，循环接着往下走 ——
+            // 界面上的停止看起来没生效，还会往历史里写一条假的失败记录。
+            val started = CompletableDeferred<Unit>()
+            val (service, _) =
+                service(
+                    ToolProposingProvider(toolName = "slow_tool"),
+                    tools = listOf(SlowTool(timeoutMs = 60_000L, started = started)),
+                )
+            val session = service.createSession("会话")
+            val job = launch { service.send(session.id, "查一下") }
+            withTimeout(5_000) { started.await() }
+            job.cancelAndJoin()
+
+            assertTrue("取消不能被吞成正常结束", job.isCancelled)
+            assertTrue("被取消的这一轮不该在历史里留下任何东西", service.messages(session.id).isEmpty())
+        }
+
+    @Test
+    fun send_cancelledBeforeAnswer_leavesNoQuestionBehind() =
+        runBlocking {
+            // 「停止」的语义是「这一轮当没发生过」。提问已经落库、回答还没回来时取消，
+            // 那条提问必须一起删掉 —— 否则历史里留下一条永远没有回答的提问。
+            //
+            // 这条曾经取决于「界面事后回库读最后一条 user 消息」能不能读对，
+            // 而取消恰好落在插库之后、回调之前时它读不到 —— 于是提问残留。
+            // 现在回滚由 ChatService 在插库的同一段代码里负责。
+            val (service, _) = service(SuspendingProvider())
+            val session = service.createSession("会话")
+            val stored = CompletableDeferred<Long>()
+            val job =
+                launch {
+                    service.send(
+                        sessionId = session.id,
+                        text = "会被取消的问题",
+                        onUserMessageStored = { _, id -> stored.complete(id) },
+                    )
+                }
+            val storedId = withTimeout(5_000) { stored.await() }
+            job.cancelAndJoin()
+
+            val left = service.messages(session.id)
+            assertTrue("取消后不能留下提问：$left", left.none { it.id == storedId })
+        }
+
+    @Test
+    fun regenerate_ofHistoricalAnswer_failsAndKeepsTheLaterConversation() =
+        runBlocking {
+            // 只有最后一条回答能重新生成。服务层实现是「删掉 target 及之后、再插新答案」，
+            // 对历史中间某条重新生成 = 静默删除它之后的整段对话。
+            val (service, _) = service()
+            val session = service.createSession("会话")
+            val dao = db.chatDao()
+            val firstUser = dao.insertMessage(ChatMessageEntity(sessionId = session.id, role = "user", content = "第一问", createdAt = 1))
+            val firstAnswer = dao.insertMessage(ChatMessageEntity(sessionId = session.id, role = "assistant", content = "第一答", createdAt = 2))
+            val secondUser = dao.insertMessage(ChatMessageEntity(sessionId = session.id, role = "user", content = "第二问", createdAt = 3))
+            val secondAnswer = dao.insertMessage(ChatMessageEntity(sessionId = session.id, role = "assistant", content = "第二答", createdAt = 4))
+
+            val result = service.regenerate(session.id, firstAnswer)
+
+            assertTrue("对历史中间的回答重新生成必须失败", result is ChatService.ChatResult.Failed)
+            val kept = service.messages(session.id).map { it.id }
+            assertEquals("之后的对话一条都不能少", listOf(firstUser, firstAnswer, secondUser, secondAnswer), kept)
         }
 
     @Test

@@ -1,4 +1,4 @@
-﻿package com.dhhxfggg.pjm
+package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -93,6 +93,28 @@ class AiToolRegistryTest {
                         .jsonPrimitive.content
                 }
         assertEquals(names.size, names.distinct().size)
+    }
+
+    @Test
+    fun toolSpecs_areSortedByNameSoThePromptPrefixStaysStable() {
+        // 清单顺序必须稳定：服务端对「每轮都一样的长前缀」有 prompt 缓存，
+        // 顺序一飘前缀就失效，整段工具清单按未命中计费；
+        // 而注册顺序会随 Hilt 注入顺序变化，所以拼装时必须自己排序。
+        val aaa = FakeTool("aaa_tool", "甲", """{"type":"object","properties":{}}""")
+        val zzz = FakeTool("zzz_tool", "乙", """{"type":"object","properties":{}}""")
+
+        fun namesOf(specs: String): List<String> =
+            Json.parseToJsonElement(specs).jsonArray.map { entry ->
+                val function = entry.jsonObject["function"]!!.jsonObject
+                function["name"]!!.jsonPrimitive.content
+            }
+
+        assertEquals(listOf("aaa_tool", "zzz_tool"), namesOf(buildToolSpecs(listOf(aaa, zzz))))
+        assertEquals(
+            "换个注册顺序必须拼出同一份清单",
+            namesOf(buildToolSpecs(listOf(aaa, zzz))),
+            namesOf(buildToolSpecs(listOf(zzz, aaa))),
+        )
     }
 
     @Test

@@ -101,10 +101,12 @@ class ChatViewModel
         private var pendingSend: PendingSend? = null
 
         /**
-         * 当前轮次的回滚锚点：用户消息落库后由 [onUserMessageStored] 记下它的 id。
-         * 取消/插话时用它把这一轮的提问与工具回执整段删掉。
+         * 当前这一轮属于哪个会话。
+         *
+         * 只管「被取消后刷新哪个会话的列表」——**回滚不归这里**：
+         * 删掉这一轮已落库的提问与工具回执是 [ChatService.send] 的职责
+         * （它在插库的同一段代码里拿得到 id，见那里的 catch）。
          */
-        private var currentRoundUserId: Long? = null
         private var currentRoundSessionId: String? = null
 
         init {
@@ -295,7 +297,6 @@ class ChatViewModel
             _state.update { it.copy(isBusy = true, error = null, unavailable = null, endNote = null) }
             buffer.reset()
             _streaming.value = ""
-            currentRoundUserId = null
             currentRoundSessionId = null
 
             val job =
@@ -322,6 +323,9 @@ class ChatViewModel
                             text = trimmed,
                             imageBytes = imageBytes,
                             imageMimeType = imageMimeType,
+                            // 窗口随模型走：涨了能多带几轮，降了要提前压掉旧轮，
+                            // 否则会撞服务端的 400（用户只看到「请求被拒绝」）。
+                            contextWindow = _state.value.contextWindow,
                             onDelta = { delta ->
                                 buffer.append(delta)
                                 publishIfDue()
@@ -331,10 +335,8 @@ class ChatViewModel
                                 buffer.reset()
                                 _streaming.value = ""
                             },
-                            // 提问一旦落库就通知界面回读，并记下回滚锚点。
-                            onUserMessageStored = { storedSessionId ->
-                                currentRoundUserId =
-                                    chatService.messages(storedSessionId).lastOrNull { it.role == ChatService.ROLE_USER }?.id
+                            // 提问落库后立刻回读，让这句话马上出现在界面上。
+                            onUserMessageStored = { storedSessionId, _ ->
                                 refreshMessages(storedSessionId)
                             },
                         )
@@ -347,9 +349,13 @@ class ChatViewModel
             job.invokeOnCompletion { cause ->
                 // 收尾与消费插话在同一个协程里串行，保证「先回滚完再发下一条」。
                 viewModelScope.launch(Dispatchers.Main.immediate) {
-                    // 只有「被取消」才回滚：正常完成（cause == null）不动历史。
+                    // 被取消：已落库的提问与工具回执由 ChatService 删掉
+                    // （它在插库那一层就知道 id，见 `ChatService.send` 的 catch）。
+                    // 界面这边只负责把列表刷新回真实状态 —— 不刷新的话，
+                    // 屏幕上还挂着一条已经被删掉的提问，用户重进会话才发现它没了。
                     if (cause is CancellationException) {
-                        rollbackCurrentRoundSync()
+                        currentRoundSessionId?.let { refreshMessages(it) }
+                        clearStreaming()
                     }
                     // 收尾必须**无条件**回到空闲态：正常完成也要清。
                     // 这里而不是 applyResult 里清的原因见 [finishRoundSync]。
@@ -365,7 +371,7 @@ class ChatViewModel
          * 放在收尾协程里做、且不看结局，是因为「这一轮结束了」这件事
          * 只有 `invokeOnCompletion` 说得准。写在成功分支里会漏掉两条路：
          * - [applyResult] 在会话已切走时提前 return（结果属于别的会话）；
-         * - 被取消时 [rollbackCurrentRoundSync] 的锚点为空会提前 return。
+         * - 被取消时这一轮已经被 ChatService 删干净了，没有结果可落。
          * 漏掉的后果不是少个转圈：`isBusy` 卡在 true 会让输入栏一直显示停止键，
          * 用户按「发送」走的是插话分支 —— 把消息塞进待发队列、取消一个已经结束的 job，
          * 表现为「发出去的消息永远没有回答」。
@@ -455,7 +461,6 @@ class ChatViewModel
         fun regenerate(messageId: Long) {
             val sessionId = _state.value.sessionId ?: return
             if (sendJob?.isActive == true || _state.value.isBusy) return
-            currentRoundUserId = null
             currentRoundSessionId = null
             val job =
                 viewModelScope.launch {
@@ -466,6 +471,7 @@ class ChatViewModel
                         chatService.regenerate(
                             sessionId = sessionId,
                             messageId = messageId,
+                            contextWindow = _state.value.contextWindow,
                             onDelta = { delta ->
                                 buffer.append(delta)
                                 publishIfDue()
@@ -526,25 +532,7 @@ class ChatViewModel
         }
 
         /**
-         * 回滚被取消的那一轮：删掉提问与之后的工具回执，像没发生过。
-         *
-         * 必须在 job 真正结束后调用（invokeOnCompletion），否则可能删到一半又写进来。
-         * 是 suspend：由收尾协程串行调用，回滚完成才轮到消费插话。
-         */
-        private suspend fun rollbackCurrentRoundSync() {
-            val sessionId = currentRoundSessionId
-            val userId = currentRoundUserId
-            currentRoundSessionId = null
-            currentRoundUserId = null
-            if (sessionId == null || userId == null) return
-            runCatching { chatService.discardFrom(sessionId, userId) }
-            clearStreaming()
-            refreshMessages(sessionId)
-            // 不在这里清 isBusy：恢复空闲态只有 [finishRoundSync] 一个出口，
-            // 否则「锚点为空提前 return」那条路又会被漏掉。
-        }
-
-        /** 当前一轮收尾后，串行消费排着的插话（回滚已完成） */
+         * 当前一轮收尾后，串行消费排着的插话（回滚已完成） */
         private fun drainPendingSync() {
             val next = pendingSend ?: return
             pendingSend = null

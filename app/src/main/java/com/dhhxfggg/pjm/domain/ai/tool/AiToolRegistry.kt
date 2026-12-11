@@ -130,7 +130,12 @@ class AiToolRegistry
  */
 fun buildToolSpecs(tools: List<AiTool>): String =
     buildJsonArray {
-        tools.forEach { tool ->
+        // 按名字排序：这份清单是**每轮都重发**的长前缀，顺序必须稳定。
+        // 顺序一飘，服务端的前缀缓存就整段失效（按未命中计费），
+        // 而注册顺序会随 Hilt 注入顺序变化。
+        // AstrBot 的 `ToolSet.openai_schema()` 同样按名字排序，注释原文是
+        // "Stable ordering preserves prompt-cache prefixes for compatible providers"。
+        tools.sortedBy { it.name }.forEach { tool ->
             add(
                 buildJsonObject {
                     put("type", JsonPrimitive("function"))

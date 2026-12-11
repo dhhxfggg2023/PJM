@@ -44,7 +44,8 @@ class CabinetReadFileTool
 
         override val description: String =
             "读取资源柜里某个文本文件的正文。文件必须是库内的（用 list_cabinet 拿到的 name 或路径），" +
-                "且必须是文本类文件（txt/md/json/log/代码等）。图片、视频、音频无法读取正文。"
+                "且必须是文本类文件（txt/md/json/log/代码等）。图片、视频、音频无法读取正文。" +
+                "文件比单次上限长时按 offset 翻页继续读（返回里的 truncated 表示后面还有）。"
 
         override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
 
@@ -53,6 +54,7 @@ class CabinetReadFileTool
                 mapOf(
                     "path" to prop(ToolParameters.Type.STRING, "库内相对路径（来自 list_cabinet 返回的 path 字段）"),
                     "maxChars" to prop(ToolParameters.Type.INTEGER, "最多返回多少字符，默认 4000"),
+                    "offset" to prop(ToolParameters.Type.INTEGER, "从第几个字符开始读，默认 0。返回值里的 truncated 为 true 时用它翻页"),
                 ),
                 required = listOf("path"),
             )
@@ -68,6 +70,11 @@ class CabinetReadFileTool
                     ?.let { (it as? JsonPrimitive)?.content?.toIntOrNull() }
                     ?.coerceIn(200, MAX_CHARS)
                     ?: MAX_CHARS
+            val offset =
+                args["offset"]
+                    ?.let { (it as? JsonPrimitive)?.content?.toIntOrNull() }
+                    ?.coerceAtLeast(0)
+                    ?: 0
 
             val entity =
                 repository.getFileByPath(path)
@@ -120,13 +127,25 @@ class CabinetReadFileTool
                         )
                     }
 
-                // 按字符截断并如实说明：模型必须知道自己看到的是节选
-                val truncated = text.length > maxChars
-                val body = if (truncated) text.take(maxChars) else text
+                // 按字符截断并如实说明：模型必须知道自己看到的是节选，
+                // 而且必须**能取回后面的部分** —— 只能看到开头 4000 字的话，
+                // 一个 1 MB 的日志对模型来说等于读不了（它只会回一句「文件太长」）。
+                // 判据：有界输出必须配一条取回后续内容的路，否则只是把问题推给模型。
+                if (text.isNotEmpty() && offset >= text.length) {
+                    return@withContext ToolEnvelope.Error(
+                        toolName = name,
+                        message = "offset($offset) 超出文件长度（${text.length} 字符）；offset 应为 0 到 ${text.length - 1}",
+                    )
+                }
+                val end = minOf(offset + maxChars, text.length)
+                val body = text.substring(offset, end)
+                val truncated = end < text.length
                 val payload =
                     buildJsonObject {
                         put("name", JsonPrimitive(entity.name))
                         put("path", JsonPrimitive(entity.relativePath))
+                        put("offset", JsonPrimitive(offset))
+                        put("returnedChars", JsonPrimitive(body.length))
                         put("totalChars", JsonPrimitive(text.length))
                         put("truncated", JsonPrimitive(truncated))
                         put("content", JsonPrimitive(body))

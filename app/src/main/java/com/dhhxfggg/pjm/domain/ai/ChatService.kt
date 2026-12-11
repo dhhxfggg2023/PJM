@@ -10,9 +10,13 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,6 +24,7 @@ import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 聊天编排：把「模型提议 → 闸门裁决 → 工具执行 → 结果回喂模型」串起来。
@@ -216,6 +221,8 @@ class ChatService
         suspend fun regenerate(
             sessionId: String,
             messageId: Long,
+            /** 当前模型的上下文窗口（token）；null = 模型没声明 */
+            contextWindow: Int? = null,
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
         ): ChatResult {
@@ -223,6 +230,17 @@ class ChatService
             val target =
                 messages.firstOrNull { it.id == messageId }
                     ?: return ChatResult.Failed("找不到要重新生成的消息")
+            // ### 只能重新生成**最后一条**回答
+            // [replaceFrom] = target.id 会删掉 target 及其之后的**全部**消息
+            // （`ChatDao.deleteMessagesFrom` 的条件是 `id >= :fromId`）。
+            // 对历史中间某条重新生成，等于静默删掉它之后的整段对话 ——
+            // 用户点的是「重答这一条」，丢的是后面十几轮。
+            //
+            // 界面上只对最后一条渲染按钮，但那只是第一道栅栏；真正拦住调用方的是这里。
+            val tail = messages.count { it.id > target.id }
+            if (tail > 0) {
+                return ChatResult.Failed("只能重新生成最后一条回答 —— 这条之后还有 $tail 条消息")
+            }
             // 往上找最近的一条用户消息：那就是这次的输入
             val userMessage =
                 messages
@@ -253,6 +271,7 @@ class ChatService
                 imageBytes = imageBytes,
                 imageMimeType = imageBytes?.let { guessImageMime(it) },
                 currentText = userMessage.content,
+                contextWindow = contextWindow,
                 // 历史只带到这条提问为止：否则模型会看到那次「不算数」的旧回答，
                 // 于是开始给已有答案做补充，而不是重新回答。
                 beforeId = target.id,
@@ -271,10 +290,12 @@ class ChatService
          * @param onDelta 流式增量回调；工具调用轮次里也会回调（模型可能边说边要工具）
          * @param onReset 清空界面上的流式缓冲：某轮正文之后紧跟工具提议时，
          *   那段正文不是最终答案，要撤掉重来，否则两段会连成一段。
-         * @param onUserMessageStored 提问已落库的回调。
+         * @param onUserMessageStored 提问已落库的回调，参数是会话 id 与**这条提问的消息 id**。
          *   **必须在开始请求之前调用**：界面要立刻显示这句提问，
          *   否则用户要等整段回答生成完才看到自己问了什么。
-         *   是挂起函数：回调里要回读一次库，那本身就是挂起操作。
+         *   消息 id 必须由这里给出：调用方要拿它当「取消这轮时从哪删起」的锚点，
+         *   让调用方自己去库里回读猜一条（曾经就是「最后一条 user 消息」），
+         *   会在并发写入时猜错，而且每次发送都要全表读一遍。
          */
         suspend fun send(
             sessionId: String,
@@ -283,38 +304,56 @@ class ChatService
             imageBytes: ByteArray? = null,
             /** 图片 MIME；有图时必须有值 */
             imageMimeType: String? = null,
+            /** 当前模型的上下文窗口（token）；null = 模型没声明，退回纯轮数策略 */
+            contextWindow: Int? = null,
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
-            onUserMessageStored: suspend (String) -> Unit = {},
+            onUserMessageStored: suspend (String, Long) -> Unit = { _, _ -> },
         ): ChatResult {
             val now = System.currentTimeMillis()
             // 图片先落盘再写行：先写行后落盘的话，落盘失败会留下一条指向不存在文件的记录，
             // 界面每次渲染都要处理一次「读图返回 null」。
             val imagePath = imageBytes?.let(imageStore::save)
-            chatDao.insertMessage(
-                ChatMessageEntity(
-                    sessionId = sessionId,
-                    role = ROLE_USER,
-                    content = text,
-                    createdAt = now,
-                    // 图片落进应用私有目录、库里只存文件名：
-                    // 界面给的相册 URI 只在本次进程内有效，不存的话
-                    // 「重新生成」和重进应用后的历史都还原不出这张图。
-                    imagePath = imagePath,
-                ),
-            )
+            val storedId =
+                chatDao.insertMessage(
+                    ChatMessageEntity(
+                        sessionId = sessionId,
+                        role = ROLE_USER,
+                        content = text,
+                        createdAt = now,
+                        // 图片落进应用私有目录、库里只存文件名：
+                        // 界面给的相册 URI 只在本次进程内有效，不存的话
+                        // 「重新生成」和重进应用后的历史都还原不出这张图。
+                        imagePath = imagePath,
+                    ),
+                )
             chatDao.touchSession(sessionId, now)
-            // 落库之后、请求之前回读一次：此时界面上就有这句提问了。
-            onUserMessageStored(sessionId)
-            return ask(
-                sessionId = sessionId,
-                imageBytes = imageBytes,
-                imageMimeType = imageMimeType,
-                // 文本交给 ask：有图时它要与图合并，无图时它已在 history 里
-                currentText = text,
-                onDelta = onDelta,
-                onReset = onReset,
-            )
+            try {
+                // 落库之后、请求之前回读一次：此时界面上就有这句提问了。
+                onUserMessageStored(sessionId, storedId)
+                return ask(
+                    sessionId = sessionId,
+                    imageBytes = imageBytes,
+                    imageMimeType = imageMimeType,
+                    // 文本交给 ask：有图时它要与图合并，无图时它已在 history 里
+                    currentText = text,
+                    contextWindow = contextWindow,
+                    onDelta = onDelta,
+                    onReset = onReset,
+                )
+            } catch (cancel: CancellationException) {
+                // ### 取消时由**落库的这一层**删掉这笔提问
+                // 只有这里在插库的同一段代码里拿得到 id。交给界面层删是错的：
+                // 它只能事后回库读「最后一条 user 消息」，而取消若落在插库之后、
+                // 回调之前，它读到的还是上一条 —— 库里就留下一条永远没有回答的提问。
+                //
+                // NonCancellable 是必须的：协程此刻已经是取消态，普通挂起调用会
+                // 立刻再抛一次 CancellationException，删除根本执行不到。
+                withContext(NonCancellable) {
+                    runCatching { discardFrom(sessionId, storedId) }
+                }
+                throw cancel
+            }
         }
 
         /**
@@ -338,6 +377,8 @@ class ChatService
             beforeId: Long = 0L,
             excludeIds: Set<Long> = emptySet(),
             replaceFrom: Long = 0L,
+            /** 当前模型的上下文窗口（token）；null = 没声明，不按 token 裁 */
+            contextWindow: Int? = null,
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
         ): ChatResult {
@@ -420,6 +461,7 @@ class ChatService
                                 imageBytes = if (round == 1) imageBytes else null,
                                 imageMimeType = if (round == 1) imageMimeType else null,
                                 currentText = if (round == 1) currentText else null,
+                                contextWindow = contextWindow,
                                 beforeId = beforeId,
                                 excludeIds = excludeIds,
                                 // 带上工具刚取回的图，构建请求后立即清空（只发这一轮）
@@ -502,6 +544,7 @@ class ChatService
                         buildRequest(
                             sessionId = sessionId,
                             streak = null,
+                            contextWindow = contextWindow,
                             beforeId = beforeId,
                             excludeIds = excludeIds,
                         ),
@@ -818,9 +861,22 @@ class ChatService
                         message = "工具参数不是合法 JSON（可能是流被截断）：$detail",
                     )
                 }
-            return runCatching {
-                tool.execute(args)
-            }.getOrElse { e ->
+            return try {
+                // 每个工具自己声明上限：读文本与解压缩包不是一个量级，
+                // 统一写死要么误杀慢工具，要么让卡死的工具挂几分钟（见 [AiTool.timeoutMs]）。
+                withTimeout(tool.timeoutMs) { tool.execute(args) }
+            } catch (timeout: TimeoutCancellationException) {
+                ToolEnvelope.Error(
+                    toolName = call.name,
+                    message = "工具「${call.name}」超过 ${tool.timeoutMs / 1000} 秒没有返回，这次调用已放弃。可以换个方式再试。",
+                )
+            } catch (cancel: CancellationException) {
+                // ### 用户按了停止：不能当成「工具执行失败」
+                // 曾经这里用 runCatching 一把兜住 —— 取消也被吞成一个错误信封，
+                // 循环于是继续往下走：界面上的停止看起来没生效，还会往历史里写
+                // 一条假的「工具失败」记录。取消必须原样抛出去。
+                throw cancel
+            } catch (e: Exception) {
                 ToolEnvelope.Error(
                     toolName = call.name,
                     message = "${e.javaClass.simpleName}: ${e.message}",
@@ -857,6 +913,8 @@ class ChatService
              * 由调用方在工具执行后传入、发一次即清空 —— 本轮有效，不落库。
              */
             toolImages: List<ToolImage> = emptyList(),
+            /** 当前模型的上下文窗口（token）；null = 没声明 */
+            contextWindow: Int? = null,
         ): AiRequest {
             // 倒序取最近若干条，再翻回正序：正序是模型需要的方向，
             // 而「最近」只能靠倒序 + LIMIT 取到 —— 正序 + LIMIT 拿到的是最早的。
@@ -872,13 +930,23 @@ class ChatService
                     // 并据此给出基于已作废数据的答案。
                     .filter { it.id !in excludeIds }
 
-            // 上下文管理：按**轮次**保留最近 N 轮，更早的压成一句摘要。
+            // 上下文管理：按**轮次**保留最近 N 轮，更早的压成一句摘要；
+            // 模型声明了窗口时再按 token 预算从最旧端继续丢（见 [ContextManager.pack]）。
+            //
+            // 预算取窗口的四分之三：剩下的四分之一留给 system、人格提示词与本轮回答。
+            // 没有声明窗口（本地模型、自建网关常见）时为 0 —— 退回纯轮数策略，
+            // 而不是拿一个猜出来的数字去裁用户的历史。
+            val budget = contextWindow?.takeIf { it > 0 }?.let { it * CONTEXT_BUDGET_NUMERATOR / CONTEXT_BUDGET_DENOMINATOR } ?: 0
             val packed =
                 ContextManager.pack(
                     items = rows,
                     // 用户消息开启新一轮
                     isNewRound = { it.role == ROLE_USER },
                     summarize = { row -> row.toSummaryLine() },
+                    maxTokens = budget,
+                    // 每条消息在协议层还有 role/分隔符等固定开销，
+                    // 按 4 token 记 —— 估少了会刚好卡在窗口边沿 400。
+                    sizeOf = { row -> ContextManager.estimateTokens(row.content) + MESSAGE_OVERHEAD_TOKENS },
                 )
 
             val messages =
@@ -987,6 +1055,19 @@ class ChatService
              * 这里留得宽一点，让压缩器有足够的料可压。
              */
             private const val HISTORY_FETCH_LIMIT = 200
+
+            /**
+             * 上下文预算占窗口的比例：3/4。
+             *
+             * 剩下的 1/4 留给 system 提示词、人格、工具清单与本轮回答。
+             * 按 100% 算的结果是「看着能塞进去、实际一加上回答就超窗」，
+             * 而超窗的报错是服务端 400，用户看到的只是一句「请求被拒绝」。
+             */
+            private const val CONTEXT_BUDGET_NUMERATOR = 3
+            private const val CONTEXT_BUDGET_DENOMINATOR = 4
+
+            /** 估算上下文占用时，每条消息额外的协议开销（role、分隔符、包裹） */
+            private const val MESSAGE_OVERHEAD_TOKENS = 4
 
             /**
              * 出站审查用的片段长度下限。

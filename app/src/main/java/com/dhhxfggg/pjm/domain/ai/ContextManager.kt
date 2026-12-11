@@ -40,6 +40,8 @@ object ContextManager {
     data class Packed<T>(
         val items: List<T>,
         val summary: String?,
+        /** 因为**超出 token 预算**而被额外丢掉的轮数（不含本来就已被摘要的旧轮） */
+        val droppedByBudget: Int = 0,
     )
 
     /**
@@ -93,30 +95,67 @@ object ContextManager {
      * @param keepRecent 保底保留的最近轮数
      * @param summarize 把一条旧消息转成摘要行；**返回 null 表示这一条不进摘要**。
      *   工具输出必须返回 null —— 见 [compress] 的说明。
+     * @param maxTokens token 预算；0 = 不按 token 裁（只按轮数）。
+     *   服务端声明了上下文窗口时由调用方换算后传入。
+     * @param sizeOf 单条消息的 token 估算。`maxTokens > 0` 时必须给出，
+     *   否则预算永远算作 0、整个参数形同虚设。
      */
     fun <T> pack(
         items: List<T>,
         isNewRound: (T) -> Boolean,
         summarize: (T) -> SummaryLine?,
         keepRecent: Int = KEEP_RECENT_TURNS,
+        maxTokens: Int = 0,
+        sizeOf: (T) -> Int = { 0 },
     ): Packed<T> {
-        if (items.size <= keepRecent) {
-            return Packed(items = items, summary = null)
-        }
         val rounds = splitIntoRounds(items, isNewRound)
-        // 按**条数**回退到 keepRecent 是不行的 —— 一轮可能有多条。
-        // 这里按轮次切：最后 keepRecent 轮全留，更早的压成摘要。
-        if (rounds.size <= keepRecent) {
+        // 既没有要压缩的旧轮、也没有预算压力：原样返回
+        if (rounds.size <= keepRecent && maxTokens <= 0) {
             return Packed(items = items, summary = null)
         }
-        val olderRounds = rounds.subList(0, rounds.size - keepRecent)
-        val recentRounds = rounds.subList(rounds.size - keepRecent, rounds.size)
-        val older = olderRounds.flatten()
-        val recent = recentRounds.flatten()
+
+        fun summaryOf(start: Int): String? = compress(rounds.subList(0, start).flatten().mapNotNull(summarize))
+
+        fun tokensOf(start: Int): Int = rounds.subList(start, rounds.size).flatten().sumOf(sizeOf) + estimateTokens(summaryOf(start).orEmpty())
+
+        // 按轮次切：最后 keepRecent 轮全留，更早的压成摘要。
+        // 按**条数**回退到 keepRecent 是不行的 —— 一轮可能有多条。
+        var start = (rounds.size - keepRecent).coerceAtLeast(0)
+        var dropped = 0
+        // 仍然超预算时，继续从**最旧端整轮**丢。
+        //
+        // ### 为什么按轮丢，而不是按条
+        // 拆开一轮会留下两种残骸：没有提问的回答，或者没有 assistant tool_calls 的
+        // 孤儿 tool 消息 —— 后者会让部分 API 直接 400。**最后一轮永不丢**：
+        // 那是用户刚问的这一句，丢了这次请求就没意义了。
+        while (maxTokens > 0 && rounds.size - start > 1 && tokensOf(start) > maxTokens) {
+            start++
+            dropped++
+        }
+        if (start == 0) return Packed(items = items, summary = null)
         return Packed(
-            items = recent,
-            summary = compress(older.mapNotNull(summarize)),
+            items = rounds.subList(start, rounds.size).flatten(),
+            summary = summaryOf(start),
+            droppedByBudget = dropped,
         )
+    }
+
+    /**
+     * 粗估一段文本的 token 数。
+     *
+     * ### 为什么不用 tiktoken
+     * 那要带一份几百 KB 的词表，而这里只需要一个**保守的上界**：
+     * 估多了只会在窗口边沿少带一轮，估少了会直接 400。所以采用偏保守的经验式。
+     *
+     * - CJK 与全角标点按 **1 字 1 token**（实际多数分词器在 0.7–1.2 之间）；
+     * - 其余按 **4 字 1 token**（英文与代码的常见比例）。
+     */
+    fun estimateTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        var wide = 0
+        for (c in text) if (c.code >= 0x2E80) wide++
+        val narrow = text.length - wide
+        return wide + (narrow + 3) / 4
     }
 
     /**
