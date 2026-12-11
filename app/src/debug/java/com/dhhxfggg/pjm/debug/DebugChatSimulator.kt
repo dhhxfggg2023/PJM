@@ -44,7 +44,7 @@ internal object DebugChatSimulator {
 
     /** 只灌一次的标记：每次启动都灌会让会话列表无限增长 */
     private const val PREFS = "debug_chat_sim"
-    private const val KEY_DONE = "seeded_v2"
+    private const val KEY_DONE = "seeded_v3"
 
     /** 会话标题：一眼能认出这是模拟数据，不会和真实对话混在一起 */
     const val SESSION_TITLE = "【模拟】全部消息形态"
