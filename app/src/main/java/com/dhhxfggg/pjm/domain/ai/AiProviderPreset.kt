@@ -31,6 +31,16 @@ data class AiProviderPreset(
     val apiKeyUrl: String? = null,
     /** 备注（显示在预设下面） */
     val note: String? = null,
+    /**
+     * 这个服务是否支持「文件直传」：先 `POST /files` 上传解析，再在对话里引用 `file_id`。
+     *
+     * 目前只有 DeepSeek 的文档明确写了这条路（PDF/Word/PPT/图片），
+     * 其余 OpenAI 兼容网关是否实现不确定 —— 不确定就不要替用户打开：
+     * 打开了但服务端不支持时，附件会退回「渲染成图片」，用户只会觉得慢。
+     */
+    val nativeFiles: Boolean = false,
+    /** 上传时用的 purpose（DeepSeek 的 PDF 要 `text_recognition`） */
+    val filePurpose: String = "user_data",
 ) {
     /** 用这个预设新建一份档案 */
     fun toProfile(id: String): AiProviderProfile =
@@ -45,6 +55,8 @@ data class AiProviderPreset(
             models = listOfNotNull(suggestedModel.ifBlank { null }).map { AiModelEntry(it) },
             currentModelId = suggestedModel,
             enabled = true,
+            nativeFiles = nativeFiles,
+            filePurpose = filePurpose,
         )
 }
 
@@ -81,6 +93,10 @@ object AiProviderPresets {
                 baseUrl = "https://api.deepseek.com",
                 suggestedModel = "deepseek-flash",
                 apiKeyUrl = "https://platform.deepseek.com/api_keys",
+                // DeepSeek 官方文档写明：PDF/Word/PPT/图片可先上传解析、再引用 file_id；
+                // PDF 用 text_recognition（只抽文字，便宜且不占图片配额）。
+                nativeFiles = true,
+                filePurpose = "text_recognition",
                 note = "国产模型，价格低",
             ),
             AiProviderPreset(

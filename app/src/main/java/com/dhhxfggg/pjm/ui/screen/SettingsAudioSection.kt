@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,6 +15,7 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.ui.component.PjmSlider
+import com.dhhxfggg.pjm.ui.component.PjmTopBar
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
 
@@ -23,81 +25,76 @@ import com.dhhxfggg.pjm.ui.theme.PresetLavender
 // 比不摆更糟。所有写入都走同一个设置仓库，页面自己不持有副本。
 
 /**
- * 均衡器面板：5 根纵向推子。
- * 独立成面板而不是并进设置列表：推子要独享手势，拖动时不能被页面滚动抢走。
+ * 均衡器：5 根纵向推子，**整页**而不是底部浮层。
+ *
+ * 浮层里推子只能在几百 dp 的高度里挤，手指一拖就碰到浮层的下拉手势；
+ * 整页之后推子拿到整屏高度，微调才够准，返回方式也与其它页一致。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun EqualizerPanel(
+internal fun EqualizerPage(
     gains: MutableList<Float>,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onCommit: (Int, Float) -> Unit,
     onReset: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+    ) {
+        PjmTopBar(title = stringResource(R.string.eq_title), onBack = onBack)
+        // 一键把 5 段推子归零（0 dB），省去一段段拖回去。
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+            TextActionButton(text = stringResource(R.string.eq_reset), onClick = onReset)
+        }
+        // 推子长度跟随可用空间：竖向推子太短就没法微调，因此保底 200dp。
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            val travel = (maxHeight * 0.55f).coerceIn(220.dp, 420.dp)
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.eq_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                // 一键把 5 段推子归零（0 dB），省去一段段拖回去。
-                TextActionButton(text = stringResource(R.string.eq_reset), onClick = onReset)
-            }
-            // 推子长度跟随可用空间：竖向推子太短就没法微调，因此保底 200dp。
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                // 推子只占面板高度的一部分：太高反而不方便拇指够到。
-                val travel = (maxHeight * 0.45f).coerceIn(200.dp, 300.dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AudioSettings.BAND_FREQS.indices.forEach { index ->
-                        // 每段等分列宽；推子用 fillMaxWidth 撑满本列。
-                        // 直接用竖向推子，而不是「横向滑块 + rotate(-90°)」：旋转只改绘制，
-                        // 布局尺寸与点击命中区仍留在横向上，窄容器里还得靠 requiredWidth 绕开父约束，
-                        // 结果是轨道画得比容器长、手指按下去命中的却是别的位置。直接给竖向推子，三者才能一致。
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                text = (if (gains[index] >= 0f) "+" else "") + gains[index].toInt().toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            PjmSlider(
-                                value = gains[index],
-                                valueRange = -12f..12f,
-                                onValueChange = { gains[index] = it },
-                                onValueChangeFinished = { onCommit(index, gains[index]) },
-                                vertical = true,
-                                // 高度由布局给定，宽度填满本列 —— 这才是真正的纵向推子，
-                                // 拖动方向、轨道长度、命中区三者一致。
-                                modifier = Modifier.fillMaxWidth().height(travel),
-                            )
-                            Text(
-                                text = AudioSettings.BAND_LABELS[index],
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                AudioSettings.BAND_FREQS.indices.forEach { index ->
+                    // 每段等分列宽；推子用 fillMaxWidth 撑满本列。
+                    // 直接用竖向推子，而不是「横向滑块 + rotate(-90°)」：旋转只改绘制，
+                    // 布局尺寸与点击命中区仍留在横向上，窄容器里还得靠 requiredWidth 绕开父约束，
+                    // 结果是轨道画得比容器长、手指按下去命中的却是别的位置。直接给竖向推子，三者才能一致。
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = (if (gains[index] >= 0f) "+" else "") + gains[index].toInt().toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        PjmSlider(
+                            value = gains[index],
+                            valueRange = -12f..12f,
+                            onValueChange = { gains[index] = it },
+                            onValueChangeFinished = { onCommit(index, gains[index]) },
+                            vertical = true,
+                            // 高度由布局给定，宽度填满本列 —— 这才是真正的纵向推子，
+                            // 拖动方向、轨道长度、命中区三者一致。
+                            modifier = Modifier.fillMaxWidth().height(travel),
+                        )
+                        Text(
+                            text = AudioSettings.BAND_LABELS[index],
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
-            Text(
-                text = stringResource(R.string.eq_band_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
         }
+        Text(
+            text = stringResource(R.string.eq_band_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -148,9 +145,9 @@ internal fun AudioPlaybackSettings() {
                 TextActionButton(text = stringResource(R.string.eq_adjust), onClick = { showEqPanel = true })
             }
             if (showEqPanel) {
-                EqualizerPanel(
+                EqualizerPage(
                     gains = gains,
-                    onDismiss = { showEqPanel = false },
+                    onBack = { showEqPanel = false },
                     onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
                     onReset = {
                         for (index in gains.indices) {

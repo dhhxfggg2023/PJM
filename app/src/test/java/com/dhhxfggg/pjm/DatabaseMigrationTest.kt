@@ -306,6 +306,44 @@ class DatabaseMigrationTest {
     }
 
     /**
+     * v27 → v28：附件新增 `remoteFileId`，老行为 NULL。
+     *
+     * 这个字段是「文件直传」的凭据：支持直传的服务只认 `file_id`，
+     * 每轮请求都要重新引用它。老行没有上传过，NULL 的语义正好是「没上传」，
+     * 与「上传失败」走同一条降级路径（渲染成图片）。
+     */
+    @Test
+    fun migration27To28_addsRemoteFileId() {
+        val raw = db.openHelper.writableDatabase
+        // 先把库降回 v27 形态：没有 remoteFileId 列，但有一条附件行。
+        // 不降的话新建的库已经是 v28，ALTER 会报 duplicate column。
+        raw.execSQL("DROP TABLE IF EXISTS `chat_attachments_v27`")
+        raw.execSQL(
+            "CREATE TABLE `chat_attachments_v27` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `messageId` INTEGER NOT NULL, " +
+                "`kind` TEXT NOT NULL, `source` TEXT NOT NULL, `relativePath` TEXT, `localName` TEXT, " +
+                "`name` TEXT NOT NULL, `size` INTEGER NOT NULL, `mime` TEXT, " +
+                "`durationMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `text` TEXT)",
+        )
+        raw.execSQL(
+            "INSERT INTO `chat_attachments_v27` " +
+                "(messageId, kind, source, localName, name, size, durationMs, createdAt) " +
+                "VALUES (1, 'file', 'local', 'x.pdf', 'x.pdf', 10, 0, 1)",
+        )
+        raw.execSQL("DROP TABLE `chat_attachments`")
+        raw.execSQL("ALTER TABLE `chat_attachments_v27` RENAME TO `chat_attachments`")
+
+        val migration = AppDatabase.MIGRATIONS.first { it.endVersion == 28 }
+        migration.migrate(raw)
+
+        raw.query("SELECT remoteFileId FROM chat_attachments").use { cursor ->
+            assertTrue("老附件行必须仍然可读", cursor.moveToFirst())
+            // NULL 的语义是「没上传过」：与上传失败走同一条降级路径（渲染成图片）
+            assertTrue("老附件的 remoteFileId 必须是 NULL", cursor.isNull(0))
+        }
+    }
+
+    /**
      * v20 → v21：聊天消息表新增四列 token 用量，且**老行为 0 而不是 NULL**。
      *
      * ### 为什么 0 与 NULL 的区别要钉住

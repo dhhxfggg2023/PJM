@@ -7,9 +7,11 @@ import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
+import com.dhhxfggg.pjm.domain.ai.AiFileUploader
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProvider
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
+import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
@@ -288,6 +290,8 @@ class ChatServiceTest {
                     object : CabinetFileLocator {
                         override suspend fun locate(relativePath: String) = null
                     },
+                providerStore = AiProviderStore(context),
+                fileUploader = AiFileUploader(context),
             )
         return chatService to registry
     }

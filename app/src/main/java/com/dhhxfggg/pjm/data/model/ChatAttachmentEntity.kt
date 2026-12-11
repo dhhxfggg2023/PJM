@@ -21,12 +21,13 @@ import androidx.room.PrimaryKey
  *  - 删消息/删会话时外键 CASCADE 连带删掉，不会留孤儿行。
  *
  * ### 两种来源，两套语义
- * - [SOURCE_CABINET]：附件是**资源柜里已有的文件**。只存 [relativePath]，
- *   不复制字节 —— 库里几万个文件，每发一次就复制一份等于把库翻倍。
- *   打开时按这个路径走库内查看器，**没有下载、没有转码、没有等待**。
- * - [SOURCE_LOCAL]：附件是聊天自己的一份字节（相册临时 URI、或用户从系统
- *   文件选择器挑来的文件）。字节落在 `chat_attachments/` 目录，这里只存 [localName]。
- *  相册 URI 只在本次进程内有效，不落一份就再也还原不出这张图。
+ * - [SOURCE_CABINET]：附件是**资源柜里已有的文件**，语义等同一条超链接。
+ *   只存 [relativePath]（链接）+ 一个兜底标签，**不复制字节、也不存大小/类型快照**：
+ *   名字与体积渲染时从库里查，库里改名或替换后这里跟着变，与链接一致。
+ *   库里那个文件始终只有一份，删聊天不会动它。
+ * - [SOURCE_LOCAL]：附件是聊天自己的一份字节（相册临时 URI、系统选择器挑来的文件、
+ *   或 AI 生成的文件）。字节落在 `chat_attachments/` 目录，这里只存 [localName]。
+ *   这类文件在库里不存在，复制的就是它本身，不存在浪费。
  *
  * @property messageId 所属消息（外键，CASCADE）
  * @property kind 展示类型：image / video / audio / file。**按打开方式分**，
@@ -34,10 +35,9 @@ import androidx.room.PrimaryKey
  * @property source cabinet / local，见上面的两套语义
  * @property relativePath 库内相对路径（cabinet 源）；local 源为 null
  * @property localName 应用私有目录下的文件名（local 源）；cabinet 源为 null
- * @property name 发送那一刻的**展示名快照**。文件后来被改名/删掉时，
- *   气泡里仍然显示得出当时发的是哪一个 —— 不留快照就只剩一个路径，
- *   而路径解析失败时界面上是一行空白。
- * @property size 字节数快照（0 = 未知）
+ * @property name **兜底标签**。cabinet 源下正常渲染走库里当前名字，
+ *   只有当那个文件已从库里删掉时才显示这份快照 —— 链接失效了总得知道原来指哪个。
+ * @property size 字节数快照：只对 local 源有意义（cabinet 源渲染时取库里的真实大小）
  * @property mime MIME 快照（可空：库里很多文件没有可信的 MIME）
  * @property durationMs 视频/音频时长毫秒；0 = 未知（不显示时长角标）
  * @property createdAt 发送时间
@@ -79,6 +79,18 @@ data class ChatAttachmentEntity(
      * 非文本附件为 null（图片、视频、音频、压缩包都没有可读正文）。
      */
     val text: String? = null,
+    /**
+     * 服务端文件 id（`POST /files` 上传后拿到）。
+     *
+     * ### 为什么要存
+     * 支持文件直传的服务（DeepSeek）只认 `file_id`：请求里不能带文件内容，
+     * 只能引用已经上传解析过的那个 id。**每一轮**请求都要重新引用它 ——
+     * 否则模型在第二轮就再也看不到这份文档了
+     * （官方文档说历史里引用的文档内容会保留在上下文里，前提是那一轮仍然带着引用）。
+     *
+     * null = 没上传（服务不支持 / 上传失败 / 非文档类附件）。
+     */
+    val remoteFileId: String? = null,
 ) {
     companion object {
         const val KIND_IMAGE = "image"

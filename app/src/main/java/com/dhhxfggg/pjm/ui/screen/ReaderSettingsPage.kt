@@ -96,7 +96,19 @@ internal fun ReaderSettingsPage(
     onReset: () -> Unit,
     onBack: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    // 整页不透明底。
+    //
+    // 之前这一页没有背景，于是阅读器的正文从底下透上来 —— 目录、开关说明与正文
+    // 叠在一起，用户的原话是「背景是透明的，看不清字」。
+    // 它现在是一页（不是浮层），就必须像设置页一样有底色；
+    // 真正的磨砂/背景模糊要给 Compose 拿到底层图层，代价远高于收益，
+    // 这里用**完全不透明**的主题底色，可读性优先。
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+    ) {
         PjmTopBar(
             title = stringResource(R.string.reader_settings_title),
             onBack = onBack,

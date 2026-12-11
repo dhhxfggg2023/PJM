@@ -20,6 +20,7 @@ class CabinetPack
         private val deleteTool: CabinetDeleteTool,
         private val mediaInfoTool: MediaInfoTool,
         private val bookSummaryTool: BookSummaryTool,
+        private val sendToUserTool: SendToUserTool,
     ) : CapabilityPack {
         override val id: String = ID
 
@@ -33,6 +34,7 @@ class CabinetPack
                 deleteTool,
                 mediaInfoTool,
                 bookSummaryTool,
+                sendToUserTool,
             )
 
         companion object {

@@ -29,9 +29,21 @@ data class AttachmentUi(
 ) {
     val kind: ChatAttachment.Kind get() = model.kind
 
-    val name: String get() = model.name
+    /**
+     * 展示名。
+     *
+     * 库内附件优先用**库里当前的名字**：它是一条链接，库里改名后这里就该跟着变；
+     * 行里那份快照只在目标已被删除时兜底（链接失效了总得知道原来指的是哪个）。
+     */
+    val name: String get() = cabinetFile?.name ?: model.name
 
-    val size: Long get() = model.size
+    /**
+     * 体积。
+     *
+     * 同样优先取库里的真实值：行里不再存大小快照，避免「库里文件被替换成另一个更大版本，
+     * 聊天里还显示旧大小」这种对不上的情况。
+     */
+    val size: Long get() = cabinetFile?.size ?: model.size
 
     val durationMs: Long get() = model.durationMs
 

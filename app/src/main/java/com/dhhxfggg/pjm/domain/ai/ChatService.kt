@@ -61,6 +61,8 @@ class ChatService
         private val imageStore: ChatImageStore,
         private val attachmentStore: ChatAttachmentStore,
         private val cabinetFiles: CabinetFileLocator,
+        private val providerStore: AiProviderStore,
+        private val fileUploader: AiFileUploader,
     ) {
         /**
          * 一次待批准的请求。
@@ -381,6 +383,10 @@ class ChatService
             try {
                 // 落库之后、请求之前回读一次：此时界面上就有这句提问了。
                 onUserMessageStored(sessionId, storedId)
+                // 文档直传：把 PDF 先传到服务端换 file_id（耗时在解析上，可能要一分多钟）。
+                // 失败不阻断发送 —— 请求里没有引用时，装配阶段会退回「渲染成图片」。
+                runCatching { uploadDocuments(storedId) }
+                    .onFailure { PjmLogger.w(TAG, "文档上传失败，退回渲染成图片", it) }
                 return ask(
                     sessionId = sessionId,
                     inputImages = visionInputsOf(prepared),
@@ -405,6 +411,106 @@ class ChatService
                 }
                 throw cancel
             }
+        }
+
+        /**
+         * 把这条消息里的 PDF 上传到服务端，换回 `file_id` 存进附件行。
+         *
+         * ### 为什么只传 PDF
+         * 纯文本类文件已经内联进请求正文（便宜、即时），图片走视觉输入；
+         * 只有 PDF 这类**二进制排版文档**才需要服务端解析。
+         * 传一个服务端不支持的类型只会换来 400，还会让整轮请求失败。
+         *
+         * ### 为什么失败不报错
+         * 上传失败（网关不支持 `/files`、解析超时、配额不足）只该降级：
+         * 装配阶段发现没有 `file_id`，会自动把 PDF 前几页渲染成图片发出去。
+         * 让整条消息发不出去，比「看不了 PDF」严重得多。
+         */
+        private suspend fun uploadDocuments(messageId: Long) {
+            val profile = providerStore.loadActive() ?: return
+            if (!profile.nativeFiles) return
+            val targets =
+                chatDao
+                    .attachmentsOfMessage(messageId)
+                    .filter { it.remoteFileId.isNullOrBlank() && isPdf(it) }
+            if (targets.isEmpty()) return
+            targets.forEach { row ->
+                val file = fileOf(row) ?: return@forEach
+                val id =
+                    fileUploader.upload(
+                        baseUrl = profile.baseUrl,
+                        profileId = profile.id,
+                        purpose = profile.filePurpose,
+                        file = file,
+                        mime = "application/pdf",
+                    ) ?: return@forEach
+                chatDao.setRemoteFileId(row.id, id)
+            }
+        }
+
+        /**
+         * 从工具回执里认出「AI 要发给用户的文件」。
+         *
+         * ### 两种来源
+         * - `sent`：库内路径，只记引用（与用户从资源柜发附件同一个语义）；
+         * - `sent_content` + `sent_name`：AI 生成的内容，落一份到聊天私有目录。
+         *   这条路将来也能承载「从网上找到的文件」—— 对用户来说都是「AI 发给我一个文件」。
+         *
+         * ### 为什么解析工具回执而不是让工具直接写库
+         * 工具的执行结果是**给模型看的**，聊天记录是**给用户看的**，两者不能混：
+         * 让工具自己往 chat_messages 里插行，等于把「模型提议 → 领域层执行」
+         * 这条边界拆了，工具就获得了往对话里塞内容的能力。
+         *
+         * 字段名是工具与本函数之间的隐性契约：改名要同时改两边，
+         * 否则失效方式非常安静 —— 模型以为发了，用户什么都收不到。
+         */
+        private suspend fun collectSentFiles(
+            envelope: ToolEnvelope,
+            sink: MutableList<ChatAttachmentEntity>,
+        ) {
+            if (envelope !is ToolEnvelope.Ok) return
+            val obj = envelope.payload as? JsonObject ?: return
+            val now = System.currentTimeMillis()
+
+            // ① 库内文件：引用
+            val path = obj["sent"]?.let { (it as? JsonPrimitive)?.content }?.takeIf { it.isNotBlank() }
+            if (path != null) {
+                if (sink.any { it.relativePath == path }) return
+                val name =
+                    obj["name"]
+                        ?.let { (it as? JsonPrimitive)?.content }
+                        .orEmpty()
+                        .ifBlank { path.substringAfterLast('/') }
+                val size = obj["size"]?.let { (it as? JsonPrimitive)?.content?.toLongOrNull() } ?: 0L
+                sink +=
+                    ChatAttachmentEntity(
+                        messageId = 0,
+                        kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(name, null)),
+                        source = ChatAttachmentEntity.SOURCE_CABINET,
+                        relativePath = path,
+                        name = name,
+                        size = size,
+                        createdAt = now,
+                    )
+                return
+            }
+
+            // ② AI 生成的文件：落一份到聊天私有目录
+            val content = obj["sent_content"]?.let { (it as? JsonPrimitive)?.content } ?: return
+            val rawName = obj["sent_name"]?.let { (it as? JsonPrimitive)?.content }.orEmpty()
+            val name = rawName.ifBlank { "ai-file.txt" }
+            val extension = name.substringAfterLast('.', "")
+            val localName = attachmentStore.save(content.toByteArray(Charsets.UTF_8), extension) ?: return
+            sink +=
+                ChatAttachmentEntity(
+                    messageId = 0,
+                    kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(name, null)),
+                    source = ChatAttachmentEntity.SOURCE_LOCAL,
+                    localName = localName,
+                    name = name,
+                    size = content.toByteArray(Charsets.UTF_8).size.toLong(),
+                    createdAt = now,
+                )
         }
 
         /**
@@ -704,6 +810,9 @@ class ChatService
             // 工具本轮取回、还没回喂给模型的图片。
             // 每次请求带上后即清空 —— 图片很贵，只在取回后的那一轮发一次。
             val pendingToolImages = mutableListOf<ToolImage>()
+            // AI 本轮要发给用户的文件（`send_file_to_user`）：挂到最终回答下面。
+            // 放在这一层而不是工具里：工具不碰聊天记录，写入只由 finish 做。
+            val sentFiles = mutableListOf<ChatAttachmentEntity>()
             // 本轮从**用户文件**里读到的内容片段。
             //
             // 用途：联网工具（搜索 / 读网页）要把参数发到第三方，
@@ -773,6 +882,7 @@ class ChatService
                                 contextUsage = lastUsage,
                                 rounds = rounds,
                                 replaceFrom = replaceFrom,
+                                sentFiles = sentFiles,
                             )
                         }
                         // 撤掉本轮正文：它只是「模型要先查再答」的前奏。
@@ -792,6 +902,7 @@ class ChatService
                             // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
                             // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
                             pendingToolImages.addAll(envelope.images)
+                            collectSentFiles(envelope, sentFiles)
                             chatDao.insertMessage(
                                 ChatMessageEntity(
                                     sessionId = sessionId,
@@ -849,6 +960,7 @@ class ChatService
                         contextUsage = final.usage,
                         rounds = rounds + 1,
                         replaceFrom = replaceFrom,
+                        sentFiles = sentFiles,
                     )
 
                 is AiResult.Unavailable -> ChatResult.Unavailable(final.reason)
@@ -875,10 +987,12 @@ class ChatService
             contextUsage: AiTokenUsage = AiTokenUsage.NONE,
             rounds: Int = 1,
             replaceFrom: Long = 0L,
+            /** AI 本轮用 `send_file_to_user` 发给用户的文件（挂在这条回答下面） */
+            sentFiles: List<ChatAttachmentEntity> = emptyList(),
         ): ChatResult {
             val content = raw.trim()
             if (content.isNotEmpty()) {
-                chatDao.replaceMessagesFrom(
+                chatDao.replaceMessagesFromWithAttachments(
                     sessionId = sessionId,
                     fromId = replaceFrom,
                     message =
@@ -902,6 +1016,7 @@ class ChatService
                             contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
                             requestRounds = rounds,
                         ),
+                    attachments = sentFiles,
                 )
             } else {
                 // ### 正文为空但**有**推理过程
@@ -1245,12 +1360,24 @@ class ChatService
                     }
                     // 附件说明按消息 id 挂回去：模型要知道用户发过哪些文件，
                     // 而库里那段正文是干净的（气泡里显示的是用户说的话）。
+                    val sessionAttachments = chatDao.attachmentsOfSession(sessionId)
                     val attachNotes =
-                        chatDao
-                            .attachmentsOfSession(sessionId)
+                        sessionAttachments
                             .groupBy { it.messageId }
                             .mapValues { (_, rows) -> attachmentNotes(rows) }
-                    packed.items.forEach { add(it.toMessage(attachNotes[it.id])) }
+                    // 文档直传：每轮都要重新引用 file_id，否则第二轮就看不到那份文档了
+                    val fileIdsByMessage =
+                        sessionAttachments
+                            .filter { !it.remoteFileId.isNullOrBlank() }
+                            .groupBy { it.messageId }
+                            .mapValues { (_, rows) -> rows.mapNotNull { it.remoteFileId } }
+                    packed.items.forEach { row ->
+                        // 附件说明只对**用户消息**有意义：assistant 消息上的附件是
+                        // AI 发给用户的文件，把它写成「[附件] …」塞回历史会让模型
+                        // 以为那是用户发的。
+                        val note = if (row.role == ROLE_USER) attachNotes[row.id] else null
+                        add(row.toMessage(note, fileIdsByMessage[row.id].orEmpty()))
+                    }
                     // 工具取回的图：作为一条独立的多模态 user 消息附在最后，
                     // 让模型在看到工具文本结果的同时真正"看见"图片。
                     // 用 user 而非 tool 角色：OpenAI 协议的 tool 消息 content 是纯文本，
@@ -1524,7 +1651,11 @@ fun ChatMessageEntity.toTurn(): AiTurn {
  * 裁到 [ContextManager.MAX_MESSAGE_CHARS] 并**如实说明被裁过**，
  * 模型才知道自己看到的是节选，而不是完整内容。
  */
-fun ChatMessageEntity.toMessage(attachmentNote: String? = null): AiMessage {
+fun ChatMessageEntity.toMessage(
+    attachmentNote: String? = null,
+    /** 这条消息引用的服务端文件 id（文档直传时才有） */
+    fileIds: List<String> = emptyList(),
+): AiMessage {
     // 正文先裁、后拼附件说明：与 `ChatService.userContentWithAttachments`
     // 的顺序必须一致，否则「有图时本轮提问的 history 副本」认不出来，模型会收到两遍。
     val clipped = ContextManager.clip(content)
@@ -1545,6 +1676,7 @@ fun ChatMessageEntity.toMessage(attachmentNote: String? = null): AiMessage {
         // 推理过程是**协议字段**：带 tools 的请求里每一轮 assistant 都要回传它，
         // 否则 DeepSeek 思考模式直接 400。界面折叠展示只是顺带的用途。
         reasoning = reasoning,
+        fileIds = fileIds,
     )
 }
 

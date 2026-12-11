@@ -744,6 +744,7 @@
     <string name="sleep_timer_minutes">%1$d 分钟</string>
     <string name="sleep_timer_after_songs">播完 %1$d 首后停</string>
     <string name="playlist_title">播放列表 · 共 %1$d 首</string>
+    <string name="lyrics_title">歌词</string>
     <string name="reader_theme_night">夜间</string>
     <string name="reader_theme_paper">纸黄</string>
     <string name="reader_theme_eye">护眼</string>
@@ -758,6 +759,7 @@
     <string name="reader_bookmarks_count">书签（%1$d）</string>
     <string name="reader_page_label">第 %1$d 页</string>
     <string name="reader_toc_title">目录（%1$d 章）</string>
+    <string name="reader_toc_entry">目录与书签</string>
     <string name="reader_settings_title">阅读设置</string>
     <string name="reader_font_size">字号</string>
     <string name="reader_line_height">行高</string>

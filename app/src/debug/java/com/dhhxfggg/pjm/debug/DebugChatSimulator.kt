@@ -53,6 +53,27 @@ internal object DebugChatSimulator {
     private const val SAMPLE_PDF = "演示文档.pdf"
     private const val SAMPLE_AUDIO = "演示音频.wav"
 
+    /** 「AI 生成的文件」演示内容：真实 Markdown，点开能在文本阅读器里读 */
+    private val GENERATED_FILE_TEXT =
+        """
+        # PJM 要点整理（调试版生成）
+
+        这份文件是**模拟对话里的 AI 生成**的，用来验证「AI 把文件发给用户」这条路。
+
+        ## 它验证了什么
+
+        - 生成的文件会落一份到聊天私有目录，点开会进文本阅读器；
+        - 库里已有的文件只发链接，不复制字节；
+        - 两种附件在同一套气泡里显示，样式一致。
+
+        ## 与库内附件的区别
+
+        | 来源 | 存储 | 删聊天后 |
+        |---|---|---|
+        | 库内文件 | 只存库内路径（链接） | 库里的文件还在 |
+        | AI 生成 / 相册 | 聊天私有目录一份字节 | 一起删掉 |
+        """.trimIndent()
+
     /**
      * 第一次启动时灌入；之后不再重复。
      *
@@ -381,7 +402,69 @@ internal object DebugChatSimulator {
             contextTokens = 4250,
         )
 
-        // ---------- 10. 纯附件、没有文字 ----------
+        // ---------- 10. AI 发给用户的文件（库内引用 + 它自己生成的文件） ----------
+        if (cabinetImage != null) {
+            addUser("把库里那张样张发我看看")
+            chatDao.replaceMessagesFromWithAttachments(
+                sessionId = sessionId,
+                fromId = 0L,
+                message =
+                    ChatMessageEntity(
+                        sessionId = sessionId,
+                        role = "assistant",
+                        content =
+                            "给你，就是这张。它是**库里的那一份**，我只发了一条链接，" +
+                                "没有复制字节 —— 你在聊天里点开看到的和库里点开是同一个文件。",
+                        createdAt = nextTime(),
+                        promptTokens = 4520,
+                        completionTokens = 62,
+                        contextTokens = 4560,
+                    ),
+                attachments =
+                    listOf(
+                        cabinetRow(cabinetImage, ChatAttachmentEntity.KIND_IMAGE).copy(
+                            messageId = 0,
+                            createdAt = nextTime(),
+                        ),
+                    ),
+            )
+        }
+
+        // AI 自己生成的文件：这类东西库里没有，必须落一份真实文件才发得出去
+        val generated = GENERATED_FILE_TEXT
+        val generatedName = attachmentStore.save(generated.toByteArray(Charsets.UTF_8), "md")
+        addUser("把刚才那些要点整理成一份 markdown 发我")
+        chatDao.replaceMessagesFromWithAttachments(
+            sessionId = sessionId,
+            fromId = 0L,
+            message =
+                ChatMessageEntity(
+                    sessionId = sessionId,
+                    role = "assistant",
+                    content =
+                        "整理好了，见下面附件。它是**新生成的文件**（库里没有），" +
+                            "所以确实落在聊天私有目录里一份；点开会用文本阅读器打开。",
+                    createdAt = nextTime(),
+                    promptTokens = 4780,
+                    completionTokens = 118,
+                    contextTokens = 4820,
+                ),
+            attachments =
+                listOf(
+                    ChatAttachmentEntity(
+                        messageId = 0,
+                        kind = ChatAttachmentEntity.KIND_FILE,
+                        source = ChatAttachmentEntity.SOURCE_LOCAL,
+                        localName = generatedName,
+                        name = "PJM-要点整理.md",
+                        size = generated.toByteArray(Charsets.UTF_8).size.toLong(),
+                        mime = "text/markdown",
+                        createdAt = nextTime(),
+                    ),
+                ),
+        )
+
+        // ---------- 11. 纯附件、没有文字 ----------
         if (localImage != null) {
             val secondName = attachmentStore.save(localImage, "jpg")
             addUser(

@@ -111,6 +111,22 @@ data class AiProviderProfile(
     val models: List<AiModelEntry> = emptyList(),
     val currentModelId: String = "",
     val enabled: Boolean = true,
+    /**
+     * 这个服务支持「文件直传」（先上传拿 `file_id`，再在对话里引用）。
+     *
+     * 默认为 false：不是所有 OpenAI 兼容网关都实现了 `/files`，
+     * 而一旦打开、服务端又不支持，附件就会退回「渲染成图片」那条路（不会报错）。
+     * 由预设决定（DeepSeek 打开），用户不必自己判断。
+     */
+    val nativeFiles: Boolean = false,
+    /**
+     * 上传文件时用的 `purpose`。
+     *
+     * DeepSeek 的 PDF 要 `text_recognition`（只抽文字，便宜、不占图片配额）；
+     * 纯文本类文件用 `user_data`（不计费）。OpenAI 一律 `user_data`。
+     * 值不对时服务端会 400，所以它跟着预设走，而不是让用户填。
+     */
+    val filePurpose: String = "user_data",
 ) {
     /** 当前使用的模型条目 */
     val currentModel: AiModelEntry?
@@ -157,6 +173,13 @@ object AiProviderCodec {
                         put("baseUrl", JsonPrimitive(profile.baseUrl))
                         put("currentModelId", JsonPrimitive(profile.currentModelId))
                         put("enabled", JsonPrimitive(profile.enabled))
+                        // 只有真支持文件直传的服务才写这两个字段：
+                        // 写 false/默认值会让「老档案没有这个能力」与
+                        // 「明确关掉了」混在一起，升级后行为会变。
+                        if (profile.nativeFiles) {
+                            put("nativeFiles", JsonPrimitive(true))
+                            put("filePurpose", JsonPrimitive(profile.filePurpose))
+                        }
                         put(
                             "models",
                             JsonArray(
@@ -238,6 +261,8 @@ object AiProviderCodec {
                 models = models,
                 currentModelId = currentModelId,
                 enabled = obj["enabled"]?.let { (it as? JsonPrimitive)?.booleanOrNull } ?: true,
+                nativeFiles = obj["nativeFiles"]?.let { (it as? JsonPrimitive)?.booleanOrNull } ?: false,
+                filePurpose = obj.str("filePurpose")?.takeIf { it.isNotBlank() } ?: "user_data",
             )
         }
     }

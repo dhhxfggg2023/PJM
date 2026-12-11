@@ -1228,6 +1228,18 @@ internal fun buildMessages(
             }
             // 遇到非工具消息：先把攒着的工具段整体冲出去
             flushTools(this)
+            // 文档直传：这条消息引用了服务端的文件 id（先上传解析、再引用）。
+            // 必须**每一轮**都带上：服务端只认 file_id，历史里丢了引用，
+            // 模型从这一轮起就看不到那份文档了。
+            if (message.fileIds.isNotEmpty()) {
+                addUserContentParts(
+                    sink = this,
+                    text = message.content,
+                    images = message.images,
+                    fileIds = message.fileIds,
+                )
+                return@forEachIndexed
+            }
             if (message.images.isNotEmpty()) {
                 // 工具取回的图片：作为一条多模态 user 消息，content 是文本 + 多张图。
                 // 这样模型在看到工具文本结果后能真正"看见"这些图。
@@ -1285,15 +1297,22 @@ internal fun buildMessages(
 }
 
 /**
- * 追加一条多模态 user 消息：content 是 [文本] + 若干图片 part 的数组。
+ * 追加一条「内容由多块组成」的 user 消息：文本 + 文档引用 + 图片。
  *
- * 文本 + 图必须在同一条消息里 —— 拆成两条会让模型把它们当成先后两次发言。
- * 图片用 `data:` URL 承载：本机资源柜图片没有可让服务端拉取的公网地址。
+ * ### 为什么三者必须在同一条消息里
+ * OpenAI 多模态协议里，`content` 数组的各个 part 属于**同一次发言**。
+ * 拆成「一条文本 + 一条图片」会让模型以为用户分两次说话，
+ * 表现就是回答「你发的图我还没看到」。
+ *
+ * ### 文档用 file_id 而不是内容
+ * 支持文件直传的服务（DeepSeek）只接受已经上传解析过的 `file_id`，
+ * 请求里带文件内容会被拒。上传发生在发送时，见 `ChatService.uploadDocuments`。
  */
-private fun addMultimodalUser(
+private fun addUserContentParts(
     sink: JsonArrayBuilder,
     text: String?,
-    images: List<ToolImage>,
+    images: List<ToolImage> = emptyList(),
+    fileIds: List<String> = emptyList(),
 ) {
     sink.add(
         buildJsonObject {
@@ -1306,6 +1325,14 @@ private fun addMultimodalUser(
                             buildJsonObject {
                                 put("type", JsonPrimitive("text"))
                                 put("text", JsonPrimitive(text))
+                            },
+                        )
+                    }
+                    fileIds.forEach { id ->
+                        add(
+                            buildJsonObject {
+                                put("type", JsonPrimitive("file"))
+                                put("file", buildJsonObject { put("file_id", JsonPrimitive(id)) })
                             },
                         )
                     }
@@ -1325,6 +1352,15 @@ private fun addMultimodalUser(
             )
         },
     )
+}
+
+/** 只带图片的多模态消息（工具取回的图片） */
+private fun addMultimodalUser(
+    sink: JsonArrayBuilder,
+    text: String?,
+    images: List<ToolImage>,
+) {
+    addUserContentParts(sink = sink, text = text, images = images)
 }
 
 /**

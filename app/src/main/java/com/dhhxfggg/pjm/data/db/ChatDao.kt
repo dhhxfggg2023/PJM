@@ -116,6 +116,29 @@ interface ChatDao {
     }
 
     /**
+     * 与 [replaceMessagesFrom] 相同，但同时写入这条回答带的附件
+     * （AI 用 `send_file_to_user` 发给用户的文件）。
+     *
+     * ### 为什么要单独一个事务
+     * 回答正文与它附带的文件必须同时成立：只写正文，用户会看到
+     * 「文件已发给你」却没有附件；只写附件，则是一条没有出处的孤儿行。
+     */
+    @Transaction
+    suspend fun replaceMessagesFromWithAttachments(
+        sessionId: String,
+        fromId: Long,
+        message: ChatMessageEntity,
+        attachments: List<ChatAttachmentEntity>,
+    ): Long {
+        if (fromId > 0L) deleteMessagesFrom(sessionId, fromId)
+        val id = insertMessage(message)
+        if (attachments.isNotEmpty()) {
+            insertAttachments(attachments.map { it.copy(messageId = id) })
+        }
+        return id
+    }
+
+    /**
      * 某个会话里所有附图文件名。
      *
      * 删会话前先取走：行删掉之后就查不出这个会话有哪些图了，
@@ -172,6 +195,13 @@ interface ChatDao {
     /** 单条消息的附件（新消息落库后立刻回读用） */
     @Query("SELECT * FROM chat_attachments WHERE messageId = :messageId ORDER BY id ASC")
     suspend fun attachmentsOfMessage(messageId: Long): List<ChatAttachmentEntity>
+
+    /** 记下某个附件上传后的服务端文件 id（下一轮请求要重新引用它） */
+    @Query("UPDATE chat_attachments SET remoteFileId = :fileId WHERE id = :attachmentId")
+    suspend fun setRemoteFileId(
+        attachmentId: Long,
+        fileId: String,
+    )
 
     /**
      * 会话里全部本地附件的文件名。

@@ -293,6 +293,18 @@ internal fun MessageBubble(
                         SelectionContainer(modifier = Modifier.noProcessTextMenu()) {
                             MarkdownBody(text = parsed.body, onCopyCode = onCopyCode)
                         }
+                        // AI 发给用户的文件（库内引用或它自己生成的文件）。
+                        // 放在正文下方、动作行上方：它属于这条回答的内容，
+                        // 而不是「这条消息的操作」。
+                        if (attachments.isNotEmpty() && audio != null) {
+                            MessageAttachments(
+                                attachments = attachments,
+                                audio = audio,
+                                iconPack = iconPack,
+                                onOpen = onOpenAttachment,
+                                onOpenPlayer = onOpenAttachment,
+                            )
+                        }
                         MessageActions(
                             content = parsed.body,
                             iconPack = iconPack,

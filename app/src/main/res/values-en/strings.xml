@@ -736,6 +736,7 @@
     <string name="sleep_timer_minutes">%1$d min</string>
     <string name="sleep_timer_after_songs">Stop after %1$d songs</string>
     <string name="playlist_title">Playlist · %1$d songs</string>
+    <string name="lyrics_title">Lyrics</string>
     <string name="reader_theme_night">Night</string>
     <string name="reader_theme_paper">Paper</string>
     <string name="reader_theme_eye">Eye care</string>
@@ -750,6 +751,7 @@
     <string name="reader_bookmarks_count">Bookmarks (%1$d)</string>
     <string name="reader_page_label">Page %1$d</string>
     <string name="reader_toc_title">Contents (%1$d chapters)</string>
+    <string name="reader_toc_entry">Contents and bookmarks</string>
     <string name="reader_settings_title">Reading settings</string>
     <string name="reader_font_size">Font size</string>
     <string name="reader_line_height">Line height</string>

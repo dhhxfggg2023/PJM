@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
+import com.dhhxfggg.pjm.domain.ai.AiFileUploader
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProvider
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
@@ -123,6 +124,8 @@ class ChatViewModelBusyTest {
                     object : CabinetFileLocator {
                         override suspend fun locate(relativePath: String) = null
                     },
+                providerStore = AiProviderStore(context),
+                fileUploader = AiFileUploader(context),
             )
         viewModel = ChatViewModel(service, AiProviderStore(context), AiPersonaStore(context), db.fileDao())
     }

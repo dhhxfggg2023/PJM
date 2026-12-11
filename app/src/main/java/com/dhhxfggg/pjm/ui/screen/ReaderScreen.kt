@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -96,6 +97,19 @@ private const val LAYOUT_DEBOUNCE_MS = 150L
 private const val INITIAL_CHROME_HIDE_DELAY_MS = 2200L
 private val READER_TOP_BAR_HEIGHT = 52.dp
 private const val TAG_READER = "Reader"
+
+/**
+ * 翻页/翻一屏的时长。
+ *
+ * 不用默认弹簧：`animateScrollToPage` / `animateScrollBy` 的默认 spec 带弹性，
+ * 一次翻页会冲过头再弹回来 —— 阅读时这会让人以为「翻多了」。
+ * 220ms 的线性收尾与其它页面的位移节奏一致，也足够快。
+ */
+private const val PAGE_TURN_MS = 220
+
+/** 翻一屏用的动画：同样不用弹簧，避免手指停下后还在弹 */
+private val SCROLL_STEP_SPEC: androidx.compose.animation.core.AnimationSpec<Float> =
+    tween(PAGE_TURN_MS, easing = FastOutSlowInEasing)
 
 private const val PREF_FONT_SIZE = "font_size"
 private const val PREF_LINE_SPACING = "line_spacing"
@@ -639,7 +653,16 @@ fun ReaderScreen(
                         { target ->
                             val clamped = target.coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0))
                             if (clamped != pagerState.currentPage) {
-                                scope.launch { pagerState.animateScrollToPage(clamped) }
+                                // 显式给 tween 而不是用默认的弹簧：
+                                // `animateScrollToPage` 默认是带弹性的 spring，翻一页会**冲过头再弹回来**，
+                                // 手指一快就翻两页；用户的原话是「弹性过大，翻页不方便」。
+                                // 阅读时翻页应当是确定的位移，不是带惯性的甩动。
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        clamped,
+                                        animationSpec = tween(PAGE_TURN_MS, easing = FastOutSlowInEasing),
+                                    )
+                                }
                             }
                         }
                     }
@@ -669,11 +692,11 @@ fun ReaderScreen(
                                         val stepPx = (viewportHeightPx * 0.78f).coerceAtLeast(200f)
                                         when (event.key) {
                                             Key.VolumeDown -> {
-                                                scope.launch { lazyListState.animateScrollBy(-stepPx) }
+                                                scope.launch { lazyListState.animateScrollBy(-stepPx, SCROLL_STEP_SPEC) }
                                                 true
                                             }
                                             Key.VolumeUp -> {
-                                                scope.launch { lazyListState.animateScrollBy(stepPx) }
+                                                scope.launch { lazyListState.animateScrollBy(stepPx, SCROLL_STEP_SPEC) }
                                                 true
                                             }
                                             else -> false
@@ -695,10 +718,10 @@ fun ReaderScreen(
                                                 offset.y < size.height * 0.25f ->
                                                     scope.launch {
                                                         val delta = if (tapTurnMode == TapTurnMode.OneHandNext) stepPx else -stepPx
-                                                        lazyListState.animateScrollBy(delta)
+                                                        lazyListState.animateScrollBy(delta, SCROLL_STEP_SPEC)
                                                     }
                                                 offset.y > size.height * 0.75f ->
-                                                    scope.launch { lazyListState.animateScrollBy(stepPx) }
+                                                    scope.launch { lazyListState.animateScrollBy(stepPx, SCROLL_STEP_SPEC) }
                                                 else -> toggleChrome()
                                             }
                                         }
@@ -1034,7 +1057,7 @@ fun ReaderScreen(
 
     if (showToc && currentBook != null) {
         val active = layout
-        ReaderTocSheet(
+        ReaderTocPage(
             chapters = currentBook.chapters,
             paragraphs = currentBook.paragraphs,
             bookmarks = bookmarks.sorted(),
@@ -1048,15 +1071,15 @@ fun ReaderScreen(
                 jumpToSourceParagraph(paragraph)
             },
             onToggleBookmark = { toggleBookmark(it) },
-            onDismiss = { showToc = false },
+            onBack = { showToc = false },
         )
     }
 
     if (showSearch && currentBook != null) {
-        ReaderSearchSheet(
+        ReaderSearchPage(
             book = currentBook,
             onJumpToParagraph = { paragraph -> jumpToSourceParagraph(paragraph) },
-            onDismiss = { showSearch = false },
+            onBack = { showSearch = false },
         )
     }
 }

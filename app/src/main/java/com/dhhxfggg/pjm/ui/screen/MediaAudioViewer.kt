@@ -49,6 +49,7 @@ import com.dhhxfggg.pjm.domain.util.LyricsLocator
 import com.dhhxfggg.pjm.domain.util.PlayMode
 import com.dhhxfggg.pjm.domain.util.SleepTimerController
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmTopBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
@@ -506,59 +507,65 @@ internal fun AudioViewer(
             }
         }
         ViewerTopBar(title = "", onBack = onBack, modifier = Modifier.align(Alignment.TopCenter))
-        // 播放列表：整个音频分类都在队列里，点任意一首就切过去
+        // 播放列表：整个音频分类都在队列里，点任意一首就切过去。
+        //
+        // 整页覆盖而不是底部浮层：浮层只露出下面一小截内容，列表稍长就要在
+        // 几百 dp 的窗口里滚，而且手势和播放器进度条抢。整页之后列表铺满屏，
+        // 返回也和其他页一致。
         if (showPlaylist) {
-            ModalBottomSheet(onDismissRequest = { showPlaylist = false }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = stringResource(R.string.playlist_title, queue.size),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    )
-                    LazyColumn(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                        // 稳定 key：队列里插入/删除时，行状态不会按 index 错位
-                        itemsIndexed(queue, key = { _, entity -> entity.relativePath }) { index, entity ->
-                            val isCurrent = index == currentIndex
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            showPlaylist = false
-                                            controller?.seekTo(index, 0L)
-                                            controller?.play()
-                                        }.background(
-                                            if (isCurrent) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                            } else {
-                                                Color.Transparent
-                                            },
-                                        ).padding(horizontal = 20.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = (index + 1).toString(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.width(32.dp),
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+            ) {
+                PjmTopBar(
+                    title = stringResource(R.string.playlist_title, queue.size),
+                    onBack = { showPlaylist = false },
+                )
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    // 稳定 key：队列里插入/删除时，行状态不会按 index 错位
+                    itemsIndexed(queue, key = { _, entity -> entity.relativePath }) { index, entity ->
+                        val isCurrent = index == currentIndex
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showPlaylist = false
+                                        controller?.seekTo(index, 0L)
+                                        controller?.play()
+                                    }.background(
+                                        if (isCurrent) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    ).padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = (index + 1).toString(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.width(32.dp),
+                            )
+                            Text(
+                                text = FileUtils.normalizedDisplayName(entity),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isCurrent) {
+                                Icon(
+                                    imageVector = Lucide.Play,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
                                 )
-                                Text(
-                                    text = FileUtils.normalizedDisplayName(entity),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (isCurrent) {
-                                    Icon(
-                                        imageVector = Lucide.Play,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
                             }
                         }
                     }
@@ -566,10 +573,16 @@ internal fun AudioViewer(
             }
         }
 
-        // 歌词：内嵌歌词（LRC 格式）逐行显示，当前行高亮，点一句跳过去
+        // 歌词：内嵌歌词（LRC 格式）逐行显示，当前行高亮，点一句跳过去。整页覆盖，理由同上。
         if (showLyrics) {
-            ModalBottomSheet(onDismissRequest = { showLyrics = false }) {
-                // 列表单独成叶子：只有它读每 500ms 变的 progress，弹窗本身不跟着重组
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+            ) {
+                PjmTopBar(title = stringResource(R.string.lyrics_title), onBack = { showLyrics = false })
+                // 列表单独成叶子：只有它读每 500ms 变的 progress，页面本身不跟着重组
                 LyricsList(
                     lyrics = lyrics,
                     progress = progress,
