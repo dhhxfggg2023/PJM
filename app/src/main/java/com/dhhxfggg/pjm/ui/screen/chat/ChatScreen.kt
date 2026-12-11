@@ -250,6 +250,13 @@ fun ChatScreen(
                         // 合成一组后：一行「工具 read_app_log ×10」，点开是 10 段原始输出。
                         // 信息一条没少，但视觉上只占一行。
                         val displayItems = remember(state.messages) { groupToolRuns(state.messages) }
+                        // 只有**最后一条回答**能重新生成：服务层把「重新生成」实现成
+                        // 「删掉这条及其之后、再插新答案」，对中间某条点它会把后面
+                        // 十几轮对话整段删掉。服务层还有一道硬闸门，这里是第一道。
+                        val lastAssistantId =
+                            remember(state.messages) {
+                                state.messages.lastOrNull { it.role == ChatViewModel.ROLE_ASSISTANT }?.id
+                            }
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
@@ -269,7 +276,7 @@ fun ChatScreen(
                                             message = item.message,
                                             iconPack = iconPack,
                                             hideReasoning = item.hideReasoning,
-                                            onRegenerate = viewModel::regenerate,
+                                            onRegenerate = if (item.message.id == lastAssistantId) viewModel::regenerate else null,
                                             onCopyCode = copyCode,
                                             onLoadImage = viewModel::imageOf,
                                         )

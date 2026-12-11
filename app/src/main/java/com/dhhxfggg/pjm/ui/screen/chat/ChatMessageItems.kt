@@ -55,6 +55,9 @@ import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.rememberMarkdownBlocks
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 
 /**
@@ -79,7 +82,13 @@ internal fun MessageBubble(
     iconPack: IconPack,
     /** 思考过程已被收进整轮摘要，气泡里不再重复显示 */
     hideReasoning: Boolean = false,
-    onRegenerate: (Long) -> Unit = {},
+    /**
+     * 重新生成这条回答；null = 这条不可重新生成。
+     *
+     * 只有**最后一条**回答可重新生成 —— 服务层的语义是「替换到末尾」，
+     * 见 `ChatService.regenerate` 里的解释。
+     */
+    onRegenerate: ((Long) -> Unit)? = null,
     onCopyCode: (String) -> Unit = {},
     /** 按文件名读一张聊天附图的字节；库里只存文件名，字节要按需读 */
     onLoadImage: suspend (String) -> ByteArray? = { null },
@@ -92,10 +101,10 @@ internal fun MessageBubble(
                     modifier = Modifier.align(Alignment.TopEnd).widthIn(max = 300.dp),
                     shape =
                         RoundedCornerShape(
-                            topStart = 16.dp,
-                            topEnd = 4.dp,
-                            bottomEnd = 16.dp,
-                            bottomStart = 16.dp,
+                            topStart = AppShapes.bubble,
+                            topEnd = AppShapes.bubbleTail,
+                            bottomEnd = AppShapes.bubble,
+                            bottomStart = AppShapes.bubble,
                         ),
                     color = scheme.primaryContainer,
                 ) {
@@ -119,7 +128,7 @@ internal fun MessageBubble(
                                         Modifier
                                             .fillMaxWidth()
                                             .heightIn(max = 220.dp)
-                                            .clip(RoundedCornerShape(12.dp)),
+                                            .clip(AppShapes.inner),
                                 )
                             }
                         }
@@ -131,7 +140,7 @@ internal fun MessageBubble(
                                     color = scheme.onPrimaryContainer,
                                     modifier =
                                         Modifier
-                                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                                            .padding(horizontal = PjmSpacing.CardPadding, vertical = PjmSpacing.CardGap)
                                             .noProcessTextMenu(),
                                 )
                             }
@@ -167,16 +176,16 @@ internal fun MessageBubble(
                             Modifier
                                 .fillMaxWidth()
                                 .clickable { expanded = !expanded }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = PjmSpacing.CardGap, vertical = PjmSpacing.Small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             imageVector = if (expanded) iconPack.actionChevronDown else iconPack.actionChevron,
                             contentDescription = null,
                             tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(PjmIconSize.Inline),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(PjmSpacing.Tight))
                         Text(
                             text = stringResource(R.string.chat_tool_result, message.toolName.orEmpty()),
                             style = MaterialTheme.typography.labelSmall,
@@ -193,12 +202,12 @@ internal fun MessageBubble(
                     }
                 }
                 if (expanded) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(PjmSpacing.Hair))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = AppShapes.inner,
                         color = scheme.surface.copy(alpha = 0.82f),
-                        border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant),
+                        border = androidx.compose.foundation.BorderStroke(PjmStroke.Hairline, scheme.outlineVariant),
                     ) {
                         Text(
                             text = message.content,
@@ -211,7 +220,7 @@ internal fun MessageBubble(
                                 Modifier
                                     .heightIn(max = 260.dp)
                                     .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = PjmSpacing.CardPadding, vertical = PjmSpacing.Small),
                         )
                     }
                 }
@@ -231,7 +240,7 @@ internal fun MessageBubble(
 
                 parsed.reasoning?.takeIf { it.isNotBlank() && !hideReasoning }?.let { reasoning ->
                     ReasoningBlock(reasoning = reasoning, iconPack = iconPack)
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(PjmSpacing.Tight))
                 }
                 Surface(
                     modifier = Modifier.align(Alignment.Start),
@@ -243,7 +252,7 @@ internal fun MessageBubble(
                             bottomStart = 16.dp,
                         ),
                     color = scheme.surface.copy(alpha = 0.9f),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant),
+                    border = androidx.compose.foundation.BorderStroke(PjmStroke.Hairline, scheme.outlineVariant),
                 ) {
                     Column {
                         // 正文可选中：长按弹出系统的「选择/全选/复制」菜单，
@@ -255,7 +264,7 @@ internal fun MessageBubble(
                         MessageActions(
                             content = parsed.body,
                             iconPack = iconPack,
-                            onRegenerate = { onRegenerate(message.id) },
+                            onRegenerate = onRegenerate?.let { regenerate -> { regenerate(message.id) } },
                         )
                     }
                 }
@@ -346,8 +355,8 @@ internal fun MessageActions(
 ) {
     val copy = rememberCopyAction()
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.CardGap, end = PjmSpacing.Tight, bottom = PjmSpacing.Hair),
+        horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Hair),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PjmIconButton(
@@ -385,19 +394,19 @@ internal fun StreamingBubble(
         Column {
             parsed.reasoning?.takeIf { it.isNotBlank() }?.let { reasoning ->
                 ReasoningBlock(reasoning = reasoning, iconPack = iconPack)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(PjmSpacing.Tight))
             }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape =
                     RoundedCornerShape(
-                        topStart = 4.dp,
-                        topEnd = 16.dp,
-                        bottomEnd = 16.dp,
-                        bottomStart = 16.dp,
+                        topStart = AppShapes.bubbleTail,
+                        topEnd = AppShapes.bubble,
+                        bottomEnd = AppShapes.bubble,
+                        bottomStart = AppShapes.bubble,
                     ),
                 color = scheme.surface.copy(alpha = 0.9f),
-                border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant),
+                border = androidx.compose.foundation.BorderStroke(PjmStroke.Hairline, scheme.outlineVariant),
             ) {
                 MarkdownBody(text = parsed.body, onCopyCode = onCopyCode)
             }
@@ -452,7 +461,7 @@ internal fun ReasoningBlock(
                 imageVector = if (expanded) iconPack.actionChevron else iconPack.actionChevronDown,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(PjmIconSize.Button),
             )
         }
         if (expanded) {
@@ -492,7 +501,7 @@ internal fun MarkdownBody(
 
     MarkdownContent(
         blocks = blocks,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier.padding(horizontal = PjmSpacing.CardPadding, vertical = PjmSpacing.CardGap),
         onCopyCode = onCopyCode,
         onLinkClick = { link ->
             // 只放行 http/https，拦掉 javascript: 等危险协议

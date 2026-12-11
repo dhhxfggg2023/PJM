@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 
 /**
  * 「模型正在思考」的三点动画（自绘，不引第三方动效库）。
@@ -48,17 +52,17 @@ internal fun ThinkingBubble() {
             modifier = Modifier.widthIn(min = 52.dp),
             shape =
                 RoundedCornerShape(
-                    topStart = 4.dp,
-                    topEnd = 16.dp,
-                    bottomEnd = 16.dp,
-                    bottomStart = 16.dp,
+                    topStart = AppShapes.bubbleTail,
+                    topEnd = AppShapes.bubble,
+                    bottomEnd = AppShapes.bubble,
+                    bottomStart = AppShapes.bubble,
                 ),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = androidx.compose.foundation.BorderStroke(PjmStroke.Hairline, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.CardPadding),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Hair),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 repeat(3) { index ->
@@ -77,7 +81,7 @@ internal fun ThinkingBubble() {
                         modifier =
                             Modifier
                                 .size(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)),
                     )
                 }
@@ -102,7 +106,7 @@ internal fun EndNoteRow(note: String) {
                 .fillMaxWidth()
                 .clip(AppShapes.inner)
                 .background(scheme.surfaceVariant)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = PjmSpacing.CardPadding, vertical = PjmSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -145,20 +149,20 @@ internal fun ErrorRow(
                 .background(scheme.errorContainer)
                 .then(
                     Modifier.border(
-                        width = 1.dp,
+                        width = PjmStroke.Regular,
                         color = scheme.error.copy(alpha = 0.35f),
                         shape = AppShapes.inner,
                     ),
-                ).padding(horizontal = 12.dp, vertical = 10.dp),
+                ).padding(horizontal = PjmSpacing.CardPadding, vertical = PjmSpacing.CardGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = iconPack.stateWarning,
             contentDescription = null,
             tint = scheme.onErrorContainer,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(PjmIconSize.Button),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(PjmSpacing.Small))
         Text(
             text = error,
             style = MaterialTheme.typography.bodySmall,
@@ -166,7 +170,7 @@ internal fun ErrorRow(
             modifier = Modifier.weight(1f),
         )
         if (retryLabel != null && onRetry != null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(PjmSpacing.Small))
             TextActionButton(
                 text = retryLabel,
                 onClick = onRetry,
