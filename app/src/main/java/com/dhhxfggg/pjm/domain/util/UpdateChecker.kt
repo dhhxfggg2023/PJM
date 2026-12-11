@@ -54,13 +54,21 @@ object UpdateChecker {
 
     /** 检查结果 */
     sealed class CheckResult {
-        /** 发现新版本 */
+        /**
+         * 发现新版本。
+         *
+         * [apkSizeBytes] 是安装包字节数，来自 Release asset 的 `size`；
+         * null = Release 里没声明。界面据此**不显示**大小，
+         * 绝不写死「约 4~5 MB」：安装包每版都变，硬编码的体量提示很快就是错的，
+         * 而它正好影响用户「现在下不下」的判断。
+         */
         data class UpdateAvailable(
             val latestVersion: String, // 远程 tag，如 v1.8.8
             val currentVersion: String, // 本地版本，如 1.8.7
             val releaseNotes: String, // 发布说明
             val releaseUrl: String, // 发布页
             val apkUrl: String, // APK 直链，来自 Release asset
+            val apkSizeBytes: Long? = null, // 安装包字节数；null = 没声明
         ) : CheckResult()
 
         /** 已是最新 */
@@ -131,9 +139,12 @@ object UpdateChecker {
                     }
                     // 版本比较按段进行数字比较，支持 1.8.7 与 1.10.0 这类形式
                     return@withContext if (isNewer(latestTag, current)) {
-                        // 从 assets 中找第一个 .apk 下载直链
-                        val apkUrl = findApkUrl(json)
-                        if (apkUrl == null) {
+                        // 从 assets 中找第一个 .apk 的直链与体积。
+                        // 体积取 Release asset 自己声明的 `size`：安装包大小每版都变，
+                        // 界面上写死「约 4~5 MB」必然过期，而它又正好是用户决定要不要
+                        // 现在下载的依据之一。
+                        val apk = findApkAsset(json)
+                        if (apk == null) {
                             CheckResult.Failed("远程未找到 APK 安装包")
                         } else {
                             CheckResult.UpdateAvailable(
@@ -141,7 +152,8 @@ object UpdateChecker {
                                 currentVersion = current,
                                 releaseNotes = releaseNotes,
                                 releaseUrl = htmlUrl,
-                                apkUrl = apkUrl,
+                                apkUrl = apk.first,
+                                apkSizeBytes = apk.second,
                             )
                         }
                     } else {
@@ -157,10 +169,15 @@ object UpdateChecker {
         }
 
     /**
-     * 从 Release JSON 的 assets 中取 APK 的 browser_download_url，只接受通过
-     * [isTrustedDownloadUrl] 校验的地址。
+     * 从 Release JSON 的 assets 中取 APK 的下载直链与体积。
+     *
+     * 只接受通过 [isTrustedDownloadUrl] 校验的地址。
+     * 体积取 asset 的 `size` 字段；缺这个字段时返回 null（界面据此不显示大小，
+     * 而不是编一个数字）。
+     *
+     * @return 直链 to 字节数（可能为 null）
      */
-    private fun findApkUrl(json: JSONObject): String? {
+    private fun findApkAsset(json: JSONObject): Pair<String, Long?>? {
         return try {
             val assets = json.optJSONArray("assets") ?: return null
             for (i in 0 until assets.length()) {
@@ -174,7 +191,8 @@ object UpdateChecker {
                         PjmLogger.e(TAG, "拒绝不可信的 APK 下载地址: $url")
                         return null
                     }
-                    return url
+                    val size = asset.optLong("size", 0L).takeIf { it > 0L }
+                    return url to size
                 }
             }
             null

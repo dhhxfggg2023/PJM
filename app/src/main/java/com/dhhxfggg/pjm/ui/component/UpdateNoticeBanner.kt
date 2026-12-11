@@ -25,6 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -83,14 +86,6 @@ fun UpdateNoticeBanner(
         UpdateController.checkOnce(context)
     }
 
-    // 出现约 8 秒后淡出；下载中不消失，避免用户错过进度
-    LaunchedEffect(update, downloadProgress) {
-        if (update != null && downloadProgress == null && !dismissed) {
-            delay(8000)
-            UpdateController.dismiss()
-        }
-    }
-
     // 一次性提示：下载失败或安装回退
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
@@ -98,6 +93,40 @@ fun UpdateNoticeBanner(
         UpdateController.consumeMessage()
     }
 
+    // 点横幅先看「更新了什么」，再决定装还是跳过 —— 不再一点就下载。
+    var showDetails by remember { mutableStateOf(false) }
+
+    // 出现约 8 秒后淡出；下载中不消失，避免用户错过进度。
+    // 用户正在读更新说明时也不能消失：那一刻横幅被清掉会连带把弹窗关掉。
+    LaunchedEffect(update, downloadProgress, showDetails) {
+        if (update != null && downloadProgress == null && !dismissed && !showDetails) {
+            delay(8000)
+            UpdateController.dismiss()
+        }
+    }
+
+    if (showDetails) {
+        val current = update
+        if (current == null) {
+            showDetails = false
+        } else {
+            UpdateAvailableDialog(
+                update = current,
+                onSkip = {
+                    showDetails = false
+                    UpdateController.skipThisVersion(context)
+                },
+                onDownload = {
+                    showDetails = false
+                    UpdateController.startDownload(context)
+                },
+                // 点遮罩/返回只关窗口：不算跳过，下次启动仍会提示这一版
+                onDismissRequest = { showDetails = false },
+            )
+        }
+    }
+
+    // 横幅本身的显示条件：有更新、没被关掉、没被宿主页面压住
     val show = update != null && !dismissed && !suppressed
     val progress = downloadProgress
 
@@ -121,7 +150,7 @@ fun UpdateNoticeBanner(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
                     .statusBarsPadding()
-                    .clickable(enabled = progress == null) { UpdateController.startDownload(context) },
+                    .clickable(enabled = progress == null) { showDetails = true },
             colors =
                 CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.98f),

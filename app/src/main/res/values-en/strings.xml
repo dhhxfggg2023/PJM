@@ -485,6 +485,11 @@
     <string name="label_update_latest">Latest version: v%1$s</string>
     <string name="msg_update_inapp_hint">Tapping &quot;Download &amp; Install&quot; downloads the APK in-app (about 4-5 MB) and launches the installer when done.</string>
     <string name="label_update_release_notes">What\'s new:</string>
+    <string name="action_skip_this_update">Skip this update</string>
+    <string name="label_update_version_pair">Version v%1$s (you have v%2$s)</string>
+    <string name="msg_update_skip_scope">"Skip this update" only skips this one version — the next release will still notify you.</string>
+    <string name="msg_update_no_release_notes">This release has no notes.</string>
+    <string name="msg_update_package_size">Package %1$s</string>
     <string name="msg_update_uptodate">You are on the latest version (v%1$s) ✅</string>
     <string name="dialog_title_downloading">Downloading update</string>
     <string name="msg_downloading_hint">The installer will launch automatically when done. Please keep this page open…</string>

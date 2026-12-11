@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -98,6 +99,15 @@ internal fun UpdateCheckDialog(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    // 与横幅弹窗一致：体积来自 Release asset，读不到就不写
+                    result.apkSizeBytes?.let { bytes ->
+                        val size = FileUtils.formatFileSize(bytes)
+                        Text(
+                            stringResource(R.string.msg_update_package_size, size),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         stringResource(R.string.msg_update_inapp_hint),

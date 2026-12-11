@@ -510,8 +510,13 @@
     <string name="msg_update_install_fallback">下载完成，但无法自动拉起安装，请到系统设置中允许「安装未知应用」后重试。</string>
     <string name="label_update_current">当前版本：v%1$s</string>
     <string name="label_update_latest">最新版本：v%1$s</string>
-    <string name="msg_update_inapp_hint">点击「下载并安装」将直接在本应用内下载安装包（约 4~5 MB），完成后自动拉起安装。</string>
+    <string name="msg_update_inapp_hint">点「下载并安装」会在应用内下载安装包，完成后拉起系统安装器。</string>
     <string name="label_update_release_notes">更新内容：</string>
+    <string name="action_skip_this_update">跳过此次更新</string>
+    <string name="label_update_version_pair">新版本 v%1$s（当前 v%2$s）</string>
+    <string name="msg_update_skip_scope">「跳过此次更新」只跳过这一版，下次发新版本仍会提示。</string>
+    <string name="msg_update_no_release_notes">这一版没有写发布说明。</string>
+    <string name="msg_update_package_size">安装包 %1$s</string>
     <string name="msg_update_uptodate">您已在使用最新版本 (v%1$s) ✅</string>
     <string name="dialog_title_downloading">正在下载更新</string>
     <string name="msg_downloading_hint">下载完成后将自动拉起安装，请勿关闭本页面…</string>

@@ -46,6 +46,40 @@ object UpdateController {
     /** 用户主动 dismiss 掉的版本 tag：只为这一版跳过静默检查，之后发新版仍要提醒 */
     private var dismissedTag: String? = null
 
+    /**
+     * 用户点过「跳过此次更新」的版本 tag（**持久化**）。
+     *
+     * ### 为什么按 tag 相等判断，而不是比版本大小
+     * 「跳过此次」的语义是「这一次别烦我」，不是「以后所有更新都别提醒」。
+     * 用相等判断，下一个版本 tag 一变就重新提示；而比较大小要自己实现版本号排序
+     * （`v2.2.10` 与 `v2.2.9` 按字符串比是反的），一旦写错就会出现
+     * 「跳过这一版之后，更高的版本反而再也不提示」——比不提示更糟。
+     */
+    private const val PREFS = "pjm_update"
+    private const val KEY_SKIPPED_TAG = "skipped_tag"
+
+    /** 已跳过的版本 tag；null = 没有跳过任何版本 */
+    fun skippedTag(context: Context): String? = prefs(context).getString(KEY_SKIPPED_TAG, null)
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+
+    /**
+     * 跳过**这一次**更新：记住这个 tag，横幅与冷启动检查都不再提示它。
+     *
+     * 下一个版本 tag 不同，照常提示 —— 这条是产品要求：
+     * 「不再提示」不能变成一个把以后所有更新都吞掉的开关。
+     */
+    fun skipThisVersion(context: Context) {
+        val tag = _available.value?.latestVersion ?: return
+        prefs(context)
+            .edit()
+            .putString(KEY_SKIPPED_TAG, tag)
+            .apply()
+        dismissedTag = tag
+        _dismissed.value = true
+        _available.value = null
+    }
+
     /** 设置页「检查更新」把结果同步给全局状态，横幅与设置页共用同一份数据 */
     fun publishAvailable(update: UpdateChecker.CheckResult.UpdateAvailable) {
         _available.value = update
@@ -71,6 +105,8 @@ object UpdateController {
                 delay(delayMs)
                 val result = UpdateChecker.checkForUpdate(appContext)
                 if (result is UpdateChecker.CheckResult.UpdateAvailable) {
+                    // 用户点过「跳过此次更新」的那一版不再提示（只是这一版，见 skippedTag 的说明）
+                    if (result.latestVersion == skippedTag(appContext)) return@launch
                     _available.value = result
                     _dismissed.value = false
                 }
