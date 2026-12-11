@@ -208,11 +208,7 @@ fun AppNavHost(
 
     Scaffold(
         bottomBar = {
-            AnimatedVisibility(
-                visible = showBottomBar,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(animationSpec = tween(animDuration)),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(animationSpec = tween(animDuration)),
-            ) {
+            if (showBottomBar) {
                 BottomNavBar(
                     navController = navController,
                     iconPack = iconPack,
@@ -226,38 +222,37 @@ fun AppNavHost(
             navController = navController,
             startDestination = startDestination,
             modifier = Modifier.fillMaxSize(),
-            // 切平级 Tab 时采用淡入淡出与微缩放，切二级页面时使用层级推入/推引。
+            // 只做位移、不叠加整屏淡入淡出：两层内容同时做 alpha 与位移等于每次跳页多渲染一整屏，
+            // 既显得发飘又更容易掉帧。
             enterTransition = {
-                val isTabToTab = initialState.destination.route in visibleRoutes && targetState.destination.route in visibleRoutes
-                if (isTabToTab) {
-                    fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220))
-                } else {
-                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(animDuration, easing = FastOutSlowInEasing))
-                }
+                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(animDuration, easing = FastOutSlowInEasing))
             },
             exitTransition = {
-                val isTabToTab = initialState.destination.route in visibleRoutes && targetState.destination.route in visibleRoutes
-                if (isTabToTab) {
-                    fadeOut(animationSpec = tween(220)) + scaleOut(targetScale = 0.96f, animationSpec = tween(220))
-                } else {
-                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(animDuration, easing = FastOutSlowInEasing))
-                }
+                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(animDuration, easing = FastOutSlowInEasing))
             },
             popEnterTransition = {
-                val isTabToTab = initialState.destination.route in visibleRoutes && targetState.destination.route in visibleRoutes
-                if (isTabToTab) {
-                    fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220))
-                } else {
-                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
-                }
+                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
             },
             popExitTransition = {
-                val isTabToTab = initialState.destination.route in visibleRoutes && targetState.destination.route in visibleRoutes
-                if (isTabToTab) {
-                    fadeOut(animationSpec = tween(220)) + scaleOut(targetScale = 0.96f, animationSpec = tween(220))
-                } else {
-                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
-                }
+                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
+            },
+            // 手势预测性返回必须**单独**声明，否则走的是 Material 的新默认值
+            // （`fadeIn` + `scaleOut(0.7f)`），与上面 popEnter/popExit 的左右滑动完全是两套动画。
+            //
+            // ### 预测性返回没有独立参数时
+            // 那种版本里预测性返回复用上面那两个 pop 转场，
+            // 所以「拖边缘手势」和「点左上角箭头」看起来是同一个动作。
+            // 一旦框架新增 predictivePopEnterTransition / predictivePopExitTransition，
+            // 默认值就是 Material 的缩小淡出 —— 于是同一个「返回」有两种观感：
+            // 点按钮是左右滑动，拖手势却是整页缩小淡出。
+            //
+            // 所以两者必须指向同一组动画。`slideInto/OutOfContainer` 本身是
+            // 可 seek 的转场，能被手势进度逐帧驱动，所以跟手效果和 pop 完全一致。
+            predictivePopEnterTransition = {
+                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
+            },
+            predictivePopExitTransition = {
+                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(animDuration, easing = FastOutSlowInEasing))
             },
         ) {
             composable(Screen.Main.route) {

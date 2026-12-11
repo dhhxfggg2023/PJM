@@ -168,6 +168,11 @@ fun SettingsScreen(
         when {
             currentPage == SettingsPage.AiProviders && aiProvidersNav.goBack() -> Unit
             currentPage == SettingsPage.AiPersonas && aiPersonasNav.goBack() -> Unit
+            // 模型服务/人格是从「AI 助手」页进入的三层结构。内层退完后回 AI 助手页，
+            // 不能直接 closePage() 跳回设置首页 —— 那会跳过一级，表现为「返回连跳两级」。
+            currentPage == SettingsPage.AiProviders || currentPage == SettingsPage.AiPersonas -> {
+                currentPage = SettingsPage.Ai
+            }
             // 没有二级页面时，设置页本身就是最外层：退出到上一屏。
             // 系统返回键永远不会走到这里（BackHandler 只在 currentPage != null 时启用），
             // 但左上角按钮会用同一个 lambda，所以这一支必须存在。
@@ -176,18 +181,24 @@ fun SettingsScreen(
         }
     }
 
-    // 有层内导航时不用预测性返回：那个手势的进度只会让**整页**滑出去，
-    // 而这里要退的只是内层，两者的动效对不上（滑到一半突然跳一行）。
-    // 这种情况改用普通返回键，退层内一层。
+    // 手势提交时要执行的退栈动作，用 rememberUpdatedState 锁定「最新」的那一份。
+    // PredictiveBackHandler 的 lambda 可能存活跨越多次重组：详情页返回会让
+    // hasInnerLevel 由 true 变 false、handler 被重建；此时 lambda 里若捕获了旧的
+    // goBackOneLevel，就会拿过期状态判断，出现「一次返回退两级」。
+    val goBackOnCommit by rememberUpdatedState(goBackOneLevel)
+
+    // 返回手势与按键：退栈动作只有 goBackOneLevel 一个来源，避免两条路径分叉。
+    // hasInnerLevel 只决定「手势动画像不像」：有层内导航时整页滑动与退内层对不上，
+    // 那种情况退回普通 BackHandler（它同样只调 goBackOneLevel）。
     if (settings.predictiveBackEnabled && !hasInnerLevel) {
         PredictiveBackHandler(enabled = currentPage != null) { progress ->
             try {
                 progress.collect { event -> pageOpen.snapTo(1f - event.progress) }
-                // 手势提交后这个协程会被系统立刻取消，所以这里只做同步状态切换，
-                // 滑出动画交给上面的 LaunchedEffect
-                currentPage = null
+                // collect 正常结束 = 手势已提交：只退一级。
+                goBackOnCommit()
             } catch (cancel: CancellationException) {
-                // 手势取消：页面滑回打开状态
+                // 手势取消：滑回打开状态，而且必须 rethrow —— 这是该 API 的约定，
+                // 吞掉会让系统以为手势已提交，之后再补一次返回事件，正是连跳的来源。
                 scope.launch {
                     if (currentPage != null) runCatching { pageOpen.animateTo(1f, tween(160)) }
                 }

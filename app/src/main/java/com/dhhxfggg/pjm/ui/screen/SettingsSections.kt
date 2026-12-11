@@ -81,18 +81,8 @@ internal fun MainCategoryList(
                 onClick = { onNavigate(SettingsPage.Ai) },
                 accent = PresetLavender,
             )
-            // 模型服务有独立二级页，首页给直达入口省掉「进 AI 页再找第二层」那一步。
-            // 人格不在这里重复：它在 AI 页里已经有一个分组，首页再摆一个
-            // 就等于同一个页面对外有两个入口，用户会以为这是两处不同的设置。
-            SettingsButton(
-                icon = Lucide.Server,
-                title = stringResource(R.string.ai_providers_title),
-                description = stringResource(R.string.ai_providers_manage_desc),
-                onClick = { onNavigate(SettingsPage.AiProviders) },
-                accent = PresetDustyBlue,
-            )
-            // 授权范围与对话记录没有独立页面（它们就在 AI 页里），
-            // 所以用一行说明交代去处，而不是在首页复制一份开关。
+            // 模型服务/人格/授权范围都在「AI 助手」页里，首页不再单独摆入口 ——
+            // 同一个功能对外有两个入口，用户不知道该点哪个，也容易以为那是两处不同的设置。
             Text(
                 text = stringResource(R.string.settings_desc_ai_hub),
                 style = MaterialTheme.typography.bodySmall,
