@@ -4,9 +4,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 资源柜能力包：列文件、读内容、看图、改名、删除。
+ * 资源柜能力包：列文件、读内容、看图、改名、删除、查重与清理重复。
  *
  * 这是本应用的核心能力集 —— 内核本身就是资源柜，其余能力都是它的外围。
+ * 「查重 / 清理重复」与界面上那个维护工具共用同一套引擎（见 [FindDuplicatesTool]）：
+ * 两边结论必须一致，否则用户不知道该信哪个。
  */
 @Singleton
 class CabinetPack
@@ -21,6 +23,8 @@ class CabinetPack
         private val mediaInfoTool: MediaInfoTool,
         private val bookSummaryTool: BookSummaryTool,
         private val sendToUserTool: SendToUserTool,
+        private val findDuplicatesTool: FindDuplicatesTool,
+        private val deleteDuplicatesTool: DeleteDuplicatesTool,
     ) : CapabilityPack {
         override val id: String = ID
 
@@ -35,6 +39,8 @@ class CabinetPack
                 mediaInfoTool,
                 bookSummaryTool,
                 sendToUserTool,
+                findDuplicatesTool,
+                deleteDuplicatesTool,
             )
 
         companion object {
