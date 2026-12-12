@@ -629,7 +629,13 @@ class RemoteAiProvider(
                             // 这种失败换个更简单的请求形状就有救（最后一档就是非流式），
                             // 必须让阶梯继续降级 —— 否则「中转站能用非流式、不能流式」
                             // 会表现成一直报错，而错误信息完全指不到这一层。
-                            if (code in 200..299 && isInvalidEventStream(t)) rejectedByBody.set(true)
+                            //
+                            // 判据看**响应头**而不是异常：okhttp-sse 在「2xx 但不是事件流」
+                            // 时传进来的 `t` 是 null（实测，见 RemoteAiProviderHttpTest），
+                            // 只认异常文案会漏掉整整一类网关。
+                            if (code in 200..299 && (response?.isEventStream() != true || isInvalidEventStream(t))) {
+                                rejectedByBody.set(true)
+                            }
                             val failure =
                                 AiResult.Failed(
                                     message =
@@ -1100,6 +1106,18 @@ internal fun serverErrorInBody(raw: String): String? = runCatching { serverError
  * 不会造成任何新的失败，因此可以接受它依赖对方的实现细节。
  */
 internal fun isInvalidEventStream(t: Throwable?): Boolean = t is java.io.IOException && t.message?.contains("content-type", ignoreCase = true) == true
+
+/**
+ * 这个响应是不是事件流（`text/event-stream`）。
+ *
+ * 与 [isInvalidEventStream] 一起用：那个认异常文案，这个认响应头。
+ * 实测 okhttp-sse 在「2xx 但不是事件流」时传的异常是 **null**，
+ * 只看异常会漏掉这一类网关（`RemoteAiProviderHttpTest` 钉着）。
+ */
+internal fun Response.isEventStream(): Boolean {
+    val type = body?.contentType() ?: return false
+    return type.type.equals("text", ignoreCase = true) && type.subtype.equals("event-stream", ignoreCase = true)
+}
 
 /**
  * 待配对的一条工具结果：调用标识、工具名、正文，以及**产出这次调用的推理过程**。
