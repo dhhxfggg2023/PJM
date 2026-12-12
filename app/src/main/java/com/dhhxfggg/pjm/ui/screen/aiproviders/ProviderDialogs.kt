@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -273,13 +274,27 @@ private fun PresetTile(
                     .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.70f)))),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = iconPack.setAi,
-                contentDescription = null,
-                // 图标色按色块对比度选，浅色块上用深图标，不做「一律白图标」
-                tint = iconTintOnBlock(color),
-                modifier = Modifier.size(28.dp),
-            )
+            // 和列表里的服务卡用同一套品牌标识（[providerBrandIcon]）：
+            // 这里以前一律画 `iconPack.setAi` 那个机器人，于是「选哪家服务」时
+            // 每个格子都长一样，用户只能读文字分辨 —— 图标等于没有。
+            val brand = providerBrandIcon(preset.id)
+            if (brand != null) {
+                Icon(
+                    painter = painterResource(brand),
+                    contentDescription = null,
+                    // 图标色按色块对比度选，浅色块上用深图标，不做「一律白图标」
+                    tint = iconTintOnBlock(color),
+                    modifier = Modifier.size(28.dp),
+                )
+            } else {
+                // 没有品牌标识的预设（自定义）仍用机器人图标，而不是留一个空框
+                Icon(
+                    imageVector = iconPack.setAi,
+                    contentDescription = null,
+                    tint = iconTintOnBlock(color),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
         }
         Spacer(Modifier.height(PjmSpacing.Tight))
         Text(
