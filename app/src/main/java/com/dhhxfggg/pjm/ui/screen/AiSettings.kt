@@ -32,8 +32,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.composables.icons.lucide.Lock
-import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
@@ -82,6 +80,7 @@ internal fun AiSettings(
     var showClearHistory by remember { mutableStateOf(false) }
     var showSearchPicker by remember { mutableStateOf(false) }
     var showSearchKey by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     // 回调里要用到的文案在组合期先取好：
     // stringResource 只能在组合期调用，而保存结果是**回调**里才知道的。
@@ -219,20 +218,17 @@ internal fun AiSettings(
                 access = state.policy.search,
                 onSelect = { viewModel.setAccess(PermissionScope.Search, it) },
             )
-            // 外发恒定为拒绝，不是一个开关：它的语义是「每次都要明示目标主机」，
-            // 做成开关就会出现「开着 = 可以一直往外发」，那不成立。
-            LockedPermissionRow(
-                title = stringResource(R.string.ai_perm_send_title),
-                description = stringResource(R.string.ai_perm_send_desc),
-            )
+            // 外发（SEND_OUT）原来这里有一行「恒为拒绝」的说明。
+            // 删掉的理由：它是**没有一个工具会声明**的能力域，摆在这里等于让用户去读
+            // 一条永远不可能发生的规则；「AI 不能把文件发出去」这句结论已经写进上面
+            // 的 ai_perm_intro，那里才是它该出现的地方（讲适用范围，而不是伪装成一个设置）。
+            // 闸门本身没动：AgentPolicy 里 SEND_OUT 仍然恒为 Deny，将来真有工具声明它，
+            // 它也照样被拒 —— 去掉的只是这行说明，不是那道闸。
             SettingsButton(
                 icon = iconPack.actionRotate,
                 title = stringResource(R.string.ai_perm_reset),
                 description = stringResource(R.string.ai_perm_reset_desc),
-                onClick = {
-                    viewModel.resetPolicy()
-                    AppNoticeBus.info(title = resetDoneMsg)
-                },
+                onClick = { showResetConfirm = true },
             )
         }
 
@@ -337,6 +333,40 @@ internal fun AiSettings(
             )
         }
     }
+
+    // ---- 恢复默认授权：一次改掉四档，也要二次确认 ----
+    //
+    // 它不像「清除对话记录」那样删数据，所以确认按钮不用危险色；
+    // 但它会**一次改掉四项**，而用户点进来通常只想着改其中一项 ——
+    // 没有确认的话，误触一次就得把四档重新调回来，而且没有任何撤销入口。
+    if (showResetConfirm) {
+        PjmAeroDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = stringResource(R.string.ai_perm_reset),
+            confirmButton = {
+                PrimaryActionButton(
+                    text = stringResource(R.string.ai_perm_reset_confirm),
+                    onClick = {
+                        showResetConfirm = false
+                        viewModel.resetPolicy()
+                        AppNoticeBus.info(title = resetDoneMsg)
+                    },
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = { showResetConfirm = false },
+                )
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.ai_perm_reset_confirm_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
 }
 
 /**
@@ -413,49 +443,6 @@ private fun PermissionRow(
             },
             dangerIndex = if (dangerLast) options.lastIndex else null,
             modifier = Modifier.padding(top = 10.dp),
-        )
-    }
-}
-
-/** 不可配置的一档：只说明「它恒为拒绝」，不给控件 */
-@Composable
-private fun LockedPermissionRow(
-    title: String,
-    description: String,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .size(PjmSpacing.IconBox)
-                    .clip(AppShapes.iconBox)
-                    .background(scheme.surfaceVariant.copy(alpha = 0.45f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Lucide.Lock,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(PjmIconSize.Card),
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-            )
-        }
-        Text(
-            text = DENY_LABEL,
-            style = MaterialTheme.typography.labelLarge,
-            color = scheme.onSurfaceVariant,
         )
     }
 }

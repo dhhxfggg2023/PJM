@@ -73,6 +73,15 @@ class SettingsBackGuardTest {
     }
 
     @Test
+    fun deeperPagesLeaveThroughTheirParent() {
+        assertTrue(
+            "比二级更深的那一层（均衡器 → 音频播放）必须按 settingsPageParent 退回父页面；" +
+                "只写 closePage() 会让它直接掉回设置首页，跨过中间那一层",
+            goBackBlock.contains("settingsPageParent("),
+        )
+    }
+
+    @Test
     fun noBareCurrentPageNullInPredictiveCommit() {
         // 只看代码部分：注释里提到 currentPage = null 是在解释历史，不算违规
         val offending =

@@ -35,9 +35,43 @@ internal enum class SettingsPage {
     BottomTabs,
     AppsTakeover,
     Audio,
+    Equalizer,
     Transfer,
     Ai,
     AiProviders,
     AiPersonas,
     Maintenance,
 }
+
+/**
+ * 二级页面在设置页里的层级：列表是 0，从列表点进去的页是 1，页里再点进去的是 2。
+ *
+ * ### 为什么层级要集中定义
+ * 预测性返回的动效必须知道「这一页的**下面**是哪一页」：拖到一半时滑进来的那一层，
+ * 应该正好是这一页的父页面。原来下层写死成设置列表，于是从「模型服务」拖返回时，
+ * 冒出来的是设置首页 —— 上层往右、下层往左，同一屏里两个方向都在动，
+ * 看着就像整个界面在左右乱滑。
+ *
+ * 层级与父页面必须是同一份事实的两种读法（[settingsPageDepth] 与 [settingsPageParent]
+ * 由同一条 `when` 决定），所以两者放在一起，改一个就要改另一个。
+ */
+internal fun settingsPageDepth(page: SettingsPage?): Int =
+    when (page) {
+        null -> 0
+        // 页里还有一页的两处：AI 助手 → 模型服务/人格，音频播放 → 均衡器
+        SettingsPage.AiProviders, SettingsPage.AiPersonas, SettingsPage.Equalizer -> 2
+        else -> 1
+    }
+
+/**
+ * [page] 下面那一层页面；null = 它的下层就是设置列表。
+ *
+ * 与 [settingsPageDepth] 必须一致：父页面的层级恰好比它小 1
+ * （单测 `SettingsPageDepthTest` 守着这一条）。
+ */
+internal fun settingsPageParent(page: SettingsPage): SettingsPage? =
+    when (page) {
+        SettingsPage.AiProviders, SettingsPage.AiPersonas -> SettingsPage.Ai
+        SettingsPage.Equalizer -> SettingsPage.Audio
+        else -> null
+    }

@@ -340,7 +340,7 @@
     <string name="ai_key_saved">API Key 已保存</string>
     <string name="ai_key_save_failed">API Key 保存失败</string>
     <string name="ai_group_permission">授权范围</string>
-    <string name="ai_perm_intro">每一档三选一：「允许」= AI 直接做，不再问你；「每次询问」= 每次执行前弹一张卡片等你点；「拒绝」= 这条路不存在，AI 会收到一句拒绝理由。新装应用时四档全部是「拒绝」，用哪项就开哪项。</string>
+    <string name="ai_perm_intro">每一档三选一：「允许」= AI 直接做，不再问你；「每次询问」= 每次执行前弹一张卡片等你点；「拒绝」= 这条路不存在，AI 会收到一句拒绝理由。新装应用时四档全部是「拒绝」，用哪项就开哪项。把文件内容发到本机之外不在授权范围内 —— AI 没有这项能力，所以也没有对应的开关。</string>
     <string name="ai_perm_read_title">读取你的数据</string>
     <string name="ai_perm_read_desc">文件清单、正文、图片、诊断日志、当前设置。允许时 AI 可直接读取；每次询问时读之前会弹卡；拒绝时它只能和你聊天，看不到库里任何东西。</string>
     <string name="ai_perm_modify_title">修改数据</string>
@@ -349,11 +349,11 @@
     <string name="ai_perm_delete_desc">从资源柜里删掉文件，删了找不回来。所以这一档没有「允许」：要删就逐次问你，或者彻底拒绝。</string>
     <string name="ai_perm_search_title">联网</string>
     <string name="ai_perm_search_desc">搜索、打开网页。检索词由 AI 自己拟，可能带上你刚聊的内容。允许时直接查；每次询问时查之前弹卡；拒绝时它不能上网。</string>
-    <string name="ai_perm_send_title">把内容发到本机之外</string>
-    <string name="ai_perm_send_desc">不在授权范围内，固定拒绝：要外发必须每次明示目标主机，不能用一个开关一直放开。</string>
     <string name="ai_perm_reset">恢复默认授权</string>
     <string name="ai_perm_reset_desc">四档全部回到「拒绝」，也就是刚装好应用时的状态。</string>
     <string name="ai_perm_reset_done">授权已恢复为全部拒绝</string>
+    <string name="ai_perm_reset_confirm">确认恢复</string>
+    <string name="ai_perm_reset_confirm_desc">四个能力域都会回到「拒绝」：AI 将不能再列出、读取、修改或删除资源柜里的任何东西。已经开始的对话不受影响。</string>
 
     <!-- 联网搜索配置 -->
     <string name="ai_search_group">联网搜索</string>
@@ -700,8 +700,9 @@
         <item>7月</item><item>8月</item><item>9月</item><item>10月</item><item>11月</item><item>12月</item>
     </string-array>
     <string name="eq_title">均衡器</string>
+    <string name="eq_bands_title">频段</string>
     <string name="eq_reset">恢复默认</string>
-    <string name="eq_band_hint">向上增强、向下减弱（±12 dB）</string>
+    <string name="eq_band_hint">向右增强、向左减弱（±12 dB）</string>
     <string name="eq_adjust">调整</string>
     <string name="settings_title_transfer">传输到电脑</string>
     <string name="settings_desc_transfer">手机开下载服务，电脑用浏览器按分类/时间段取文件（支持断点续传）</string>

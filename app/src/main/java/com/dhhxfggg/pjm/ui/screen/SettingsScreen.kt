@@ -31,6 +31,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
@@ -125,6 +126,16 @@ fun SettingsScreen(
     // 人格库页的层内导航，同理。
     val aiPersonasNav = remember { AiPersonasNavState() }
 
+    // 均衡器的 5 段增益：音频播放页要显示摘要，均衡器页要改它。
+    // 两个二级页共用的状态放在共同的所有者这里，而不是各自去读一遍磁盘 ——
+    // 各自读会得到「调完返回，摘要还是旧的」。
+    val eqGains =
+        remember {
+            mutableStateListOf<Float>().apply {
+                AudioSettings.BAND_FREQS.indices.forEach { add(AudioSettings.bandGainDb(context, it)) }
+            }
+        }
+
     // 清理缓存/日志后让诊断页立刻重新算占用，不用退出再进来
     var maintenanceRefresh by remember { mutableIntStateOf(0) }
 
@@ -134,19 +145,35 @@ fun SettingsScreen(
     // 二级页面开合进度：0 = 完全在屏幕右侧外面，1 = 完全打开。
     // 只在 graphicsLayer 的 draw 阶段读取，手势过程中不触发任何重组。
     val pageOpen = remember { Animatable(0f) }
+
+    // 当前页下面那一层：有父页面时是父页面（三层结构），没有时才是设置列表。
+    val underPage = lastPage?.let(::settingsPageParent)
+
     LaunchedEffect(currentPage) {
-        if (currentPage != null) {
-            lastPage = currentPage
-            // 打开：从右侧外面滑进来
-            runCatching {
-                pageOpen.snapTo(0f)
-                pageOpen.animateTo(1f, tween(220))
-            }
-        } else {
+        val target = currentPage
+        if (target == null) {
             // 关闭：先滑出去再撤掉。即使动画被打断，lastPage 也一定会被清掉，
             // 所以不存在"卡在某页出不去"的状态。
             runCatching { pageOpen.animateTo(0f, tween(160)) }
             if (currentPage == null) lastPage = null
+            return@LaunchedEffect
+        }
+        if (settingsPageDepth(target) > settingsPageDepth(lastPage)) {
+            // 进一层：新页面从右侧外面滑进来
+            lastPage = target
+            runCatching {
+                pageOpen.snapTo(0f)
+                pageOpen.animateTo(1f, tween(220))
+            }
+        } else if (pageOpen.value < 1f || lastPage != target) {
+            // 退一层：上层（还是上一页）先滑出去，再把父页面顶到前台并直接补满。
+            // 手势提交时这一层**已经被手指滑到底**，再补一次「从右侧滑入」
+            // 就会先向右滑出、再向右滑入 —— 用户看到的是整页来回滑。
+            // 此刻父页面正好停在原位（它一直是滑入动画里的下层），
+            // 所以把进度直接补到 1 不会产生任何位移。
+            runCatching { pageOpen.animateTo(0f, tween(160)) }
+            lastPage = target
+            pageOpen.snapTo(1f)
         }
     }
     // 返回键、左上角按钮：同步改状态，不等任何动画
@@ -173,11 +200,21 @@ fun SettingsScreen(
             currentPage == SettingsPage.AiProviders || currentPage == SettingsPage.AiPersonas -> {
                 currentPage = SettingsPage.Ai
             }
-            // 没有二级页面时，设置页本身就是最外层：退出到上一屏。
-            // 系统返回键永远不会走到这里（BackHandler 只在 currentPage != null 时启用），
-            // 但左上角按钮会用同一个 lambda，所以这一支必须存在。
-            currentPage == null -> onBack()
-            else -> closePage()
+            else -> {
+                val page = currentPage
+                if (page == null) {
+                    // 没有二级页面时，设置页本身就是最外层：退出到上一屏。
+                    // 系统返回键永远不会走到这里（handler 只在 currentPage != null 时启用），
+                    // 但左上角按钮会用同一个 lambda，所以这一支必须存在。
+                    onBack()
+                } else {
+                    // 其余二级页：有父页面就先退一层（均衡器 → 音频播放），没有就退回设置列表。
+                    // 父页面只认 settingsPageParent 这一份表 —— 在这里另抄一份就会和层级表分叉，
+                    // 「退完直接掉回设置首页、跨过中间那层」正是这么来的。
+                    val parent = settingsPageParent(page)
+                    if (parent != null) currentPage = parent else closePage()
+                }
+            }
         }
     }
 
@@ -388,6 +425,7 @@ fun SettingsScreen(
                                 SettingsPage.BottomTabs -> stringResource(R.string.settings_title_bottom_tabs)
                                 SettingsPage.AppsTakeover -> stringResource(R.string.settings_title_app_takeover)
                                 SettingsPage.Audio -> stringResource(R.string.settings_title_audio_playback)
+                                SettingsPage.Equalizer -> stringResource(R.string.eq_title)
                                 SettingsPage.Transfer -> stringResource(R.string.settings_title_transfer)
                                 SettingsPage.Ai -> stringResource(R.string.settings_title_ai)
                                 SettingsPage.AiProviders ->
@@ -431,9 +469,8 @@ fun SettingsScreen(
                     .fillMaxSize()
                     .padding(top = padding.calculateTopPadding()),
         ) {
-            // 返回手势进行中，下层把「上一页（设置列表）」一起滑进来：
-            // 上层二级页面同时右移并垫上不透明底色，避免两层文字叠在一起。
-            // 列表常驻在下层；平时整体移出屏幕左侧（不可见），手势时跟手滑入。
+            // 返回手势进行中，下层把「上一页」一起滑进来，上层二级页面同时右移。
+            // 列表常驻在最底层；平时整体移出屏幕左侧（不可见），手势时跟手滑入。
             // 注意：这里只读 graphicsLayer 的 draw 阶段状态，不读进组合 —— 否则每个手势事件
             // 都会重组合整个设置页，拖拽时会掉帧甚至白屏。
             Box(
@@ -442,8 +479,16 @@ fun SettingsScreen(
                         .fillMaxSize()
                         .graphicsLayer {
                             // 没有二级页面时，列表无条件停在原位（不依赖任何动画进度），
-                            // 这样"设置页一片空白/出不来"从结构上不可能出现
-                            translationX = if (lastPage == null) 0f else -size.width * pageOpen.value
+                            // 这样"设置页一片空白/出不来"从结构上不可能出现。
+                            //
+                            // 有父页面在场时再往左让一整屏：三层结构里列表在最底下，
+                            // 它不能和父页面停在同一个位置，否则两层文字叠在一起。
+                            translationX =
+                                if (lastPage == null) {
+                                    0f
+                                } else {
+                                    -size.width * (pageOpen.value + if (underPage != null) 1f else 0f)
+                                }
                         },
             ) {
                 MainCategoryList(
@@ -455,182 +500,213 @@ fun SettingsScreen(
                     onOpenAppBackup = onOpenAppBackup,
                 )
             }
-            // 二级页面：只有真的打开了页面才组合。null 分支若也组合一份设置列表，
-            // 返回时两层列表会同时滑入，同一画面闪两次。
-            // 二级页面层：打开时从右侧滑入，关闭时滑出去再撤掉
-            val shownPage = lastPage
-            if (shownPage != null) {
+            // 二级页面内容的唯一渲染处：上层（正在显示的页）与下层（它的父页面）共用同一份
+            // `when`。写成两处的话，新增一个二级页就要记住在两个地方各加一遍。
+            //
+            // 二级页面自己不画背景：底下的列表层已经有同一张壁纸，
+            // 预测性返回拖到一半时两层都会绘制，再画一次就会看到两个同样的背景叠在一起。
+            // 这里保持透明，移动的只是上层内容本身。
+            val subPageContent: @Composable (SettingsPage) -> Unit = { shownPage ->
+                when (shownPage) {
+                    SettingsPage.Appearance ->
+                        AppearanceSettings(
+                            settings = settings,
+                            settingsViewModel = settingsViewModel,
+                            onSelectBg = { bgImagePicker.launch(arrayOf("image/*")) },
+                        )
+                    SettingsPage.Ingestion ->
+                        IngestionSettings(
+                            settings = settings,
+                            settingsViewModel = settingsViewModel,
+                        )
+                    SettingsPage.Bilibili ->
+                        BilibiliSettings(
+                            settings = settings,
+                            settingsViewModel = settingsViewModel,
+                            onOpenPicker = { showPjmFolderPicker = true },
+                            onOpenMergedPicker = { showMergedFolderPicker = true },
+                        )
+                    SettingsPage.Discovery ->
+                        DiscoverySettings(settings = settings, settingsViewModel = settingsViewModel)
+                    SettingsPage.BottomTabs ->
+                        BottomTabsSettings(settings = settings, settingsViewModel = settingsViewModel)
+                    SettingsPage.AppsTakeover ->
+                        AppsTakeoverSettings(takeoverViewModel = takeoverViewModel)
+                    SettingsPage.Transfer ->
+                        TransferSettings()
+                    SettingsPage.Audio ->
+                        AudioPlaybackSettings(
+                            gains = eqGains,
+                            onOpenEqualizer = { currentPage = SettingsPage.Equalizer },
+                        )
+                    SettingsPage.Equalizer ->
+                        EqualizerPage(
+                            gains = eqGains,
+                            onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
+                            onReset = {
+                                for (index in eqGains.indices) {
+                                    eqGains[index] = 0f
+                                    AudioSettings.setBandGainDb(context, index, 0f)
+                                }
+                            },
+                        )
+                    SettingsPage.Ai ->
+                        AiSettings(
+                            onOpenProviders = { currentPage = SettingsPage.AiProviders },
+                            onOpenPersonas = { currentPage = SettingsPage.AiPersonas },
+                        )
+                    SettingsPage.AiProviders ->
+                        AiProvidersScreen(navState = aiProvidersNav)
+                    SettingsPage.AiPersonas ->
+                        AiPersonasScreen(navState = aiPersonasNav)
+                    SettingsPage.Maintenance ->
+                        MaintenanceSettings(
+                            settingsViewModel = settingsViewModel,
+                            refreshToken = maintenanceRefresh,
+                            onCheckUpdate = {
+                                if (isCheckingUpdate) return@MaintenanceSettings
+                                // 先显示弹窗，再开始网络检查
+                                showUpdateDialog = true
+                                isCheckingUpdate = true
+                                updateCheckResult = null
+                                scope.launch {
+                                    val result = UpdateChecker.checkForUpdate(context)
+                                    updateCheckResult = result
+                                    isCheckingUpdate = false
+                                }
+                            },
+                            onCheckIntegrity = {
+                                scope.launch(CabinetManager.PjmDispatchers.IO) {
+                                    settingsViewModel.checkIntegrity { results ->
+                                        if (results == null) {
+                                            // 检查没跑完（任务占用 / 读取失败）：如实说「未完成」，
+                                            // 绝不呈现成「一切正常」（#155）
+                                            integrityFailureRes = R.string.msg_integrity_failed
+                                            integrityResults = null
+                                        } else {
+                                            integrityFailureRes = null
+                                            integrityResults = results
+                                        }
+                                    }
+                                }
+                            },
+                            onExportLogs = { exportPjmLogs(context, shareLogsTitle, exportFailedMsg) },
+                            onClearCache = {
+                                scope.launch(CabinetManager.PjmDispatchers.IO) {
+                                    // 同一任务防连点，不同任务可并发
+                                    if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_CACHE)) return@launch
+                                    try {
+                                        // 清缓存是**秒级短任务**，不该走进度卡：
+                                        // 进度卡是为「入库/查重/传输」这类长任务准备的，
+                                        // 它和提示条都挂在 TopCenter，短任务两边同时出现
+                                        // 就是用户看到的「两个重叠的通知」。
+                                        // 这里只留一条完成提示（下面的 AppNoticeBus）。
+                                        // 清缓存只清临时的 cacheDir 内容，绝不碰 filesDir 下的半永久缓存：
+                                        //   · thumbnails/（视频、图片缩略图）
+                                        //   · pjm_thumbnail_cache/（Coil 磁盘缓存）
+                                        //   · image_fingerprints/（感知指纹 .txt 与灰度 .g32）
+                                        // 这些数据生成代价高，删掉就要重新解码与计算。
+                                        //
+                                        // 不能 deleteRecursively() 整个 cacheDir：它同时是
+                                        // FileProvider 暴露的目录（file_paths.xml 的 cache-path），
+                                        // 分享中的规范名副本正在被外部应用读取，
+                                        // 整体删除会让对方读到半个文件（#222）。
+                                        // 改为按已知子目录逐个清理，未知文件保留。
+                                        //
+                                        // 但**规范名副本目录（pjm_named_share）不在清理范围内**：
+                                        // 分享刚发起时对方应用正在读这里的文件，
+                                        // 此刻删掉会让对方读到半个文件（#222）。
+                                        // 它的回收交给 FileUtils 里的 24 小时 TTL
+                                        // （cleanupOldNamedFiles）：副本最终会消失，
+                                        // 又不会打断正在进行的分享。
+                                        //
+                                        // 下面删的 reader_pages / pjm_updates 只是本应用自己的中间产物
+                                        // （阅读页图、下载好的安装包），外部应用不会在分享时读它们，
+                                        // 删掉不影响进行中的分享。
+                                        val cacheDir = context.cacheDir
+                                        // 阅读器分页缓存
+                                        File(cacheDir, "reader_pages").deleteRecursively()
+                                        // 更新包
+                                        File(cacheDir, "pjm_updates").deleteRecursively()
+                                        // 临时文件：合并音视频、解压索引、RAR 条目、摘要临时文件
+                                        cacheDir.listFiles()?.forEach { f ->
+                                            val n = f.name
+                                            if (n.startsWith("bili_merge_") ||
+                                                n.startsWith("bili_v_") ||
+                                                n.startsWith("bili_a_") ||
+                                                n.startsWith("ext_idx_") ||
+                                                n.startsWith("rar_entry_") ||
+                                                n.startsWith("digest_")
+                                            ) {
+                                                f.deleteRecursively()
+                                            }
+                                        }
+                                        // 磁盘目录删了不代表内存里没有：Coil 的内存缓存还留着旧缩略图，
+                                        // 不清掉的话列表看起来「清了缓存还是老样子」。
+                                        runCatching {
+                                            val loader = coil3.SingletonImageLoader.get(context)
+                                            loader.memoryCache?.clear()
+                                            loader.diskCache?.clear()
+                                        }
+                                        // 只发一条提示，不再同时挂进度卡（见上面第 571 行的说明）。
+                                        // maintenanceRefresh++ 触发诊断页重算占用 —— 必须放在
+                                        // 主线程上下文里，且要在缓存真正删完之后。
+                                        withContext(Dispatchers.Main) {
+                                            AppNoticeBus.success(title = systemCleanedMsg)
+                                            maintenanceRefresh++
+                                        }
+                                    } finally {
+                                        CabinetManager.endOperation(CabinetManager.TASK_CLEAR_CACHE)
+                                    }
+                                }
+                            },
+                            onClearLogs = {
+                                scope.launch(CabinetManager.PjmDispatchers.IO) {
+                                    // 同一任务防连点，不同任务可并发
+                                    if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_LOGS)) return@launch
+                                    try {
+                                        // 与清缓存同理：清日志也是秒级短任务，
+                                        // 只发一条提示，不挂进度卡（否则和提示条在 TopCenter 重叠）。
+                                        PjmLogger.clear()
+                                        withContext(Dispatchers.Main) {
+                                            AppNoticeBus.success(title = logsClearedMsg)
+                                            maintenanceRefresh++
+                                        }
+                                    } finally {
+                                        CabinetManager.endOperation(CabinetManager.TASK_CLEAR_LOGS)
+                                    }
+                                }
+                            },
+                            onFactoryReset = { showFactoryResetConfirm = true },
+                            onRandomShare = { showRandomShareDialog = true },
+                        )
+                }
+            }
+            // 父页面层：三层结构（设置列表 → AI 助手 → 模型服务/人格、音频播放 → 均衡器）
+            // 里夹在中间的那一层。预测性返回跟手时**滑进来的必须是它** ——
+            // 原来这里固定是设置列表，于是上层往右、列表往左，同一屏里两个方向都在动，
+            // 用户看到的就是「返回时整页在左右乱滑」。
+            val under = underPage
+            if (under != null) {
                 Box(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = size.width * (1f - pageOpen.value)
-                            },
+                            .graphicsLayer { translationX = -size.width * pageOpen.value },
                 ) {
-                    // 二级页面自己不画背景：底下的列表层已经有同一张壁纸，
-                    // 预测性返回拖到一半时两层都会绘制，再画一次就会看到两个同样的背景叠在一起。
-                    // 这里保持透明，移动的只是上层内容本身。
-                    when (shownPage) {
-                        SettingsPage.Appearance ->
-                            AppearanceSettings(
-                                settings = settings,
-                                settingsViewModel = settingsViewModel,
-                                onSelectBg = { bgImagePicker.launch(arrayOf("image/*")) },
-                            )
-                        SettingsPage.Ingestion ->
-                            IngestionSettings(
-                                settings = settings,
-                                settingsViewModel = settingsViewModel,
-                            )
-                        SettingsPage.Bilibili ->
-                            BilibiliSettings(
-                                settings = settings,
-                                settingsViewModel = settingsViewModel,
-                                onOpenPicker = { showPjmFolderPicker = true },
-                                onOpenMergedPicker = { showMergedFolderPicker = true },
-                            )
-                        SettingsPage.Discovery ->
-                            DiscoverySettings(settings = settings, settingsViewModel = settingsViewModel)
-                        SettingsPage.BottomTabs ->
-                            BottomTabsSettings(settings = settings, settingsViewModel = settingsViewModel)
-                        SettingsPage.AppsTakeover ->
-                            AppsTakeoverSettings(takeoverViewModel = takeoverViewModel)
-                        SettingsPage.Transfer ->
-                            TransferSettings()
-                        SettingsPage.Audio ->
-                            AudioPlaybackSettings()
-                        SettingsPage.Ai ->
-                            AiSettings(
-                                onOpenProviders = { currentPage = SettingsPage.AiProviders },
-                                onOpenPersonas = { currentPage = SettingsPage.AiPersonas },
-                            )
-                        SettingsPage.AiProviders ->
-                            AiProvidersScreen(navState = aiProvidersNav)
-                        SettingsPage.AiPersonas ->
-                            AiPersonasScreen(navState = aiPersonasNav)
-                        SettingsPage.Maintenance ->
-                            MaintenanceSettings(
-                                settingsViewModel = settingsViewModel,
-                                refreshToken = maintenanceRefresh,
-                                onCheckUpdate = {
-                                    if (isCheckingUpdate) return@MaintenanceSettings
-                                    // 先显示弹窗，再开始网络检查
-                                    showUpdateDialog = true
-                                    isCheckingUpdate = true
-                                    updateCheckResult = null
-                                    scope.launch {
-                                        val result = UpdateChecker.checkForUpdate(context)
-                                        updateCheckResult = result
-                                        isCheckingUpdate = false
-                                    }
-                                },
-                                onCheckIntegrity = {
-                                    scope.launch(CabinetManager.PjmDispatchers.IO) {
-                                        settingsViewModel.checkIntegrity { results ->
-                                            if (results == null) {
-                                                // 检查没跑完（任务占用 / 读取失败）：如实说「未完成」，
-                                                // 绝不呈现成「一切正常」（#155）
-                                                integrityFailureRes = R.string.msg_integrity_failed
-                                                integrityResults = null
-                                            } else {
-                                                integrityFailureRes = null
-                                                integrityResults = results
-                                            }
-                                        }
-                                    }
-                                },
-                                onExportLogs = { exportPjmLogs(context, shareLogsTitle, exportFailedMsg) },
-                                onClearCache = {
-                                    scope.launch(CabinetManager.PjmDispatchers.IO) {
-                                        // 同一任务防连点，不同任务可并发
-                                        if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_CACHE)) return@launch
-                                        try {
-                                            // 清缓存是**秒级短任务**，不该走进度卡：
-                                            // 进度卡是为「入库/查重/传输」这类长任务准备的，
-                                            // 它和提示条都挂在 TopCenter，短任务两边同时出现
-                                            // 就是用户看到的「两个重叠的通知」。
-                                            // 这里只留一条完成提示（下面的 AppNoticeBus）。
-                                            // 清缓存只清临时的 cacheDir 内容，绝不碰 filesDir 下的半永久缓存：
-                                            //   · thumbnails/（视频、图片缩略图）
-                                            //   · pjm_thumbnail_cache/（Coil 磁盘缓存）
-                                            //   · image_fingerprints/（感知指纹 .txt 与灰度 .g32）
-                                            // 这些数据生成代价高，删掉就要重新解码与计算。
-                                            //
-                                            // 不能 deleteRecursively() 整个 cacheDir：它同时是
-                                            // FileProvider 暴露的目录（file_paths.xml 的 cache-path），
-                                            // 分享中的规范名副本正在被外部应用读取，
-                                            // 整体删除会让对方读到半个文件（#222）。
-                                            // 改为按已知子目录逐个清理，未知文件保留。
-                                            //
-                                            // 但**规范名副本目录（pjm_named_share）不在清理范围内**：
-                                            // 分享刚发起时对方应用正在读这里的文件，
-                                            // 此刻删掉会让对方读到半个文件（#222）。
-                                            // 它的回收交给 FileUtils 里的 24 小时 TTL
-                                            // （cleanupOldNamedFiles）：副本最终会消失，
-                                            // 又不会打断正在进行的分享。
-                                            //
-                                            // 下面删的 reader_pages / pjm_updates 只是本应用自己的中间产物
-                                            // （阅读页图、下载好的安装包），外部应用不会在分享时读它们，
-                                            // 删掉不影响进行中的分享。
-                                            val cacheDir = context.cacheDir
-                                            // 阅读器分页缓存
-                                            File(cacheDir, "reader_pages").deleteRecursively()
-                                            // 更新包
-                                            File(cacheDir, "pjm_updates").deleteRecursively()
-                                            // 临时文件：合并音视频、解压索引、RAR 条目、摘要临时文件
-                                            cacheDir.listFiles()?.forEach { f ->
-                                                val n = f.name
-                                                if (n.startsWith("bili_merge_") ||
-                                                    n.startsWith("bili_v_") ||
-                                                    n.startsWith("bili_a_") ||
-                                                    n.startsWith("ext_idx_") ||
-                                                    n.startsWith("rar_entry_") ||
-                                                    n.startsWith("digest_")
-                                                ) {
-                                                    f.deleteRecursively()
-                                                }
-                                            }
-                                            // 磁盘目录删了不代表内存里没有：Coil 的内存缓存还留着旧缩略图，
-                                            // 不清掉的话列表看起来「清了缓存还是老样子」。
-                                            runCatching {
-                                                val loader = coil3.SingletonImageLoader.get(context)
-                                                loader.memoryCache?.clear()
-                                                loader.diskCache?.clear()
-                                            }
-                                            // 只发一条提示，不再同时挂进度卡（见上面第 571 行的说明）。
-                                            // maintenanceRefresh++ 触发诊断页重算占用 —— 必须放在
-                                            // 主线程上下文里，且要在缓存真正删完之后。
-                                            withContext(Dispatchers.Main) {
-                                                AppNoticeBus.success(title = systemCleanedMsg)
-                                                maintenanceRefresh++
-                                            }
-                                        } finally {
-                                            CabinetManager.endOperation(CabinetManager.TASK_CLEAR_CACHE)
-                                        }
-                                    }
-                                },
-                                onClearLogs = {
-                                    scope.launch(CabinetManager.PjmDispatchers.IO) {
-                                        // 同一任务防连点，不同任务可并发
-                                        if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_LOGS)) return@launch
-                                        try {
-                                            // 与清缓存同理：清日志也是秒级短任务，
-                                            // 只发一条提示，不挂进度卡（否则和提示条在 TopCenter 重叠）。
-                                            PjmLogger.clear()
-                                            withContext(Dispatchers.Main) {
-                                                AppNoticeBus.success(title = logsClearedMsg)
-                                                maintenanceRefresh++
-                                            }
-                                        } finally {
-                                            CabinetManager.endOperation(CabinetManager.TASK_CLEAR_LOGS)
-                                        }
-                                    }
-                                },
-                                onFactoryReset = { showFactoryResetConfirm = true },
-                                onRandomShare = { showRandomShareDialog = true },
-                            )
-                    }
+                    subPageContent(under)
+                }
+            }
+            // 上层：当前页。打开时从右侧滑入，关闭时滑出去再撤掉
+            val shown = lastPage
+            if (shown != null) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { translationX = size.width * (1f - pageOpen.value) },
+                ) {
+                    subPageContent(shown)
                 }
             }
         }

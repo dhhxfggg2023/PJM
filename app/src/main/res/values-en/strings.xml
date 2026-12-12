@@ -320,7 +320,7 @@
     <string name="ai_key_saved">API key saved</string>
     <string name="ai_key_save_failed">Could not save the API key</string>
     <string name="ai_group_permission">Permissions</string>
-    <string name="ai_perm_intro">Each scope is one of three: Allow means the AI just does it; Ask means a card waits for your tap every time; Deny means the path does not exist and the AI gets a rejection note. On a fresh install all four are Deny — turn on only what you want.</string>
+    <string name="ai_perm_intro">Each scope is one of three: Allow means the AI just does it; Ask means a card waits for your tap every time; Deny means the path does not exist and the AI gets a rejection note. On a fresh install all four are Deny — turn on only what you want. Sending file contents off this device is out of scope: the AI has no such ability, so there is no switch for it.</string>
     <string name="ai_perm_read_title">Read your data</string>
     <string name="ai_perm_read_desc">The listing, file contents, images, the diagnostic log and current settings. Allow reads directly; Ask shows a card first; Deny leaves it able to chat only, with no access to the vault.</string>
     <string name="ai_perm_modify_title">Modify data</string>
@@ -329,11 +329,11 @@
     <string name="ai_perm_delete_desc">Removes files from the vault with no undo. There is deliberately no Allow here: deletions ask you every single time, or are refused outright.</string>
     <string name="ai_perm_search_title">Go online</string>
     <string name="ai_perm_search_desc">Search and open web pages. Queries are written by the AI and may include what you just discussed. Allow searches directly; Ask shows a card first; Deny keeps it offline.</string>
-    <string name="ai_perm_send_title">Send content off this device</string>
-    <string name="ai_perm_send_desc">Out of scope and always denied: sending content out requires naming the destination every time, which a single switch cannot express.</string>
     <string name="ai_perm_reset">Reset permissions</string>
     <string name="ai_perm_reset_desc">All four back to Deny — exactly the state right after installing.</string>
     <string name="ai_perm_reset_done">Permissions reset to all denied</string>
+    <string name="ai_perm_reset_confirm">Reset</string>
+    <string name="ai_perm_reset_confirm_desc">All four scopes go back to Deny: the AI will no longer list, read, change or delete anything in the vault. Conversations already under way are unaffected.</string>
 
     <string name="ai_search_group">Web search</string>
     <string name="ai_search_desc">When on, the AI can search the web and read page text itself. The search service and the chat model use separate credentials.</string>
@@ -692,8 +692,9 @@
         <item>Jul</item><item>Aug</item><item>Sep</item><item>Oct</item><item>Nov</item><item>Dec</item>
     </string-array>
     <string name="eq_title">Equalizer</string>
+    <string name="eq_bands_title">Bands</string>
     <string name="eq_reset">Reset to default</string>
-    <string name="eq_band_hint">Up boosts, down cuts (±12 dB)</string>
+    <string name="eq_band_hint">Drag right to boost, left to cut (±12 dB)</string>
     <string name="eq_adjust">Adjust</string>
     <string name="settings_title_transfer">Transfer to PC</string>
     <string name="settings_desc_transfer">Start the download service on the phone; the PC picks files by category and date range in a browser (resumable)</string>
