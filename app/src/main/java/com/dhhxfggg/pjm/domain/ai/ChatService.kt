@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -469,7 +470,7 @@ class ChatService
             sink: MutableList<ChatAttachmentEntity>,
         ) {
             if (envelope !is ToolEnvelope.Ok) return
-            val obj = envelope.payload as? JsonObject ?: return
+            val obj = sentPayloadObject(envelope.payload) ?: return
             val now = System.currentTimeMillis()
 
             // ① 库内文件：引用
@@ -1717,3 +1718,23 @@ private fun ByteArray.startsWith(vararg prefix: Int): Boolean {
     if (size < prefix.size) return false
     return prefix.withIndex().all { (index, value) -> this[index] == value.toByte() }
 }
+
+/**
+ * 把工具回执的 payload 解成「一个 JSON 对象」。
+ *
+ * ### 为什么要兼容两种形态
+ * 工具里习惯写 `textPayload(json.toString())` —— 那是**字符串包着 JSON**，
+ * 而附件落库要按字段取值（`sent` / `sent_name` / `sent_content`）。
+ * 以前这里直接 `payload as? JsonObject`：字符串形态一律被判成「没有附件」，
+ * 于是 `send_file_to_user` 从上线起就没真正发出过文件 ——
+ * 模型收到回执以为发了，用户那边什么都收不到，日志里也没有任何异常。
+ *
+ * 现在两种都认：对象直接用；字符串尝试解析成对象，解析不了才当作没有附件。
+ * 导出成 internal 是为了能被单测直接钉住（这条契约坏了非常安静）。
+ */
+internal fun sentPayloadObject(payload: JsonElement): JsonObject? =
+    when (payload) {
+        is JsonObject -> payload
+        is JsonPrimitive -> runCatching { Json.parseToJsonElement(payload.content) as? JsonObject }.getOrNull()
+        else -> null
+    }

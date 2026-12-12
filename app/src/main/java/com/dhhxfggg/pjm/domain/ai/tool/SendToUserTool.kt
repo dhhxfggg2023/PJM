@@ -3,7 +3,6 @@ package com.dhhxfggg.pjm.domain.ai.tool
 import android.content.Context
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
-import com.dhhxfggg.pjm.domain.ai.textPayload
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,7 +33,9 @@ import javax.inject.Singleton
  *
  * ### 输出里的 `sent` / `sent_content` 是隐性契约
  * ChatService 靠它们把附件挂到回答上（见 `ChatService.collectSentFiles`）。
- * 改字段名必须同步改那边，否则功能会静默失效：模型以为发了，用户什么都没收到。
+ * **payload 必须是 JSON 对象**（不是「字符串包着 JSON」）：那边要按字段取值，
+ * 传字符串会被判成「没有附件」—— 而且失效得非常安静（见 `sentPayloadObject` 的注释）。
+ * 改字段名必须同步改那边，否则模型以为发了、用户什么都没收到。
  */
 @Singleton
 class SendToUserTool
@@ -98,15 +99,19 @@ class SendToUserTool
                     message = "内容太大（${bytes.size / 1024} KB），单次上限 ${MAX_CONTENT_BYTES / 1024} KB",
                 )
             }
-            val payload =
-                buildJsonObject {
-                    put("sent_name", JsonPrimitive(safeName))
-                    put("sent_content", JsonPrimitive(content))
-                    put("size", JsonPrimitive(bytes.size))
-                    note?.let { put("note", JsonPrimitive(it)) }
-                    put("hint", JsonPrimitive("已生成文件并放进回答下方的附件卡片。"))
-                }
-            return ToolEnvelope.Ok(toolName = name, payload = textPayload(payload.toString()))
+            // payload 必须是 JSON 对象：ChatService 按字段取 sent_content / sent_name
+            // （字符串包着 JSON 会被判成「没有附件」，见 sentPayloadObject）
+            return ToolEnvelope.Ok(
+                toolName = name,
+                payload =
+                    buildJsonObject {
+                        put("sent_name", JsonPrimitive(safeName))
+                        put("sent_content", JsonPrimitive(content))
+                        put("size", JsonPrimitive(bytes.size))
+                        note?.let { put("note", JsonPrimitive(it)) }
+                        put("hint", JsonPrimitive("已生成文件并放进回答下方的附件卡片。"))
+                    },
+            )
         }
 
         /** 库里已有的文件：只声明引用，附件行由 ChatService 写 */
@@ -126,7 +131,7 @@ class SendToUserTool
                     note?.let { put("note", JsonPrimitive(it)) }
                     put("hint", JsonPrimitive("已放进回答下方的附件卡片，用户可以看到并打开。"))
                 }
-            return ToolEnvelope.Ok(toolName = name, payload = textPayload(payload.toString()))
+            return ToolEnvelope.Ok(toolName = name, payload = payload)
         }
 
         /**
