@@ -236,6 +236,9 @@ sealed class AiResult {
      * @property toolCalls 模型提出的工具调用（**只是提议**，是否执行由闸门裁决）
      * @property reasoning 模型的推理过程（如果有），单独带出来，不与正文混在一起
      * @property usage 这一轮的 token 用量；服务端没给时为 [AiTokenUsage.NONE]
+     * @property truncated 这次回答**被截断**：流在中途断了，[text] 只是收到的那一半。
+     *   有内容 ≠ 完整回答 —— 不把两者分开，历史里就会留下一条看起来正常、
+     *   其实停在半句话的回答，而工具提议还可能带着半截参数。
      */
     data class Success(
         val text: String,
@@ -243,6 +246,7 @@ sealed class AiResult {
         val toolCalls: List<AiToolCall> = emptyList(),
         val reasoning: String? = null,
         val usage: AiTokenUsage = AiTokenUsage.NONE,
+        val truncated: Boolean = false,
     ) : AiResult()
 
     /** 没有可用的提供方：调用方应当隐藏 AI 相关入口，而不是报错 */

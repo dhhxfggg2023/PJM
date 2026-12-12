@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -28,6 +29,7 @@ import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
@@ -358,17 +360,31 @@ class RemoteAiProvider(
                     )
                 } else {
                     val raw = response.body?.string().orEmpty()
-                    val calls = parseToolCalls(raw)
-                    val text = parseNonStreaming(raw)
-                    // 有工具提议时正文可能是空的：那是「模型要先查再答」，不是空响应。
-                    if (calls.isEmpty() && text.isBlank()) {
-                        Attempt(AiResult.Failed(EMPTY_RESPONSE_MESSAGE))
+                    // 200 里塞错误体：不是「空内容」，是服务端明确拒绝了这次请求。
+                    // 判成空内容的话，用户只看到「服务返回了空内容」，
+                    // 而且降级阶梯会停在第一档（见 serverErrorOf）。
+                    val serverError = serverErrorInBody(raw)
+                    if (serverError != null) {
+                        PjmLogger.w(TAG, "服务端 200 但返回错误体: $serverError")
+                        Attempt(
+                            result = AiResult.Failed(message = "服务端在 200 响应里返回了错误：" + serverError),
+                            // 让阶梯继续换形状重试：这类网关往往只在某个字段上翻脸
+                            rejected = true,
+                            rejectDetail = raw.take(300),
+                        )
                     } else {
-                        val usage =
-                            runCatching {
-                                parseUsage(Json.parseToJsonElement(raw).jsonObject["usage"] as? JsonObject)
-                            }.getOrDefault(AiTokenUsage.NONE)
-                        Attempt(AiResult.Success(text, ID, toolCalls = calls, usage = usage))
+                        val calls = parseToolCalls(raw)
+                        val text = parseNonStreaming(raw)
+                        // 有工具提议时正文可能是空的：那是「模型要先查再答」，不是空响应。
+                        if (calls.isEmpty() && text.isBlank()) {
+                            Attempt(AiResult.Failed(EMPTY_RESPONSE_MESSAGE))
+                        } else {
+                            val usage =
+                                runCatching {
+                                    parseUsage(Json.parseToJsonElement(raw).jsonObject["usage"] as? JsonObject)
+                                }.getOrDefault(AiTokenUsage.NONE)
+                            Attempt(AiResult.Success(text, ID, toolCalls = calls, usage = usage))
+                        }
                     }
                 }
             }
@@ -458,6 +474,10 @@ class RemoteAiProvider(
         // 服务端拒绝时的状态码与正文，由 onOpen/onFailure 填，供降级判断使用
         val rejectStatus = AtomicInteger(0)
         val rejectDetail = AtomicReference("")
+        // 「200 里带错误体」这一类拒绝没有状态码可看：流里一条 error、或者 2xx 但
+        // Content-Type 不是 event-stream。用这个标志把它们并进 `rejected`，
+        // 否则阶梯会在第一档就返回（见 serverErrorOf 的注释）。
+        val rejectedByBody = AtomicBoolean(false)
 
         // 整轮结束才发布工具提议：半帧的参数不能拿去执行。
         // 工具提议随 [AiResult.Success] 一起返回 —— 不再挂在 Provider 的可变状态上
@@ -539,6 +559,21 @@ class RemoteAiProvider(
                                 return
                             }
                             val chunk = parseChunk(data)
+                            // 服务端在 200 的流里塞了一条错误（`data: {"error":…}`）：
+                            // 它不是回答，必须按「请求被拒」收场 —— 一是把真正的理由
+                            // 交给用户，二是让降级阶梯继续换请求形状重试。
+                            // 当成空块跳过的话，整轮只剩「服务返回了空内容」。
+                            if (chunk.error != null) {
+                                rejectedByBody.set(true)
+                                rejectDetail.set(chunk.error)
+                                PjmLogger.w(TAG, "流里返回错误体: ${chunk.error}")
+                                resumeOnce(
+                                    continuation,
+                                    AiResult.Failed(message = "服务端在流里返回了错误：" + chunk.error),
+                                )
+                                activeSource?.cancel()
+                                return
+                            }
                             // 用量必须**先**收下：带用量的 chunk 没有 choices，
                             // 也不会有正文/工具分片，走到下面任何一支都不会再处理它。
                             if (chunk.usage.hasData) usage.set(chunk.usage)
@@ -569,9 +604,12 @@ class RemoteAiProvider(
                             response: Response?,
                         ) {
                             // 已经吐过内容：这次错误只是收尾，已收到的一律照常算结果。
-                            // 先返回还能省掉下面读响应体的动作。
+                            // ### 但它是**被截断**的一半
+                            // 流在中途断掉与「模型答完了」在内容上长得一样，
+                            // 不分出来的话历史里会留下一条看着正常、其实停在半句话的回答
+                            // （见 AiResult.Success.truncated）。
                             if (hasContent()) {
-                                resumeOnce(continuation, success())
+                                resumeOnce(continuation, success().copy(truncated = true))
                                 return
                             }
                             // 有响应体就说明是 HTTP 层的拒绝（可能是 4xx），
@@ -586,6 +624,12 @@ class RemoteAiProvider(
                                 rejectStatus.set(code)
                                 rejectDetail.set(detail)
                             }
+                            // 2xx 但流式解析失败：最常见的原因是网关没理会 `stream: true`，
+                            // 直接回了一份普通 JSON（Content-Type 不是 event-stream）。
+                            // 这种失败换个更简单的请求形状就有救（最后一档就是非流式），
+                            // 必须让阶梯继续降级 —— 否则「中转站能用非流式、不能流式」
+                            // 会表现成一直报错，而错误信息完全指不到这一层。
+                            if (code in 200..299 && isInvalidEventStream(t)) rejectedByBody.set(true)
                             val failure =
                                 AiResult.Failed(
                                     message =
@@ -608,8 +652,9 @@ class RemoteAiProvider(
         val status = rejectStatus.get()
         return Attempt(
             result = outcome,
-            // 只有 4xx 才值得换请求形状重试；5xx 与网络错误换什么形状都一样
-            rejected = outcome is AiResult.Failed && status in 400..499,
+            // 只有「服务端明确拒绝了这个请求」才值得换形状重试：4xx，或者 200 里带错误体
+            // （见 rejectedByBody）。5xx 与网络错误换什么形状都一样。
+            rejected = outcome is AiResult.Failed && (status in 400..499 || rejectedByBody.get()),
             status = status,
             rejectDetail = rejectDetail.get(),
         )
@@ -764,11 +809,14 @@ class RemoteAiProvider(
     private fun parseChunk(data: String): Chunk =
         runCatching {
             val root = Json.parseToJsonElement(data).jsonObject
-            // usage 必须放在最前面解析：带用量的 chunk 没有 choices。
+            // 错误体优先读：它没有 choices，也没有增量，但**必须**被带出去
+            // （理由见 [Chunk.error]）。
+            val error = serverErrorOf(root)
+            // usage 必须放在 choices 之前解析：带用量的 chunk 没有 choices。
             val usage = parseUsage(root["usage"] as? JsonObject)
             // 四个提前返回都用**具名参数**：`Chunk` 的前两个参数（content / toolCalls）
             // 没有默认值，只给 usage 会编译不过 —— 这里要的是「其他字段都是空」。
-            val emptyWithUsage = { Chunk(content = "", toolCalls = emptyList(), usage = usage) }
+            val emptyWithUsage = { Chunk(content = "", toolCalls = emptyList(), usage = usage, error = error) }
             val choices = root["choices"]?.jsonArray ?: return@runCatching emptyWithUsage()
             val first = choices.firstOrNull()?.jsonObject ?: return@runCatching emptyWithUsage()
             val delta = first["delta"]?.jsonObject ?: return@runCatching emptyWithUsage()
@@ -800,7 +848,7 @@ class RemoteAiProvider(
                                 .orEmpty(),
                     )
                 } ?: emptyList()
-            Chunk(content, calls, reasoning, usage)
+            Chunk(content = content, toolCalls = calls, reasoning = reasoning, usage = usage, error = error)
         }.getOrElse {
             PjmLogger.w(TAG, "解析流式增量失败（跳过该块）", it)
             Chunk.EMPTY
@@ -879,6 +927,15 @@ class RemoteAiProvider(
         val reasoning: String = "",
         /** token 用量（只有最后一个 chunk 会带） */
         val usage: AiTokenUsage = AiTokenUsage.NONE,
+        /**
+         * 服务端把错误塞在流里时（`data: {"error":{...}}`）的原文。
+         *
+         * 非空时这一块**没有任何可用增量** —— 它不是回答的一部分。
+         * 调用方必须按「请求被拒」收场（见 [streamOnce] 的 onEvent），
+         * 而不是当空块跳过：跳过的话整轮的结论只剩一句「服务返回了空内容」，
+         * 真正的拒绝理由（到底哪个字段不被接受）被丢掉，降级阶梯也不会继续降级。
+         */
+        val error: String? = null,
     ) {
         companion object {
             val EMPTY = Chunk("", emptyList())
@@ -1004,6 +1061,45 @@ class RemoteAiProvider(
  * 是合法内容，"null" 不会独占整个 delta，不会被误删。
  */
 internal fun sanitizeDelta(raw: String): String = if (raw.equals("null", ignoreCase = true)) "" else raw
+
+/**
+ * 从**已解析的**响应体里取服务端错误原文；不是错误体时返回 null。
+ *
+ * ### 为什么需要它
+ * OpenAI 兼容协议把错误放在 `error` 字段里，但**状态码不一定是 4xx**：
+ * 网关把上游的拒绝原样包一层 200 是常见做法，也有中转站把 401 变成 200。
+ * 只按状态码判断会把它当成一次成功的请求 —— 流式路径解析不出任何增量，
+ * 整轮的结论只剩一句「服务返回了空内容」，真正的理由（到底哪个字段不被接受）
+ * 被丢掉，而「换个请求形状再试」的降级阶梯也因此停在第一档。
+ *
+ * 两种形状都认：`{"error":{"message":"…"}}` 与 `{"error":"…"}`。
+ */
+internal fun serverErrorOf(root: JsonObject): String? {
+    val error = root["error"] ?: return null
+    if (error is JsonNull) return null
+    val text =
+        when (error) {
+            is JsonObject -> (error["message"] as? JsonPrimitive)?.content
+            else -> (error as? JsonPrimitive)?.content
+        }.orEmpty()
+    // 没有 message 就整段给出去：网关自定义的错误体里常常只有 code / hint，
+    // 丢掉它们等于把唯一可查的线索扔掉。
+    return text.ifBlank { error.toString() }.take(300)
+}
+
+/** 响应体（原始字符串）里是否有服务端错误；不是 JSON、或没有 error 字段时返回 null */
+internal fun serverErrorInBody(raw: String): String? = runCatching { serverErrorOf(Json.parseToJsonElement(raw).jsonObject) }.getOrNull()
+
+/**
+ * 这个异常是不是「2xx，但 Content-Type 不是 event-stream」。
+ *
+ * okhttp-sse 在那种情况下抛 `IOException("Invalid content-type: …")`，而没有给
+ * 单独的异常类型 —— 回调里只有一个 [Throwable]。所以按文案判断。
+ *
+ * 判据只用来**放宽**降级阶梯（判错时的行为退回今天：不重试），
+ * 不会造成任何新的失败，因此可以接受它依赖对方的实现细节。
+ */
+internal fun isInvalidEventStream(t: Throwable?): Boolean = t is java.io.IOException && t.message?.contains("content-type", ignoreCase = true) == true
 
 /**
  * 待配对的一条工具结果：调用标识、工具名、正文，以及**产出这次调用的推理过程**。

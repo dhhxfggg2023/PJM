@@ -386,8 +386,14 @@ class ChatService
                 onUserMessageStored(sessionId, storedId)
                 // 文档直传：把 PDF 先传到服务端换 file_id（耗时在解析上，可能要一分多钟）。
                 // 失败不阻断发送 —— 请求里没有引用时，装配阶段会退回「渲染成图片」。
+                // 但**取消不是失败**：它必须原样抛出去，否则「停止」会被当成一次
+                // 普通的「文档上传失败」记日志，然后继续往下走一路撞到取消为止
+                // （下面的 catch 拿到的就不是最开始那次取消，清理也白做）。
                 runCatching { uploadDocuments(storedId) }
-                    .onFailure { PjmLogger.w(TAG, "文档上传失败，退回渲染成图片", it) }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        PjmLogger.w(TAG, "文档上传失败，退回渲染成图片", e)
+                    }
                 return ask(
                     sessionId = sessionId,
                     inputImages = visionInputsOf(prepared),
@@ -870,6 +876,22 @@ class ChatService
                         usageTotal += result.usage
                         lastUsage = result.usage
                         rounds++
+                        // 流中途断了：这是半截回答，**不能**当完整答案收尾，
+                        // 更不能拿半截工具参数去执行工具（参数被切断时调用必然失败，
+                        // 失败回执还会把上下文弄脏）。收到多少就交多少，标记成截断。
+                        if (result.truncated) {
+                            return finish(
+                                sessionId = sessionId,
+                                raw = result.text,
+                                endReason = AiEndReason.TRUNCATED,
+                                reasoning = result.reasoning,
+                                usage = usageTotal,
+                                contextUsage = lastUsage,
+                                rounds = rounds,
+                                replaceFrom = replaceFrom,
+                                sentFiles = sentFiles,
+                            )
+                        }
                         // 工具提议随结果一起返回 —— 不再挂在 Provider 的可变状态上
                         val proposals = result.toolCalls
                         // 没有工具提议：这就是最终回答。
@@ -991,7 +1013,11 @@ class ChatService
             /** AI 本轮用 `send_file_to_user` 发给用户的文件（挂在这条回答下面） */
             sentFiles: List<ChatAttachmentEntity> = emptyList(),
         ): ChatResult {
-            val content = raw.trim()
+            // 截断的回答在正文末尾留一条标记：**落库之后**它还在。
+            // endNote 只是这一次的提示（界面状态），重开会话就没了，
+            // 而截断这件事必须跟着这条回答走 —— 否则历史里一条停在半句话的回答
+            // 与正常回答完全一样。
+            val content = withTruncationMark(raw, endReason).trim()
             if (content.isNotEmpty()) {
                 chatDao.replaceMessagesFromWithAttachments(
                     sessionId = sessionId,
@@ -1570,12 +1596,42 @@ enum class AiEndReason {
      */
     REASONING_ONLY,
 
+    /**
+     * 流在中途断了，收到的内容只是半截回答。
+     *
+     * 与 [ERROR] 分开：这里**有**内容，所以不能报错；但也不是完整答案，
+     * 历史里必须留下痕迹（见 [TRUNCATED_STREAM_MARK]），否则重开会话时
+     * 一条停在半句话的回答看起来和正常回答一模一样。
+     */
+    TRUNCATED,
+
     /** 出错 */
     ERROR,
 
     /** 用户取消 */
     CANCELLED,
 }
+
+/**
+ * 流被中断时的正文标记。
+ *
+ * 写进落库的正文而不是只做界面提示：界面状态一关页面就没了，
+ * 而「这条回答不完整」是这条消息的**属性**，必须跟着它。
+ * 代价是这行字会随历史回喂给模型 —— 那反而不是坏事：
+ * 模型自己也能看到这段回答没说完，不会接着当成已经说完的结论。
+ */
+internal const val TRUNCATED_STREAM_MARK = "\n\n…（回答在这里被网络中断，以上可能不完整）"
+
+/**
+ * 给回答正文补上截断标记（只有 [AiEndReason.TRUNCATED] 才补）。
+ *
+ * 单独成形是为了能被单测钉住：这个标记决定「历史里那条回答看起来完不完整」，
+ * 而它藏在落库路径中间，没法在 JVM 里跑完整条链路。
+ */
+internal fun withTruncationMark(
+    text: String,
+    endReason: AiEndReason,
+): String = if (endReason == AiEndReason.TRUNCATED) text + TRUNCATED_STREAM_MARK else text
 
 /**
  * 重复工具调用检测。

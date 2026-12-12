@@ -475,6 +475,7 @@ class ChatViewModel
                                 when (result.endReason) {
                                     AiEndReason.REASONING_ONLY -> END_NOTE_REASONING_ONLY
                                     AiEndReason.MAX_STEPS -> END_NOTE_MAX_STEPS
+                                    AiEndReason.TRUNCATED -> END_NOTE_TRUNCATED
                                     else -> null
                                 },
                         )
@@ -709,6 +710,7 @@ class ChatViewModel
              */
             private const val END_NOTE_REASONING_ONLY = "模型把额度全花在思考上，没有生成正文。试试把思考强度调低，或再问一次。"
             private const val END_NOTE_MAX_STEPS = "AI 反复调用工具后已停止，这不是完整答案。可以基于已有信息继续追问。"
+            private const val END_NOTE_TRUNCATED = "网络中断，这条回答没有写完，下面只是收到的那一部分。可以重新生成。"
 
             /**
              * 只发附件、没打字时的会话标题。

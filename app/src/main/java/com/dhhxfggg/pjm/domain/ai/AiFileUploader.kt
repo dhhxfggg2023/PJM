@@ -2,7 +2,9 @@ package com.dhhxfggg.pjm.domain.ai
 
 import android.content.Context
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.callAwait
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -94,7 +96,11 @@ class AiFileUploader
                         .apply { if (apiKey.isNotEmpty()) header("Authorization", "Bearer $apiKey") }
                         .build()
                 runCatching {
-                    client.newCall(request).execute().use { response ->
+                    // 走 callAwait 而不是阻塞式 execute()：上传 + 服务端解析最长 150 秒，
+                    // execute() 不读协程取消状态 —— 用户按「停止」之后它照样占着连接，
+                    // 界面要等满 150 秒才算把这条消息收场。callAwait 在取消时
+                    // 直接把这次 call 撤掉，取消会真的落到连接上。
+                    client.callAwait(request).use { response ->
                         val text = response.body?.string().orEmpty()
                         if (!response.isSuccessful) {
                             PjmLogger.w(TAG, "文件上传被拒 ${response.code}: $text")
@@ -102,8 +108,12 @@ class AiFileUploader
                         }
                         parseFileId(text)
                     }
-                }.onFailure { PjmLogger.w(TAG, "文件上传失败", it) }
-                    .getOrNull()
+                }.onFailure {
+                    // 取消不是「上传失败」：原样抛出去，由调用方按取消处理
+                    // （它已经删掉那条提问了，这里再吞掉就等于让取消变成一句日志）。
+                    if (it is CancellationException) throw it
+                    PjmLogger.w(TAG, "文件上传失败", it)
+                }.getOrNull()
             }
 
         /** 从响应里取 `id`（OpenAI 与 DeepSeek 都是这个字段名） */
