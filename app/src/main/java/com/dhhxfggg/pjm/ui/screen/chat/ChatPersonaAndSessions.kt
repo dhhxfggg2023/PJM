@@ -43,18 +43,29 @@ import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**
  * 顶栏上的人格标签。
+ *
+ * @param onClick 点击切换人格；**null = 库里只有一份人格**，没什么可切的 ——
+ *   这时它只是一个状态标签。留着可点会弹出一个「跟随默认 + 那一份人格」的弹窗，
+ *   两行写着同一个名字，用户会以为自己有两份人格（真机上就是这么报上来的）。
  */
 @Composable
 internal fun PersonaChip(
     label: String,
     iconPack: IconPack,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         shape = AppShapes.pill,
         color = scheme.surfaceVariant.copy(alpha = 0.45f),
-        modifier = Modifier.clickable(onClick = onClick),
+        // clip 必须在 clickable 之前：Surface 自己的圆角只裁背景，
+        // 涟漪用的是 clickable 那一层的方形边界（同样的毛病在发送按钮上出现过）
+        modifier =
+            if (onClick == null) {
+                Modifier
+            } else {
+                Modifier.clip(AppShapes.pill).clickable(onClick = onClick)
+            },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -98,6 +109,10 @@ internal fun PersonaPickerDialog(
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 只有一份人格时没有任何可选项：「跟随默认」和那一份是同一个东西，
+    // 弹出来就是两行同一个名字（用户会以为库里有两份人格）。
+    // 入口已经不可点，这里再兜一道：什么都不画，也不在组合期回调 onDismiss（那会改状态）。
+    if (book.personas.size <= 1) return
 
     PjmAeroDialog(
         onDismissRequest = onDismiss,

@@ -273,6 +273,7 @@ fun ChatScreen(
             onNewSession = viewModel::newSession,
             onOpenSessions = { showSessionList = true },
             onOpenPersonas = { showPersonaPicker = true },
+            canSwitchPersona = state.personaBook.personas.size > 1,
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -630,6 +631,7 @@ internal fun ChatTopBar(
     onNewSession: () -> Unit,
     onOpenSessions: () -> Unit,
     onOpenPersonas: () -> Unit,
+    canSwitchPersona: Boolean,
 ) {
     Row(
         modifier =
@@ -666,10 +668,13 @@ internal fun ChatTopBar(
         //
         // 名字为空时显示「未命名」而**不是隐藏整块**：人格没起名是很常见的情形
         // （直接写风格就开始用），隐藏掉等于用户切了人格却看不到任何痕迹。
+        //
+        // 库里只有一份人格时不可点：那时候「切换」没有任何选项，
+        // 点开只会看到两行同一个名字（用户会以为有两份人格）。
         PersonaChip(
             label = personaLabel.ifBlank { stringResource(R.string.ai_personas_untitled) },
             iconPack = iconPack,
-            onClick = onOpenPersonas,
+            onClick = if (canSwitchPersona) onOpenPersonas else null,
         )
         Spacer(Modifier.width(4.dp))
         PjmIconButton(
