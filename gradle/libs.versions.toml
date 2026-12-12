@@ -150,6 +150,9 @@ commonmark-ext-gfm-tables = { group = "org.commonmark", name = "commonmark-ext-g
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 # SSE 分帧交给官方库，不自己拆字节流（data: 前缀、空行分帧、[DONE] 结束）
 okhttp-sse = { group = "com.squareup.okhttp3", name = "okhttp-sse", version.ref = "okhttp" }
+# 假服务端：只在单测里用，起一个真的 HTTP/SSE 服务，验「200 里带错误体」「断流」
+# 「上传取消」这些只能靠真连接暴露的路径。与 okhttp 同版本，避免它的内部 API 漂移。
+mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
 
 # ---- Media3 ----
 androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }

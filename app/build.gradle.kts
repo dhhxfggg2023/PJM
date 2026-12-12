@@ -308,6 +308,9 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.room.testing)
+    // 假服务端（MockWebServer）：只有它能验出「200 里带错误体」「流中途断掉」
+    // 「上传被取消」这类**只在真连接上才暴露**的路径。test 专用，不进正式包。
+    testImplementation(libs.mockwebserver)
     // Compose UI 测试（#261）：Robolectric 下跑 Compose 界面断言。
     // ui-test-manifest 提供测试需要的 ComponentActivity。
     // 注意：必须给**所有**变体加，只加 debug 的话 release 变体的单测
