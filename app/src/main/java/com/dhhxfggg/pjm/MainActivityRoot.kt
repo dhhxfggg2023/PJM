@@ -57,6 +57,8 @@ internal fun MainActivityRoot(
     settingsViewModel: SettingsViewModel,
     cryptoViewModel: CryptoViewModel,
     initialRoute: StateFlow<String?>,
+    /** 一次性导航事件被处理之后清空它（见 [AppNavHost] 的 onPendingRouteConsumed） */
+    onInitialRouteConsumed: () -> Unit,
     permissionsGranted: Boolean,
     permissionBypassed: Boolean,
     isShieldActive: Boolean,
@@ -209,6 +211,10 @@ internal fun MainActivityRoot(
                         AppNavHost(
                             startDestination = Screen.Main.route,
                             pendingRoute = initialRoute,
+                            // 一次性导航事件**必须**被消费掉：StateFlow 对相同值不发新值，
+                            // 不清空的话第二次用同一个快捷方式 / 分享进来，
+                            // `LaunchedEffect(pending)` 不会重启，界面停在原地不动。
+                            onPendingRouteConsumed = onInitialRouteConsumed,
                             // 底栏页签可见性由设置页控制：隐藏的页面不占底栏位置，
                             // 以后功能页变多时用户能自己收起来。
                             hiddenTabIds = settings.hiddenNavTabs,

@@ -208,6 +208,7 @@ class MainActivity : ComponentActivity() {
                 settingsViewModel = settingsViewModel,
                 cryptoViewModel = cryptoViewModel,
                 initialRoute = initialRoute,
+                onInitialRouteConsumed = { initialRoute.value = null },
                 permissionsGranted = permissionsGrantedState,
                 permissionBypassed = permissionBypassed,
                 isShieldActive = isShieldActive,

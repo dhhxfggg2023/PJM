@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.PlaybackException
@@ -27,11 +28,13 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
+import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.screen.viewer.ApkInfoScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.ArchiveBrowserScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.PdfViewerScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.isBrowsableArchive
 import com.dhhxfggg.pjm.ui.theme.PjmMotion
+import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
 import kotlinx.coroutines.delay
 import java.io.File
@@ -114,6 +117,11 @@ fun MediaDetailScreen(
     val context = LocalContext.current
     val fileEntity by viewModel.fileEntity.collectAsStateWithLifecycle()
     val categoryFiles by viewModel.categoryFiles.collectAsStateWithLifecycle()
+    // 索引里查不到这条记录时 ViewModel 会写这条错误。
+    // **必须收**：不收的话界面会永远停在「加载中」的转圈上 ——
+    // 用户点开一个已被删除的文件，看到的是一台永不停的加载器，而不是「它不在了」。
+    val loadError by viewModel.loadError.collectAsStateWithLifecycle()
+    val iconPack = rememberIconPack()
 
     LaunchedEffect(relativePath) {
         viewModel.loadFile(relativePath)
@@ -166,8 +174,26 @@ fun MediaDetailScreen(
             label = "viewer",
         ) { target ->
             if (target == ViewerKind.Loading) {
-                // 图片的加载态与其它类型不同：图片在等整份分类列表，文案与观感都要区分
-                if (entity?.isImage == true) ImageListLoading() else LoadingHint()
+                val error = loadError
+                when {
+                    // 查不到这条记录：不要再转圈，直接说清楚它不在了
+                    error != null ->
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PjmEmptyState(
+                                icon = iconPack.stateWarning,
+                                title = stringResource(R.string.media_open_failed),
+                                description = error,
+                                actionLabel = stringResource(R.string.action_back),
+                                onAction = onBack,
+                            )
+                        }
+                    // 图片的加载态与其它类型不同：图片在等整份分类列表，文案与观感都要区分
+                    entity?.isImage == true -> ImageListLoading()
+                    else -> LoadingHint()
+                }
             } else {
                 val current = entity
                 val currentFile = file
