@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.room.Room
@@ -29,7 +30,10 @@ import java.util.zip.ZipOutputStream
  *    不会出现「导入还没完、库里已经显示指纹对不上」的中间态。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+// 用普通 Application，不拉起真实的 MainApplication：
+// 后者的 onCreate 会做磁盘 IO 并起后台协程（指纹预热、任务刷新），
+// 它们与用例自己写的库文件共享 `filesDir`，全量跑时会把「能导的照导」这条断言翻成随机失败。
+@Config(sdk = [34], application = Application::class)
 class SplitArchiveImportTest {
     private lateinit var context: Context
     private lateinit var db: AppDatabase
