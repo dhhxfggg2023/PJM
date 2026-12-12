@@ -1,22 +1,25 @@
 package com.dhhxfggg.pjm.ui.screen.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,20 +45,22 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.component.FileThumbnail
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.thumbnailSizeFor
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
-import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,6 +82,11 @@ import javax.inject.Inject
  * ### 选中语义
  * 多选、可跨类型（图片 + 文档 + 视频一起发）。选中的项**只记引用**，
  * 一个字节都不复制 —— 这是「库里的文件」与「相册来的文件」最大的区别。
+ *
+ * ### 为什么是缩略图网格而不是一行一条
+ * 一行一条时只有类型图标 + 文件名，「从资源柜发张图」就变成靠文件名猜哪张是哪张。
+ * 相册从不要求你在看不到图的情况下选图，所以这里图片/视频直接画缩略图，
+ * 其它类型画类型图标占同样的格子 —— 两类在同一次多选里都成立。
  */
 @Composable
 internal fun CabinetAttachmentPicker(
@@ -150,7 +160,7 @@ internal fun CabinetAttachmentPicker(
                         }
 
                     else ->
-                        PickerList(
+                        PickerGrid(
                             state = state,
                             iconPack = iconPack,
                             selected = selected,
@@ -171,27 +181,34 @@ internal fun CabinetAttachmentPicker(
 }
 
 @Composable
-private fun PickerList(
+private fun PickerGrid(
     state: CabinetPickerState,
     iconPack: IconPack,
     selected: Set<String>,
     onToggle: (FileEntity) -> Unit,
     onLoadMore: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    // 滑到倒数第 8 条就取下一页：提前一屏取，用户感觉不到「分页」
-    LaunchedEffect(listState) {
+    val gridState = rememberLazyGridState()
+    // 滑到倒数第 8 格就取下一页：提前一屏取，用户感觉不到「分页」。
+    // 判据用 totalItemsCount 而不是组合期捕获的 items.size ——
+    // 后者在 effect 里永远是第一次组合时的值，也就是永远为 0、永远在要下一页。
+    LaunchedEffect(gridState) {
         snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo
-                .lastOrNull()
-                ?.index ?: -1
-        }.collect { last ->
-            if (last >= state.items.size - PREFETCH_DISTANCE) onLoadMore()
-        }
+            val info = gridState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= info.totalItemsCount - PREFETCH_DISTANCE
+        }.distinctUntilChanged()
+            .collect { nearEnd -> if (nearEnd) onLoadMore() }
     }
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(PICKER_COLUMNS),
+        state = gridState,
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
+        verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
+    ) {
         items(state.items, key = { it.relativePath }) { entity ->
-            PickerRow(
+            PickerTile(
                 entity = entity,
                 iconPack = iconPack,
                 checked = entity.relativePath in selected,
@@ -199,7 +216,7 @@ private fun PickerList(
             )
         }
         if (state.hasMore) {
-            item(key = "loading-more") {
+            item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Small),
                     contentAlignment = Alignment.Center,
@@ -211,60 +228,85 @@ private fun PickerList(
     }
 }
 
+/**
+ * 一个格子：图片/视频画缩略图，其它类型画类型图标；右上角标记选中。
+ *
+ * ### 为什么必须是缩略图
+ * 上一版每行只有一个类型图标 + 文件名。「从资源柜发张图」时用户只能靠文件名猜
+ * 哪张是哪张 —— 相册从不要求你在看不到图的情况下选图。多选一条消息可以混着发，
+ * 所以这里不是「只有图片才进网格」：格子对每一类都成立，只是画的东西不同。
+ */
 @Composable
-private fun PickerRow(
+private fun PickerTile(
     entity: FileEntity,
     iconPack: IconPack,
     checked: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(onClick = onClick)
-                .padding(horizontal = PjmSpacing.Small, vertical = PjmSpacing.Small),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val media = entity.isImage || FileUtils.isVideoFile(entity.name)
+    Column(modifier = Modifier.fillMaxWidth().clip(AppShapes.inner).clickable(onClick = onClick)) {
         Box(
             modifier =
                 Modifier
-                    .size(32.dp)
-                    .clip(AppShapes.iconBox)
-                    .background(scheme.primary.copy(alpha = if (checked) 0.22f else 0.1f)),
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(AppShapes.inner)
+                    .background(scheme.surfaceVariant.copy(alpha = if (media) 0.35f else 0.5f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = fileKindIcon(entity.name, iconPack),
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(PjmIconSize.Button),
-            )
+            if (media) {
+                FileThumbnail(
+                    fileEntity = entity,
+                    // 与文件库 3~4 列同一档：解码结果能互相命中同一份内存缓存
+                    size = thumbnailSizeFor(PICKER_COLUMNS),
+                    crossfade = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = fileKindIcon(entity.name, iconPack),
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            if (checked) {
+                // 选中：整格描边 + 右上角对勾。
+                // 只改底色不够 —— 缩略图本身颜色就很杂，压一层浅色根本看不出来选中了。
+                Box(
+                    modifier =
+                        Modifier
+                            .matchParentSize()
+                            .border(2.dp, scheme.primary, AppShapes.inner),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = iconPack.actionCheck,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
         }
-        Spacer(Modifier.width(PjmSpacing.Small))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = FileUtils.normalizedDisplayName(entity),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = formatFileSize(entity.size),
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
-            )
-        }
-        if (checked) {
-            Icon(
-                imageVector = iconPack.actionCheck,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(PjmIconSize.Card),
-            )
-        }
+        Text(
+            text = FileUtils.normalizedDisplayName(entity),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (checked) scheme.primary else scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -287,6 +329,9 @@ private const val PICKER_ALL = "__all__"
 
 /** 距离列表末尾还有几条时开始取下一页 */
 private const val PREFETCH_DISTANCE = 8
+
+/** 缩略图网格的列数：3 列是「一屏扫得完」与「格子还看得清」的折中 */
+private const val PICKER_COLUMNS = 3
 
 /** 每页条数：60 条大约两屏，取一次的开销与滚动体验都比较稳 */
 private const val PAGE_SIZE = 60
