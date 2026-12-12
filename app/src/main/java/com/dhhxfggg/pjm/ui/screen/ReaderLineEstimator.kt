@@ -144,12 +144,15 @@ internal class ReaderLineEstimator(
     private fun exact(text: String): Int = layout(text).lineCount
 
     @Suppress("WrongConstant") // BREAK_STRATEGY_SIMPLE = 0；LineBreaker 常量要 API 29，minSdk 24 用不了
-    private fun layout(text: String): StaticLayout {
+    private fun layout(
+        text: String,
+        indentPx: Int = firstLineIndentPx,
+    ): StaticLayout {
         val source: CharSequence =
-            if (firstLineIndentPx > 0) {
+            if (indentPx > 0) {
                 SpannableString(text).apply {
                     setSpan(
-                        LeadingMarginSpan.Standard(firstLineIndentPx, 0),
+                        LeadingMarginSpan.Standard(indentPx, 0),
                         0,
                         text.length,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -177,8 +180,20 @@ internal class ReaderLineEstimator(
      * 把一段超长文本按真实断行位置切成每段不超过 [maxLines] 行的若干段。
      *
      * 左右翻页模式不允许页内滚动，所以比一页还高的段落必须在排版阶段切开，
-     * 否则内容会被 pager 裁掉且永远翻不到。切点用 [StaticLayout] 的真实行边界，
-     * 与渲染同源，避免估算行数切完之后实际渲染又溢出。
+     * 否则内容会被 pager 裁掉且永远翻不到。
+     *
+     * ### 为什么切点优先落在句末
+     * 只按行边界切，切点落在一句话的中间：前一页停在「…可每次写到一半就停」，
+     * 下半句翻到下一页 —— 读起来就是「句子只显示了一半」。
+     * 所以每一刀都尽量落在句末标点之后，让上一页以完整的句子收尾。
+     *
+     * 两个例外仍按行边界切：
+     * - 窗口里找不到句末标点（整段就是一句话）；
+     * - 找到的句末太靠前（不足窗口一半），按它切会让这一页空掉大半，比断句更难看。
+     *
+     * ### 为什么每切一刀都重新排版
+     * 切出来的片段单独排版后行数可能与它在原段里的行数不同（首行缩进只给第一片）。
+     * 这里拿切片自己排一遍，行数就是渲染时的行数，页面不会因为切分而溢出。
      */
     fun splitToFit(
         text: String,
@@ -190,16 +205,30 @@ internal class ReaderLineEstimator(
         maxLines: Int,
     ): List<SplitChunk> {
         if (text.isEmpty() || maxLines <= 0) return listOf(SplitChunk(text, if (text.isEmpty()) 0 else 1))
-        val layout = layout(text)
-        if (layout.lineCount <= maxLines) return listOf(SplitChunk(text, layout.lineCount))
         val out = ArrayList<SplitChunk>()
-        var line = 0
-        while (line < layout.lineCount) {
-            val endLine = minOf(line + maxLines, layout.lineCount)
-            val startOffset = layout.getLineStart(line)
-            val endOffset = layout.getLineEnd(endLine - 1)
-            out.add(SplitChunk(text.substring(startOffset, endOffset), endLine - line))
-            line = endLine
+        var rest = text
+        var first = true
+        while (true) {
+            // 第一片保持段落的首行缩进，续排片不缩进（与渲染时的样式一致）
+            val layout = layout(rest, if (first) firstLineIndentPx else 0)
+            if (layout.lineCount <= maxLines) {
+                out.add(SplitChunk(rest, layout.lineCount))
+                break
+            }
+            val windowEnd = layout.getLineEnd(maxLines - 1)
+            val sentenceCut = sentenceCutOffset(rest, 0, windowEnd)
+            val rawCut =
+                if (sentenceCut > 0 && sentenceCut >= windowEnd / 2) {
+                    sentenceCut
+                } else {
+                    windowEnd
+                }
+            var cut = rawCut.coerceIn(1, rest.length)
+            // 句末切点后面紧跟的换行要留在这一片里：分给下一片会让它以空行开头，行数就多算一行
+            while (cut < rest.length && rest[cut] == '\n') cut++
+            out.add(SplitChunk(rest.substring(0, cut), layout.getLineForOffset(cut - 1) + 1))
+            rest = rest.substring(cut)
+            first = false
         }
         return out
     }
@@ -232,6 +261,46 @@ internal class ReaderLineEstimator(
         }
     }
 }
+
+/**
+ * 在 `[from, limit)` 里找**最后一个完整句子的结束位置**（返回值就是切点下标）。
+ *
+ * ### 为什么需要它
+ * 超长段落跨页时必须切开，只按行边界切会把一句话劈成两半：
+ * 上一页停在「…可每次写到一半就停」，下半句翻到下一页 —— 用户看到的是「句子只显示了一半」。
+ * 切点挪到句末标点之后，每一页都停在完整的句子边界上。
+ *
+ * ### 收尾符号要跟着上一页走
+ * 「他说：『走吧。』」里的 `』` 属于这一句，不能留到下一页当行首，
+ * 所以切点会越过紧随其后的引号、括号，但不会越过 [limit]（那是本页最后一行的行尾）。
+ *
+ * @param text 待切分的整段文本
+ * @param from 起点（含）
+ * @param limit 上限（不含），一般取最后一行的行尾
+ * @return 切点下标；找不到句末标点时返回 -1
+ */
+internal fun sentenceCutOffset(
+    text: String,
+    from: Int,
+    limit: Int,
+): Int {
+    val safeFrom = from.coerceIn(0, text.length)
+    val safeLimit = limit.coerceIn(safeFrom, text.length)
+    for (i in safeLimit - 1 downTo safeFrom) {
+        if (text[i] in SENTENCE_ENDS) {
+            var cut = i + 1
+            while (cut < safeLimit && text[cut] in SENTENCE_TAILS) cut++
+            return cut
+        }
+    }
+    return -1
+}
+
+/** 句末标点：到这里就算一句话说完了 */
+private const val SENTENCE_ENDS = "。！？…!?；;"
+
+/** 紧跟在句末标点后、仍属于这一句的收尾符号 */
+private const val SENTENCE_TAILS = "」』”’）】》〉〕］｝\"')]}"
 
 /**
  * 行数缓存。key 由「字号 px + 行宽 px」组成：

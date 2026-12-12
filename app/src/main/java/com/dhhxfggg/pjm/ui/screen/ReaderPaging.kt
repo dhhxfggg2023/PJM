@@ -209,6 +209,20 @@ internal fun pageBounds(
 }
 
 /**
+ * 这个显示段是不是「被切开的续排段」。
+ *
+ * 比一页还高的段落必须切开（左右翻页没有页内滚动），切出来的第 2 段起是**同一段话的后半截**。
+ * 判断依据是它在源段落里的起始字符位置：只有段落的第一段从 0 开始，其余都从中间开始。
+ *
+ * 为什么非要区分：首行缩进只属于段落的**第一行**。续排段如果也缩进，它会比排版时算的高度
+ * 多折一行 —— 页面底部溢出、最后一行被切掉一半（真机上就是这样）。
+ * 缩进一去掉，续排段单独重排出的行数与切分时记录的完全一致，页面刚好装下。
+ *
+ * @param range 该显示段在源段落里的字符区间；null（竖排滚动模式）永远不是续排段
+ */
+internal fun isContinuationChunk(range: Pair<Int, Int>?): Boolean = range != null && range.first > 0
+
+/**
  * 取出第 [pageIndex] 页的段落视图。
  */
 internal fun pageSlice(
@@ -263,7 +277,8 @@ internal fun readerCacheKey(
     fontName: String = "Serif",
 ): String =
     listOf(
-        "v11",
+        // v12：切分规则从「按行边界切」改成「按句末切」，旧缓存的页边界不能再用
+        "v12",
         readerFileKey(file.absolutePath),
         file.length(),
         file.lastModified(),
@@ -292,7 +307,7 @@ internal fun readerCacheFile(
         sb.append("0123456789abcdef"[v ushr 4])
         sb.append("0123456789abcdef"[v and 0x0F])
     }
-    return File(dir, "v11-" + sb.toString() + ".pag")
+    return File(dir, "v12-" + sb.toString() + ".pag")
 }
 
 /** 只保留当前排版版本的 .pag 缓存，其余版本的文件不会被读取，启动时清掉以免占空间。 */
@@ -300,12 +315,12 @@ internal fun cleanStalePageCaches(context: android.content.Context) {
     val dir = File(context.cacheDir, "reader_pages")
     if (!dir.isDirectory) return
     dir.listFiles()?.forEach { file ->
-        if (!file.name.startsWith("v11-")) runCatching { file.delete() }
+        if (!file.name.startsWith("v12-")) runCatching { file.delete() }
     }
 }
 
 /**
- * 页缓存。格式（v11）：
+ * 页缓存。格式（v12）：
  *  第一行：源段落数
  *  第二行：每个显示段的切分信息，逗号分隔的 `源段落下标:起始字符:结束字符`
  *  第三行：每页起始显示段下标（逗号分隔）

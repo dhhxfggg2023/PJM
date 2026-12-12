@@ -817,9 +817,19 @@ fun ReaderScreen(
                                 for (dIdx in bounds) {
                                     val paragraph = activeLayout.displayParagraphs[dIdx]
                                     val isHeading = activeLayout.displayIsHeading.getOrNull(dIdx) == true
+                                    // 续排段不缩进：
+                                    // 1) 它是一句话的后半截，首行缩进只属于段落的第一行；
+                                    // 2) 它的高度是按「不缩进」排出来的行数算的，缩进会让它多折一行，
+                                    //    这一页就装不下 —— 表现是页底最后一行被切掉一半。
+                                    val isContinuation = isContinuationChunk(activeLayout.displayRanges.getOrNull(dIdx))
                                     Text(
                                         text = paragraph,
-                                        style = if (isHeading) headingStyle else bodyStyle,
+                                        style =
+                                            when {
+                                                isHeading -> headingStyle
+                                                isContinuation -> baseBodyStyle
+                                                else -> bodyStyle
+                                            },
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
