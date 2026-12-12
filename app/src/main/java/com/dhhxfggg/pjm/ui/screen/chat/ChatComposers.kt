@@ -213,7 +213,10 @@ internal fun ChatUsageFooter(
                 .fillMaxWidth()
                 .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 3.dp),
         style = MaterialTheme.typography.labelSmall,
-        color = scheme.onSurfaceVariant.copy(alpha = 0.5f),
+        // 别再压透明度：`onSurfaceVariant` 本身就是「可读但弱于正文」的那一档
+        // （见 `PjmButtons.TextActionButton` 的说明），再乘 0.5 就掉到看不清了 ——
+        // 真机反馈「最下面的消耗字太淡」正是这里。次要信息靠字号区分，不靠把字调没。
+        color = scheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
