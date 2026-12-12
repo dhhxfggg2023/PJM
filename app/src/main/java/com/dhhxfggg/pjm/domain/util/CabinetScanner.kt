@@ -543,11 +543,16 @@ object CabinetScanner {
             // b. 候选对必须流式逐对验证，物化成数组会涨到几百 MB，且每一对都要重读多个缓存文件
             val n = fpList.size
             val hashes = LongArray(n) { PerceptualHash.parseBits(fpList[it].second.dHash) }
-            val ratios =
-                FloatArray(n) {
-                    val fp = fpList[it].second
-                    fp.width.toFloat() / fp.height.coerceAtLeast(1)
-                }
+            // 宽高比一律取「长边 / 短边」，不取 width / height。
+            //
+            // 存进指纹的宽高是**旋转前**的 bounds（见 ImageFingerprintCache.decodeSampledWithBounds：
+            // dHash 用的是旋转后的 Bitmap，尺寸却来自未旋转的 bounds）。于是一张带 90°
+            // 旋转标签的照片与它的缩略图会得到互为倒数的两个比例，被下面那条 3% 的闸门
+            // 当成「不可能是同一张图」直接过滤掉 —— 真重复对就这么漏了。
+            //
+            // 取长边/短边对「转没转」不敏感，且不需要让全库重算指纹：
+            // 老条目存的就是同一组数字，只是顺序可能反着。
+            val ratios = FloatArray(n) { aspectRatioOf(fpList[it].second.width, fpList[it].second.height) }
             val areas =
                 LongArray(n) {
                     val fp = fpList[it].second
@@ -792,4 +797,30 @@ object CabinetScanner {
         } catch (_: Exception) {
             "0"
         }
+}
+
+/**
+ * 宽高比的**方向无关**形式：长边 / 短边。
+ *
+ * ### 为什么不能直接 width / height
+ * 指纹里存的宽高是旋转**前**的 bounds，而 dHash 是旋转**后**算的。
+ * 一张带 90° 旋转标签的照片（存 4000×3000）与它的缩略图（存 800×1067）
+ * 互为倒数：0.75 vs 1.33，相差 78% —— 查重里那条 3% 的宽高比闸门
+ * 会把这对真重复判成「不可能是同一张图」。
+ *
+ * 取长边/短边之后两者都是 1.33，转没转无所谓；而真正不同的画幅
+ * （16:9 与 4:3）仍然分得开。老指纹不用重算：它们存的就是同一组数字，
+ * 只是顺序可能反着。
+ *
+ * @return 至少 1.0；任一维缺失（≤0）时返回 1.0，不产生除零，也不凭空造一个比值
+ */
+internal fun aspectRatioOf(
+    width: Int,
+    height: Int,
+): Float {
+    // 任一维缺失都算「不知道比例」：返回 1.0 而不是除零或一个凭空的比值
+    if (width <= 0 || height <= 0) return 1f
+    val long = maxOf(width, height)
+    val short = minOf(width, height)
+    return long.toFloat() / short
 }
