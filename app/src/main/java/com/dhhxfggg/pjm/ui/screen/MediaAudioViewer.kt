@@ -3,15 +3,23 @@ package com.dhhxfggg.pjm.ui.screen
 import android.content.ComponentName
 import android.os.Build
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,10 +31,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,20 +60,25 @@ import com.dhhxfggg.pjm.domain.util.LrcParser
 import com.dhhxfggg.pjm.domain.util.LyricsLocator
 import com.dhhxfggg.pjm.domain.util.PlayMode
 import com.dhhxfggg.pjm.domain.util.SleepTimerController
+import com.dhhxfggg.pjm.ui.component.CompactActionButton
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmTopBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressBar
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
-import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
 import com.dhhxfggg.pjm.ui.component.rememberAudioInfo
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmMotion
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // 音频查看器。
 //
@@ -140,6 +156,11 @@ internal fun AudioViewer(
     // 封面点一下 = 播放列表
     var showPlaylist by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
+    // 定时关闭面板：就地展开在底栏按钮上方，不是浮窗（见 SleepTimerPanel 的说明）
+    var showSleepTimer by remember { mutableStateOf(false) }
+    // 面板展开时，系统返回先收起面板：不然按返回会直接退出播放器，
+    // 用户想「不选了」只能精确点一下 ✕
+    BackHandler(enabled = showSleepTimer) { showSleepTimer = false }
 
     // 整个音频分类就是播放队列：上一首/下一首/随机都能用，不用用户自己挑
     val queueFiles = remember(queue) { queue.map { CabinetManager.getFileFromEntity(context, it) } }
@@ -386,138 +407,78 @@ internal fun AudioViewer(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // 留白留在标题/歌手和进度条之间：封面贴在顶栏下面，
+            // 歌名跟着封面走，控件贴底 —— 与封面尺寸无关。
             Spacer(Modifier.weight(1f))
             // 进度条 + 时间文本单独成叶子：只有它读每 500ms 变的 progress，
             // 整屏（封面 Image / blur(56.dp) / 渐变底 / 按钮行）不会跟着一起重组。
             AudioProgressLeaf(progress = progress, controller = controller, textColor = subtleColor)
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                // 播放模式：一个按钮在四态里轮换（顺序 → 列表循环 → 单曲循环 → 随机）。
-                // 两个独立开关会在「随机 + 单曲循环」同时打开时让 ExoPlayer 在随机队列里死循环同一首；
-                // 单一枚举下不存在这种组合。
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    PjmIconButton(
-                        icon = playModeIcon(playMode),
-                        contentDescription = stringResource(R.string.play_mode_next),
-                        onClick = {
+            // 底部槽位：平时是播放控制行，定时滚轮展开时换成滚轮。
+            //
+            // 用「互相替换」而不是「叠加」有两个原因：
+            // 1. 这一页的高度是刚性的 —— 叠加时滚轮抢不到高度，最后一行胶囊会被压扁；
+            // 2. 滚轮要露五行才读得出上下还有档位，五行的高度正好是控制行 + 留白能腾出来的。
+            // 两者同时在场还会在切换的一瞬间把底部撑高一倍，所以用 AnimatedContent 管尺寸。
+            AnimatedContent(
+                targetState = showSleepTimer,
+                transitionSpec = {
+                    (fadeIn(PjmMotion.enter()) togetherWith fadeOut(PjmMotion.exit()))
+                        .using(SizeTransform(clip = true))
+                },
+                contentAlignment = Alignment.BottomCenter,
+                label = "sleep-timer-slot",
+            ) { timerOpen ->
+                if (timerOpen) {
+                    SleepTimerPanel(
+                        state = sleepTimer,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                    )
+                } else {
+                    AudioTransportRow(
+                        playMode = playMode,
+                        progress = progress,
+                        controller = controller,
+                        queueSize = queue.size,
+                        contentColor = contentColor,
+                        subtleColor = subtleColor,
+                        onPlayModeClick = {
                             // 先更新 UI 再写播放器：轮询 400ms 后才回读，先改状态按钮不会闪一下旧模式
                             val next = playMode.next()
                             playMode = next
                             lastModeSetAt = SystemClock.elapsedRealtime()
                             applyPlayMode(controller, next)
                         },
-                        tint =
-                            if (playMode == PlayMode.SEQUENTIAL) {
-                                subtleColor
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                    )
-                    // 大字号下模式名可能变长，限一行省略，避免把控制条撑破
-                    Text(
-                        stringResource(playModeLabelRes(playMode)),
-                        color = subtleColor,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        onOpenPlaylist = { showPlaylist = true },
                     )
                 }
-                PjmIconButton(
-                    icon = Lucide.SkipBack,
-                    contentDescription = stringResource(R.string.cd_previous),
-                    onClick = { controller?.seekToPreviousMediaItem() },
-                    tint = contentColor,
-                    iconSize = 32.dp,
-                )
-                AudioPlayPauseButton(progress = progress, controller = controller)
-                PjmIconButton(
-                    icon = Lucide.SkipForward,
-                    contentDescription = stringResource(R.string.cd_next),
-                    onClick = { controller?.seekToNextMediaItem() },
-                    tint = contentColor,
-                    iconSize = 32.dp,
-                )
-                // 队列入口：音频播放器不再有倍速按钮，这里补回一个同样大小的占位，
-                // 让上一首/播放/下一首保持居中；右侧按钮是定时关闭的入口对齐位
-                PjmIconButton(
-                    icon = Lucide.ListMusic,
-                    contentDescription = stringResource(R.string.playlist_title, queue.size),
-                    onClick = { showPlaylist = true },
-                    tint = subtleColor,
-                    iconSize = 24.dp,
-                )
             }
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             ) {
                 if (lyrics.isNotEmpty()) {
-                    // 音频页底是**恒定的黑色**（不随明暗主题变），所以不能用只在文字色上做文章的
-                    // 弱化档：浅色主题下 primary 是深蓝，压在黑底上对比度不够。
-                    // 次要档自带淡主色底，两种主题下都自成一块、字色由组件保证。
-                    TonalActionButton(
+                    CompactActionButton(
                         text = stringResource(R.string.player_lyrics),
+                        icon = Lucide.Captions,
                         onClick = { showLyrics = true },
                     )
                 }
                 // 定时关闭：分钟制与按首数制共用一个入口，点哪个是哪个（两者严格互斥）
-                Box {
-                    var sleepMenu by remember { mutableStateOf(false) }
-                    TonalActionButton(
-                        text =
-                            when {
-                                sleepTimer.songs > 0 -> stringResource(R.string.sleep_timer_songs, sleepTimer.songs)
-                                sleepTimer.leftMs > 0L -> stringResource(R.string.sleep_timer_left, formatPlaybackTime(sleepTimer.leftMs))
-                                else -> stringResource(R.string.audio_sleep_timer)
-                            },
-                        onClick = { sleepMenu = true },
-                    )
-                    DropdownMenu(expanded = sleepMenu, onDismissRequest = { sleepMenu = false }) {
-                        listOf(0, 15, 30, 45, 60, 90).forEach { minutes ->
-                            val current = sleepTimer.minutes == minutes && sleepTimer.songs == 0
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text =
-                                            if (minutes == 0) {
-                                                stringResource(R.string.sleep_timer_off)
-                                            } else {
-                                                stringResource(R.string.sleep_timer_minutes, minutes)
-                                            },
-                                        color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                                    )
-                                },
-                                onClick = {
-                                    // 选分钟制 = 清掉按首数制（定时器状态由服务持有，这里只改状态）
-                                    SleepTimerController.setMinutes(minutes)
-                                    sleepMenu = false
-                                },
-                            )
-                        }
-                        listOf(1, 3, 5, 10).forEach { songs ->
-                            val current = sleepTimer.songs == songs
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.sleep_timer_after_songs, songs),
-                                        color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                                    )
-                                },
-                                onClick = {
-                                    // 选按首数制 = 清掉分钟制，保证同一时刻只有一条路径在跑
-                                    SleepTimerController.setSongs(songs)
-                                    sleepMenu = false
-                                },
-                            )
-                        }
-                    }
-                }
+                CompactActionButton(
+                    text =
+                        when {
+                            sleepTimer.songs > 0 -> stringResource(R.string.sleep_timer_songs, sleepTimer.songs)
+                            sleepTimer.leftMs > 0L -> stringResource(R.string.sleep_timer_left, formatPlaybackTime(sleepTimer.leftMs))
+                            else -> stringResource(R.string.audio_sleep_timer)
+                        },
+                    icon = Lucide.Timer,
+                    // 面板开着也算「开启」：入口和它刚展开的面板是同一个控件
+                    active = showSleepTimer || sleepTimer.minutes > 0 || sleepTimer.songs > 0,
+                    onClick = { showSleepTimer = !showSleepTimer },
+                )
             }
         }
         // 顶栏与其它页面同一个组件：以前这里用的是查表器专用的 ViewerTopBar
@@ -611,6 +572,235 @@ internal fun AudioViewer(
                     progress = progress,
                     onSeekTo = { startMs -> controller?.seekTo(startMs) },
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 播放控制行：模式 / 上一首 / 播放暂停 / 下一首 / 队列。
+ *
+ * 单独成 composable 是为了和定时滚轮共用同一个槽位（两者互相替换）：
+ * 同一块位置只能站一个，两个都留在场上会让底部在切换的一瞬间高一倍。
+ */
+@Composable
+private fun AudioTransportRow(
+    playMode: PlayMode,
+    progress: PlayerProgressState,
+    controller: MediaController?,
+    queueSize: Int,
+    contentColor: Color,
+    subtleColor: Color,
+    onPlayModeClick: () -> Unit,
+    onOpenPlaylist: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        // 播放模式：一个按钮在四态里轮换（顺序 → 列表循环 → 单曲循环 → 随机）。
+        // 两个独立开关会在「随机 + 单曲循环」同时打开时让 ExoPlayer 在随机队列里死循环同一首；
+        // 单一枚举下不存在这种组合。
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            PjmIconButton(
+                icon = playModeIcon(playMode),
+                contentDescription = stringResource(R.string.play_mode_next),
+                onClick = onPlayModeClick,
+                tint =
+                    if (playMode == PlayMode.SEQUENTIAL) {
+                        subtleColor
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+            )
+            // 大字号下模式名可能变长，限一行省略，避免把控制条撑破
+            Text(
+                stringResource(playModeLabelRes(playMode)),
+                color = subtleColor,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        PjmIconButton(
+            icon = Lucide.SkipBack,
+            contentDescription = stringResource(R.string.cd_previous),
+            onClick = { controller?.seekToPreviousMediaItem() },
+            tint = contentColor,
+            iconSize = 32.dp,
+        )
+        AudioPlayPauseButton(progress = progress, controller = controller)
+        PjmIconButton(
+            icon = Lucide.SkipForward,
+            contentDescription = stringResource(R.string.cd_next),
+            onClick = { controller?.seekToNextMediaItem() },
+            tint = contentColor,
+            iconSize = 32.dp,
+        )
+        // 队列入口：音频播放器不再有倍速按钮，这里补回一个同样大小的占位，
+        // 让上一首/播放/下一首保持居中；右侧按钮是定时关闭的入口对齐位
+        PjmIconButton(
+            icon = Lucide.ListMusic,
+            contentDescription = stringResource(R.string.playlist_title, queueSize),
+            onClick = onOpenPlaylist,
+            tint = subtleColor,
+            iconSize = 24.dp,
+        )
+    }
+}
+
+/**
+ * 定时关闭的档位：(分钟, 首数)。最后一项两项都是 0，表示关闭。
+ *
+ * 分钟制和按首数制本来互斥（设一个就清另一个），所以放进同一个滚轮：
+ * 分成两个滚轮，用户还得先想「该拨哪一边」。
+ */
+private val SLEEP_OPTIONS: List<Pair<Int, Int>> =
+    listOf(
+        15 to 0,
+        30 to 0,
+        45 to 0,
+        60 to 0,
+        90 to 0,
+        0 to 1,
+        0 to 3,
+        0 to 5,
+        0 to 10,
+        0 to 0,
+    )
+
+/**
+ * 滚轮一行的高度。
+ *
+ * 30dp 一行、整块露 5 行（上下各两行淡影，中间那行是选中项）：
+ * 只露 3 行时停在列表两端就只剩 2 行，读不出「上下还有没有档位」；
+ * 5 行还能顺手把整块顶得更高 —— 手指不用够到屏幕最下沿。
+ */
+private val SLEEP_WHEEL_ROW = 30.dp
+
+/** 滚轮中间那行的位置：整块高 5 行时是中点 */
+private const val SLEEP_WHEEL_VISIBLE_ROWS = 5
+
+/**
+ * 定时关闭：一个上下拨的档位轮。
+ *
+ * ### 为什么是滚轮而不是一排按钮
+ * 九档并排只能靠压字号塞进一行，看着就像一排标签；
+ * 滚轮一次只露三行、中间那行就是选中项，上下拨到哪就是哪 ——
+ * 这是闹钟、计时器这类「从固定的几档里挑一个」的通用形态，不用逐个扫过去。
+ *
+ * ### 为什么停手才写状态
+ * 拖动过程中会连续跨过好几档，每跨一档写一次会让下面那颗入口胶囊的字来回跳。
+ * 停手写一次，与「停在哪就是哪个」的直觉一致。
+ *
+ * 面板自己不收起：下面那颗胶囊就是它的开关（展开时是主色高亮），
+ * 再点一次收起，系统返回也先收面板。
+ */
+@Composable
+private fun SleepTimerPanel(
+    state: SleepTimerController.State,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val initialIndex =
+        remember(state.minutes, state.songs) {
+            SLEEP_OPTIONS
+                .indexOfFirst { it.first == state.minutes && it.second == state.songs }
+                .takeIf { it >= 0 } ?: SLEEP_OPTIONS.lastIndex
+        }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val rowPx = with(LocalDensity.current) { SLEEP_WHEEL_ROW.toPx() }
+    val haptic = LocalHapticFeedback.current
+
+    // 正对着中线的是第几行（拖动中是小数）。用滚动位置算，**不读 layoutInfo**：
+    // layoutInfo 是布局阶段的产物，在 item 里读拿到的永远是上一帧（首帧为空），
+    // 结果是整轮所有档位都一样淡 —— 第一版就是这么错的。
+    val centerPosition by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex + listState.firstVisibleItemScrollOffset / rowPx }
+    }
+
+    // 滚轮每跨过一行给一次触感：与底栏胶囊、聊天发送同一档反馈
+    LaunchedEffect(listState) {
+        snapshotFlow { centerPosition.roundToInt() }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    }
+
+    // 停手才落库。第一次 isScrollInProgress=false 必须丢掉：
+    // 面板展开动画期间视口还不到 3 行高，那时算出的中间项是错的，
+    // 直接写进去会把用户原来的定时改掉。
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { scrolling ->
+                if (scrolling) return@collect
+                val (minutes, songs) = SLEEP_OPTIONS[centerPosition.roundToInt().coerceIn(SLEEP_OPTIONS.indices)]
+                when {
+                    minutes > 0 -> SleepTimerController.setMinutes(minutes)
+                    songs > 0 -> SleepTimerController.setSongs(songs)
+                    else -> SleepTimerController.clear()
+                }
+            }
+    }
+
+    Box(
+        modifier =
+            modifier
+                .clip(AppShapes.card)
+                // 底色取 surfaceVariant 的三分之一（与分段选择器的轨道同一口径）：
+                // 面板属于页面内容，不该看起来是压在内容上的另一层 ——
+                // 那正是被换掉的浮窗给人的感觉。也不能用 onSurface 的透明度：
+                // 深色主题下这一页的底是纯黑，几个百分点的白压上去等于没画。
+                .background(scheme.surfaceVariant.copy(alpha = 0.35f))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(SLEEP_WHEEL_ROW * SLEEP_WHEEL_VISIBLE_ROWS),
+            contentAlignment = Alignment.Center,
+        ) {
+            // 中间那一行的选中带：滚轮靠它读出「现在停在哪」
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(SLEEP_WHEEL_ROW)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.primary.copy(alpha = 0.14f)),
+            )
+            LazyColumn(
+                state = listState,
+                // 上下各留两行：第一项和最后一项也能停到中线
+                contentPadding = PaddingValues(vertical = SLEEP_WHEEL_ROW * (SLEEP_WHEEL_VISIBLE_ROWS / 2)),
+                flingBehavior = rememberSnapFlingBehavior(listState),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                itemsIndexed(SLEEP_OPTIONS) { index, option ->
+                    // 离中线越远越淡越小：滚轮的「深度」全靠这个，不然五行一样重。
+                    // 两行之内线性衰减，再远就压到最低档（不再继续变淡，否则等于消失）
+                    val distance = abs(index - centerPosition).coerceAtMost(2f)
+                    val weight = 1f - distance / 2f
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(SLEEP_WHEEL_ROW),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text =
+                                when {
+                                    option.first > 0 -> stringResource(R.string.sleep_timer_minutes_short, option.first)
+                                    option.second > 0 -> stringResource(R.string.sleep_timer_songs_short, option.second)
+                                    else -> stringResource(R.string.sleep_timer_off)
+                                },
+                            color = scheme.onSurface.copy(alpha = 0.22f + 0.78f * weight),
+                            fontSize = (13f + 5f * weight).sp,
+                            fontWeight = if (weight > 0.5f) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

@@ -2,11 +2,15 @@ package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +32,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.ui.theme.dangerRed
@@ -49,9 +55,22 @@ import com.dhhxfggg.pjm.ui.theme.onDangerRed
  * | 5 危险 | [DangerActionButton] / [DangerConfirmButton] | 删除类；确认按钮用实心红 |
  *
  * 统一样式：胶囊圆角、图标与文字间距 7dp、所有按钮都带图标时图标 18dp。
+ *
+ * 另有 [CompactActionButton]：尺寸更小的一档（32dp 高、图标与文字间距 6dp），
+ * 给播放器底栏这类「一行里要塞两三个入口」的工具行用。它**不占层级**——
+ * 需要的是小一号的次要按钮时仍取 [TonalActionButton]，只是换个尺寸。
  */
 private val BUTTON_SHAPE = RoundedCornerShape(percent = 50)
 private val BUTTON_PADDING = PaddingValues(horizontal = 20.dp, vertical = 11.dp)
+
+/**
+ * 紧凑胶囊的视觉高度。
+ *
+ * 取 32dp 而不是 Material 建议的 48dp 触控高度：这一档的参照物是同一行里的
+ * 芯片（`FilterChip` 也是 32dp），两者并排时一高一低更难看。
+ * 它不是页面上唯一的入口 —— 每个工具行里都有两三个，触控面积靠「宽」补「矮」。
+ */
+private val COMPACT_HEIGHT = 32.dp
 
 /**
  * 描边档边框的透明度。
@@ -259,6 +278,73 @@ fun TextActionButton(
                 Spacer(Modifier.width(7.dp))
             }
             Text(text, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * 紧凑胶囊（图标 + 短文案）：给「一行里要塞两三个入口」的工具行用。
+ *
+ * ### 它不是第六级按钮
+ * 前五级讲的是**主次**（主操作 / 次要 / 第三 / 弱化 / 危险），这一档讲的是**尺寸**：
+ * 它可以是次要动作，也可以是已开启状态的入口。所以它排在层级之外，单独成档。
+ *
+ * ### 为什么不做成 [TonalActionButton] 的小号
+ * 那一档的视觉重量是照着「界面上的一个动作」定的：40dp 高、20dp 内缩、半粗字、淡主色底 + 描边。
+ * 放在播放器底部这种一行两三个入口、下面紧挨着进度条的位置，一整排大胶囊会比内容本身还重 ——
+ * 用户看到的是一排按钮，而不是一台播放器。压到 32dp 高、12dp 内缩、14sp 中粗、
+ * 一层 7% 前景色当底，才回到「小入口」应有的重量。
+ *
+ * ### 为什么 active 要换底色而不只是换字色
+ * 一行里两枚胶囊并排时，只把字改成主色太容易被看漏（尤其深色主题下）。
+ * 开启态同时换底色 + 加一圈主色描边，形态变化才看得出来。
+ *
+ * @param active 处于开启状态（如定时正在计时）：主色底 + 主色字 + 主色描边
+ */
+@Composable
+fun CompactActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    active: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val contentColor = if (active) scheme.primary else scheme.onSurfaceVariant
+    Box(
+        modifier =
+            modifier
+                .heightIn(min = COMPACT_HEIGHT)
+                .clip(BUTTON_SHAPE)
+                .background(
+                    if (active) {
+                        scheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        scheme.onSurface.copy(alpha = 0.07f)
+                    },
+                ).then(
+                    if (active) {
+                        Modifier.border(BorderStroke(1.dp, scheme.primary.copy(alpha = 0.34f)), BUTTON_SHAPE)
+                    } else {
+                        Modifier
+                    },
+                ).clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = text,
+                color = contentColor,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

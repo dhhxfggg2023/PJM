@@ -741,9 +741,9 @@
     <string name="player_lyrics">歌词</string>
     <string name="sleep_timer_songs">定时 %1$d 首</string>
     <string name="sleep_timer_left">定时 %1$s</string>
-    <string name="sleep_timer_off">关闭定时</string>
-    <string name="sleep_timer_minutes">%1$d 分钟</string>
-    <string name="sleep_timer_after_songs">播完 %1$d 首后停</string>
+    <string name="sleep_timer_off">关闭</string>
+    <string name="sleep_timer_minutes_short">%1$d 分</string>
+    <string name="sleep_timer_songs_short">%1$d 首</string>
     <string name="playlist_title">播放列表 · 共 %1$d 首</string>
     <string name="lyrics_title">歌词</string>
     <string name="reader_theme_night">夜间</string>

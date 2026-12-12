@@ -734,8 +734,8 @@
     <string name="sleep_timer_songs">Stop after %1$d songs</string>
     <string name="sleep_timer_left">Stop in %1$s</string>
     <string name="sleep_timer_off">Off</string>
-    <string name="sleep_timer_minutes">%1$d min</string>
-    <string name="sleep_timer_after_songs">Stop after %1$d songs</string>
+    <string name="sleep_timer_minutes_short">%1$d min</string>
+    <string name="sleep_timer_songs_short">%1$d songs</string>
     <string name="playlist_title">Playlist · %1$d songs</string>
     <string name="lyrics_title">Lyrics</string>
     <string name="reader_theme_night">Night</string>
