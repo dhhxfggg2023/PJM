@@ -81,6 +81,8 @@ internal fun ProviderDetailPage(
     onChangeBaseUrl: (String) -> Unit,
     onDetect: () -> Unit,
     onPickModel: (String) -> Unit,
+    /** 手动输入一个模型名（`/models` 识别不到时的唯一出路，见 [ManualModelDialog]） */
+    onAddModel: (String) -> Unit,
     onReasoning: (String, AiReasoningEffort?) -> Unit,
     onSetActive: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
@@ -95,6 +97,7 @@ internal fun ProviderDetailPage(
 ) {
     var showKeyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showModelDialog by remember { mutableStateOf(false) }
     var showReasoningSheet by remember { mutableStateOf<AiModelEntry?>(null) }
     // 回调里要用到的文案在组合期先取好（stringResource 只能在组合期调用）
     val keySavedMsg = stringResource(R.string.ai_key_saved)
@@ -120,6 +123,7 @@ internal fun ProviderDetailPage(
             hasKey = hasKey,
             onDetect = onDetect,
             onPickModel = onPickModel,
+            onAddManualModel = { showModelDialog = true },
             onReasoning = { showReasoningSheet = it },
         )
         CredentialSection(
@@ -162,6 +166,16 @@ internal fun ProviderDetailPage(
                 onClearKey()
             },
             onDismiss = { showKeyDialog = false },
+        )
+    }
+
+    if (showModelDialog) {
+        ManualModelDialog(
+            onSave = { name ->
+                showModelDialog = false
+                onAddModel(name)
+            },
+            onDismiss = { showModelDialog = false },
         )
     }
 
@@ -285,6 +299,7 @@ private fun ModelsSection(
     hasKey: Boolean,
     onDetect: () -> Unit,
     onPickModel: (String) -> Unit,
+    onAddManualModel: () -> Unit,
     onReasoning: (AiModelEntry) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -422,6 +437,15 @@ private fun ModelsSection(
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                )
+                // 手动输入模型名。列表为空时它**是唯一出路**：
+                // 「自定义」预设没有出厂模型，网关又不给 /models 的话，
+                // 没有这一行就永远选不到模型（「设为当前使用」一直是灰的）。
+                TextActionButton(
+                    text = stringResource(R.string.ai_providers_add_model_manual),
+                    icon = iconPack.actionPlus,
+                    onClick = onAddManualModel,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }

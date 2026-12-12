@@ -268,6 +268,37 @@ class AiProvidersViewModel
         }
 
         /**
+         * 手动加一个模型名，并直接设为当前使用。
+         *
+         * ### 为什么需要这条路
+         * 模型列表只有两个来源：预设的出厂值、服务端 `/models` 的识别结果。
+         * 网关不提供这个接口时列表就是空的 —— 而「自定义」预设的出厂值本来就是空的，
+         * 于是填完地址与 Key，「设为当前使用」永远是灰的：界面写着
+         * 「可以直接手动输入模型名」，却没有任何能输入的地方。
+         *
+         * 已经存在同名条目时只切换、不重复添加（识别成功后再手填同一个名字很常见）。
+         */
+        fun addManualModel(
+            profileId: String,
+            rawName: String,
+        ) {
+            val name = rawName.trim()
+            if (name.isEmpty()) return
+            viewModelScope.launch {
+                val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return@launch
+                val models =
+                    if (profile.models.any { it.id == name }) {
+                        profile.models
+                    } else {
+                        // displayName 留空：这个名字是用户自己给的，界面显示 id 即可
+                        profile.models + AiModelEntry(id = name)
+                    }
+                providerStore.update(profile.copy(models = models, currentModelId = name))
+                refresh()
+            }
+        }
+
+        /**
          * 改某个模型的思考强度（挂在模型条目上，不是服务上）
          */
         fun setReasoningEffort(

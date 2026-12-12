@@ -115,6 +115,7 @@
     <string name="dialog_msg_clear_saved_password">This deletes all %1$d saved passwords and cannot be undone. You will need to enter them again for those archives.</string>
     <string name="toast_saved_password_cleared">Saved passwords cleared</string>
     <string name="toast_file_missing">File no longer exists</string>
+    <string name="media_open_failed">Can\'t open this file</string>
     <string name="toast_no_app_for_file">No app can open this file</string>
     <string name="dialog_msg_password_required">File %1$s is password-protected, please enter password:</string>
     <string name="dialog_msg_new_file_found">New files found, how to store them?</string>
@@ -272,11 +273,8 @@
     <string name="chat_attachment_pause">Pause</string>
     <string name="chat_attachment_play_video">Play video</string>
     <string name="chat_attachment_open_player">Open player</string>
-    <string name="chat_cabinet_image_empty">No images in the cabinet yet</string>
-    <string name="chat_cabinet_image_end">You\'ve reached the end</string>
     <string name="chat_image_pending">Image pending</string>
     <string name="chat_image_attached">The image goes out with your next message</string>
-    <string name="chat_image_remove">Remove this image</string>
     <string name="chat_image_sent">Attached image</string>
     <string name="chat_image_read_failed">Could not read that image</string>
     <string name="chat_open_link_title">Open link</string>
@@ -808,6 +806,9 @@
     <string name="ai_providers_no_key_needed">Local model, no API key needed</string>
     <string name="ai_providers_fetch_models">Fetch model list</string>
     <string name="ai_providers_models_failed_hint">Fetch failed: the service may not support /models, or the URL/key is wrong. You can type the model name directly.</string>
+    <string name="ai_providers_add_model_manual">Enter a model name</string>
+    <string name="ai_providers_add_model_manual_desc">The model name is exactly the value sent in the model field (as written in the service docs). Use this when the list cannot be fetched; saving it also makes it the current model.</string>
+    <string name="ai_providers_label_model_id">Model name</string>
     <string name="ai_providers_detect_unauthorized">Server returned %1$d: the key is invalid or not saved yet. Fill in the key and fetch again.</string>
     <string name="ai_providers_detect_not_found">Server returned 404: the URL may be missing /v1, or this service has no /models endpoint.</string>
     <string name="ai_providers_detect_http_error">Server returned %1$d. URL and key look fine — the service itself is reporting an error.</string>
@@ -825,7 +826,7 @@
     <string name="ai_providers_test_ok">Connection works</string>
     <string name="ai_providers_test_ok_desc">The service replied. Here is what the model actually said:</string>
     <string name="ai_providers_test_fail">Cannot connect</string>
-    <string name="ai_providers_detected">%1$d models detected</string>
+    <string name="ai_providers_detected">%1$d models</string>
     <string name="ai_providers_preset_models">%1$d models from the preset — not confirmed by the server yet</string>
     <string name="ai_providers_detecting">Detecting available models…</string>
     <string name="ai_providers_detect_failed">Could not detect models — check the URL or key</string>

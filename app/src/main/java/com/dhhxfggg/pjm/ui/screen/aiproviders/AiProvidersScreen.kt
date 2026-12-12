@@ -116,6 +116,7 @@ internal fun AiProvidersScreen(
             onChangeBaseUrl = { viewModel.changeBaseUrl(detail.id, it) },
             onDetect = { viewModel.detectModels(detail) },
             onPickModel = { viewModel.setCurrentModel(detail.id, it) },
+            onAddModel = { viewModel.addManualModel(detail.id, it) },
             onReasoning = { modelId, effort -> viewModel.setReasoningEffort(detail.id, modelId, effort) },
             onSetActive = { viewModel.setActive(detail.id) },
             onToggleEnabled = { viewModel.setEnabled(detail.id, it) },

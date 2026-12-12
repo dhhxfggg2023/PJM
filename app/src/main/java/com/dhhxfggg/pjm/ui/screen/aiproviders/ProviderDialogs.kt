@@ -484,3 +484,56 @@ internal fun TestResultDialog(
         }
     }
 }
+
+/**
+ * 手动输入模型名。
+ *
+ * ### 为什么需要它
+ * 模型列表只有两个来源：预设的出厂值、服务端 `/models` 的识别结果。
+ * 「自定义」预设没有出厂值，网关不支持（或要特定 Key 才允许）列模型时列表就是空的 ——
+ * 于是填完地址与 Key，「设为当前使用」永远是灰的，而界面上只写着一句
+ * 「可以直接手动输入模型名」，没有任何能输入的地方。这一页就是那个地方。
+ *
+ * 输入值是请求体里 `model` 字段的原样内容（服务端文档里那份名字），
+ * 所以不做任何「猜全名」的补全：猜错只会换来一个指不到原因的 404。
+ */
+@Composable
+internal fun ManualModelDialog(
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.ai_providers_add_model_manual),
+        confirmButton = {
+            PrimaryActionButton(
+                text = stringResource(R.string.action_save),
+                enabled = name.isNotBlank(),
+                onClick = { onSave(name.trim()) },
+            )
+        },
+        dismissButton = {
+            TextActionButton(
+                text = stringResource(R.string.ai_cancel),
+                onClick = onDismiss,
+            )
+        },
+    ) {
+        Column {
+            Text(
+                text = stringResource(R.string.ai_providers_add_model_manual_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            PjmTextField(
+                value = name,
+                onValueChange = { name = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.ai_providers_label_model_id),
+                singleLine = true,
+            )
+        }
+    }
+}

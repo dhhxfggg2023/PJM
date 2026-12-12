@@ -121,6 +121,7 @@
     <string name="dialog_msg_clear_saved_password">将删除全部 %1$d 个已保存的密码，此操作不可撤销。删除后再遇到这些加密压缩包，需要重新手动输入密码。</string>
     <string name="toast_saved_password_cleared">已清除保存的密码</string>
     <string name="toast_file_missing">文件已不存在</string>
+    <string name="media_open_failed">打不开这个文件</string>
     <string name="toast_no_app_for_file">没有可以打开这个文件的应用</string>
     <string name="dialog_msg_new_file_found">发现新文件，如何存放？</string>
     <string name="toast_pjm_archive_detected">识别到 PJM 混淆包，自动存放中…</string>
@@ -292,11 +293,8 @@
     <string name="chat_attachment_pause">暂停</string>
     <string name="chat_attachment_play_video">播放视频</string>
     <string name="chat_attachment_open_player">打开播放器</string>
-    <string name="chat_cabinet_image_empty">资源柜里还没有图片</string>
-    <string name="chat_cabinet_image_end">已经到底了</string>
     <string name="chat_image_pending">待发送的图片</string>
     <string name="chat_image_attached">图片将随下一条消息发出</string>
-    <string name="chat_image_remove">撤掉这张图</string>
     <string name="chat_image_sent">附带的图片</string>
     <string name="chat_image_read_failed">读不出这张图</string>
     <string name="chat_open_link_title">打开链接</string>
@@ -817,6 +815,9 @@
     <string name="ai_providers_no_key_needed">本机模型，无需 API Key</string>
     <string name="ai_providers_fetch_models">拉取模型列表</string>
     <string name="ai_providers_models_failed_hint">拉取失败：服务可能不支持 /models 接口，或地址/Key 不对。可以直接手动输入模型名。</string>
+    <string name="ai_providers_add_model_manual">手动输入模型名</string>
+    <string name="ai_providers_add_model_manual_desc">模型名就是请求里 model 字段的值（服务端文档里写的那份名字）。识别不到列表时用它，填完会自动设为当前模型。</string>
+    <string name="ai_providers_label_model_id">模型名</string>
     <!-- 识别失败的分档提示：每一条都告诉用户下一步该做什么，而不是「失败了」 -->
     <string name="ai_providers_detect_unauthorized">服务返回 %1$d：Key 无效或还没保存。填好 Key 再点「拉取模型列表」。</string>
     <string name="ai_providers_detect_not_found">服务返回 404：地址可能少了 /v1，或这个服务没有 /models 接口。</string>
@@ -835,7 +836,7 @@
     <string name="ai_providers_test_ok">连通正常</string>
     <string name="ai_providers_test_ok_desc">服务已响应，下面是模型的实际回话：</string>
     <string name="ai_providers_test_fail">连不通</string>
-    <string name="ai_providers_detected">已自动识别 %1$d 个模型</string>
+    <string name="ai_providers_detected">共 %1$d 个模型</string>
     <!-- 识别失败时显示的 %1$d 个模型来自**预设出厂值**，不是服务端识别结果 -->
     <string name="ai_providers_preset_models">%1$d 个模型来自预设，尚未从服务端确认</string>
     <string name="ai_providers_detecting">正在识别可用模型…</string>
