@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -253,17 +255,33 @@ fun ChatScreen(
     // 键盘这一段只在这里补一次。
     //
     // 边到边之后窗口不再被键盘顶小（`adjustResize` 在 edge-to-edge 下不收缩窗口），
-    // 键盘占的高度只能靠 imePadding 让出来。而 ime 的 inset 是从屏幕底沿算起的，
-    // 已经把系统导航条那段算在内 —— 所以键盘弹起时要把 bottomPadding（导航条留白）
-    // 归零，否则同一段高度被补两遍，输入框和键盘之间就又出现一条白带。
+    // 键盘占的高度只能靠 ime 的 inset 让出来。而 ime 的 inset 是从屏幕底沿算起的，
+    // 已经把系统导航条那段算在内 —— 所以不能让底栏留白和键盘高度相加，
+    // 否则同一段高度被补两遍，输入框和键盘之间会多出一条白带。
+    //
+    // ### 为什么不是 `if (imeVisible) 0.dp else bottomPadding`
+    // `WindowInsets.isImeVisible` 在整个收起动画期间一直是 true，动画**结束**才翻成 false；
+    // 而 ime 的 inset 是跟着动画连续变小的。那版的效果就是：输入框先跟着键盘一路滑到
+    // 屏幕最底下（这时底栏留白仍是 0），最后一帧 bottomPadding 才补上、把它抬起一截 ——
+    // 真机上看到的就是「键盘下降，输入框下降很多然后回弹」。
+    //
+    // 现在把两者取大者，并且在**布局阶段**求值（不读进组合：键盘动画每帧都不会触发重组）。
+    // 键盘高时听键盘的，键盘收起后自然落在底栏留白上，中间没有任何一帧会陷下去。
+    //
+    // 底栏高度只在它**在场**时才是真值：键盘弹起后底栏被撤掉（见 Navigation 的
+    // showBottomBar），Scaffold 给的 bottomPadding 会掉到导航条高度；跟着它走
+    // 同样会在最后一帧把输入框抬起来，所以记住它显示时的最大值。
     val imeVisible = WindowInsets.isImeVisible
+    var bottomBarInset by remember { mutableStateOf(0.dp) }
+    if (!imeVisible && bottomPadding > bottomBarInset) bottomBarInset = bottomPadding
+    val restingBottom = maxOf(bottomBarInset, bottomPadding)
+    val restingInset = remember(restingBottom) { WindowInsets(bottom = restingBottom) }
 
     Column(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(bottom = if (imeVisible) 0.dp else bottomPadding)
-                .imePadding(),
+                .windowInsetsPadding(WindowInsets.ime.union(restingInset)),
     ) {
         ChatTopBar(
             iconPack = iconPack,
