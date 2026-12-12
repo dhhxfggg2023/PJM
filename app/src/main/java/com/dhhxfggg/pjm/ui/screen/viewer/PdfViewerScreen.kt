@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +46,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.DocumentPositionStore
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
@@ -139,7 +142,7 @@ internal fun PdfViewerScreen(
                     hintRes = R.string.pdf_load_failed_hint,
                     onOpenWithSystemApp = openWithSystemApp,
                 )
-            is PdfOpenState.Ready -> PdfPages(document = current.document, title = title, onBack = onBack)
+            is PdfOpenState.Ready -> PdfPages(document = current.document, title = title, file = file, onBack = onBack)
         }
         // 加载中与失败态也要能返回：否则失败时无路可走。
         if (state !is PdfOpenState.Ready) {
@@ -152,11 +155,31 @@ internal fun PdfViewerScreen(
 private fun PdfPages(
     document: PdfDocument,
     title: String,
+    file: File,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
     val pageCount = document.pageCount.coerceAtLeast(1)
-    val pagerState = rememberPagerState(initialPage = 0) { pageCount }
+    // 位置键用资源柜内相对路径：绝对路径在恢复出厂/换设备后会变，续读会永续失效
+    val positionKey =
+        remember(file.absolutePath) {
+            runCatching { CabinetManager.getRelativePath(context, file) }
+                .getOrElse { file.absolutePath }
+        }
+    // 上次读到第几页：这是「重进不重置」的一部分（PDF 过去每次都从第 1 页开始）。
+    // 按实际页数收窄：文档换成更短的版本时不会落到不存在的页。
+    val resumedPage =
+        remember(positionKey, pageCount) {
+            DocumentPositionStore.pageOf(context, positionKey).coerceIn(0, pageCount - 1)
+        }
+    val pagerState = rememberPagerState(initialPage = resumedPage) { pageCount }
+    // 只记「停稳」的页：滑动过程中每帧都写一次 SharedPreferences 是纯浪费
+    LaunchedEffect(pagerState, positionKey) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            DocumentPositionStore.savePage(context, positionKey, page)
+        }
+    }
     var chromeVisible by remember { mutableStateOf(true) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val viewportWidthPx = with(density) { maxWidth.toPx() }.toInt().coerceAtLeast(1)

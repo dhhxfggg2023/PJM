@@ -46,7 +46,7 @@ object AppNoticeBus {
         val title: String,
         val detail: String? = null,
         val tone: Tone = Tone.Info,
-        val durationMs: Long = 3200L,
+        val durationMs: Long = NORMAL_DURATION_MS,
         val priority: Priority = Priority.Normal,
         /**
          * 投递时刻。
@@ -70,6 +70,22 @@ object AppNoticeBus {
      * 又不会把隔夜的旧消息留到第二天。
      */
     const val MAX_NOTICE_AGE_MS = 10 * 60 * 1000L
+
+    /**
+     * 通用提示的停留时长。
+     *
+     * ### 为什么从 3200ms 缩到 2000ms
+     * 提示条悬在页面顶部，正好压住顶栏与第一行内容。3 秒以上时用户会明显感到
+     * 「想点的东西被挡住了」，而这类提示（「已导出」「已删除 3 个」）的信息量
+     * 一眼就能读完 —— 多留的时间只是在挡路。
+     *
+     * 需要更久才能读完的（带明细、带重试入口）由调用方显式传更长的值，
+     * 不靠把默认值调大来兜底。
+     */
+    const val NORMAL_DURATION_MS = 2000L
+
+    /** 警告类提示的停留时长：比通用提示多 600ms，因为要读的信息通常更长 */
+    const val WARNING_DURATION_MS = 2600L
 
     /** 这条提示是否已经过期 */
     fun isExpired(
@@ -131,7 +147,7 @@ object AppNoticeBus {
     fun warning(
         title: String,
         detail: String? = null,
-    ) = post(Notice(title = title, detail = detail, tone = Tone.Warning, durationMs = 4200L))
+    ) = post(Notice(title = title, detail = detail, tone = Tone.Warning, durationMs = WARNING_DURATION_MS))
 
     /** 界面处理完当前提示后清空，避免重组时重复显示 */
     fun consume(notice: Notice?) {

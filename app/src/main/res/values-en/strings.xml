@@ -39,6 +39,7 @@
     <string name="status_updating_index">Updating index…</string>
     <string name="status_all_tasks_complete">All tasks complete</string>
     <string name="status_extracting">Extracting: %1$s</string>
+    <string name="status_joining_volumes">Joining volumes: %1$s</string>
     <string name="status_extract_complete">Extraction complete: %1$d files stored</string>
     <string name="status_extract_partial">Partially extracted: %1$d succeeded, %2$d failed (failed entries were not added)</string>
     <string name="error_extract_failed">Extraction failed: %1$s</string>

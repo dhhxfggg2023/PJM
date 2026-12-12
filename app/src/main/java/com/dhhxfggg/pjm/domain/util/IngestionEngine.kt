@@ -69,6 +69,16 @@ object IngestionEngine {
 
             val settings = SettingsManager.getSettingsFlow(SettingsManager.productionStore(context)).first()
             val isAutoExtractEnabled = settings.isArchiveAutoExtractionEnabled
+            // 分卷压缩包：把「一起选中的多卷」当成一个逻辑单元处理。
+            // 必须在并发启动之前算完 —— 每一路协程都要知道自己是「集合的首卷」还是「跟着首卷走」，
+            // 否则两路会同时去拼同一组卷，各自拼出一个半成品。
+            // 关闭「自动解压」时不分组：用户的意图就是原样保存，多卷就该按多个文件入库。
+            val splitUnits =
+                if (isAutoExtractEnabled) {
+                    planSplitUnits(context, uris)
+                } else {
+                    emptyMap()
+                }
 
             // 顶部横幅进度（独立任务 id，可与其他任务并行）
             CabinetManager.updateProgress(0.02f, context.getString(R.string.status_storing), taskId = TASK_STORE)
@@ -93,28 +103,17 @@ object IngestionEngine {
                 }
             }
 
-            val collectedEntities = java.util.Collections.synchronizedList(mutableListOf<FileEntity>())
             // 只记录以普通文件入库成功的源 uri；容器解密入库的不记录，避免进入「删除原件」询问
             val deletableOriginals = Collections.synchronizedList(mutableListOf<Uri>())
             val passwordChars = password?.toCharArray()
 
-            // 真正写入数据库的条数（与 collectedEntities.size 可能不同：取消/失败时不会被写入）
-            var importedCount = 0
+            // 真正写入数据库的条数（与用户选中的文件数可能不同：跳过/失败的不计入）
+            val importedCount = AtomicInteger(0)
             // 因「已由接管服务处理过」而跳过的条数。必须如实上报：
             // 把 skipped 固定成 0，界面会显示「成功 0 · 跳过 0」，
             // 用户看到的是一次既没成功也没跳过的静默失败。
             val skippedCount = AtomicInteger(0)
             var cancelled = false
-            // 本批次是否已真正提交进数据库。为 true 时文件已是库内正式资产，
-            // 取消与异常路径必须先判断它再决定回滚：否则「已提交 + 随后被取消」会留下库中行、
-            // 删掉磁盘副本，变成用户点不开的幽灵记录。
-            var committed = false
-
-            // 本批次已占位、需等 upsertAll 成功后才置 IMPORTED 的账本键。
-            // 不能在单个 URI 落盘成功时就置 IMPORTED：批量写入在批次末尾才执行，
-            // 末尾抛异常（空间不足、DB 忙、被取消）时副本会被回滚，账本却仍是 IMPORTED，
-            // 接管服务此后见到该键就跳过，这个文件再也导不进来。因此先收集，成功后统一置位。
-            val importedJobKeys = Collections.synchronizedSet(mutableSetOf<String>())
 
             try {
                 coroutineScope {
@@ -133,6 +132,41 @@ object IngestionEngine {
                                     // 同一批次里的重复 URI（分享器重复投递、多选去重失效）：算一次跳过，
                                     // 否则「成功 + 跳过」对不上用户选中的张数。
                                     skippedCount.incrementAndGet()
+                                    return@withPermit
+                                }
+                                // 分卷压缩包：整组由首卷那一路统一处理，其余卷直接退出。
+                                // 不能各卷各跑一遍 —— 那样每一卷都会被当成独立文件：
+                                // `X.zip.001` 的扩展名是 `001`，最后落进「其他」分类，
+                                // 用户选中的是压缩包却解不开（本轮修复的主缺陷）。
+                                //
+                                // 位置必须在去重账本**之前**：账本按「单个 URI」占位，
+                                // 若先给每一卷登记 PENDING 再让其余卷退出，那些 PENDING 没人收尾，
+                                // 下次再导入同一批分卷会被 `IngestionSkipPolicy` 静默跳过。
+                                val splitUnit = splitUnits[uri]
+                                if (splitUnit != null) {
+                                    if (uri != splitUnit.leaderUri) return@withPermit
+                                    val result =
+                                        ingestSplitUnit(
+                                            context = context,
+                                            unit = splitUnit,
+                                            fileDao = fileDao,
+                                            onStatus = onStatus,
+                                            onProgress = { reportProgress(it) },
+                                        )
+                                    failedCount.addAndGet(result.failed)
+                                    if (result.entities.isNotEmpty()) {
+                                        if (commitEntities(context, fileDao, result.entities)) {
+                                            importedCount.addAndGet(result.entities.size)
+                                            deletableOriginals.addAll(result.deletableUris)
+                                        } else {
+                                            shredEntities(context, result.entities)
+                                            failedCount.incrementAndGet()
+                                        }
+                                    } else if (result.failed == 0) {
+                                        // 一组分卷一个条目都没产出：整体算一次失败，
+                                        // 与普通文件的判定口径一致
+                                        failedCount.incrementAndGet()
+                                    }
                                     return@withPermit
                                 }
                                 // 与接管服务共用去重账本：同一文件已由接管路径**收尾**时直接跳过，
@@ -301,11 +335,22 @@ object IngestionEngine {
                                         }
                                     }
                                     if (uriEntities.isNotEmpty()) {
-                                        collectedEntities.addAll(uriEntities)
-                                        if (!isPjm) deletableOriginals.add(uri)
-                                        // 账本收尾推迟到 upsertAllLocked 成功之后（见 importedJobKeys）：
-                                        // 此刻只是落盘成功，尚未入库
-                                        if (dao != null && jobKey != null) importedJobKeys.add(jobKey)
+                                        // 逐文件即时入库：用户选中的文件「导进去一个、库里出现一个」。
+                                        // 以前整批攒到末尾才 upsertAll，导入期间库是空的、判断「索引与磁盘
+                                        // 不一致」的提示还会跳出来；全部成功才落库也意味着中途失败一个，
+                                        // 其余已经解好的文件跟着白导。
+                                        if (commitEntities(context, fileDao, uriEntities)) {
+                                            importedCount.addAndGet(uriEntities.size)
+                                            if (!isPjm) deletableOriginals.add(uri)
+                                            if (dao != null && jobKey != null) {
+                                                markJobKeysImported(takeoverJobDao, listOf(jobKey))
+                                            }
+                                        } else {
+                                            // 写库失败：这一路的副本回滚，账本占位撤销，计一次失败
+                                            shredEntities(context, uriEntities)
+                                            if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                            failedCount.incrementAndGet()
+                                        }
                                         // 部分条目失败：这一批整体入库了，但有条目没能进来，
                                         // 必须计入失败数 —— 否则界面显示「全部成功」，
                                         // 用户却发现少了文件（#57）。
@@ -329,48 +374,20 @@ object IngestionEngine {
                         }
                     }
                 }
-                if (collectedEntities.isNotEmpty()) {
-                    onStatus(context.getString(R.string.status_updating_index))
-                    fileDao.upsertAllLocked(collectedEntities)
-                    // 只有批量写入真正成功，这些文件才算已入库
-                    committed = true
-                    importedCount = collectedEntities.size
-                    // 行已入库后才把账本标记为 IMPORTED，使账本与磁盘一致。
-                    // 放在批量写入之后、指纹预热之前：预热是异步尽力而为的，失败不影响「已入库」这一事实。
-                    markJobKeysImported(takeoverJobDao, importedJobKeys)
-                    importedJobKeys.clear()
-                    // 预先算好图片感知指纹：只计算、不比对，不触发查重
-                    FingerprintWarmer.warm(context, collectedEntities)
-                }
             } catch (e: CancellationException) {
-                // 取消必须向上传播，并清理「已落盘但未入库」的文件。
-                // 把 CancellationException 当普通异常吞掉时，finally 仍上报全部完成与 100%，
-                // 而 imported 是根本没入库的数量：磁盘上留下用户看不见也删不掉的孤儿明文，界面却显示成功。
+                // 取消必须向上传播。
+                // 已经逐条入库的文件保留：它们在库里、磁盘上也有副本，是一致状态。
+                // 未入库的半成品由各自那条协程的 catch 回滚（见上面的 shredEntities）。
                 cancelled = true
-                // 已提交的批次不能回滚：行已在库里，再删磁盘副本就成了幽灵记录
-                if (!committed) {
-                    shredEntities(context, collectedEntities)
-                    // 副本已删除，账本占位必须一并撤销：残留的 PENDING 会让接管服务把它当作
-                    // 「正在导入」跳过，需等超时才自愈；删除记录后该文件在下一轮或换入口都能重新入库。
-                    rollbackJobKeys(takeoverJobDao, importedJobKeys)
-                }
-                // 库内副本已被物理删除，原件不能交给调用方删除
+                // 副本可能已被回滚，不能把原件交给调用方删除 —— 宁可少删，不可错删
                 deletableOriginals.clear()
                 throw e
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "Storage fail, cleaning up...", e)
                 // 顶层失败必须回填失败计数：只打日志时 finally 仍上报全部完成与 100%，
-                // 界面显示成功，实际一个都没入库。被回滚的实体计入失败，全无产出时至少记 1 次。
-                // 已提交的批次不回滚也不计失败：库中行与磁盘文件一致。
-                if (!committed) {
-                    failedCount.addAndGet(collectedEntities.size.coerceAtLeast(1))
-                    shredEntities(context, collectedEntities)
-                    // 同取消路径：副本已回滚，账本占位必须一并撤销，否则该文件会被永久跳过
-                    rollbackJobKeys(takeoverJobDao, importedJobKeys)
-                }
-                // 必须清空 deletableOriginals：上面的回滚已删掉全部已落盘副本，
-                // 但该列表在单个 URI 落盘时就已登记。不清空时调用方会据 deletableUris
-                // 认为库内有副本而删掉原件，最终两边都不存在。
+                // 界面显示成功，实际一个都没入库。已经入库的条目不算失败。
+                if (importedCount.get() == 0) failedCount.incrementAndGet()
+                // 副本可能已被回滚，同取消路径：不能凭这份列表删原件
                 deletableOriginals.clear()
             } finally {
                 passwordChars?.let { java.util.Arrays.fill(it, '0') }
@@ -383,7 +400,7 @@ object IngestionEngine {
                 CabinetManager.triggerRefresh()
             }
             IngestionSummary(
-                imported = importedCount,
+                imported = importedCount.get(),
                 skipped = skippedCount.get(),
                 failed = failedCount.get(),
                 deletableUris = deletableOriginals.toList(),
@@ -507,11 +524,11 @@ object IngestionEngine {
     }
 
     /**
-     * 批次入库成功后，把本批次占位的账本键统一置为 IMPORTED。
+     * 一个单元入库成功后，把它占位的账本键置为 IMPORTED。
      *
      * 逐条失败只记日志：账本的作用是避免重复处理同一文件，个别行更新失败最多让对应源文件
      * 在下一轮被重新检查一次（幂等，文件按 UUID 命名，不会重复入库），
-     * 不能因这个收尾动作把已入库的整批结果回报成失败。
+     * 不能因这个收尾动作把已入库的结果回报成失败。
      */
     private suspend fun markJobKeysImported(
         dao: TakeoverJobDao?,
@@ -529,24 +546,155 @@ object IngestionEngine {
     }
 
     /**
-     * 回滚本批次占位的账本键，在批次级取消或失败时调用。
+     * 把一个逻辑单元（普通文件或一整组分卷）写进数据库。
      *
-     * 此时磁盘副本已被 [shredEntities] 删除，库中无对应行；账本若停在占位状态，
-     * 接管服务会把它当成已处理而永久跳过。删除记录即可让下一次扫描重新走完整流程。
+     * ### 为什么入库以「单元」为粒度、而且是逐个的
+     * 库里只认已落盘完成的东西：一个 URI 的字节全部写完、条目全部解出，才 upsert。
+     * 于是用户在导入过程中就能看到「导进去一个、库里出现一个」，
+     * 而不是等到整批结束才一次性冒出来 —— 中途失败一个，其余已完成的也不会白导。
+     *
+     * 指纹在 [CabinetManager.digestFileToEntity] 写盘那一遍就算好了，
+     * 这里写进库的 `contentHash` 已经是最终值，此后完整性校验不会出现
+     * 「刚导入的文件指纹对不上」这种中间态。
+     *
+     * @return true 表示行确实写进库了；false 表示写库失败（调用方负责回滚副本）
      */
-    private suspend fun rollbackJobKeys(
-        dao: TakeoverJobDao?,
-        keys: Collection<String>,
+    private suspend fun commitEntities(
+        context: Context,
+        fileDao: FileDao,
+        entities: List<FileEntity>,
+    ): Boolean =
+        try {
+            fileDao.upsertAllLocked(entities)
+            // 预先算好图片感知指纹：只计算、不比对，不触发查重。
+            // 放在入库之后：即使预热失败（OOM、解码失败），文件本身也已经可用。
+            FingerprintWarmer.warm(context, entities)
+            // 每落库一个单元就通知一次列表刷新：界面据此把新文件立刻画出来
+            CabinetManager.triggerRefresh()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PjmLogger.e(TAG, "写库失败（" + entities.size + " 个条目）: " + e.javaClass.simpleName, e)
+            false
+        }
+
+    /** 分卷集合里的一组成员：按卷序排好的「卷号 → URI」 */
+    private class SplitUnit(
+        val group: SplitArchiveSet.Group,
+        val parts: List<Pair<Int, Uri>>,
+        val displayName: String,
     ) {
-        if (dao == null || keys.isEmpty()) return
-        // 必须用 NonCancellable：本段从取消路径调用，协程已是取消状态，
-        // 直接访问数据库会立刻抛 CancellationException，回滚等于没有执行
-        withContext(NonCancellable) {
-            keys.forEach { key ->
-                runCatching { dao.deleteByUri(key) }
-                    .onFailure { PjmLogger.w(TAG, "账本占位回滚失败（该文件可能被跳过一轮）: $key", it) }
+        /** 首卷那一路负责整组，其余卷的协程直接退出 */
+        val leaderUri: Uri get() = parts.first().second
+    }
+
+    /** 一整组分卷的入库结果 */
+    private class SplitUnitResult(
+        val entities: List<FileEntity>,
+        val failed: Int,
+        val deletableUris: List<Uri>,
+    )
+
+    /**
+     * 把用户一起选中的分卷压缩包识别成若干整组。
+     *
+     * 只有**卷号从首卷起连续、末卷在场**的组合才会被分组（见 [SplitArchiveSet.groups]）；
+     * 缺卷时一组都拼不出来，此时分组会退化成「每卷按普通文件入库」——
+     * 用户选中的文件至少都还在，而不是被这里静默丢掉。
+     *
+     * @return URI → 所属组。组内每一卷都指向同一个 [SplitUnit]
+     */
+    private fun planSplitUnits(
+        context: Context,
+        uris: List<Uri>,
+    ): Map<Uri, SplitUnit> {
+        if (uris.size < 2) return emptyMap()
+        // 名字要一次问全：分组是**跨文件**的判断，逐卷各问一次会拿到不完整的视角
+        val names =
+            uris.map { uri ->
+                runCatching { FileUtils.getFileName(context, uri) }.getOrDefault("")
+            }
+        if (names.any { it.isEmpty() }) return emptyMap()
+        val groups = SplitArchiveSet.groups(names).filter { it.complete }
+        if (groups.isEmpty()) return emptyMap()
+        val result = HashMap<Uri, SplitUnit>()
+        groups.forEach { group ->
+            val parts = group.members.mapIndexed { i, member -> group.indexes[i] to uris[member] }
+            val display =
+                when (group.style) {
+                    SplitArchiveSet.Style.NUMERIC_SUFFIX -> group.base
+                    SplitArchiveSet.Style.PKZIP_SPAN -> group.base + ".zip"
+                    SplitArchiveSet.Style.RAR_PART -> group.base + ".rar"
+                }
+            val unit = SplitUnit(group = group, parts = parts, displayName = display)
+            parts.forEach { (_, uri) -> result[uri] = unit }
+        }
+        return result
+    }
+
+    /**
+     * 拼接并解压一整组分卷。
+     *
+     * 解不开时**不丢文件**：回滚已解出的半成品，再把每一卷按普通文件入库。
+     * 这与普通压缩包解压失败的处理口径一致（[R.string.status_archive_failed]）。
+     */
+    private suspend fun ingestSplitUnit(
+        context: Context,
+        unit: SplitUnit,
+        fileDao: FileDao,
+        onStatus: (String) -> Unit,
+        onProgress: (Long) -> Unit,
+    ): SplitUnitResult {
+        val entities = mutableListOf<FileEntity>()
+        val failed = AtomicInteger(0)
+        val partUris = unit.parts.map { it.second }
+        onStatus(context.getString(R.string.status_joining_volumes, unit.displayName))
+        val outcome =
+            SplitArchiveReader.extract(
+                context = context,
+                group = unit.group,
+                parts = unit.parts,
+                onStatus = onStatus,
+                onProgress = onProgress,
+            ) { entryName, inputStream ->
+                processRecursiveStream(
+                    context,
+                    entryName.substringAfterLast('/'),
+                    inputStream,
+                    entities,
+                    fileDao,
+                    onStatus,
+                    failed,
+                    1,
+                )
+            }
+        if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED) {
+            return SplitUnitResult(entities, failed.get(), partUris)
+        }
+        shredEntities(context, entities)
+        entities.clear()
+        if (outcome == SevenZipUtils.ExtractOutcome.FAILED) {
+            failed.incrementAndGet()
+            onStatus(context.getString(R.string.status_archive_failed, unit.displayName))
+        }
+        partUris.forEach { partUri ->
+            val partName = runCatching { FileUtils.getFileName(context, partUri) }.getOrDefault("volume")
+            onStatus(context.getString(R.string.status_ingesting_file, partName))
+            context.contentResolver.openInputStream(partUri)?.use { input ->
+                processRecursiveStream(
+                    context,
+                    partName,
+                    ProgressInputStream(input) { onProgress(it) },
+                    entities,
+                    fileDao,
+                    onStatus,
+                    failed,
+                    0,
+                )
             }
         }
+        return SplitUnitResult(entities, failed.get(), partUris)
     }
 
     /**

@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import kotlinx.coroutines.delay
 
 /**
@@ -66,8 +67,8 @@ data class PjmNotice(
     val detail: String? = null,
     val tone: PjmNoticeTone = PjmNoticeTone.Info,
     val icon: ImageVector? = null,
-    /** 停留时长；0 表示需要用户手动关闭 */
-    val durationMs: Long = 3200L,
+    /** 停留时长；0 表示需要用户手动关闭。默认值由 [AppNoticeBus.NORMAL_DURATION_MS] 统一给出 */
+    val durationMs: Long = AppNoticeBus.NORMAL_DURATION_MS,
 )
 
 /**

@@ -34,6 +34,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
@@ -49,8 +50,12 @@ import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** 「索引与磁盘不一致」复核间隔：给落库与列表刷新留出收尾时间 */
+private const val IS_INDEX_CHECK_RETRY_MS = 1200L
 
 /**
  * 单个分类下的文件库页面：浏览、多选批处理与视图切换。
@@ -149,9 +154,26 @@ internal fun FileViewerScreen(
     // 索引与磁盘不一致（分类显示不全）时给出提示与重建入口（#234）
     var indexOutOfSync by remember(category) { mutableStateOf(false) }
     var rebuildingIndex by remember(category) { mutableStateOf(false) }
-    LaunchedEffect(category) {
+    // 「索引与磁盘不一致」是一个**诊断结论**，不是实时读数：导入时文件先落盘、
+    // 索引随后才逐条写入，两者条数天然会短暂不等。这时候弹出「可能没有显示全部文件」，
+    // 等于在用户正在导入的过程中报一个假故障 —— 而它本身就说明「每导入一个应该立刻出现」。
+    // 所以只在没有操作在跑、并且复核一次仍然不符时才下结论。
+    val activeTasks by CabinetTasks.activeTasks.collectAsStateWithLifecycle()
+    val operationsRunning = activeTasks.any { it.isActive } || CabinetTasks.isOperationActive
+    LaunchedEffect(category, sizeMin, sizeMax, operationsRunning) {
         // 只在不带大小筛选时判断：筛选后的列表条数与磁盘条数本来就不相等
         if (sizeMin != null || sizeMax != null) return@LaunchedEffect
+        if (operationsRunning) {
+            // 有任务在跑：先撤掉上一次的结论，等任务结束（operationsRunning 变 false）再复核
+            indexOutOfSync = false
+            return@LaunchedEffect
+        }
+        if (!fileViewModel.isIndexOutOfSync(category)) {
+            indexOutOfSync = false
+            return@LaunchedEffect
+        }
+        // 仍然不符：给落库/刷新留出一点时间再复核一次，把「刚收尾」的瞬态排除掉
+        delay(IS_INDEX_CHECK_RETRY_MS)
         indexOutOfSync = fileViewModel.isIndexOutOfSync(category)
     }
     // 真正需要实体时（分享/导出/删除/重命名）再按当前列表解析；卡片判定直接用 selected.contains（O(1)）

@@ -39,6 +39,7 @@
     <string name="status_updating_index">正在更新索引…</string>
     <string name="status_all_tasks_complete">任务全部完成</string>
     <string name="status_extracting">正在解压: %1$s</string>
+    <string name="status_joining_volumes">正在合并分卷: %1$s</string>
     <string name="status_extract_complete">提取完成：%1$d 个文件已入库</string>
     <string name="status_extract_partial">提取部分完成：成功 %1$d 个，失败 %2$d 个（失败条目未入库）</string>
     <string name="error_extract_failed">提取失败：%1$s</string>

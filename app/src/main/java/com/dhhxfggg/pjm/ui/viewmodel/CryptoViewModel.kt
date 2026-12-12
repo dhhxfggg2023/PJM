@@ -125,7 +125,7 @@ class CryptoViewModel
                                                         result.failed,
                                                     ),
                                                 tone = AppNoticeBus.Tone.Warning,
-                                                durationMs = 4200L,
+                                                durationMs = AppNoticeBus.WARNING_DURATION_MS,
                                             ),
                                         )
                                     } else {
@@ -165,7 +165,7 @@ class CryptoViewModel
                                             result.passwordLength,
                                         ),
                                     tone = AppNoticeBus.Tone.Info,
-                                    durationMs = 4200L,
+                                    durationMs = AppNoticeBus.WARNING_DURATION_MS,
                                     priority = AppNoticeBus.Priority.Important,
                                 ),
                             )

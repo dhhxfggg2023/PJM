@@ -1,9 +1,13 @@
 package com.dhhxfggg.pjm.ui.component
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -17,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -29,8 +34,12 @@ import com.composables.icons.lucide.CircleCheck
 import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.PjmMotion
 import com.dhhxfggg.pjm.ui.theme.fileIconForExtension
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
+
+/** 按下时的缩放：只缩 3%，多了会像整格在抖 */
+private const val PRESS_SCALE = 0.97f
 
 /**
  * 资源柜中的单个文件卡片。
@@ -55,6 +64,22 @@ fun FileCard(
 
     val icon = remember(fileEntity.extension, iconPack) { fileIconForExtension(fileEntity.extension, iconPack) }
 
+    // 按下时轻微缩小：点文件到查看器打开之间有解码/加载的空档，
+    // 没有按压反馈时这几十毫秒会被感知成「点了没反应」。
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by
+        animateFloatAsState(
+            targetValue = if (pressed) PRESS_SCALE else 1f,
+            animationSpec = PjmMotion.expressive(),
+            label = "file-card-press",
+        )
+    val pressModifier =
+        Modifier.graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
+
     if (imageOnly) {
         // 格子越小圆角越小：6 列时一格才 50dp 上下，用 12dp 圆角看着就是个圆
         val shape =
@@ -75,12 +100,18 @@ fun FileCard(
             modifier =
                 modifier
                     .fillMaxWidth()
+                    .then(pressModifier)
                     .clip(shape)
                     // 网格统一用主题实色底：有封面就铺满，没有就露出下面同色底的图标，
                     // 避免壁纸透上来把音频、文本格冲成半透明。
                     .background(MaterialTheme.colorScheme.secondaryContainer)
                     .then(selectionBorder)
-                    .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    .combinedClickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
                     // 缩略图与图标的 contentDescription 都置空，避免逐格重复播报；
                     // 由根 Box 提供完整描述，选中态交给 selected 语义表达。
                     .semantics {
@@ -129,7 +160,10 @@ fun FileCard(
         modifier =
             modifier
                 .fillMaxWidth()
+                .then(pressModifier)
                 .combinedClickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
                     onClick = onClick,
                     onLongClick = onLongClick,
                 ),

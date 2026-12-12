@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -271,6 +272,19 @@ internal fun AudioViewer(
     // 这里只保留「显示剩余时间」与「设置定时」两件事。
 
     val iconPack = rememberIconPack()
+    // 整页配色跟随应用主题，与阅读器、其它查看器同一套口径。
+    //
+    // 以前这里是**无条件** Color.Black 底 + 白色文字：用户在浅色主题下点开一首歌，
+    // 会突然跳进一个全黑页面，返回又跳回浅色 —— 与「查看器跟随主题」那次修复是同一类问题，
+    // 只是音频页当时漏掉了（它自己画了一套 chrome）。
+    //
+    // 深色主题仍保留「模糊封面 + 黑底」的沉浸感；浅色主题用主题底色，
+    // 封面只作为卡片出现，不再铺满整页（浅底上压一层黑模糊会糊掉文字对比度）。
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val pageBackground = if (isDark) Color.Black else scheme.background
+    val contentColor = if (isDark) Color.White else scheme.onSurface
+    val subtleColor = contentColor.copy(alpha = 0.65f)
     val backdrop = info?.artwork
     // 封面位图与压暗渐变只在封面变化时重建：每次重组都 asImageBitmap() 并新建 Brush 是纯开销
     val backdropBitmap = remember(backdrop) { backdrop?.asImageBitmap() }
@@ -284,9 +298,9 @@ internal fun AudioViewer(
                 ),
             )
         }
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(pageBackground)) {
         // 封面做整页背景：高斯模糊（API 31+）+ 纵向压暗，Poweramp 那种感觉
-        if (backdropBitmap != null) {
+        if (isDark && backdropBitmap != null) {
             Image(
                 bitmap = backdropBitmap,
                 contentDescription = null,
@@ -316,7 +330,7 @@ internal fun AudioViewer(
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFF17171A))
+                        .background(scheme.surfaceVariant)
                         // 点封面 = 打开播放列表（不额外占按钮位）
                         .pointerInput(Unit) { detectTapGestures { showPlaylist = true } }
                         // 上下滑切上/下一首：图片、视频、音频三个查看器统一"上下翻页"
@@ -347,7 +361,7 @@ internal fun AudioViewer(
                     Icon(
                         imageVector = iconPack.fileAudio,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.45f),
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier.size(120.dp),
                     )
                 }
@@ -355,7 +369,7 @@ internal fun AudioViewer(
             Spacer(Modifier.height(28.dp))
             Text(
                 text = info?.title?.takeIf { it.isNotBlank() } ?: title,
-                color = Color.White,
+                color = contentColor,
                 style = MaterialTheme.typography.headlineSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -367,7 +381,7 @@ internal fun AudioViewer(
                         .filter { it.isNotBlank() }
                         .joinToString(" · ")
                         .ifBlank { stringResource(R.string.audio_default_title) },
-                color = Color.White.copy(alpha = 0.6f),
+                color = subtleColor,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -375,7 +389,7 @@ internal fun AudioViewer(
             Spacer(Modifier.weight(1f))
             // 进度条 + 时间文本单独成叶子：只有它读每 500ms 变的 progress，
             // 整屏（封面 Image / blur(56.dp) / 渐变底 / 按钮行）不会跟着一起重组。
-            AudioProgressLeaf(progress = progress, controller = controller)
+            AudioProgressLeaf(progress = progress, controller = controller, textColor = subtleColor)
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -398,7 +412,7 @@ internal fun AudioViewer(
                         },
                         tint =
                             if (playMode == PlayMode.SEQUENTIAL) {
-                                Color.White.copy(alpha = 0.6f)
+                                subtleColor
                             } else {
                                 MaterialTheme.colorScheme.primary
                             },
@@ -406,7 +420,7 @@ internal fun AudioViewer(
                     // 大字号下模式名可能变长，限一行省略，避免把控制条撑破
                     Text(
                         stringResource(playModeLabelRes(playMode)),
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = subtleColor,
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -416,7 +430,7 @@ internal fun AudioViewer(
                     icon = Lucide.SkipBack,
                     contentDescription = stringResource(R.string.cd_previous),
                     onClick = { controller?.seekToPreviousMediaItem() },
-                    tint = Color.White,
+                    tint = contentColor,
                     iconSize = 32.dp,
                 )
                 AudioPlayPauseButton(progress = progress, controller = controller)
@@ -424,7 +438,7 @@ internal fun AudioViewer(
                     icon = Lucide.SkipForward,
                     contentDescription = stringResource(R.string.cd_next),
                     onClick = { controller?.seekToNextMediaItem() },
-                    tint = Color.White,
+                    tint = contentColor,
                     iconSize = 32.dp,
                 )
                 // 队列入口：音频播放器不再有倍速按钮，这里补回一个同样大小的占位，
@@ -433,7 +447,7 @@ internal fun AudioViewer(
                     icon = Lucide.ListMusic,
                     contentDescription = stringResource(R.string.playlist_title, queue.size),
                     onClick = { showPlaylist = true },
-                    tint = Color.White.copy(alpha = 0.6f),
+                    tint = subtleColor,
                     iconSize = 24.dp,
                 )
             }
@@ -506,7 +520,16 @@ internal fun AudioViewer(
                 }
             }
         }
-        ViewerTopBar(title = "", onBack = onBack, modifier = Modifier.align(Alignment.TopCenter))
+        // 顶栏与其它页面同一个组件：以前这里用的是查表器专用的 ViewerTopBar
+        // （黑色半透明浮层 + 写死白字），浅色主题下是一条黑边压在浅色页面上。
+        // 底色透明、前景色跟随主题，压在页面背景上不会形成另一层色块。
+        PjmTopBar(
+            title = "",
+            onBack = onBack,
+            containerColor = Color.Transparent,
+            contentColor = contentColor,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
         // 播放列表：整个音频分类都在队列里，点任意一首就切过去。
         //
         // 整页覆盖而不是底部浮层：浮层只露出下面一小截内容，列表稍长就要在
@@ -603,6 +626,7 @@ internal fun AudioViewer(
 internal fun AudioProgressLeaf(
     progress: PlayerProgressState,
     controller: MediaController?,
+    textColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
         PlayerProgressBar(
@@ -632,7 +656,7 @@ internal fun AudioProgressLeaf(
         }
     }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(formatPlaybackTime(progress.shownPositionMs), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
-        Text(formatPlaybackTime(progress.durationMs), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+        Text(formatPlaybackTime(progress.shownPositionMs), color = textColor, fontSize = 11.sp)
+        Text(formatPlaybackTime(progress.durationMs), color = textColor, fontSize = 11.sp)
     }
 }

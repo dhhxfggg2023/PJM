@@ -10,6 +10,7 @@ import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException
 import org.apache.commons.compress.archivers.zip.ZipFile
+import org.apache.commons.compress.archivers.zip.ZipSplitReadOnlySeekableByteChannel
 import java.io.File
 import java.io.InputStream
 import java.nio.channels.FileChannel
@@ -33,6 +34,34 @@ object SevenZipUtils {
     class EncryptedArchiveException(
         val fileName: String,
     ) : Exception()
+
+    /**
+     * 解压通道。
+     *
+     * 单独列出来是因为**分卷**要按格式决定怎么拼：
+     * zip / 7z 的分卷是「字节连起来就是原文件」，rar 的分卷每卷带独立卷头，
+     * 只能交给 junrar 按卷名一巻一巻读。把格式当成显式参数，
+     * 就不会出现「分卷拼接方式」和「扩展名猜测」两处各判一次的情况。
+     */
+    enum class ArchiveFormat {
+        ZIP,
+        SEVEN_Z,
+        RAR,
+    }
+
+    /**
+     * 按扩展名选通道。
+     *
+     * 认不出的一律走 zip：这是历史行为（`.tar`、`.gz` 这类也走 zip 通道，
+     * 由 commons-compress 自己判成「不是压缩包」）。不要在这里改成更「聪明」的猜测 ——
+     * 那会让既有分类结果发生位移。
+     */
+    internal fun formatOf(fileName: String): ArchiveFormat =
+        when (FileUtils.getFileExtension(fileName)) {
+            "7z" -> ArchiveFormat.SEVEN_Z
+            "rar" -> ArchiveFormat.RAR
+            else -> ArchiveFormat.ZIP
+        }
 
     class InsufficientStorageException(
         context: Context,
@@ -104,27 +133,39 @@ object SevenZipUtils {
                 // 关闭顺序固定：ZipFile 或 SevenZFile 先关 channel，再由 fis 自己关（幂等），最后 pfd 关 fd。
                 java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
                     val channel = fis.channel
-                    val lowerName = fileName.lowercase()
-                    when {
-                        lowerName.endsWith(".7z") -> {
-                            // 7z 也要做空间预检（#47）：
-                            // 只有 zip 有 precheckZip（膨胀比 + 空间），
-                            // 一个高压缩比的 7z 可以把 filesDir 写满。
-                            precheckExpansionRatio(appContext, channel.size())
-                            extract7z(appContext, channel, localPassword, fileName, onStatus, onProgress, countingEntry)
+                    val format = formatOf(fileName)
+                    if (format == ArchiveFormat.RAR) {
+                        // RAR 必须整包落临时文件（junrar 只接受 File），
+                        // 但**临时文件要放在 filesDir 而不是 cacheDir**（#50）：
+                        // cacheDir 与 filesDir 在同一卷上，2GB 的包等于双倍磁盘占用，
+                        // 而 filesDir 是资源柜所在目录、必然有足够空间装下这个包。
+                        processWithTempFile(appContext, uri, fileName, inCabinetDir = true) { tempFile ->
+                            dispatch(
+                                appContext,
+                                channel,
+                                tempFile.length(),
+                                tempFile,
+                                format,
+                                localPassword,
+                                fileName,
+                                onStatus,
+                                onProgress,
+                                countingEntry,
+                            )
                         }
-                        lowerName.endsWith(".rar") -> {
-                            // RAR 必须整包落临时文件（junrar 只接受 File），
-                            // 但**临时文件要放在 filesDir 而不是 cacheDir**（#50）：
-                            // cacheDir 与 filesDir 在同一卷上，2GB 的包等于双倍磁盘占用，
-                            // 而 filesDir 是资源柜所在目录、必然有足够空间装下这个包。
-                            processWithTempFile(appContext, uri, fileName, inCabinetDir = true) { tempFile ->
-                                // RAR 同样先按体积做膨胀比预检（#47）
-                                precheckExpansionRatio(appContext, tempFile.length())
-                                extractRar(appContext, tempFile, localPassword, fileName, onStatus, countingEntry)
-                            }
-                        }
-                        else -> extractZip(appContext, channel, localPassword, fileName, onStatus, onProgress, countingEntry)
+                    } else {
+                        dispatch(
+                            appContext,
+                            channel,
+                            channel.size(),
+                            null,
+                            format,
+                            localPassword,
+                            fileName,
+                            onStatus,
+                            onProgress,
+                            countingEntry,
+                        )
                     }
                     ExtractOutcome.EXTRACTED
                 }
@@ -158,6 +199,151 @@ object SevenZipUtils {
     }
 
     /**
+     * 按格式分派到具体通道。
+     *
+     * @param archiveSize 压缩包总体积（rar 传临时文件长度），用于空间/膨胀比预检
+     * @param rarFile rar 通道必须拿得到落盘的整包；其它格式传 null
+     */
+    private suspend fun dispatch(
+        context: Context,
+        channel: FileChannel,
+        archiveSize: Long,
+        rarFile: File?,
+        format: ArchiveFormat,
+        password: CharArray?,
+        fileName: String,
+        onStatus: (String) -> Unit,
+        onProgress: (Long) -> Unit,
+        onEntry: suspend (String, InputStream) -> Unit,
+    ) {
+        when (format) {
+            ArchiveFormat.SEVEN_Z -> {
+                // 7z 也要做空间预检（#47）：
+                // 只有 zip 有 precheckZip（膨胀比 + 空间），
+                // 一个高压缩比的 7z 可以把 filesDir 写满。
+                precheckExpansionRatio(context, archiveSize)
+                extract7z(context, channel, password, fileName, onStatus, onProgress, onEntry)
+            }
+            ArchiveFormat.RAR -> {
+                val file = rarFile ?: throw NotAnArchiveException("RAR 需要先落临时文件: $fileName")
+                precheckExpansionRatio(context, file.length())
+                extractRar(context, file, password, fileName, onStatus, onEntry)
+            }
+            ArchiveFormat.ZIP -> extractZip(context, channel, password, fileName, onStatus, onProgress, onEntry)
+        }
+    }
+
+    /**
+     * 解压一个**已经在磁盘上**的压缩包文件。
+     *
+     * 与 [extractArchive] 的区别只有「字节从哪来」：分卷拼接出来的临时文件没有可用的
+     * content URI（它由本应用自己造，不需要也不该经过 provider），所以单开这一条入口。
+     * 分类规则（[classifyFailure] / 加密包识别）与 URI 路径完全共用。
+     */
+    suspend fun extractArchiveFile(
+        context: Context,
+        file: File,
+        displayName: String,
+        format: ArchiveFormat,
+        password: CharArray? = null,
+        onStatus: (String) -> Unit = {},
+        onProgress: (Long) -> Unit = {},
+        onEntry: suspend (String, InputStream) -> Unit,
+    ): ExtractOutcome {
+        val appContext = context.applicationContext
+        val localPassword = password?.copyOf()
+        var extractedEntries = 0
+        val countingEntry: suspend (String, InputStream) -> Unit = { name, stream ->
+            onEntry(name, stream)
+            extractedEntries++
+        }
+        return try {
+            java.io.FileInputStream(file).use { fis ->
+                dispatch(
+                    appContext,
+                    fis.channel,
+                    file.length(),
+                    file,
+                    format,
+                    localPassword,
+                    displayName,
+                    onStatus,
+                    onProgress,
+                    countingEntry,
+                )
+            }
+            ExtractOutcome.EXTRACTED
+        } catch (e: EncryptedArchiveException) {
+            throw e
+        } catch (e: Exception) {
+            coroutineContext.ensureActive()
+            PjmLogger.e(TAG, "解压失败（本地文件）: $displayName", e)
+            classifyFailure(extractedEntries, looksLikeArchiveFile(file))
+        } finally {
+            localPassword?.let { Arrays.fill(it, '0') }
+        }
+    }
+
+    /**
+     * 解压 PKZIP 分卷（`X.z01` + `X.z02` + … + `X.zip`）。
+     *
+     * ### 为什么不能像 `.zip.001` 那样直接拼接
+     * PKZIP 分卷每卷首部带「分卷签名」，中央目录里的偏移量是**相对本卷**的。
+     * 把字节首尾相接会让后续卷里每个条目的偏移都错位 —— 目录能读、内容全错。
+     * 所以只能交给 commons-compress 的 `ZipSplitReadOnlySeekableByteChannel`，
+     * 它按卷号分别定位，`ZipFile` 见到这个通道类型才会按分卷口径解析偏移。
+     *
+     * ### 为什么整段包在 `catch (Throwable)`
+     * 这个类（连同它的父类）声明了 `java.nio.file.Path` 类型的静态字段，
+     * 而 `java.nio.file` 在 API 24/25 上不存在：类一加载就抛 `NoClassDefFoundError`。
+     * 那是 `Error` 而不是 `Exception`，只 catch Exception 会让应用直接崩。
+     * 分卷是低频输入，这里宁可退化成「按普通文件入库」也不能闪退。
+     *
+     * @param segments 按卷序排列的各卷（末卷为 `.zip`）
+     */
+    suspend fun extractZipSegments(
+        context: Context,
+        segments: List<File>,
+        displayName: String,
+        onStatus: (String) -> Unit = {},
+        onProgress: (Long) -> Unit = {},
+        onEntry: suspend (String, InputStream) -> Unit,
+    ): ExtractOutcome {
+        require(segments.isNotEmpty()) { "分卷至少一卷" }
+        val appContext = context.applicationContext
+        var extractedEntries = 0
+        val countingEntry: suspend (String, InputStream) -> Unit = { name, stream ->
+            onEntry(name, stream)
+            extractedEntries++
+        }
+        val opened = mutableListOf<java.io.FileInputStream>()
+        return try {
+            val channels =
+                segments.map { seg ->
+                    val stream = java.io.FileInputStream(seg)
+                    opened.add(stream)
+                    stream.channel
+                }
+            val channel = ZipSplitReadOnlySeekableByteChannel(channels)
+            precheckExpansionRatio(appContext, channel.size())
+            ZipFile(channel, null, null, true).use { zipFile ->
+                readZipEntries(appContext, zipFile, onStatus, onProgress, countingEntry)
+            }
+            ExtractOutcome.EXTRACTED
+        } catch (e: EncryptedArchiveException) {
+            throw e
+        } catch (e: Throwable) {
+            coroutineContext.ensureActive()
+            PjmLogger.e(TAG, "分卷 zip 解压失败: $displayName", e as? Exception)
+            // 分卷本身标明了是 zip：解不开属于失败，不能悄悄当作「不是压缩包」——
+            // 那会让调用方把用户选中的几卷当成普通文件收进库里，而用户以为解压过了。
+            classifyFailure(extractedEntries, true)
+        } finally {
+            opened.forEach { runCatching { it.close() } }
+        }
+    }
+
+    /**
      * 这些魔数说明「它确实是压缩包」—— 只是可能已经损坏/截断。
      *
      * 为什么要看魔数而不是看异常措辞：commons-compress 1.27 的 ZipFile 在构造阶段就把
@@ -170,32 +356,57 @@ object SevenZipUtils {
      * 判据简单且不可伪造：文件头命中这些签名 = 是压缩包格式，损坏就该报失败；
      * 不命中 = 名字像压缩包但内容是别的东西，允许回退成普通文件入库。
      */
-    private val ARCHIVE_MAGIC_SIGNATURES:
-        List<ByteArray> =
-        listOf(
+    private val ARCHIVE_MAGIC: Map<ArchiveFormat, List<ByteArray>> =
+        linkedMapOf(
             // ZIP：本地文件头、空归档、跨磁盘片段
-            byteArrayOf(0x50, 0x4B, 0x03, 0x04),
-            byteArrayOf(0x50, 0x4B, 0x05, 0x06),
-            byteArrayOf(0x50, 0x4B, 0x07, 0x08),
+            ArchiveFormat.ZIP to
+                listOf(
+                    byteArrayOf(0x50, 0x4B, 0x03, 0x04),
+                    byteArrayOf(0x50, 0x4B, 0x05, 0x06),
+                    byteArrayOf(0x50, 0x4B, 0x07, 0x08),
+                ),
             // 7z：'7z' + 0xBC 0xAF 0x27 0x1C
-            byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C),
+            ArchiveFormat.SEVEN_Z to listOf(byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C)),
             // RAR4 / RAR5
-            byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07),
-            byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00),
+            ArchiveFormat.RAR to
+                listOf(
+                    byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07),
+                    byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00),
+                ),
         )
 
-    /** 读 URI 头部若干字节，判断它是否具有某种压缩包格式的魔数 */
-    private fun looksLikeArchive(
-        context: Context,
-        uri: Uri,
-    ): Boolean {
+    private val ARCHIVE_MAGIC_SIGNATURES: List<ByteArray> = ARCHIVE_MAGIC.values.flatten()
+
+    /** 头部字节是否命中某个签名 */
+    private fun matchesSignature(
+        head: ByteArray,
+        read: Int,
+        sig: ByteArray,
+    ): Boolean = read >= sig.size && sig.indices.all { head[it] == sig[it] }
+
+    /**
+     * 按文件头魔数判断格式。
+     *
+     * 分卷压缩包的内层扩展名可能根本不存在（`电影.001`），
+     * 也可能与内容不符（有人把 7z 改名成 `.zip.001`）。魔数是唯一可信的判据。
+     *
+     * @param head 已读到的头部字节
+     * @param read 实际读到的字节数（管道流常见短读）
+     */
+    internal fun sniffFormat(
+        head: ByteArray,
+        read: Int = head.size,
+    ): ArchiveFormat? =
+        ARCHIVE_MAGIC.entries
+            .firstOrNull { (_, sigs) -> sigs.any { matchesSignature(head, read, it) } }
+            ?.key
+
+    /** 读文件头若干字节；读不到时返回 0 */
+    private fun readHead(open: () -> InputStream?): Pair<ByteArray, Int> {
         val head = ByteArray(8)
-        // 必须循环读到 8 字节或 EOF：ContentProvider / 管道流常见短读，
-        // 只 read 一次时首读可能只有 4 字节，7z（6 字节）和 RAR5（8 字节）会被漏判，
-        // 于是「截断的 7z」又回到「不是压缩包」的静默降级路径。
         val read =
             try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
+                open()?.use { stream ->
                     var total = 0
                     while (total < head.size) {
                         val n = stream.read(head, total, head.size - total)
@@ -207,10 +418,41 @@ object SevenZipUtils {
             } catch (_: Exception) {
                 0
             }
+        return head to read
+    }
+
+    /** 读 URI 头部若干字节，判断它是否具有某种压缩包格式的魔数 */
+    private fun looksLikeArchive(
+        context: Context,
+        uri: Uri,
+    ): Boolean {
+        // 必须循环读到 8 字节或 EOF：ContentProvider / 管道流常见短读，
+        // 只 read 一次时首读可能只有 4 字节，7z（6 字节）和 RAR5（8 字节）会被漏判，
+        // 于是「截断的 7z」又回到「不是压缩包」的静默降级路径。
+        val (head, read) = readHead { context.contentResolver.openInputStream(uri) }
         if (read <= 0) return false
-        return ARCHIVE_MAGIC_SIGNATURES.any { sig ->
-            read >= sig.size && sig.indices.all { head[it] == sig[it] }
-        }
+        return ARCHIVE_MAGIC_SIGNATURES.any { matchesSignature(head, read, it) }
+    }
+
+    /** 同上，用于已经落盘的压缩包 */
+    private fun looksLikeArchiveFile(file: File): Boolean {
+        val (head, read) = readHead { java.io.FileInputStream(file) }
+        if (read <= 0) return false
+        return ARCHIVE_MAGIC_SIGNATURES.any { matchesSignature(head, read, it) }
+    }
+
+    /**
+     * 读一个已落盘文件的头部判断格式。
+     *
+     * 给分卷拼接用：`电影.001` 这种没有内层扩展名的分卷，拼出来的文件该按哪种格式解，
+     * 只能由首卷魔数决定。
+     *
+     * @return null 表示头部不是任何已知压缩包格式
+     */
+    internal fun sniffFormatOfFile(file: File): ArchiveFormat? {
+        val (head, read) = readHead { java.io.FileInputStream(file) }
+        if (read <= 0) return null
+        return sniffFormat(head, read)
     }
 
     /**
@@ -432,54 +674,72 @@ object SevenZipUtils {
         try {
             ZipFile(channel, null, null, true).use { zipFile ->
                 precheckZip(context, zipFile, channel.size())
-                val entries = zipFile.entries
-                while (entries.hasMoreElements()) {
-                    coroutineContext.ensureActive()
-                    val entry = entries.nextElement()
-                    if (!entry.isDirectory) {
-                        zipFile.getInputStream(entry).use { input ->
-                            onStatus(context.getString(R.string.status_extracting, entry.name))
-                            val crc = java.util.zip.CRC32()
-                            val verifying =
-                                object : java.io.FilterInputStream(input) {
-                                    override fun read(): Int {
-                                        val b = super.read()
-                                        if (b >= 0) crc.update(b)
-                                        return b
-                                    }
-
-                                    override fun read(
-                                        b: ByteArray,
-                                        off: Int,
-                                        len: Int,
-                                    ): Int {
-                                        val n = super.read(b, off, len)
-                                        if (n > 0) crc.update(b, off, n)
-                                        return n
-                                    }
-                                }
-                            val nonClosing =
-                                object : java.io.FilterInputStream(verifying) {
-                                    override fun close() {}
-                                }
-                            onEntry(entry.name, BatchProgressInputStream(nonClosing, onProgress))
-                            val sink = ByteArray(DEFAULT_SINK_SIZE)
-                            while (nonClosing.read(sink, 0, sink.size) != -1) { }
-                            val expected = entry.crc
-                            if (expected >= 0 && crc.value != expected) {
-                                throw java.util.zip.ZipException(
-                                    "CRC 校验失败（数据已损坏）: " + entry.name +
-                                        " 期望=" + java.lang.Long.toHexString(expected) +
-                                        " 实际=" + java.lang.Long.toHexString(crc.value),
-                                )
-                            }
-                        }
-                    }
-                }
+                readZipEntries(context, zipFile, onStatus, onProgress, onEntry)
             }
         } catch (e: Exception) {
             if (isPasswordError(e)) throw EncryptedArchiveException(fileName)
             throw e
+        }
+    }
+
+    /**
+     * 逐个条目读出 zip 内容并做 CRC 校验。
+     *
+     * 抽成独立函数是为了让「普通 zip」与「PKZIP 分卷」共用同一段条目逻辑：
+     * 分卷那条路径的 `ZipFile` 建在 `ZipSplitReadOnlySeekableByteChannel` 之上，
+     * 但条目遍历、CRC 校验、进度包装必须与普通包一模一样 ——
+     * 复制一份迟早会漂移成「分卷解出来的文件不校验 CRC」。
+     */
+    private suspend fun readZipEntries(
+        context: Context,
+        zipFile: ZipFile,
+        onStatus: (String) -> Unit,
+        onProgress: (Long) -> Unit,
+        onEntry: suspend (String, InputStream) -> Unit,
+    ) {
+        val entries = zipFile.entries
+        while (entries.hasMoreElements()) {
+            coroutineContext.ensureActive()
+            val entry = entries.nextElement()
+            if (!entry.isDirectory) {
+                zipFile.getInputStream(entry).use { input ->
+                    onStatus(context.getString(R.string.status_extracting, entry.name))
+                    val crc = java.util.zip.CRC32()
+                    val verifying =
+                        object : java.io.FilterInputStream(input) {
+                            override fun read(): Int {
+                                val b = super.read()
+                                if (b >= 0) crc.update(b)
+                                return b
+                            }
+
+                            override fun read(
+                                b: ByteArray,
+                                off: Int,
+                                len: Int,
+                            ): Int {
+                                val n = super.read(b, off, len)
+                                if (n > 0) crc.update(b, off, n)
+                                return n
+                            }
+                        }
+                    val nonClosing =
+                        object : java.io.FilterInputStream(verifying) {
+                            override fun close() {}
+                        }
+                    onEntry(entry.name, BatchProgressInputStream(nonClosing, onProgress))
+                    val sink = ByteArray(DEFAULT_SINK_SIZE)
+                    while (nonClosing.read(sink, 0, sink.size) != -1) { }
+                    val expected = entry.crc
+                    if (expected >= 0 && crc.value != expected) {
+                        throw java.util.zip.ZipException(
+                            "CRC 校验失败（数据已损坏）: " + entry.name +
+                                " 期望=" + java.lang.Long.toHexString(expected) +
+                                " 实际=" + java.lang.Long.toHexString(crc.value),
+                        )
+                    }
+                }
+            }
         }
     }
 

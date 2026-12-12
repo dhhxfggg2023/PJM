@@ -157,7 +157,7 @@ internal fun MainActivityRoot(
                             detail = String.format(pattern, event.fileName, event.passwordLength),
                             tone = PjmNoticeTone.Info,
                             icon = Lucide.LockKeyholeOpen,
-                            durationMs = 4200L,
+                            durationMs = AppNoticeBus.WARNING_DURATION_MS,
                         ),
                     )
                 }

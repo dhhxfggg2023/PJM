@@ -58,7 +58,7 @@ object TakeoverNotifications {
                 title = context.getString(R.string.takeover_failure_title),
                 detail = context.getString(R.string.takeover_failure_text, uris.size),
                 tone = AppNoticeBus.Tone.Warning,
-                durationMs = 4500L,
+                durationMs = AppNoticeBus.WARNING_DURATION_MS + 400L,
                 // 带上真实 URI 列表：界面据此提供「重试删除」入口，
                 // 用户点进去能真正重试，而不是只看到一个没有出口的数字。
                 failedUris = uris.map { it.toString() },
@@ -94,7 +94,7 @@ object TakeoverNotifications {
                 title = context.getString(R.string.takeover_permission_restricted_title),
                 detail = context.getString(R.string.takeover_permission_restricted_text),
                 tone = AppNoticeBus.Tone.Warning,
-                durationMs = 5000L,
+                durationMs = AppNoticeBus.WARNING_DURATION_MS + 600L,
             ),
         )
         prefs.edit().putLong(KEY_PERMISSION_NOTICE_AT, now).apply()
@@ -108,7 +108,7 @@ object TakeoverNotifications {
                 title = context.getString(R.string.takeover_query_failed_title),
                 detail = context.getString(R.string.takeover_query_failed_text),
                 tone = AppNoticeBus.Tone.Warning,
-                durationMs = 4500L,
+                durationMs = AppNoticeBus.WARNING_DURATION_MS + 400L,
             ),
         )
         PjmLogger.w(TAG, "已弹出「接管暂时失效」应用内提示")
