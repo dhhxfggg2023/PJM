@@ -223,7 +223,14 @@ private fun CircleAction(
     content: @Composable () -> Unit,
 ) {
     Box(
-        modifier = Modifier.size(TOUCH_SIZE).then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier =
+            Modifier
+                .size(TOUCH_SIZE)
+                // 触摸区必须裁成圆的：`clickable` 画涟漪时用的是自己的边界，
+                // 这里不裁就是一个比方圆更大的**方形**水波 —— 真机反馈
+                // 「点发送按钮周围是方形阴影，像粗制滥造」就是它。
+                .clip(CircleShape)
+                .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Box(
