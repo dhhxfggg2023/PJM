@@ -36,6 +36,9 @@ object FingerprintBackfill {
     /** 每轮最多补多少个：几百 MB 量级的读取，几秒内结束，用户感知不到 */
     private const val BATCH_SIZE = 40
 
+    /** 一次向数据库要多少行：留出「文件已不在磁盘上」被跳过的余量 */
+    private const val PAGE_SIZE = 200
+
     /** 两批之间的间隔：给其他 IO 让出时间片，避免持续占用磁盘 */
     private const val BATCH_INTERVAL_MS = 3_000L
 
@@ -91,6 +94,9 @@ object FingerprintBackfill {
         onFinished: (Int) -> Unit,
     ) {
         var total = 0
+        // 这一轮里「拿不到文件 / 算不出哈希」的条目。它们仍然缺指纹，
+        // 不排除掉的话下一批还会是同样的几十行 —— 那正是原来「一直空转」的来源。
+        val failed = HashSet<String>()
         while (currentCoroutineContext().isActive) {
             // 让位：抽查与补齐都不该和导入、删除抢磁盘
             while (currentCoroutineContext().isActive && CabinetManager.isOperationActive) {
@@ -98,14 +104,23 @@ object FingerprintBackfill {
             }
             if (!currentCoroutineContext().isActive) return
 
-            val batch = nextBatch(fileDao)
+            val batch = nextBatch(fileDao, failed)
             if (batch.isEmpty()) {
                 // 全部补齐：结束本轮。冷启动会再检查一次（通常立刻为空）。
                 if (total > 0) PjmLogger.i(TAG, "指纹补齐完成：本次补上 $total 个")
                 onFinished(total)
                 return
             }
-            total += fillBatch(context, fileDao, batch)
+            val filled = fillBatch(context, fileDao, batch, failed)
+            total += filled
+            if (filled == 0) {
+                // 这一批一条都没补上：剩下的多半是「磁盘上已经没有」的条目。
+                // 继续转只会每 3 秒重读同一批（旧实现就是这样无限空转的），本轮收工，
+                // 下次启动再试 —— 那时文件可能已经被完整性检查清理掉了。
+                PjmLogger.i(TAG, "本轮没有可补的条目（文件可能已不在磁盘上），等下次启动再试")
+                onFinished(total)
+                return
+            }
             CabinetManager.triggerRefresh()
             delay(BATCH_INTERVAL_MS)
         }
@@ -114,41 +129,66 @@ object FingerprintBackfill {
     /**
      * 取下一批缺 MD5 的条目。
      *
-     * 逐分类取而不是一次全库读入：数万条时峰值内存差别很大（同 [CabinetScanner] 的 #66）。
-     * 一旦凑够 [BATCH_SIZE] 就停，避免为了取 40 条把所有分类都读完。
+     * 用定向 SQL + 键集分页，而不是「逐分类整表读进来再筛」：
+     * 后者在四万行的库上每 3 秒分配四万个实体，只为挑 40 行。
+     *
+     * @param failed 本轮已知补不上的条目（磁盘上不存在），跳过它们，避免反复取同一批
      */
-    private suspend fun nextBatch(fileDao: FileDao): List<FileEntity> {
+    private suspend fun nextBatch(
+        fileDao: FileDao,
+        failed: Set<String>,
+    ): List<FileEntity> {
         val out = ArrayList<FileEntity>(BATCH_SIZE)
-        CabinetManager.CATEGORIES.forEach { cat ->
+        var cursor = 0L
+        while (out.size < BATCH_SIZE) {
             currentCoroutineContext().ensureActive()
-            val rows = runCatching { fileDao.getFilesByCategoryOnce(cat) }.getOrElse { emptyList() }
-            rows.forEach { e ->
-                if (out.size >= BATCH_SIZE) return@forEach
-                // 缺 MD5 的判定与完整性校验共用同一规则，避免「补了但仍算未校验」
-                if (!IntegritySweeper.isHashComparable(e.contentHash)) out.add(e)
+            val page =
+                runCatching {
+                    fileDao.getFilesMissingContentHash(
+                        afterId = cursor,
+                        perceptualPrefix = CabinetScanner.VIDEO_FP_PREFIX,
+                        prefixLength = CabinetScanner.VIDEO_FP_PREFIX.length,
+                        limit = PAGE_SIZE,
+                    )
+                }.getOrElse { emptyList() }
+            if (page.isEmpty()) break
+            cursor = page.last().id
+            page.forEach { e ->
+                if (out.size < BATCH_SIZE && e.relativePath !in failed) out.add(e)
             }
-            if (out.size >= BATCH_SIZE) return out
+            // 页没取满 = 已经到底
+            if (page.size < PAGE_SIZE) break
         }
         return out
     }
 
-    /** 补一批；返回成功写入的条数 */
+    /** 补一批；返回成功写入的条数。补不上的记进 [failed]，本轮不再重复尝试 */
     private suspend fun fillBatch(
         context: Context,
         fileDao: FileDao,
         batch: List<FileEntity>,
+        failed: MutableSet<String>,
     ): Int {
         var ok = 0
         batch.forEach { entity ->
             currentCoroutineContext().ensureActive()
             val file = runCatching { CabinetManager.getFileFromEntity(context, entity) }.getOrNull()
             // 文件不在磁盘上：补不了，留给完整性校验报「丢失」。这里不写任何东西。
-            if (file == null || !file.isFile) return@forEach
-            val hash = CabinetScanner.calculateHash(file) ?: return@forEach
+            if (file == null || !file.isFile) {
+                failed.add(entity.relativePath)
+                return@forEach
+            }
+            val hash = CabinetScanner.calculateHash(file)
+            if (hash == null) {
+                failed.add(entity.relativePath)
+                return@forEach
+            }
             // 只写 contentHash 一列：perceptualHash 是查重的产物，不该被这里覆盖。
             // 用定向 UPDATE 而不是整行 upsert —— 算指纹期间用户可能已经删了这个文件，
             // upsert 会把刚删掉的行重新插回去，变成「有行、无文件」的幽灵条目。
-            runCatching { fileDao.updateContentHash(entity.relativePath, hash) }.onSuccess { ok++ }
+            runCatching { fileDao.updateContentHash(entity.relativePath, hash) }
+                .onSuccess { ok++ }
+                .onFailure { failed.add(entity.relativePath) }
         }
         return ok
     }

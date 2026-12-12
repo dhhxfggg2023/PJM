@@ -375,6 +375,33 @@ interface FileDao {
     ): List<FileEntity>
 
     /**
+     * 取「内容指纹缺失」的一页（键集分页），供
+     * [com.dhhxfggg.pjm.domain.util.FingerprintBackfill] 用。
+     *
+     * ### 为什么不让调用方在内存里筛
+     * 之前是逐分类把整表读进来再 `take(40)`：四万行的库每 3 秒分配四万个实体、
+     * 只为挑 40 行。这条 SQL 只回「缺指纹」的行，一页最多 limit 行。
+     *
+     * ### 判据必须与 `IntegritySweeper.isHashComparable` 一致
+     * 「可比」= 非空、且**不是**感知指纹（迁移前的历史数据把 `fp:` 前缀的指纹
+     * 写进了这一列，拿它当 MD5 比会得到「全部损坏」）。
+     * 用 `substr(...) = :perceptualPrefix` 而不是 `LIKE`：前缀里将来若出现
+     * `%` / `_`，LIKE 会把它当通配符，判据就漂了。前缀本身由调用方传入
+     * （与 `isHashComparable` 共用同一个常量），不写死在 SQL 里。
+     */
+    @Query(
+        "SELECT * FROM files WHERE id > :afterId " +
+            "AND (contentHash IS NULL OR substr(contentHash, 1, :prefixLength) = :perceptualPrefix) " +
+            "ORDER BY id LIMIT :limit",
+    )
+    suspend fun getFilesMissingContentHash(
+        afterId: Long,
+        perceptualPrefix: String,
+        prefixLength: Int,
+        limit: Int,
+    ): List<FileEntity>
+
+    /**
      * 键集分页 + 分类 + 名称子串过滤，供 AI 的 `list_cabinet` 用。
      *
      * ### 为什么要有这条

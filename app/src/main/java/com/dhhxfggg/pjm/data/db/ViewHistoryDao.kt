@@ -106,12 +106,19 @@ interface ViewHistoryDao {
     @Query("SELECT relativePath FROM view_history WHERE viewedAt >= :since")
     suspend fun getViewedPathsSince(since: Long): List<String>
 
-    /** 分类内看过的 relativePath，是 [getUnviewedPathsByCategory] 的补集 */
+    /**
+     * 分类内看过的 relativePath，是 [getUnviewedPathsByCategory] 的补集。
+     *
+     * ### 为什么是 JOIN 而不是 `IN (SELECT …)`
+     * 两边的主键都是 `relativePath`，JOIN 的结果与 `IN` 完全相同（不会多出行），
+     * 但 `IN (子查询)` 让优化器多一步「把它当表还是当集合」，实测计划里会走
+     * 临时 B 树；改成等值 JOIN 后直接用两边的索引。
+     */
     @Query(
         """
         SELECT f.relativePath FROM files AS f
+        INNER JOIN view_history AS h ON h.relativePath = f.relativePath
         WHERE f.category = :category
-        AND f.relativePath IN (SELECT relativePath FROM view_history)
         """,
     )
     suspend fun getViewedPathsByCategory(category: String): List<String>
