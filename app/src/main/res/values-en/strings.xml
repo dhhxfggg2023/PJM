@@ -377,8 +377,6 @@
     <string name="ai_personas_delete_title">Delete persona</string>
     <string name="ai_personas_delete_confirm">Delete</string>
     <string name="ai_personas_delete_desc">This deletes “%1$s”. Conversation history is kept; conversations using it fall back to another persona. It cannot be undone.</string>
-    <string name="chat_persona_follow_default">Follow default</string>
-    <string name="chat_persona_follow_default_desc">This chat follows the default persona when it changes; a pinned persona stays fixed.</string>
     <string name="chat_persona_dialog_title">Persona for this conversation</string>
     <string name="chat_persona_dialog_desc">Applies to this conversation only; other conversations keep their own. Change the default under Settings → AI assistant → Personas.</string>
     <string name="ai_desc_history">Conversations are stored in plain text on this device and excluded from cloud backup</string>

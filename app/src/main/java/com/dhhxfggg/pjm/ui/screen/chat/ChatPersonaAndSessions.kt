@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
+import com.dhhxfggg.pjm.domain.ai.AiPersona
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -45,8 +46,8 @@ import com.dhhxfggg.pjm.ui.theme.rememberIconPack
  * 顶栏上的人格标签。
  *
  * @param onClick 点击切换人格；**null = 库里只有一份人格**，没什么可切的 ——
- *   这时它只是一个状态标签。留着可点会弹出一个「跟随默认 + 那一份人格」的弹窗，
- *   两行写着同一个名字，用户会以为自己有两份人格（真机上就是这么报上来的）。
+ *   这时它只是一个状态标签。只有一份时弹窗里也只有那一行（点它还是它自己），
+ *   弹出来等于没得选。
  */
 @Composable
 internal fun PersonaChip(
@@ -92,13 +93,19 @@ internal fun PersonaChip(
 /**
  * 切换这个对话的人格。
  *
- * ### 只有一份人格时不显示弹窗
- * 那时唯一的选择是「跟随默认」，而当前生效的也正是它 ——
- * 弹窗里只有一个已选中的选项，纯属多余。（入口本身会被上层隐藏。）
+ * ### 弹窗里只有人格本身：行数 == 人格份数
+ * 早先这里额外插一行「跟随默认」，而默认那份人格在下面又会列一次：
+ * 库里有 2 份人格，弹窗却给出 3 个选项，用户按份数一数就认为「凭空多了一份」。
+ * 现在行只由 [personaOptions] 从 [AiPersonaBook.personas] 生成，有几份就是几行。
  *
- * ### 「跟随默认」为什么单独一行
- * 它是**不指定**，与「指定某一份」是两种语义：默认人格以后改了，
- * 跟随的对话跟着变，指定过的不会。混在一起用户没法表达这个区别。
+ * ### 「跟随默认」去哪了
+ * 默认那份人格的那一行**就是**「跟随默认」：点它写回 `null`（不指定），
+ * 以后改默认人格时这个对话跟着变；点其它任意一份则固定不变。
+ * 默认那份带「默认」标记，当前生效的那一行打勾。
+ *
+ * ### 只有一份人格时不显示弹窗
+ * 那一行既是「默认」也是「跟随默认」，弹出来只有一个已选中、点了没反应的选项。
+ * （入口本身会被上层隐藏，这里再兜一道。）
  */
 @Composable
 internal fun PersonaPickerDialog(
@@ -109,9 +116,6 @@ internal fun PersonaPickerDialog(
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // 只有一份人格时没有任何可选项：「跟随默认」和那一份是同一个东西，
-    // 弹出来就是两行同一个名字（用户会以为库里有两份人格）。
-    // 入口已经不可点，这里再兜一道：什么都不画，也不在组合期回调 onDismiss（那会改状态）。
     if (book.personas.size <= 1) return
 
     PjmAeroDialog(
@@ -129,35 +133,62 @@ internal fun PersonaPickerDialog(
             )
             Spacer(Modifier.height(10.dp))
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-                item(key = "follow") {
+                items(personaOptions(book, sessionPersonaId), key = { it.persona.id }) { option ->
+                    val subtitle =
+                        option.persona.prompt
+                            .trim()
+                            .ifBlank { null }
                     PersonaOptionRow(
                         icon = iconPack.persona,
-                        title = stringResource(R.string.chat_persona_follow_default),
-                        // 这里**不能**写默认人格的名字：下面列表里就有一行同名人格（带「默认」标记），
-                        // 两行一样的名字会让用户以为库里有两份一样的人格（实际只有一个）。
-                        // 要表达的是语义差异：跟随默认 = 以后改默认会跟着变；指定 = 固定不变。
-                        subtitle = stringResource(R.string.chat_persona_follow_default_desc),
-                        selected = sessionPersonaId == null,
-                        onClick = { onPick(null) },
-                    )
-                }
-                items(book.personas, key = { it.id }) { persona ->
-                    PersonaOptionRow(
-                        icon = iconPack.persona,
-                        title = persona.name.ifBlank { stringResource(R.string.ai_personas_untitled) },
-                        subtitle = persona.prompt.trim().ifBlank { null },
+                        title =
+                            option.persona.name.ifBlank {
+                                stringResource(R.string.ai_personas_untitled)
+                            },
+                        subtitle = subtitle,
                         trailing =
-                            if (persona.id == book.defaultId) {
+                            if (option.persona.id == book.defaultId) {
                                 stringResource(R.string.ai_personas_default)
                             } else {
                                 null
                             },
-                        selected = persona.id == sessionPersonaId,
-                        onClick = { onPick(persona.id) },
+                        selected = option.selected,
+                        onClick = { onPick(option.pick) },
                     )
                 }
             }
         }
+    }
+}
+
+/**
+ * 人格弹窗里的一行。
+ *
+ * @property selected 这一行是不是当前生效的人格（跟随默认时就是默认那份）
+ * @property pick 点这一行要写回会话的人格 id；`null` = 跟随默认
+ */
+internal data class PersonaOption(
+    val persona: AiPersona,
+    val selected: Boolean,
+    val pick: String?,
+)
+
+/**
+ * 由人格列表生成弹窗的行 —— **不补行、不复用**：N 份人格就是 N 行。
+ *
+ * 默认那份人格承担「跟随默认」：点它写回 `null`，将来默认人格换了，
+ * 这个对话跟着换；点别的那份则固定不变。
+ */
+internal fun personaOptions(
+    book: AiPersonaBook,
+    sessionPersonaId: String?,
+): List<PersonaOption> {
+    val effectiveId = book.resolve(sessionPersonaId).id
+    return book.personas.map { persona ->
+        PersonaOption(
+            persona = persona,
+            selected = persona.id == effectiveId,
+            pick = persona.id.takeIf { it != book.defaultId },
+        )
     }
 }
 

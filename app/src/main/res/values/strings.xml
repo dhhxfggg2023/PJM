@@ -398,8 +398,6 @@
     <string name="ai_personas_delete_title">删除人格</string>
     <string name="ai_personas_delete_confirm">删除</string>
     <string name="ai_personas_delete_desc">将删除「%1$s」。聊天记录不受影响；把它当默认人格的对话会改用剩下的人格。此操作不可撤销。</string>
-    <string name="chat_persona_follow_default">跟随默认</string>
-    <string name="chat_persona_follow_default_desc">以后修改默认人格时，这个对话跟着变；指定某一份则固定不变。</string>
     <string name="chat_persona_dialog_title">这个对话用哪份人格</string>
     <string name="chat_persona_dialog_desc">只影响这个对话，其它对话各用各的。默认人格在「设置 → AI 助手 → 人格」里改。</string>
     <string name="ai_desc_history">对话记录明文存在本机，不参与云备份</string>
