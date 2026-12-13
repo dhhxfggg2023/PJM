@@ -7,6 +7,7 @@ import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.backup.AiPackageIo
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelSettings
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelStore
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
@@ -16,9 +17,12 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeDoc
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportFailure
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportOutcome
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImporter
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgePackage
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryArchive
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryBook
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryPackage
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
@@ -50,6 +54,29 @@ enum class PermissionScope {
 }
 
 /**
+ * 一次导入 / 导出的结果。
+ *
+ * VM 里不放 R.string：文案属于界面层，而这里只需要说清「发生了哪一类事」。
+ * [arg] 是可选的数字（导出了几条、合并了几条），由界面决定放在句子的哪里。
+ */
+data class PackageNotice(
+    val kind: Kind,
+    val arg: String? = null,
+) {
+    enum class Kind {
+        EXPORT_OK,
+        EXPORT_EMPTY,
+        EXPORT_FAILED,
+        IMPORT_INVALID,
+        IMPORT_FAILED,
+        IMPORT_DONE,
+        ARCHIVE_EMPTY,
+        ARCHIVE_RESTORED,
+        ARCHIVE_CLEARED,
+    }
+}
+
+/**
  * AI 设置页的状态层。
  *
  * ### 这一页管四份配置，四个所有者
@@ -72,6 +99,9 @@ enum class PermissionScope {
 class AiSettingsViewModel
     @Inject
     constructor(
+        // 导入导出要碰文件系统（冷库、content resolver），需要 Context。
+        // 它是 Application 上下文，不持有任何界面对象，不会造成泄漏。
+        @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
         private val policyStore: AgentPolicyStore,
         private val personaStore: AiPersonaStore,
         private val providerStore: AiProviderStore,
@@ -159,6 +189,7 @@ class AiSettingsViewModel
             viewModelScope.launch {
                 refreshSessionCount()
             }
+            refreshArchiveCount()
             // 后台任务模型（长对话摘要用哪个）
             viewModelScope.launch {
                 taskModelStore.settings.collect { next ->
@@ -292,6 +323,179 @@ class AiSettingsViewModel
             viewModelScope.launch { runCatching { memoryStore.saveSettings(next) } }
         }
 
+        // ---- 记忆 / 知识包：导出与导入 ----
+
+        /**
+         * 导出记忆包（含冷库）。
+         *
+         * 冷库也一起带上：这份文件的用途就是「换机 / 备份」，
+         * 只带走热记忆等于把刚被挤出去的那部分留在旧机器上。
+         */
+        fun exportMemory(uri: Uri) {
+            runPackageTask {
+                val book = memoryStore.load()
+                val archive = MemoryArchive.read(appContext)
+                val text = MemoryPackage.encode(book, archive)
+                val written = AiPackageIo.writeText(appContext, uri, text)
+                written
+                    .fold(
+                        onSuccess = { PackageNotice(PackageNotice.Kind.EXPORT_OK) },
+                        onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
+                    )
+            }
+        }
+
+        /** 解析记忆包 → 进入**待确认**状态，由界面问一次再真正合并 */
+        fun importMemory(uri: Uri) {
+            runPackageTask {
+                val raw =
+                    AiPackageIo.readText(appContext, uri).getOrElse {
+                        return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_FAILED, it.message)
+                    }
+                val content =
+                    MemoryPackage.decode(raw)
+                        ?: return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_INVALID)
+                _state.update { it.copy(pendingMemoryImport = content) }
+                null
+            }
+        }
+
+        fun cancelMemoryImport() {
+            _state.update { it.copy(pendingMemoryImport = null) }
+        }
+
+        /** 确认导入：合并条目、把包里的冷库条目追加到本机冷库 */
+        fun confirmMemoryImport() {
+            val content = _state.value.pendingMemoryImport ?: return
+            _state.update { it.copy(pendingMemoryImport = null) }
+            runPackageTask {
+                runCatching { memoryStore.merge(content.book) }
+                if (content.archive.isNotEmpty()) MemoryArchive.append(appContext, content.archive)
+                PackageNotice(PackageNotice.Kind.IMPORT_DONE, content.total.toString())
+            }
+        }
+
+        /** 冷库里的条目全部回到热记忆（回不去的会被再次挤回冷库，不丢） */
+        fun restoreArchive() {
+            runPackageTask {
+                val entries = MemoryArchive.drain(appContext)
+                if (entries.isEmpty()) return@runPackageTask PackageNotice(PackageNotice.Kind.ARCHIVE_EMPTY)
+                runCatching { memoryStore.merge(MemoryBook(entries = entries)) }
+                PackageNotice(PackageNotice.Kind.ARCHIVE_RESTORED, entries.size.toString())
+            }
+        }
+
+        fun clearArchive() {
+            runPackageTask {
+                MemoryArchive.clear(appContext)
+                refreshArchiveCount()
+                PackageNotice(PackageNotice.Kind.ARCHIVE_CLEARED)
+            }
+        }
+
+        /** 导出知识包（逐份带原文） */
+        fun exportKnowledge(uri: Uri) {
+            runPackageTask {
+                val docs =
+                    knowledgeStore.load().mapNotNull { doc ->
+                        val text = knowledgeStore.textOf(doc.id) ?: return@mapNotNull null
+                        KnowledgePackage.Doc(
+                            title = doc.title,
+                            text = text,
+                            source = doc.source,
+                            enabled = doc.enabled,
+                        )
+                    }
+                if (docs.isEmpty()) return@runPackageTask PackageNotice(PackageNotice.Kind.EXPORT_EMPTY)
+                val written = AiPackageIo.writeText(appContext, uri, KnowledgePackage.encode(docs))
+                written
+                    .fold(
+                        onSuccess = { PackageNotice(PackageNotice.Kind.EXPORT_OK) },
+                        onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
+                    )
+            }
+        }
+
+        /** 解析知识包 → 待确认 */
+        fun importKnowledge(uri: Uri) {
+            runPackageTask {
+                val raw =
+                    AiPackageIo.readText(appContext, uri).getOrElse {
+                        return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_FAILED, it.message)
+                    }
+                val docs =
+                    KnowledgePackage.decode(raw)
+                        ?: return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_INVALID)
+                if (docs.isEmpty()) return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_INVALID)
+                _state.update { it.copy(pendingKnowledgeImport = docs) }
+                null
+            }
+        }
+
+        fun cancelKnowledgeImport() {
+            _state.update { it.copy(pendingKnowledgeImport = null) }
+        }
+
+        /**
+         * 确认导入知识包。
+         *
+         * 逐份走 [KnowledgeStore.addDocument]：重新起 id、重新切块。
+         * 同名资料**不合并**（本机没有「同名即同一份」的约定），
+         * 所以确认文案里要直说「会重复出现」。
+         */
+        fun confirmKnowledgeImport() {
+            val docs = _state.value.pendingKnowledgeImport ?: return
+            _state.update { it.copy(pendingKnowledgeImport = null) }
+            runPackageTask {
+                var imported = 0
+                docs.forEach { doc ->
+                    val created =
+                        runCatching {
+                            knowledgeStore.addDocument(title = doc.title, text = doc.text, source = doc.source)
+                        }.getOrNull() ?: return@forEach
+                    // 导出方停用的资料，导入后也应保持停用 —— 别偷偷打开用户关掉的东西
+                    if (!doc.enabled) runCatching { knowledgeStore.setEnabled(created.id, false) }
+                    imported++
+                }
+                PackageNotice(PackageNotice.Kind.IMPORT_DONE, imported.toString())
+            }
+        }
+
+        /** 清掉一次性的导入/导出结果 */
+        fun clearPackageNotice() {
+            _state.update { it.copy(packageNotice = null) }
+        }
+
+        private fun refreshArchiveCount() {
+            viewModelScope.launch {
+                val count = runCatching { MemoryArchive.count(appContext) }.getOrDefault(0)
+                _state.update { it.copy(archiveCount = count) }
+            }
+        }
+
+        /**
+         * 跑一次导入/导出。
+         *
+         * 三道保证与知识导入一致：不重入、不崩界面、结果留到用户看见。
+         */
+        private fun runPackageTask(block: suspend () -> PackageNotice?) {
+            if (_state.value.packageBusy) return
+            _state.update { it.copy(packageBusy = true) }
+            viewModelScope.launch {
+                val notice =
+                    try {
+                        block()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        PackageNotice(PackageNotice.Kind.IMPORT_FAILED, e.message)
+                    }
+                if (notice != null) _state.update { it.copy(packageNotice = notice) }
+                _state.update { it.copy(packageBusy = false) }
+                refreshArchiveCount()
+            }
+        }
+
         /** 改后台任务模型配置（摘要开关 / 摘要用的服务与模型） */
         fun saveTaskModels(next: AiTaskModelSettings) {
             viewModelScope.launch { runCatching { taskModelStore.save(next) } }
@@ -411,6 +615,16 @@ class AiSettingsViewModel
             val knowledgeImportBusy: Boolean = false,
             /** 最近一次导入的结果；null 表示没有要显示的提示 */
             val knowledgeImportResult: KnowledgeImportOutcome? = null,
+            /** 冷库里的条数（记忆弹窗里显示） */
+            val archiveCount: Int = 0,
+            /** 正在读/写导入导出文件 */
+            val packageBusy: Boolean = false,
+            /** 最近一次导入/导出的结果；null 表示没有要提示的 */
+            val packageNotice: PackageNotice? = null,
+            /** 已解析、等待用户确认的记忆包 */
+            val pendingMemoryImport: MemoryPackage.Content? = null,
+            /** 已解析、等待用户确认的知识包 */
+            val pendingKnowledgeImport: List<KnowledgePackage.Doc>? = null,
             /** 后台任务模型（长对话摘要） */
             val taskModels: AiTaskModelSettings = AiTaskModelSettings(),
             /** 已经有摘要的会话数 */

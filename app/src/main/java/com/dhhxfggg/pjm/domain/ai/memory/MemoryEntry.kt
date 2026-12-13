@@ -66,19 +66,7 @@ object MemoryCodec {
             put(
                 "entries",
                 buildJsonArray {
-                    book.entries.forEach { entry ->
-                        add(
-                            buildJsonObject {
-                                put("id", JsonPrimitive(entry.id))
-                                put("text", JsonPrimitive(entry.text.take(MemoryEntry.MAX_TEXT_CHARS)))
-                                put("importance", JsonPrimitive(entry.importance.coerceIn(MemoryEntry.IMPORTANCE_RANGE)))
-                                put("pinned", JsonPrimitive(entry.pinned))
-                                put("createdAt", JsonPrimitive(entry.createdAt))
-                                put("lastUsedAt", JsonPrimitive(entry.lastUsedAt))
-                                put("useCount", JsonPrimitive(entry.useCount))
-                            },
-                        )
-                    }
+                    book.entries.forEach { add(encodeEntry(it)) }
                 },
             )
         }.toString()
@@ -97,8 +85,26 @@ object MemoryCodec {
         return MemoryBook(profile = profile, entries = entries)
     }
 
+    /**
+     * 单条的编码。
+     *
+     * 单独抽出来是因为**冷库与导出包用的是同一套字段**。
+     * 各写一份的话，某天加一个字段只补了一处，另一处读回来就是默认值 ——
+     * 表现是「导出的记忆丢了重要度」，而且不会报错。
+     */
+    internal fun encodeEntry(entry: MemoryEntry): JsonObject =
+        buildJsonObject {
+            put("id", JsonPrimitive(entry.id))
+            put("text", JsonPrimitive(entry.text.take(MemoryEntry.MAX_TEXT_CHARS)))
+            put("importance", JsonPrimitive(entry.importance.coerceIn(MemoryEntry.IMPORTANCE_RANGE)))
+            put("pinned", JsonPrimitive(entry.pinned))
+            put("createdAt", JsonPrimitive(entry.createdAt))
+            put("lastUsedAt", JsonPrimitive(entry.lastUsedAt))
+            put("useCount", JsonPrimitive(entry.useCount))
+        }
+
     /** 单条坏掉返回 null（跳过它，保住其余的） */
-    private fun decodeEntry(element: JsonElement): MemoryEntry? {
+    internal fun decodeEntry(element: JsonElement): MemoryEntry? {
         val obj = element as? JsonObject ?: return null
         val id = obj.str("id")?.takeIf { it.isNotBlank() } ?: return null
         val text = obj.str("text")?.trim().orEmpty()

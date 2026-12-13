@@ -96,6 +96,17 @@ class KnowledgeStore
                 doc
             }
 
+        /**
+         * 读一份资料的原文（导出用）。
+         *
+         * 文件不在了返回 null：索引与文件可能不一致（用户清过应用数据、
+         * 或被系统清理过缓存），导出一个空壳比报错更糟。
+         */
+        suspend fun textOf(id: String): String? =
+            withContext(Dispatchers.IO) {
+                File(dir(), id + ".txt").takeIf { it.isFile }?.readText(Charsets.UTF_8)
+            }
+
         suspend fun delete(id: String) =
             withContext(Dispatchers.IO) {
                 File(dir(), id + ".txt").delete()

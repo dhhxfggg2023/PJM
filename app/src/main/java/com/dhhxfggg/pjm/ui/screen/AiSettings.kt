@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,7 @@ import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import com.dhhxfggg.pjm.ui.theme.PresetSage
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.PackageNotice
 import com.dhhxfggg.pjm.ui.viewmodel.PermissionScope
 
 /**
@@ -91,6 +93,8 @@ internal fun AiSettings(
     var showKnowledgeDialog by remember { mutableStateOf(false) }
     var showToolCatalog by remember { mutableStateOf(false) }
     var showDigestPicker by remember { mutableStateOf(false) }
+    var showBackup by remember { mutableStateOf(false) }
+    var showArchiveClearConfirm by remember { mutableStateOf(false) }
 
     // 文件导入走系统选择器。放在这里而不是弹窗里：
     // 选择器是另一个界面，弹窗会退到它后面；权限与结果都归 Activity 管。
@@ -98,6 +102,25 @@ internal fun AiSettings(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             // 取消选择时 uri 为 null：什么都不做，弹窗还开着
             if (uri != null) viewModel.importKnowledgeFile(uri)
+        }
+
+    // 记忆包 / 知识包的进出。四个启动器分开写而不是复用一个：
+    // CreateDocument 只在启动时才知道建议文件名，混用会让「导出记忆」存成 knowledge.json。
+    val memoryExporter =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) viewModel.exportMemory(uri)
+        }
+    val memoryImporter =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) viewModel.importMemory(uri)
+        }
+    val knowledgeExporter =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) viewModel.exportKnowledge(uri)
+        }
+    val knowledgeImporter =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) viewModel.importKnowledge(uri)
         }
 
     // 回调里要用到的文案在组合期先取好：
@@ -167,6 +190,17 @@ internal fun AiSettings(
                     description = stringResource(R.string.ai_memory_manage_desc, state.memoryBook.entries.size),
                     onClick = { showMemoryDialog = true },
                     accent = PresetLavender,
+                )
+                SettingsButton(
+                    icon = iconPack.actionOpen,
+                    title = stringResource(R.string.ai_backup_title),
+                    description =
+                        stringResource(
+                            R.string.ai_backup_row_desc,
+                            state.memoryBook.entries.size,
+                            state.archiveCount,
+                        ),
+                    onClick = { showBackup = true },
                 )
                 SettingsSwitch(
                     icon = iconPack.actionSearch,
@@ -511,6 +545,125 @@ internal fun AiSettings(
         )
     }
 
+    // ---- 备份与恢复 ----
+    if (showBackup) {
+        BackupRestoreDialog(
+            memoryCount = state.memoryBook.entries.size,
+            archiveCount = state.archiveCount,
+            knowledgeCount = state.knowledgeDocs.size,
+            busy = state.packageBusy,
+            iconPack = iconPack,
+            // 建议文件名带日期：同一个目录里备份两次不会互相覆盖
+            onExportMemory = { memoryExporter.launch("pjm-memory-" + fileStamp() + ".json") },
+            onImportMemory = { memoryImporter.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+            onRestoreArchive = viewModel::restoreArchive,
+            onClearArchive = { showArchiveClearConfirm = true },
+            onExportKnowledge = { knowledgeExporter.launch("pjm-knowledge-" + fileStamp() + ".json") },
+            onImportKnowledge = { knowledgeImporter.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+            onDismiss = { showBackup = false },
+        )
+    }
+
+    // 清空冷库：不可逆，先二次确认
+    if (showArchiveClearConfirm) {
+        PjmAeroDialog(
+            onDismissRequest = { showArchiveClearConfirm = false },
+            title = stringResource(R.string.ai_backup_archive_clear),
+            confirmButton = {
+                DangerActionButton(
+                    text = stringResource(R.string.ai_backup_archive_clear_confirm),
+                    onClick = {
+                        showArchiveClearConfirm = false
+                        viewModel.clearArchive()
+                    },
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = { showArchiveClearConfirm = false },
+                )
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.ai_backup_archive_clear_desc, state.archiveCount),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+
+    // 导入确认：包里有几条、会合并进现有几条，先说清楚再动手
+    state.pendingMemoryImport?.let { pending ->
+        PjmAeroDialog(
+            onDismissRequest = viewModel::cancelMemoryImport,
+            title = stringResource(R.string.ai_backup_import_memory),
+            confirmButton = {
+                PrimaryActionButton(
+                    text = stringResource(R.string.ai_backup_import_confirm),
+                    onClick = viewModel::confirmMemoryImport,
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = viewModel::cancelMemoryImport,
+                )
+            },
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        R.string.ai_backup_import_memory_desc_confirm,
+                        pending.book.entries.size,
+                        pending.archive.size,
+                        state.memoryBook.entries.size,
+                    ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+
+    state.pendingKnowledgeImport?.let { pending ->
+        PjmAeroDialog(
+            onDismissRequest = viewModel::cancelKnowledgeImport,
+            title = stringResource(R.string.ai_backup_import_knowledge),
+            confirmButton = {
+                PrimaryActionButton(
+                    text = stringResource(R.string.ai_backup_import_confirm),
+                    onClick = viewModel::confirmKnowledgeImport,
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = viewModel::cancelKnowledgeImport,
+                )
+            },
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        R.string.ai_backup_import_knowledge_desc_confirm,
+                        pending.size,
+                        pending.sumOf { it.text.length },
+                    ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+
+    // 导入 / 导出的结果：一次性提示，显示过就清掉
+    state.packageNotice?.let { notice ->
+        val message = packageNoticeText(notice)
+        LaunchedEffect(notice) {
+            AppNoticeBus.info(title = message)
+            viewModel.clearPackageNotice()
+        }
+    }
+
     // ---- 选摘要模型 ----
     //
     // 平铺成「档案 · 模型」而不是两级菜单：摘要只需要选**一个**模型，
@@ -691,6 +844,31 @@ private fun PermissionRow(
         )
     }
 }
+
+/** 导出文件名的日期戳（分钟精度够用，同一分钟内二次导出会由系统问是否覆盖） */
+private fun fileStamp(): String {
+    val format = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+    return format.format(java.util.Date())
+}
+
+/**
+ * 导入 / 导出结果的一句话。
+ *
+ * 放在界面层而不是 VM：文案要跟着语言走，而 VM 不该持有 R.string。
+ */
+@Composable
+private fun packageNoticeText(notice: PackageNotice): String =
+    when (notice.kind) {
+        PackageNotice.Kind.EXPORT_OK -> stringResource(R.string.ai_backup_export_ok)
+        PackageNotice.Kind.EXPORT_EMPTY -> stringResource(R.string.ai_backup_export_empty)
+        PackageNotice.Kind.EXPORT_FAILED -> stringResource(R.string.ai_backup_export_failed, notice.arg.orEmpty())
+        PackageNotice.Kind.IMPORT_INVALID -> stringResource(R.string.ai_backup_import_invalid)
+        PackageNotice.Kind.IMPORT_FAILED -> stringResource(R.string.ai_backup_import_failed, notice.arg.orEmpty())
+        PackageNotice.Kind.IMPORT_DONE -> stringResource(R.string.ai_backup_import_done, notice.arg.orEmpty())
+        PackageNotice.Kind.ARCHIVE_EMPTY -> stringResource(R.string.ai_backup_archive_empty)
+        PackageNotice.Kind.ARCHIVE_RESTORED -> stringResource(R.string.ai_backup_archive_restored, notice.arg.orEmpty())
+        PackageNotice.Kind.ARCHIVE_CLEARED -> stringResource(R.string.ai_backup_archive_cleared)
+    }
 
 /** 三档的文案：与授权页、提议卡共用同一套说法，避免两处各叫一个名字 */
 private val ALLOW_LABEL = "允许"

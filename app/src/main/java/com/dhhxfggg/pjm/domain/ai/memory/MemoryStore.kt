@@ -87,6 +87,7 @@ class MemoryStore
             val trimmed = text.trim().take(MemoryEntry.MAX_TEXT_CHARS)
             if (trimmed.isEmpty()) return null
             var created: MemoryEntry? = null
+            var dropped: List<MemoryEntry> = emptyList()
             dataStore.edit { prefs ->
                 val book = MemoryCodec.decode(prefs[KEY_BOOK])
                 val entry =
@@ -96,10 +97,13 @@ class MemoryStore
                         importance = importance.coerceIn(MemoryEntry.IMPORTANCE_RANGE),
                         createdAt = now,
                     )
-                val entries = trimToCap(listOf(entry) + book.entries)
+                val (entries, overflow) = trimToCap(listOf(entry) + book.entries)
+                dropped = overflow
                 prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = entries))
                 created = entry
             }
+            // 满出来的进冷库，不丢。放在 edit{} 之外：DataStore 的写事务里不做文件 IO
+            MemoryArchive.append(context, dropped)
             return created
         }
 
@@ -150,6 +154,7 @@ class MemoryStore
 
         /** 合并导入：同 id 取新，其余按文本去重后追加 */
         suspend fun merge(imported: MemoryBook) {
+            var dropped: List<MemoryEntry> = emptyList()
             dataStore.edit { prefs ->
                 val local = MemoryCodec.decode(prefs[KEY_BOOK])
                 val byText = local.entries.associateBy { it.text.trim() }.toMutableMap()
@@ -168,21 +173,29 @@ class MemoryStore
                         }
                 }
                 val profile = if (local.profile.isBlank()) imported.profile else local.profile
-                val merged = MemoryBook(profile = profile, entries = trimToCap(byText.values.toList()))
-                prefs[KEY_BOOK] = MemoryCodec.encode(merged)
+                val (kept, overflow) = trimToCap(byText.values.toList())
+                dropped = overflow
+                prefs[KEY_BOOK] = MemoryCodec.encode(MemoryBook(profile = profile, entries = kept))
             }
+            MemoryArchive.append(context, dropped)
         }
 
-        /** 上限 500 条：置顶与高重要度优先保留，其余按新到旧 */
-        private fun trimToCap(entries: List<MemoryEntry>): List<MemoryEntry> {
-            if (entries.size <= MAX_ENTRIES) return entries
-            val keep =
+        /**
+         * 上限 500 条：置顶与高重要度优先保留，其余按新到旧。
+         *
+         * @return 保留的条目 + **被挤出去**的条目。挤出去的由调用方送进
+         *   [MemoryArchive]，而不是直接丢掉 —— 旧实现在这里 take 完就扔，
+         *   用户攒的记忆会在毫无提示的情况下消失。
+         */
+        private fun trimToCap(entries: List<MemoryEntry>): Pair<List<MemoryEntry>, List<MemoryEntry>> {
+            if (entries.size <= MAX_ENTRIES) return entries to emptyList()
+            val sorted =
                 entries.sortedWith(
                     compareByDescending<MemoryEntry> { it.pinned }
                         .thenByDescending { it.importance }
                         .thenByDescending { it.createdAt },
                 )
-            return keep.take(MAX_ENTRIES)
+            return sorted.take(MAX_ENTRIES) to sorted.drop(MAX_ENTRIES)
         }
 
         companion object {
