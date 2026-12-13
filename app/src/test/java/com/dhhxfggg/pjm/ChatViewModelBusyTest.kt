@@ -19,6 +19,10 @@ import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelStore
+import com.dhhxfggg.pjm.domain.ai.digest.OneShotCompletion
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestService
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
@@ -138,8 +142,22 @@ class ChatViewModelBusyTest {
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
                 toolPreferences = ToolPreferencesStore(context),
+                digestStore = SessionDigestStore(context),
             )
-        viewModel = ChatViewModel(service, AiProviderStore(context), AiPersonaStore(context), db.fileDao())
+        viewModel =
+            ChatViewModel(
+                service,
+                AiProviderStore(context),
+                AiPersonaStore(context),
+                db.fileDao(),
+                // 摘要默认关着，这个测试不碰它
+                SessionDigestService(
+                    db.chatDao(),
+                    SessionDigestStore(context),
+                    AiTaskModelStore(context),
+                    OneShotCompletion(context, AiProviderStore(context)),
+                ),
+            )
     }
 
     @After

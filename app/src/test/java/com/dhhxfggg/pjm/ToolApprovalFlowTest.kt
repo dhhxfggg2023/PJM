@@ -19,6 +19,7 @@ import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
@@ -165,6 +166,7 @@ class ToolApprovalFlowTest {
             memoryStore = MemoryStore(context),
             knowledgeStore = KnowledgeStore(context),
             toolPreferences = ToolPreferencesStore(context),
+            digestStore = SessionDigestStore(context),
         )
     }
 

@@ -355,6 +355,17 @@
     <string name="ai_perm_reset_confirm">Reset</string>
     <string name="ai_perm_reset_confirm_desc">All four scopes go back to Deny: the AI will no longer list, read, change or delete anything in the vault. Conversations already under way are unaffected.</string>
 
+    <string name="ai_digest_title">Long-chat digest</string>
+    <string name="ai_digest_desc">Once a chat gets long, older turns are condensed into a digest so they are not re-sent every round. The digest is a separate model request that costs money, so it stays off by default and needs a model you pick yourself.</string>
+    <string name="ai_digest_enable">Automatic digest</string>
+    <string name="ai_digest_enable_desc_on">Runs in the background after a reply, once enough turns have piled up</string>
+    <string name="ai_digest_enable_desc_off">No digest request is sent; long chats fall back to the local summary</string>
+    <string name="ai_digest_model">Digest model</string>
+    <string name="ai_digest_model_unset">No model chosen yet · digesting starts after you pick one</string>
+    <string name="ai_digest_count">Digests kept for %1$d chats</string>
+    <string name="ai_digest_pick_title">Choose a digest model</string>
+    <string name="ai_digest_pick_desc">Digesting only needs retelling and summarizing, so a cheap, steady model is enough. It does not change the model used for chatting.</string>
+    <string name="ai_digest_pick_empty">No usable model yet — set up an address, model and key under Model services first.</string>
     <string name="ai_search_group">Web search</string>
     <string name="ai_search_desc">When on, the AI can search the web and read page text itself. DeepSeek search reuses the chat service key, so no separate key is needed; Tavily is a different platform and needs its own key.</string>
     <string name="ai_search_enable">Enable web search</string>

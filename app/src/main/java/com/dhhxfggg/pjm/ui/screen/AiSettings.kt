@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -87,6 +90,7 @@ internal fun AiSettings(
     var showMemoryDialog by remember { mutableStateOf(false) }
     var showKnowledgeDialog by remember { mutableStateOf(false) }
     var showToolCatalog by remember { mutableStateOf(false) }
+    var showDigestPicker by remember { mutableStateOf(false) }
 
     // 文件导入走系统选择器。放在这里而不是弹窗里：
     // 选择器是另一个界面，弹窗会退到它后面；权限与结果都归 Activity 管。
@@ -182,6 +186,57 @@ internal fun AiSettings(
                     },
                     accent = PresetSage,
                 )
+            }
+        }
+
+        // ---- 长对话摘要 ----
+        //
+        // 默认关，而且必须**先选模型**才会真的跑。两条限制是同一个理由：
+        // 这个功能在用户看不见的地方发请求，那就不能有「装完自己就开始花钱」的默认。
+        // 与长期记忆分开一组：记忆是「它记得什么」，摘要是「它怎么压缩历史」，
+        // 混在一起会让用户以为关掉记忆就不会再花钱。
+        SettingsCategory(title = stringResource(R.string.ai_digest_title)) {
+            Text(
+                text = stringResource(R.string.ai_digest_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            SettingsSwitch(
+                icon = iconPack.actionRotate,
+                title = stringResource(R.string.ai_digest_enable),
+                description =
+                    if (state.taskModels.digestEnabled) {
+                        stringResource(R.string.ai_digest_enable_desc_on)
+                    } else {
+                        stringResource(R.string.ai_digest_enable_desc_off)
+                    },
+                checked = state.taskModels.digestEnabled,
+                onCheckedChange = { viewModel.saveTaskModels(state.taskModels.copy(digestEnabled = it)) },
+            )
+            if (state.taskModels.digestEnabled) {
+                val digestProfile = state.profiles.firstOrNull { it.id == state.taskModels.digestProviderId }
+                val digestModel = digestProfile?.models?.firstOrNull { it.id == state.taskModels.digestModelId }
+                SettingsButton(
+                    icon = iconPack.setAi,
+                    title = stringResource(R.string.ai_digest_model),
+                    description =
+                        if (digestProfile != null && digestModel != null) {
+                            digestProfile.displayName + " · " + digestModel.label
+                        } else {
+                            stringResource(R.string.ai_digest_model_unset)
+                        },
+                    onClick = { showDigestPicker = true },
+                    accent = PresetLavender,
+                )
+                if (state.digestCount > 0) {
+                    Text(
+                        text = stringResource(R.string.ai_digest_count, state.digestCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
 
@@ -454,6 +509,63 @@ internal fun AiSettings(
             onToggleEnabled = { id, enabled -> viewModel.toggleKnowledge(id, enabled) },
             onDismiss = { showKnowledgeDialog = false },
         )
+    }
+
+    // ---- 选摘要模型 ----
+    //
+    // 平铺成「档案 · 模型」而不是两级菜单：摘要只需要选**一个**模型，
+    // 两级菜单多一次点击，而可选组合本来就不多。
+    if (showDigestPicker) {
+        val choices =
+            state.profiles
+                .filter { it.enabled && it.isComplete }
+                .flatMap { profile -> profile.models.map { profile to it } }
+        PjmAeroDialog(
+            onDismissRequest = { showDigestPicker = false },
+            title = stringResource(R.string.ai_digest_pick_title),
+            confirmButton = {
+                TextActionButton(
+                    text = stringResource(R.string.ai_cancel),
+                    onClick = { showDigestPicker = false },
+                )
+            },
+        ) {
+            Column {
+                Text(
+                    text = stringResource(R.string.ai_digest_pick_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                if (choices.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.ai_digest_pick_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                        items(choices.size) { index ->
+                            val (profile, model) = choices[index]
+                            SettingsButton(
+                                icon = iconPack.setAi,
+                                title = model.label,
+                                description = profile.displayName + " · " + model.id,
+                                onClick = {
+                                    showDigestPicker = false
+                                    viewModel.saveTaskModels(
+                                        state.taskModels.copy(
+                                            digestProviderId = profile.id,
+                                            digestModelId = model.id,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ---- 工具清单 ----

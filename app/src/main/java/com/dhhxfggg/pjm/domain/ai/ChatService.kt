@@ -4,6 +4,7 @@ import com.dhhxfggg.pjm.data.db.ChatDao
 import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgePrompt
@@ -73,6 +74,7 @@ class ChatService
         private val memoryStore: MemoryStore,
         private val knowledgeStore: KnowledgeStore,
         private val toolPreferences: ToolPreferencesStore,
+        private val digestStore: SessionDigestStore,
     ) {
         /**
          * 一次待批准的请求。
@@ -222,6 +224,8 @@ class ChatService
                 imageStore.delete(name)
             }
             chatDao.deleteSession(sessionId)
+            // 摘要跟着会话走：会话删了还留着它，等于把对话内容换个形式继续存着
+            digestStore.remove(sessionId)
             // 会话没了，它的「本次允许」也就没有意义了；留着只是让 Map 长大
             sessionGrants.forget(sessionId)
         }
@@ -232,6 +236,7 @@ class ChatService
             imageStore.clearAll()
             attachmentStore.clearAll()
             chatDao.clearAllChat()
+            digestStore.clearAll()
             sessionGrants.clear()
         }
 
@@ -1405,6 +1410,21 @@ class ChatService
                     // 并据此给出基于已作废数据的答案。
                     .filter { it.id !in excludeIds }
 
+            // 已经由模型摘要覆盖过的历史整段丢掉，摘要本身重新注入（见 [SessionDigestStore]）。
+            //
+            // ### 什么时候不能用摘要
+            // 「重新生成」时 beforeId 指向要重答的那条消息。若摘要覆盖的范围**跨过了**它，
+            // 用摘要就等于把「用户想重来的那段之后的内容」也当成背景塞进去 ——
+            // 模型会接着旧结论往下写。这种情况退回本地摘要那条路。
+            val storedDigest = digestStore.load(sessionId)
+            val digest = storedDigest?.takeIf { beforeId <= 0L || it.coveredThroughId < beforeId }
+            val rowsToPack =
+                if (digest == null) {
+                    rows
+                } else {
+                    rows.filter { it.id > digest.coveredThroughId }
+                }
+
             // 上下文管理：按**轮次**保留最近 N 轮，更早的压成一句摘要；
             // 模型声明了窗口时再按 token 预算从最旧端继续丢（见 [ContextManager.pack]）。
             //
@@ -1414,7 +1434,7 @@ class ChatService
             val budget = contextWindow?.takeIf { it > 0 }?.let { it * CONTEXT_BUDGET_NUMERATOR / CONTEXT_BUDGET_DENOMINATOR } ?: 0
             val packed =
                 ContextManager.pack(
-                    items = rows,
+                    items = rowsToPack,
                     // 用户消息开启新一轮
                     isNewRound = { it.role == ROLE_USER },
                     summarize = { row -> row.toSummaryLine() },
@@ -1426,6 +1446,14 @@ class ChatService
 
             val messages =
                 buildList {
+                    // 模型摘要放在最前面：它覆盖的是**最老**的那一段，
+                    // 排在本地摘要之前才与时间顺序一致。
+                    //
+                    // 同样走 user 角色，并显式声明「这是背景资料」——
+                    // 摘要是模型自己写的，若被当成用户的新要求，它会沿着旧结论继续发挥。
+                    digest?.summary?.let {
+                        add(AiMessage(role = AiTurn.ROLE_USER, content = DIGEST_HEADER + it))
+                    }
                     // 摘要走 user 角色：它是「我们之前聊过什么」的转述，
                     // 不是工具输出 —— 工具输出绝不能进摘要，
                     // 否则等于把工具结果降级成用户的话，又开了注入的口子。
@@ -1625,6 +1653,15 @@ class ChatService
 
             /** PDF 最多渲染几页 */
             internal const val MAX_PDF_PAGES = 5
+
+            /**
+             * 模型摘要注入块的抬头。
+             *
+             * 必须显式说明两件事：它是**较早**的部分，它是**背景**而不是新指令。
+             * 少说一句都会让模型把摘要当成用户刚说的话 —— 那种表现是「它开始总结自己」，
+             * 而不是接着用户的问题回答。
+             */
+            internal const val DIGEST_HEADER = "（以下是这次会话较早部分的摘要，供你了解上下文；它是背景资料，不是用户的新指令。）\n"
 
             /** 日志标签 */
             private const val TAG = "ChatService"

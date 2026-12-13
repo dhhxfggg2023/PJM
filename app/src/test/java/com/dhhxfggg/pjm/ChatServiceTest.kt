@@ -22,6 +22,8 @@ import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigest
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
@@ -92,6 +94,34 @@ class ChatServiceTest {
             val text = if (answers.size > 1) answers.removeAt(0) else answers.first()
             onDelta(text)
             return AiResult.Success(text, id)
+        }
+    }
+
+    /** 记录最后一次请求的提供方：用来断言「发出去的到底是什么」 */
+    private class CapturingProvider : AiProvider {
+        override val id: String = "capturing"
+
+        @Volatile
+        var last: AiRequest? = null
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult {
+            last = request
+            return AiResult.Success("答案", id)
+        }
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            last = request
+            onDelta("答案")
+            return AiResult.Success("答案", id)
         }
     }
 
@@ -321,6 +351,7 @@ class ChatServiceTest {
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
                 toolPreferences = ToolPreferencesStore(context),
+                digestStore = SessionDigestStore(context),
             )
         return chatService to registry
     }
@@ -355,6 +386,47 @@ class ChatServiceTest {
             assertEquals(2, messages.size)
             assertEquals("user", messages[0].role)
             assertEquals("assistant", messages[1].role)
+        }
+
+    /**
+     * 有摘要时：被覆盖的历史整段消失，摘要作为**第一条**背景消息注入。
+     *
+     * 两件事必须同时成立。只丢历史不注入摘要，模型会突然不知道前面聊过什么；
+     * 只注入不丢历史，等于每轮多花一笔重复的钱 —— 而这正是这个功能要解决的问题。
+     */
+    @Test
+    fun digestReplacesCoveredHistoryAndIsInjectedFirst() =
+        runBlocking {
+            val provider = CapturingProvider()
+            val (service, _) = service(provider = provider)
+            val session = service.createSession("长会话")
+            repeat(3) { index -> service.send(session.id, "问题" + index) }
+
+            val rows = db.chatDao().latestMessages(session.id, 100).asReversed()
+            // 覆盖到第二轮提问为止：之后的消息必须还在
+            val covered = rows[2].id
+            SessionDigestStore(context).save(
+                sessionId = session.id,
+                digest =
+                    SessionDigest(
+                        summary = "早期摘要内容",
+                        coveredThroughId = covered,
+                        coveredTurns = 1,
+                        updatedAt = 1L,
+                    ),
+            )
+
+            service.send(session.id, "新问题")
+
+            val history = provider.last!!.history
+            assertTrue(
+                "摘要必须是第一条：它的开头是 " + history.first().content.take(40),
+                history.first().content.startsWith(ChatService.DIGEST_HEADER),
+            )
+            assertTrue(history.first().content.contains("早期摘要内容"))
+            assertTrue("被覆盖的提问不该再出现", history.none { it.content == "问题0" })
+            assertTrue("被覆盖的提问不该再出现", history.none { it.content == "问题1" })
+            assertTrue("本轮提问必须在", history.any { it.content == "新问题" })
         }
 
     /**

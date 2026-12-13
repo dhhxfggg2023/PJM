@@ -7,6 +7,9 @@ import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelSettings
+import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelStore
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeDoc
@@ -79,6 +82,8 @@ class AiSettingsViewModel
         private val chatService: ChatService,
         private val toolRegistry: AiToolRegistry,
         private val toolPreferences: ToolPreferencesStore,
+        private val taskModelStore: AiTaskModelStore,
+        private val digestStore: SessionDigestStore,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -153,6 +158,24 @@ class AiSettingsViewModel
             }
             viewModelScope.launch {
                 refreshSessionCount()
+            }
+            // 后台任务模型（长对话摘要用哪个）
+            viewModelScope.launch {
+                taskModelStore.settings.collect { next ->
+                    _state.update { it.copy(taskModels = next) }
+                }
+            }
+            // 摘要条数：让「这个功能真的在工作」可被观察
+            viewModelScope.launch {
+                digestStore.all.collect { all ->
+                    _state.update { it.copy(digestCount = all.size) }
+                }
+            }
+            // 可选的服务档案与模型（选摘要模型时要列出来）
+            viewModelScope.launch {
+                providerStore.profiles.collect { all ->
+                    _state.update { it.copy(profiles = all) }
+                }
             }
             // 工具清单：注册表在启动时一次性装满，之后不再变化，所以读一次快照即可；
             // 会变的是**停用名单**，它与快照合成出每一行的实际状态。
@@ -269,6 +292,11 @@ class AiSettingsViewModel
             viewModelScope.launch { runCatching { memoryStore.saveSettings(next) } }
         }
 
+        /** 改后台任务模型配置（摘要开关 / 摘要用的服务与模型） */
+        fun saveTaskModels(next: AiTaskModelSettings) {
+            viewModelScope.launch { runCatching { taskModelStore.save(next) } }
+        }
+
         /** 手动记住一条 */
         fun addMemory(text: String) {
             viewModelScope.launch { runCatching { memoryStore.addEntry(text) } }
@@ -383,6 +411,12 @@ class AiSettingsViewModel
             val knowledgeImportBusy: Boolean = false,
             /** 最近一次导入的结果；null 表示没有要显示的提示 */
             val knowledgeImportResult: KnowledgeImportOutcome? = null,
+            /** 后台任务模型（长对话摘要） */
+            val taskModels: AiTaskModelSettings = AiTaskModelSettings(),
+            /** 已经有摘要的会话数 */
+            val digestCount: Int = 0,
+            /** 全部服务档案（选摘要模型时要列出每份档案里的模型） */
+            val profiles: List<com.dhhxfggg.pjm.domain.ai.AiProviderProfile> = emptyList(),
             /** 已注册的能力清单（按包的注册顺序，每个都带当前停用状态） */
             val tools: List<ToolRow> = emptyList(),
             /** 被单独停用的能力名 */

@@ -13,6 +13,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ class ChatViewModel
         private val providerStore: AiProviderStore,
         private val personaStore: AiPersonaStore,
         private val fileDao: FileDao,
+        private val digestService: SessionDigestService,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -344,6 +346,10 @@ class ChatViewModel
                     flushStreaming()
                     applyResult(result, sessionId)
                     _sessions.value = chatService.sessions()
+                    // 长对话的摘要：不阻塞这一轮，失败也只影响「下一轮还是老摘要」。
+                    // 放在 send 之后而不是 ChatService 里，是为了让「什么时候花这笔钱」
+                    // 有一个明确的所有者 —— 答案是「一轮成功回答之后」。
+                    viewModelScope.launch { digestService.maybeDigest(sessionId) }
                 }
             sendJob = job
             job.invokeOnCompletion { cause ->

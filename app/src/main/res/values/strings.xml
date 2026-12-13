@@ -376,6 +376,17 @@
     <string name="ai_perm_reset_confirm_desc">四个能力域都会回到「拒绝」：AI 将不能再列出、读取、修改或删除资源柜里的任何东西。已经开始的对话不受影响。</string>
 
     <!-- 联网搜索配置 -->
+    <string name="ai_digest_title">长对话摘要</string>
+    <string name="ai_digest_desc">聊得久了，较早的对话会被压成一段摘要，之后每轮不再整段重发。摘要是另外一次模型请求，会花钱，所以默认关着，而且要你先选好用哪个模型。</string>
+    <string name="ai_digest_enable">自动摘要</string>
+    <string name="ai_digest_enable_desc_on">每攒够几轮、一轮回答结束后在后台整理一次</string>
+    <string name="ai_digest_enable_desc_off">关闭时一次摘要请求都不发，长对话按本地摘要压缩</string>
+    <string name="ai_digest_model">摘要用的模型</string>
+    <string name="ai_digest_model_unset">还没选模型 · 选好之后才会开始摘要</string>
+    <string name="ai_digest_count">已为 %1$d 个会话生成摘要</string>
+    <string name="ai_digest_pick_title">选择摘要模型</string>
+    <string name="ai_digest_pick_desc">摘要只需要复述与归纳，选一个便宜、稳的模型就够；用它不会影响聊天用的模型。</string>
+    <string name="ai_digest_pick_empty">还没有可用的模型 —— 先去「模型服务」里配好地址、模型和 Key。</string>
     <string name="ai_search_group">联网搜索</string>
     <string name="ai_search_desc">开启后 AI 可以自己上网查资料、读网页正文。DeepSeek 官方搜索与对话服务共用一个 Key，不用另填；Tavily 是另一个平台，需要单独填写。</string>
     <string name="ai_search_enable">启用联网搜索</string>
