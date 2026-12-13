@@ -53,6 +53,7 @@ import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatAttachment
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
+import com.dhhxfggg.pjm.domain.ai.mood.MoodState
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -66,6 +67,7 @@ import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AttachmentUi
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -139,6 +141,15 @@ fun ChatScreen(
     var showSessionList by remember { mutableStateOf(false) }
     var showPersonaPicker by remember { mutableStateOf(false) }
     var showMoodDialog by remember { mutableStateOf(false) }
+
+    // 判断有 45 分钟 TTL；到点把 chip 一起收掉。
+    // 只靠发送时过滤的话，用户不发言就会一直看到一个已经失效的判断。
+    LaunchedEffect(state.detectedMood?.createdAt) {
+        val mood = state.detectedMood ?: return@LaunchedEffect
+        val remaining = mood.createdAt + MoodState.TTL_MS - System.currentTimeMillis()
+        if (remaining > 0) delay(remaining)
+        viewModel.clearMood()
+    }
 
     // 回到聊天页时重读一次配置：用户可能刚在设置页换了服务或换了模型。
     // VM 是 hiltViewModel()（作用域到导航条目），切 Tab 回来时**不会**重建 ——
