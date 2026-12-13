@@ -308,27 +308,35 @@ fun CompactActionButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     active: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val contentColor = if (active) scheme.primary else scheme.onSurfaceVariant
+    // 禁用态整枚按钮降透明度：只把字改灰的话，淡色底块还在，
+    // 看起来仍像可点的入口，用户会一直点它
+    val contentColor =
+        when {
+            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.38f)
+            active -> scheme.primary
+            else -> scheme.onSurfaceVariant
+        }
     Box(
         modifier =
             modifier
                 .heightIn(min = COMPACT_HEIGHT)
                 .clip(BUTTON_SHAPE)
                 .background(
-                    if (active) {
-                        scheme.primary.copy(alpha = 0.16f)
-                    } else {
-                        scheme.onSurface.copy(alpha = 0.07f)
+                    when {
+                        !enabled -> scheme.onSurface.copy(alpha = 0.04f)
+                        active -> scheme.primary.copy(alpha = 0.16f)
+                        else -> scheme.onSurface.copy(alpha = 0.07f)
                     },
                 ).then(
-                    if (active) {
+                    if (active && enabled) {
                         Modifier.border(BorderStroke(1.dp, scheme.primary.copy(alpha = 0.34f)), BUTTON_SHAPE)
                     } else {
                         Modifier
                     },
-                ).clickable(role = Role.Button, onClick = onClick)
+                ).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -2,6 +2,8 @@ package com.dhhxfggg.pjm.ui.screen
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +87,14 @@ internal fun AiSettings(
     var showMemoryDialog by remember { mutableStateOf(false) }
     var showKnowledgeDialog by remember { mutableStateOf(false) }
 
+    // 文件导入走系统选择器。放在这里而不是弹窗里：
+    // 选择器是另一个界面，弹窗会退到它后面；权限与结果都归 Activity 管。
+    val knowledgeFilePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            // 取消选择时 uri 为 null：什么都不做，弹窗还开着
+            if (uri != null) viewModel.importKnowledgeFile(uri)
+        }
+
     // 回调里要用到的文案在组合期先取好：
     // stringResource 只能在组合期调用，而保存结果是**回调**里才知道的。
     val historyClearedMsg = stringResource(R.string.ai_clear_history_done)
@@ -164,7 +174,11 @@ internal fun AiSettings(
                     icon = iconPack.actionSearch,
                     title = stringResource(R.string.ai_knowledge_manage),
                     description = stringResource(R.string.ai_knowledge_manage_desc, state.knowledgeDocs.size),
-                    onClick = { showKnowledgeDialog = true },
+                    onClick = {
+                        // 上一次导入的提示只属于那一次操作，重新打开弹窗时不重复出现
+                        viewModel.clearKnowledgeImport()
+                        showKnowledgeDialog = true
+                    },
                     accent = PresetSage,
                 )
             }
@@ -415,8 +429,12 @@ internal fun AiSettings(
     if (showKnowledgeDialog) {
         KnowledgeManageDialog(
             docs = state.knowledgeDocs,
+            busy = state.knowledgeImportBusy,
+            result = state.knowledgeImportResult,
             iconPack = iconPack,
             onAdd = viewModel::addKnowledge,
+            onImportFile = { knowledgeFilePicker.launch(KNOWLEDGE_MIME_TYPES) },
+            onImportUrl = viewModel::importKnowledgeUrl,
             onDelete = viewModel::deleteKnowledge,
             onToggleEnabled = { id, enabled -> viewModel.toggleKnowledge(id, enabled) },
             onDismiss = { showKnowledgeDialog = false },
@@ -617,3 +635,26 @@ private fun SearchKeyDialog(
         }
     }
 }
+
+/**
+ * 知识库「从文件导入」时系统选择器允许的类型。
+ *
+ * ### 为什么这么列
+ *  - 以 text 开头的 MIME（text/plain、text/html、text/markdown…）：txt / md / html / csv；
+ *  - epub / docx / odt / rtf / mobi 各自有标准 MIME；
+ *  - **`application/octet-stream` 必须留着**：国内不少文件管理器把 epub、mobi
+ *    报成这个通用类型，去掉之后用户在列表里根本看不到自己的书。
+ *    多放进来没有风险 —— 真正能不能读由 [com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImporter]
+ *    按扩展名判断，读不了会说清是哪一种读不了。
+ */
+private val KNOWLEDGE_MIME_TYPES =
+    arrayOf(
+        "text/*",
+        "application/epub+zip",
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.oasis.opendocument.text",
+        "application/rtf",
+        "application/x-mobipocket-ebook",
+        "application/octet-stream",
+    )

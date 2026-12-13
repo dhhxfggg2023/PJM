@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.ui.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
@@ -9,6 +10,9 @@ import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeDoc
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportFailure
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportOutcome
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImporter
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryBook
@@ -16,6 +20,7 @@ import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +72,7 @@ class AiSettingsViewModel
         private val searchStore: SearchSettingsStore,
         private val memoryStore: MemoryStore,
         private val knowledgeStore: KnowledgeStore,
+        private val knowledgeImporter: KnowledgeImporter,
         private val chatService: ChatService,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
@@ -145,12 +151,53 @@ class AiSettingsViewModel
             }
         }
 
-        /** 知识库：导入一段文本 */
+        /** 知识库：粘贴的文本 */
         fun addKnowledge(
             title: String,
             text: String,
         ) {
-            viewModelScope.launch { runCatching { knowledgeStore.addDocument(title, text) } }
+            runKnowledgeImport { knowledgeImporter.importText(title, text) }
+        }
+
+        /** 知识库：从系统文件选择器拿到的文件 */
+        fun importKnowledgeFile(uri: Uri) {
+            runKnowledgeImport { knowledgeImporter.importFile(uri) }
+        }
+
+        /** 知识库：从网页链接 */
+        fun importKnowledgeUrl(url: String) {
+            runKnowledgeImport { knowledgeImporter.importUrl(url) }
+        }
+
+        /** 清掉导入提示（成功/失败的横幅），下次打开弹窗时不重复出现 */
+        fun clearKnowledgeImport() {
+            _state.update { it.copy(knowledgeImportResult = null) }
+        }
+
+        /**
+         * 跑一次导入。
+         *
+         * ### 三道保证
+         *  1. **不重入**：解析一本书要几秒，用户可能连点两次 —— 第二次直接丢掉，
+         *     否则同一份资料会进库两遍。
+         *  2. **不崩界面**：导入会碰文件系统与网络，任何异常都收敛成一条失败提示；
+         *     但协程取消必须放行，否则「退出页面」会被当成导入失败。
+         *  3. **结果留到用户看见**：成功后不清空，直到用户下一次导入或手动清掉。
+         */
+        private fun runKnowledgeImport(block: suspend () -> KnowledgeImportOutcome) {
+            if (_state.value.knowledgeImportBusy) return
+            _state.update { it.copy(knowledgeImportBusy = true, knowledgeImportResult = null) }
+            viewModelScope.launch {
+                val outcome =
+                    try {
+                        block()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        KnowledgeImportOutcome.Failure(KnowledgeImportFailure.UNREADABLE, e.message)
+                    }
+                _state.update { it.copy(knowledgeImportBusy = false, knowledgeImportResult = outcome) }
+            }
         }
 
         fun deleteKnowledge(id: String) {
@@ -279,6 +326,10 @@ class AiSettingsViewModel
             val memoryBook: MemoryBook = MemoryBook.EMPTY,
             /** 知识库文档 */
             val knowledgeDocs: List<KnowledgeDoc> = emptyList(),
+            /** 正在导入（文件解析 / 网页抓取） */
+            val knowledgeImportBusy: Boolean = false,
+            /** 最近一次导入的结果；null 表示没有要显示的提示 */
+            val knowledgeImportResult: KnowledgeImportOutcome? = null,
             /** 对话会话数 */
             val sessionCount: Int = 0,
             /** 是否已读完配置 */

@@ -57,10 +57,18 @@ class KnowledgeStore
 
         private fun dir(): File = File(context.filesDir, "knowledge").apply { mkdirs() }
 
-        /** 导入一段文本；切不出块时返回 null（不产生空文档） */
+        /**
+         * 导入一段文本；切不出块时返回 null（不产生空文档）。
+         *
+         * @param source 这条资料从哪来：`text`（粘贴）/ `file`（文件）/ `url`（网页）。
+         *   只用于展示与导出，不参与检索。
+         * @param truncated 原文是否超过单份上限被截断过
+         */
         suspend fun addDocument(
             title: String,
             text: String,
+            source: String = "text",
+            truncated: Boolean = false,
             now: Long = System.currentTimeMillis(),
         ): KnowledgeDoc? =
             withContext(Dispatchers.IO) {
@@ -74,9 +82,11 @@ class KnowledgeStore
                     KnowledgeDoc(
                         id = id,
                         title = title.trim().ifBlank { context.getString(com.dhhxfggg.pjm.R.string.ai_knowledge_untitled) },
+                        source = source,
                         charCount = body.length,
                         chunkCount = chunks.size,
                         createdAt = now,
+                        truncated = truncated,
                     )
                 dataStore.edit { prefs ->
                     val list = KnowledgeCodec.decode(prefs[KEY_DOCS])
@@ -119,11 +129,14 @@ class KnowledgeStore
             withContext(Dispatchers.IO) {
                 val cueTokens = SearchTokens.of(cue)
                 if (cueTokens.isEmpty()) return@withContext emptyList()
+                // 全局取前几名，**不按文档限一个**：
+                // 一本书切成几百块，只留每份资料最好的那一块，等于「问了整本书，只看了半页」。
+                // 让同一份资料的多个块一起参与排名，问到哪里就取到哪里。
                 val hits =
                     load()
                         .asSequence()
                         .filter { it.enabled }
-                        .mapNotNull { doc -> bestHit(doc, cueTokens) }
+                        .flatMap { doc -> scoredChunks(doc, cueTokens).asSequence() }
                         .sortedByDescending { it.score }
                         .take(limit)
                         .toList()
@@ -138,40 +151,48 @@ class KnowledgeStore
                 kept
             }
 
-        private fun bestHit(
+        /** 一份资料的全部块（首次用到时才读文件、切块，之后走进程内缓存） */
+        private fun chunksOf(doc: KnowledgeDoc): List<String> =
+            chunkCache.getOrPut(doc.id) {
+                File(dir(), doc.id + ".txt")
+                    .takeIf { it.isFile }
+                    ?.readText(Charsets.UTF_8)
+                    ?.let { KnowledgeChunker.split(it) }
+                    .orEmpty()
+            }
+
+        /** 这份资料里与问题有词面重叠的块，各带一个 0..1 的分数 */
+        private fun scoredChunks(
             doc: KnowledgeDoc,
             cueTokens: Set<String>,
-        ): KnowledgeHit? {
-            val chunks =
-                chunkCache.getOrPut(doc.id) {
-                    File(dir(), doc.id + ".txt")
-                        .takeIf { it.isFile }
-                        ?.readText(Charsets.UTF_8)
-                        ?.let { KnowledgeChunker.split(it) }
-                        .orEmpty()
-                }
-            if (chunks.isEmpty()) return null
-            var best: String? = null
-            var bestScore = 0.0
+        ): List<KnowledgeHit> {
+            val chunks = chunksOf(doc)
+            if (chunks.isEmpty()) return emptyList()
+            val out = ArrayList<KnowledgeHit>(4)
             chunks.forEach { chunk ->
                 val score = SearchTokens.overlap(cueTokens, SearchTokens.of(chunk))
-                if (score > bestScore) {
-                    bestScore = score
-                    best = chunk
+                if (score > 0.0) {
+                    out.add(KnowledgeHit(docId = doc.id, title = doc.title, text = chunk, score = score))
                 }
             }
-            val text = best ?: return null
-            if (bestScore <= 0.0) return null
-            return KnowledgeHit(docId = doc.id, title = doc.title, text = text, score = bestScore)
+            return out
         }
 
         companion object {
             /** 文档上限：再多就该上真正的库了 */
             const val MAX_DOCS = 200
 
+            /** 一次注入几块 */
             const val DEFAULT_LIMIT = 3
 
-            const val DEFAULT_TOKEN_BUDGET = 600
+            /**
+             * 一次注入的 token 预算。
+             *
+             * 一块约 500 字（中文按 1 字 1 token 估），三块加标题就是一千五左右。
+             * 预算比它小的话，「取前三块」实际上只放得下一块 —— 上面那个 limit 就形同虚设。
+             * 这 1.5k 只在**检索命中**时才会注入，普通闲聊一分不多花。
+             */
+            const val DEFAULT_TOKEN_BUDGET = 1_500
 
             private val KEY_DOCS = stringPreferencesKey("knowledge_docs")
         }

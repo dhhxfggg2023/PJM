@@ -22,6 +22,8 @@ data class KnowledgeDoc(
     val chunkCount: Int = 0,
     val createdAt: Long = 0L,
     val enabled: Boolean = true,
+    /** 原文超过单份上限、只收进了前一部分（界面上要标出来，别让人以为整本都在这儿） */
+    val truncated: Boolean = false,
 )
 
 /** 一条检索命中 */
@@ -53,6 +55,7 @@ object KnowledgeCodec {
                                 put("chunkCount", JsonPrimitive(doc.chunkCount))
                                 put("createdAt", JsonPrimitive(doc.createdAt))
                                 put("enabled", JsonPrimitive(doc.enabled))
+                                put("truncated", JsonPrimitive(doc.truncated))
                             },
                         )
                     }
@@ -79,6 +82,8 @@ object KnowledgeCodec {
                     chunkCount = (obj["chunkCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0,
                     createdAt = (obj["createdAt"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L,
                     enabled = (obj["enabled"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: true,
+                    // 老数据没有这个字段：缺省 false，与「没截断过」一致
+                    truncated = (obj["truncated"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false,
                 )
             }.orEmpty()
     }
