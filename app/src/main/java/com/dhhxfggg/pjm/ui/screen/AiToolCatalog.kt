@@ -134,6 +134,8 @@ private fun ToolRowItem(
             PjmSwitch(checked = !row.disabled, onCheckedChange = onToggle)
         }
         Text(
+            // 两个轴必须分开说：开关是「你停用了它没有」，后面那句是「按当前授权会怎么裁决」。
+            // 只写「只看列表 · 现在被拒绝」时，用户会以为那个开着的开关没生效。
             text = classLabel(row.actionClass) + " · " + verdictLabel(row, policy),
             style = MaterialTheme.typography.bodySmall,
             color =

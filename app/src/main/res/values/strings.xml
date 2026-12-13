@@ -364,9 +364,9 @@
     <string name="ai_tool_class_search">联网</string>
     <string name="ai_tool_class_download">下载</string>
     <string name="ai_tool_class_send_out">外发</string>
-    <string name="ai_tool_state_allow">现在会直接执行</string>
-    <string name="ai_tool_state_ask">每次先问你</string>
-    <string name="ai_tool_state_deny">现在被拒绝</string>
+    <string name="ai_tool_state_allow">授权：允许（直接执行）</string>
+    <string name="ai_tool_state_ask">授权：每次询问</string>
+    <string name="ai_tool_state_deny">授权：拒绝</string>
     <string name="ai_tool_state_disabled">已单独停用</string>
     <string name="ai_perm_search_desc">搜索、打开网页、按链接下载文件。检索词与地址由 AI 自己拟，可能带上你刚聊的内容。允许时直接查；每次询问时查之前弹卡；拒绝时它不能上网。下载还要「修改」也允许 —— 它是联网加上写入，两项里更严的那个说了算。</string>
     <string name="ai_perm_reset">恢复默认授权</string>

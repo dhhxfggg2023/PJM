@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,7 +52,10 @@ internal fun BackupRestoreDialog(
             TextActionButton(text = stringResource(R.string.action_close), onClick = onDismiss)
         },
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        // 内容比一屏高时要能滚：对话框统一把正文限高（见 PjmAeroDialog 的 CONTENT_MAX_HEIGHT），
+        // 而这里没有 LazyColumn，不给滚动就会被**裁掉最后一项** ——
+        // 实测「导入知识包」那行正好卡在弹窗底边上，点不到。
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text(
                 text = stringResource(R.string.ai_backup_memory_group),
                 style = MaterialTheme.typography.labelMedium,
