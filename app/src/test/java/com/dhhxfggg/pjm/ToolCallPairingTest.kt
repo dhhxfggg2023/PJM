@@ -404,6 +404,81 @@ class ToolCallPairingTest {
         assertNull(assistant["reasoning_content"])
     }
 
+    /**
+     * 聊天附件走 `inputImages`，必须真的发出去。
+     *
+     * 这条守的是一个**曾经完全失效**的通道：装配时把附件合并进了 `visionImages`，
+     * 发送时却只看 `request.inputImage` —— 用户发的每张图都被静默丢弃，
+     * 模型看不到图却仍被当成「带了图」。
+     */
+    @Test
+    fun inputImagesFromAttachmentsAreSent() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system prompt",
+                    history = listOf(AiMessage(role = "user", content = "这两张图有什么区别")),
+                    inputText = "这两张图有什么区别",
+                    inputImages =
+                        listOf(
+                            ToolImage(byteArrayOf(1, 2, 3), "image/png"),
+                            ToolImage(byteArrayOf(4, 5, 6), "image/jpeg"),
+                        ),
+                ),
+            ).jsonArray
+
+        // history 里那条同内容的提问被合并，所以只有 system + 一条 user
+        assertEquals(2, messages.size)
+        val parts = messages[1].jsonObject["content"]!!.jsonArray
+        assertEquals(3, parts.size)
+        assertEquals("text", parts[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("image_url", parts[1].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("image_url", parts[2].jsonObject["type"]!!.jsonPrimitive.content)
+    }
+
+    /**
+     * 请求不带 tools 时，历史里的工具段不能回放成 tool_calls / role=tool。
+     *
+     * 降级阶梯的 no-tools 档只删了 `tools` 字段，却继续回放工具协议 ——
+     * DeepSeek 思考模式会因此回 400「reasoning_content 必须回传」，
+     * 把最初真正的拒绝原因整个盖掉。
+     */
+    @Test
+    fun toolsAbsentMeansToolHistoryIsNotReplayed() {
+        val messages =
+            buildMessages(
+                AiRequest(
+                    task = AiTask.QA,
+                    prompt = "system",
+                    history =
+                        listOf(
+                            AiMessage(role = "user", content = "q"),
+                            AiMessage(
+                                role = "tool",
+                                content = "log data",
+                                toolCallId = "call_1",
+                                toolName = "read_app_log",
+                                reasoning = "先读日志",
+                            ),
+                            AiMessage(role = "assistant", content = "a"),
+                        ),
+                ),
+                echoReasoning = false,
+                replayToolCalls = false,
+            ).jsonArray
+
+        val roles = messages.map { it.jsonObject["role"]!!.jsonPrimitive.content }
+        assertTrue(roles.none { it == "tool" })
+        val notes = messages.filter { it.jsonObject["role"]!!.jsonPrimitive.content == "assistant" }
+        assertEquals("工具段应退化成一条说明", 2, notes.size)
+        val noteText = notes[0].jsonObject["content"]!!.jsonPrimitive.content
+        assertTrue(noteText.contains("read_app_log"))
+        assertNull(notes[0].jsonObject["tool_calls"])
+        assertNull(notes[0].jsonObject["reasoning_content"])
+        assertTrue(messages.none { it.jsonObject["reasoning_content"] != null })
+    }
+
     /** 老数据没有推理过程时发空串：服务端校验的是「字段有没有回传」，不是内容 */
     @Test
     fun assistantWithoutStoredReasoningSendsEmptyString() {

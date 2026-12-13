@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -96,6 +97,9 @@ private const val POSITION_SAVE_DEBOUNCE_MS = 400L
 private const val LAYOUT_DEBOUNCE_MS = 150L
 private const val INITIAL_CHROME_HIDE_DELAY_MS = 2200L
 private val READER_TOP_BAR_HEIGHT = 52.dp
+
+/** 页脚（章节名 + 页码）占用的底部留白；真正的底部还要叠加系统导航条高度 */
+private val READER_FOOTER_BAND = 28.dp
 private const val TAG_READER = "Reader"
 
 /**
@@ -197,6 +201,12 @@ fun ReaderScreen(
     val lazyListState = rememberLazyListState()
     val theme = READER_THEMES[themeIndex.coerceIn(0, READER_THEMES.size - 1)]
     val topInsetDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 底部系统导航条（手势条/三键栏）的高度。
+    //
+    // 应用是 edge-to-edge 的：正文如果只按固定的 28dp 留白，在导航条更高的机型上
+    // 就会画进系统区域 —— 表现是页底最后一行被导航条遮掉半行。
+    // 这个高度因机型/导航方式而异（24~48dp），不能写死。
+    val bottomInsetDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     // 窗口亮度与屏幕常亮：退出阅读器时恢复原状
     DisposableEffect(keepScreenOn, brightness) {
@@ -328,6 +338,7 @@ fun ReaderScreen(
         viewportWidthPx,
         viewportHeightPx,
         topInsetDp,
+        bottomInsetDp,
         indentEm,
         fontFamily,
         pageTurnMode,
@@ -356,12 +367,19 @@ fun ReaderScreen(
         }
 
         val measureWidth = (viewportWidthPx - with(density) { (marginDp * 2).dp.toPx() }).toInt().coerceAtLeast(1)
+        // 页面可用高度 = 窗口 - 状态栏 - 顶栏 - 页脚带 - 系统导航条 - 2dp 余量。
+        //
+        // 导航条那段必须显式减掉：它属于系统区域（edge-to-edge），
+        // 正文画进去就会被遮住。旧实现只减了 28dp，遇到导航条更高的机型
+        // 就是「页底最后一行被切掉半行」—— 与顶部用同一个 WindowInsets 来源，
+        // 才能保证排版高度和渲染时的实际留白是同一个数。
         val pageHeight =
             (
                 viewportHeightPx.toFloat() -
                     with(density) { topInsetDp.toPx() } -
                     with(density) { READER_TOP_BAR_HEIGHT.toPx() } -
-                    with(density) { 28.dp.toPx() } -
+                    with(density) { READER_FOOTER_BAND.toPx() } -
+                    with(density) { bottomInsetDp.toPx() } -
                     with(density) { 2.dp.toPx() }
             ).coerceAtLeast(1f)
         val paragraphGapPx = with(density) { paragraphSpacingDp.dp.toPx() }
@@ -393,7 +411,11 @@ fun ReaderScreen(
                     lineSpacing = lineSpacing,
                     marginDp = marginDp,
                     widthDp = viewportWidthPx,
-                    heightDp = viewportHeightPx - with(density) { topInsetDp.toPx() }.toInt(),
+                    // 导航条高度也算进缓存键：换导航方式（手势/三键）后页边界必须重排
+                    heightDp =
+                        viewportHeightPx -
+                            with(density) { topInsetDp.toPx() }.toInt() -
+                            with(density) { bottomInsetDp.toPx() }.toInt(),
                     indentEm = indentEm,
                     paragraphSpacingDp = paragraphSpacingDp,
                     fontName = fontFamily.name,
@@ -679,7 +701,9 @@ fun ReaderScreen(
                             contentPadding =
                                 PaddingValues(
                                     top = topInsetDp + READER_TOP_BAR_HEIGHT + 10.dp,
-                                    bottom = 52.dp,
+                                    // 底部留白也要让出系统导航条：否则滚到底时最后几行
+                                    // 停在导航条后面，同样是「文字被遮挡」
+                                    bottom = 52.dp + bottomInsetDp,
                                 ),
                             modifier =
                                 Modifier
@@ -811,7 +835,10 @@ fun ReaderScreen(
                                             start = marginDp.dp,
                                             end = marginDp.dp,
                                             top = READER_TOP_BAR_HEIGHT,
-                                            bottom = 28.dp,
+                                            // 与 pageHeight 的减项**同源**：页脚带 + 导航条。
+                                            // 渲染区的底边和排版算出来的底边必须是同一个数，
+                                            // 差多少，页底就会多塞多少内容。
+                                            bottom = READER_FOOTER_BAND + bottomInsetDp,
                                         ),
                             ) {
                                 for (dIdx in bounds) {
@@ -864,14 +891,16 @@ fun ReaderScreen(
                         modifier =
                             Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(start = marginDp.dp, end = 120.dp, bottom = 10.dp),
+                                // 页脚文字抬到导航条之上：它和正文一样是应用内容，
+                                // 压在系统手势条上既看不清、也点不到
+                                .padding(start = marginDp.dp, end = 120.dp, bottom = 10.dp + bottomInsetDp),
                     )
                 }
                 Text(
                     text = footerText + if (currentBook.truncated) "  ·  " + stringResource(R.string.reader_truncated) else "",
                     color = Color(theme.foreground).copy(alpha = 0.45f),
                     fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = marginDp.dp, bottom = 10.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = marginDp.dp, bottom = 10.dp + bottomInsetDp),
                 )
 
                 // 顶栏与底栏浮层

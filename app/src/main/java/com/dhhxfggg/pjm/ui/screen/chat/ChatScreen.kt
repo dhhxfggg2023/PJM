@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatAttachment
+import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
@@ -455,9 +456,20 @@ fun ChatScreen(
             // 读期间先占住入口，避免连点把同一批附件发两遍。
             fun doSend(payload: String) {
                 if (readingAttachment) return
+
+                // 草稿只在**确认要发**的那一刻清空。
+                // 之前清空动作在输入框里（点发送就先清），而附件可能一张都读不出来、
+                // 消息根本没发出去 —— 用户打了半天的字凭空消失，连失败提示都可能没有。
+                fun dispatch(outgoing: List<OutgoingAttachment>) {
+                    // 只清掉「这次发出去的那段草稿」：读附件期间用户可能又输入了新内容，
+                    // 那部分不属于这次发送，不能跟着一起消失。
+                    if (inputText.trim() == payload) inputText = ""
+                    pending = emptyList()
+                    viewModel.send(payload, outgoing)
+                }
                 val snapshot = pending
                 if (snapshot.isEmpty()) {
-                    viewModel.send(payload)
+                    dispatch(emptyList())
                     return
                 }
                 readingAttachment = true
@@ -465,12 +477,10 @@ fun ChatScreen(
                     try {
                         val (outgoing, failed) = resolvePending(context, snapshot)
                         if (failed > 0) AppNoticeBus.warning(title = readFailedMsg)
-                        if (outgoing.isEmpty()) {
-                            // 一个都没读出来：输入框内容不能凭空消失
-                            return@launch
-                        }
-                        pending = emptyList()
-                        viewModel.send(payload, outgoing)
+                        // 一个都没读出来：**什么都不动** —— 草稿与待发送附件原样留着，
+                        // 用户补个能读的附件再点一次就行。
+                        if (outgoing.isEmpty()) return@launch
+                        dispatch(outgoing)
                     } finally {
                         readingAttachment = false
                     }

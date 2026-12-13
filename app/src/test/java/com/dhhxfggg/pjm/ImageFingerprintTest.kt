@@ -6,6 +6,7 @@ import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.ImageFingerprint
 import com.dhhxfggg.pjm.domain.util.ImageFingerprintCache
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,6 +149,42 @@ class ImageFingerprintTest {
         writeImage(b, makeTestImage(800, 450, hue = 10))
 
         assertFalse("宽高比不同不应误判为重复", ImageFingerprintCache.verifySameContent(context, a, b))
+    }
+
+    /**
+     * 旋转照片对必须能过**最终验证**。
+     *
+     * 指纹里存的是旋转前 bounds（原图 4000x3000、缩略图 800x1067，比例互为倒数），
+     * 而验证签名是旋转后的 64 宽灰度。验证层若按 width/height 算比例，
+     * 这一对会在 3% 闸门被拒 —— 候选层放行、最后一关拦死，端到端仍然漏判。
+     */
+    @Test
+    fun `rotated photo pair passes signature verification`() {
+        // 64x48 的签名：头部记录宽高，内容全 0（两图亮度完全一致）
+        val sig = ByteArray(4 + 64 * 48)
+        sig[1] = 64
+        sig[3] = 48
+        val landscape = ImageFingerprint("0".repeat(64), 4000, 3000)
+        val portraitBounds = ImageFingerprint("0".repeat(64), 800, 1067)
+
+        assertTrue(
+            "长边/短边相同的一对（旋转前后）不应被比例闸门拒绝",
+            ImageFingerprintCache.verifyBySignature(landscape, sig, portraitBounds, sig.copyOf()),
+        )
+    }
+
+    /** 方向无关的比值仍要能区分 4:3 与 16:9 —— 别把闸门改成恒放行 */
+    @Test
+    fun `different aspect ratio still rejects at signature stage`() {
+        val sig = ByteArray(4 + 64 * 48)
+        sig[1] = 64
+        sig[3] = 48
+        val fourThree = ImageFingerprint("0".repeat(64), 800, 600)
+        val sixteenNine = ImageFingerprint("0".repeat(64), 800, 450)
+
+        assertFalse(
+            ImageFingerprintCache.verifyBySignature(fourThree, sig, sixteenNine, sig.copyOf()),
+        )
     }
 
     @Test

@@ -53,7 +53,12 @@ object ImageBytes {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
         val longest = maxOf(bounds.outWidth, bounds.outHeight)
-        if (longest <= 0 || longest <= MAX_EDGE) return raw
+        if (longest <= 0) return raw
+        val orientation = readOrientation(raw)
+        // 不超尺寸**且**朝向正常时才直接原样返回。只看尺寸会漏掉一种很常见的图：
+        // 手机竖拍的照片往往只有一千多像素宽、EXIF 里带 ROTATE_90 —— 原样发出去，
+        // 模型看到的是一张横躺的图（而类文档承诺「应用 EXIF 朝向」）。
+        if (longest <= MAX_EDGE && orientation == ExifInterface.ORIENTATION_NORMAL) return raw
         var sample = 1
         while (longest / (sample * 2) >= MAX_EDGE) sample *= 2
         val decoded =
@@ -63,7 +68,7 @@ object ImageBytes {
                 raw.size,
                 BitmapFactory.Options().apply { inSampleSize = sample },
             ) ?: return raw
-        val oriented = applyExif(decoded, raw)
+        val oriented = applyExif(decoded, orientation)
         val scaled =
             if (maxOf(oriented.width, oriented.height) > MAX_EDGE) {
                 val ratio = MAX_EDGE.toFloat() / maxOf(oriented.width, oriented.height)
@@ -84,32 +89,46 @@ object ImageBytes {
         return out.toByteArray()
     }
 
-    /** 按 EXIF orientation 旋转；读不到方向时原样返回 */
+    /** 读 EXIF 朝向；读不到/不是 JPEG 时按「正常」处理 */
+    private fun readOrientation(raw: ByteArray): Int =
+        runCatching {
+            ExifInterface(java.io.ByteArrayInputStream(raw))
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    /**
+     * 按 EXIF orientation 旋转/镜像；[orientation] 为 NORMAL 或未知时原样返回。
+     *
+     * 除了 90/180/270 这三种纯旋转，还认镜像保存的四种（TRANSPOSE / FLIP_HORIZONTAL /
+     * FLIP_VERTICAL / TRANSVERSE）—— 前置摄像头与部分编辑器会写出这些值，
+     * 只处理旋转的话它们会以「左右反着」的样子发给模型。
+     */
     private fun applyExif(
         bmp: Bitmap,
-        raw: ByteArray,
+        orientation: Int,
     ): Bitmap =
         runCatching {
-            val exif = ExifInterface(java.io.ByteArrayInputStream(raw))
-            val rotation =
-                when (
-                    exif.getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL,
-                    )
-                ) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
+            val matrix =
+                android.graphics.Matrix().apply {
+                    when (orientation) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                        ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                        ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                        ExifInterface.ORIENTATION_TRANSPOSE -> {
+                            postRotate(90f)
+                            postScale(-1f, 1f)
+                        }
+                        ExifInterface.ORIENTATION_TRANSVERSE -> {
+                            postRotate(270f)
+                            postScale(-1f, 1f)
+                        }
+                        else -> return bmp
+                    }
                 }
-            if (rotation == 0f) {
-                bmp
-            } else {
-                val matrix = android.graphics.Matrix().apply { postRotate(rotation) }
-                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true).also {
-                    if (it !== bmp) bmp.recycle()
-                }
+            Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true).also {
+                if (it !== bmp) bmp.recycle()
             }
         }.getOrDefault(bmp)
 }

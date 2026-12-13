@@ -336,7 +336,8 @@ object FileServerMain {
                         val path = parts.getOrNull(1) ?: ""
                         val f = File(path)
                         // 与 AIDL 侧统一，禁止删除共享存储根与一级子目录（DCIM/Download 等）。
-                        if (!PrivilegedPaths.isSafeDeleteTarget(path)) {
+                        // 跟随软链后再判一次：链接目标可能是共享存储外，或是一级目录。
+                        if (!PrivilegedPaths.isSafeDeleteTargetFollowingLinks(path)) {
                             "ERR\tpath not allowed"
                         } else if (!f.exists()) {
                             "OK\ttrue"
@@ -395,8 +396,15 @@ object FileServerMain {
         }
     }
 
-    /** 只允许共享存储（/storage/emulated/0）内的路径。委托共享校验，避免与 AIDL 侧漂移。 */
-    private fun isSharedStoragePath(path: String): Boolean = PrivilegedPaths.isSharedStorage(path)
+    /**
+     * 共享存储白名单。
+     *
+     * 必须**跟随符号链接**再判一次：服务以 shell(UID 2000) 身份运行，
+     * 在共享存储里放一个指向 `/data/...` 的软链，纯字符串白名单会放行，
+     * read/walk/copy 就能读到边界之外。AIDL 通道（FileBridgeService）
+     * 一直用 `canonicalPath` 复检，两个通道必须同一条不变量。
+     */
+    private fun isSharedStoragePath(path: String): Boolean = PrivilegedPaths.isSharedStorageFollowingLinks(path)
 
     /** 是否位于指定目录内（用于限制 copy 的落地目录）。 */
     private fun isInsidePath(

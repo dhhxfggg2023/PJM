@@ -403,8 +403,12 @@ object ImageFingerprintCache {
         fp2: ImageFingerprint,
         sig2: ByteArray,
     ): Boolean {
-        val r1 = fp1.width.toFloat() / fp1.height.coerceAtLeast(1)
-        val r2 = fp2.width.toFloat() / fp2.height.coerceAtLeast(1)
+        // 宽高比必须**方向无关**（长边/短边）：指纹里的宽高是旋转前的 bounds，
+        // dHash 却是旋转后算的，一对「原图 + 缩略图」常常互为倒数。
+        // 候选层早就用 aspectRatioOf 了，验证层还按 width/height 判的话，
+        // 旋转照片对会在最后一关被 3% 闸门拒掉 —— 端到端仍然漏判。
+        val r1 = aspectRatioOf(fp1.width, fp1.height)
+        val r2 = aspectRatioOf(fp2.width, fp2.height)
         if (abs(r1 - r2) / maxOf(r1, r2) > RATIO_TOLERANCE) return false
 
         val d1 = sigDims(sig1) ?: return false
@@ -447,8 +451,9 @@ object ImageFingerprintCache {
 
         val b1 = readBounds(f1) ?: return false
         val b2 = readBounds(f2) ?: return false
-        val r1 = b1.first.toFloat() / b1.second.coerceAtLeast(1)
-        val r2 = b2.first.toFloat() / b2.second.coerceAtLeast(1)
+        // 同上：readBounds 读到的也是未旋转的原始宽高
+        val r1 = aspectRatioOf(b1.first, b1.second)
+        val r2 = aspectRatioOf(b2.first, b2.second)
         if (abs(r1 - r2) / maxOf(r1, r2) > RATIO_TOLERANCE) return false
 
         val s1 = decodeSampledWithBounds(f1, VERIFY_WIDTH)?.first ?: return false

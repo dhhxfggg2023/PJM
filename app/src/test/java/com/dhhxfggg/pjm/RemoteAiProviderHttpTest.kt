@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.ai.AiFileUploader
+import com.dhhxfggg.pjm.domain.ai.AiMessage
 import com.dhhxfggg.pjm.domain.ai.AiModelEntry
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
@@ -205,6 +206,52 @@ class RemoteAiProviderHttpTest {
     }
 
     /**
+     * 没有 `[DONE]`、也没有 `finish_reason` 的「干净关闭」：内容要留下，但必须标截断。
+     *
+     * 网关断流有两种收场：onFailure（连接被掐）与 onClosed（对方正常关闭了 HTTP 响应）。
+     * 老实现只给 onFailure 标截断，onClosed 直接把已收到的半截当成完整回答落库。
+     */
+    @Test
+    fun cleanCloseWithoutDoneOrFinishReasonIsTruncated() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"只说了半句\"}}]}\n\n"),
+        )
+        runBlocking { pointProviderAtServer() }
+
+        val result = ask()
+
+        assertTrue("必须是成功（内容已经收到），实际：$result", result is AiResult.Success)
+        assertTrue(
+            "没有 finish_reason 就关闭，必须标成截断，实际 truncated=${(result as AiResult.Success).truncated}",
+            result.truncated,
+        )
+        assertEquals("只说了半句", result.text)
+    }
+
+    /** 干净关闭，但服务端给过 finish_reason：这是完整回答，不能误标截断 */
+    @Test
+    fun cleanCloseAfterFinishReasonIsComplete() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                // 只发一块，带 finish_reason，不发 [DONE] 就关闭
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"完整回答\"},\"finish_reason\":\"stop\"}]}\n\n"),
+        )
+        runBlocking { pointProviderAtServer() }
+
+        val result = ask()
+
+        assertTrue(result is AiResult.Success)
+        result as AiResult.Success
+        assertEquals("完整回答", result.text)
+        assertTrue("给了 finish_reason 就是完整回答", !result.truncated)
+    }
+
+    /**
      * 流中途被掐断：已经收到的内容要留下，但必须标成**截断**。
      *
      * 原来这一支直接 `success()`，落库之后与「模型答完了」完全一样 ——
@@ -280,6 +327,79 @@ class RemoteAiProviderHttpTest {
 
             assertTrue("取消必须立刻返回（旧实现会卡满响应头延迟），实际等了 ${elapsed}ms", elapsed < 2_000)
         }
+
+    /**
+     * 降级到「不带工具」那一档时，历史里的工具段必须一起丢掉。
+     *
+     * 原来的阶梯只删 `tools` 字段、保留 `assistant.tool_calls` / `role=tool`：
+     * DeepSeek 思考模式看到「有 tool_calls 却没有 reasoning_content」就回 400
+     * 「reasoning_content 必须回传」，把第一档真正的拒绝原因整个盖住 ——
+     * 用户看到的错误指向一个根本不存在的问题（实机截图里就是这样）。
+     *
+     * 这里用真 HTTP：第一档 400（字段不认），第二档正常流。断言第二档的请求体里
+     * **没有** tool_calls / role=tool / reasoning_content / tools 四样中的任何一个。
+     */
+    @Test
+    fun noToolsFallbackDropsToolProtocolFromHistory() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(400)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"error":{"message":"max_tokens is not supported"}}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"降级后的回答\"}}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+        )
+        runBlocking { pointProviderAtServer() }
+
+        val request =
+            AiRequest(
+                task = AiTask.QA,
+                prompt = "system",
+                history =
+                    listOf(
+                        AiMessage(role = "user", content = "q"),
+                        AiMessage(
+                            role = "tool",
+                            content = "log data",
+                            toolCallId = "call_1",
+                            toolName = "read_app_log",
+                            reasoning = "先算一下",
+                        ),
+                        AiMessage(role = "assistant", content = "a", reasoning = "答完了"),
+                    ),
+            )
+
+        val result =
+            runBlocking {
+                provider().generateStreaming(
+                    request = request,
+                    onDelta = {},
+                    toolsJson = """[{"type":"function","function":{"name":"read_app_log"}}]""",
+                )
+            }
+
+        assertTrue("第二档必须成功，实际：$result", result is AiResult.Success)
+        assertEquals("降级后的回答", (result as AiResult.Success).text)
+        assertEquals("应当恰好两次请求", 2, server.requestCount)
+
+        val firstBody = server.takeRequest().body.readUtf8()
+        assertTrue("第一档必须带 tools", firstBody.contains("\"tools\""))
+        assertTrue("第一档必须有配对好的 tool_calls", firstBody.contains("\"tool_calls\""))
+
+        val secondBody = server.takeRequest().body.readUtf8()
+        assertTrue("第二档不能带 tools", !secondBody.contains("\"tools\""))
+        assertTrue("第二档不能回放 tool_calls", !secondBody.contains("\"tool_calls\""))
+        assertTrue("第二档不能有 role=tool", !secondBody.contains("\"role\":\"tool\""))
+        assertTrue("第二档不能带非标准字段", !secondBody.contains("reasoning_content"))
+        assertTrue("工具段要退化成一条说明", secondBody.contains("read_app_log"))
+    }
 
     private companion object {
         const val PROFILE_ID = "http-test-profile"

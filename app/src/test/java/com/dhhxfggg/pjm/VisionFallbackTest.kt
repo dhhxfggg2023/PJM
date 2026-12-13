@@ -44,9 +44,16 @@ class VisionFallbackTest {
 
     @Test
     fun withoutImages_stripsBothSourcesAndInjectsNotice() {
-        val stripped = requestWithHistoryImage().copy(inputImage = byteArrayOf(9)).withoutImages(notice)
+        val stripped =
+            requestWithHistoryImage()
+                .copy(
+                    inputImage = byteArrayOf(9),
+                    // 聊天附件走多图通道；只清单数位的话，降级重试会把同一批图再发一遍
+                    inputImages = listOf(ToolImage(byteArrayOf(7), "image/png")),
+                ).withoutImages(notice)
         assertNull(stripped.inputImage)
         assertNull(stripped.inputMimeType)
+        assertTrue(stripped.inputImages.isEmpty())
         assertTrue(stripped.history.none { it.images.isNotEmpty() })
         assertTrue(stripped.prompt.contains(notice))
         // 正文不变

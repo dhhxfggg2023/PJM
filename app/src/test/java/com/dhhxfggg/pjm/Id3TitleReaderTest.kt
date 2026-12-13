@@ -87,6 +87,29 @@ class Id3TitleReaderTest {
         assertEquals("晴天", Id3TitleReader.readTitle(file))
     }
 
+    /**
+     * v2.4 的帧长是 syncsafe（每字节只用低 7 位），不是普通大端。
+     *
+     * 正文补到 200 字节时两种读法会得到 200 与 328：按大端解会跨过帧尾、
+     * 越界放弃，表现就是「标题在文件里、列表却显示文件名」。
+     */
+    @Test
+    fun readsId3v24TitleWithSyncsafeFrameSize() {
+        val title = "这是一个很长很长的标题，用来验证 v2.4 的帧长必须按 syncsafe 解码"
+        val body = (byteArrayOf(0x03) + title.toByteArray(Charsets.UTF_8)).copyOf(200)
+        val frame =
+            "TIT2".toByteArray(Charsets.ISO_8859_1) +
+                syncSafe(body.size) +
+                byteArrayOf(0, 0) +
+                body
+        // 标签头也按 v2.4 写：主版本号 4
+        val header = "ID3".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(4, 0, 0) + syncSafe(frame.size)
+        val file = tmp.newFile("v24.mp3")
+        file.writeBytes(header + frame)
+
+        assertEquals(title, Id3TitleReader.readTitle(file))
+    }
+
     @Test
     fun returnsNullWhenNoId3Header() {
         val file = tmp.newFile("plain.mp3")

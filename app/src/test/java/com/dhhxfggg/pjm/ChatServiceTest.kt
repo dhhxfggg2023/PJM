@@ -175,6 +175,23 @@ class ChatServiceTest {
         }
     }
 
+    /** 记录自己在哪个线程上执行：用来证明工具不在主线程跑 */
+    private class ThreadRecordingTool(
+        override val name: String = "thread_tool",
+    ) : AiTool {
+        @Volatile
+        var ranOnMain: Boolean? = null
+
+        override val description: String = "记录执行线程"
+        override val actionClass: AiActionClass = AiActionClass.READ_META
+        override val parameters: String = """{"type":"object","properties":{}}"""
+
+        override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
+            ranOnMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+            return ToolEnvelope.Ok(toolName = name, payload = textPayload("ok"))
+        }
+    }
+
     /** 记录每次收到的请求内容，用来断言「上下文里有什么」 */
     private class RecordingProvider : AiProvider {
         override val id: String = "recording"
@@ -326,6 +343,27 @@ class ChatServiceTest {
             assertEquals(2, messages.size)
             assertEquals("user", messages[0].role)
             assertEquals("assistant", messages[1].role)
+        }
+
+    /**
+     * 工具不能在主线程上执行。
+     *
+     * `ask()` 跑在主线程协程里，而工具里有数据库查询、文件 IO 与媒体解码。
+     * 不切线程时一次「查媒体信息」就能卡住整屏；这条用「工具自己报告所在线程」钉住。
+     */
+    @Test
+    fun toolsRunOffTheMainThread() =
+        runBlocking {
+            val tool = ThreadRecordingTool()
+            val (service, _) =
+                service(
+                    provider = ToolProposingProvider(toolName = tool.name),
+                    tools = listOf(tool),
+                )
+            val session = service.createSession("跑个工具")
+            service.send(session.id, "跑个工具")
+
+            assertEquals("工具必须在后台线程执行，实际在主线程", false, tool.ranOnMain)
         }
 
     @Test

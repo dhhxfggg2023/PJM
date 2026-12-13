@@ -102,7 +102,9 @@ internal fun ChatInputBar(
             canSend = canSend,
             onSend = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onTextChange("")
+                // **不在这里清空输入框**：附件可能一张都读不出来，那时消息根本没发出去，
+                // 先清空会让用户打了半天的字凭空消失（而且失败时没有任何提示）。
+                // 草稿归调用方（ChatScreen.doSend）管：确认要发的那一刻才清。
                 onSend(text.trim())
             },
             onStop = onStop,
@@ -114,7 +116,7 @@ internal fun ChatInputBar(
                         val payload = text.trim()
                         if (payload.isNotEmpty()) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTextChange("")
+                            // 同上：清空由调用方在真正发送时做
                             handler.invoke(payload)
                         }
                     }

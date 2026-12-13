@@ -478,6 +478,12 @@ class RemoteAiProvider(
         // Content-Type 不是 event-stream。用这个标志把它们并进 `rejected`，
         // 否则阶梯会在第一档就返回（见 serverErrorOf 的注释）。
         val rejectedByBody = AtomicBoolean(false)
+        // 是否见过服务端给的 finish_reason。
+        //
+        // 流「正常关闭」有两种完全不同的含义：说完了（带 finish_reason）与
+        // 被网关提前掐断（没说完）。只按「有没有内容」判定的话，第二种会被
+        // 落库成完整回答 —— 历史里一条停在半句话的回答看起来与正常回答一模一样。
+        val sawFinishReason = AtomicBoolean(false)
 
         // 整轮结束才发布工具提议：半帧的参数不能拿去执行。
         // 工具提议随 [AiResult.Success] 一起返回 —— 不再挂在 Provider 的可变状态上
@@ -576,6 +582,7 @@ class RemoteAiProvider(
                             }
                             // 用量必须**先**收下：带用量的 chunk 没有 choices，
                             // 也不会有正文/工具分片，走到下面任何一支都不会再处理它。
+                            if (chunk.finishReason != null) sawFinishReason.set(true)
                             if (chunk.usage.hasData) usage.set(chunk.usage)
                             if (chunk.content.isNotEmpty()) {
                                 collected.append(chunk.content)
@@ -594,8 +601,16 @@ class RemoteAiProvider(
                         }
 
                         override fun onClosed(eventSource: EventSource) {
-                            // 服务没发 [DONE] 就断开：已收到的内容仍然算结果，全空则按空响应处理
-                            resumeOnce(continuation, finishResult())
+                            // 服务没发 [DONE] 就断开：已收到的内容仍然算结果，全空则按空响应处理。
+                            // 但如果连 finish_reason 都没见过，这条流只是「被干净地掐断」——
+                            // 内容必须标成截断，不能伪装成完整回答（见 sawFinishReason）。
+                            val result =
+                                if (hasContent() && !sawFinishReason.get()) {
+                                    success().copy(truncated = true)
+                                } else {
+                                    finishResult()
+                                }
+                            resumeOnce(continuation, result)
                         }
 
                         override fun onFailure(
@@ -715,9 +730,21 @@ class RemoteAiProvider(
         val payload =
             buildJsonObject {
                 put("model", JsonPrimitive(model))
-                // 带工具时必须回填 reasoning_content（DeepSeek 思考模式的硬要求），
-                // 不带工具时不发 —— 那是非标准字段，别的网关可能不认。
-                put("messages", buildMessages(request, echoReasoning = !toolsJson.isNullOrBlank()))
+                // 带工具时才回填 reasoning_content（DeepSeek 思考模式的硬要求）。
+                // 不带工具时**连工具协议一起降级**：assistant.tool_calls / role=tool
+                // 本来就没有意义（这一档正是因为模型/网关不收 tools 才走到），
+                // 而只删 tools 字段、保留 tool_calls 会造出一个自相矛盾的请求 ——
+                // DeepSeek 思考模式会回 400「reasoning_content 必须回传」，
+                // 于是真正的首错被这一层假错盖住（见 buildMessages 的 flushTools）。
+                val toolProtocol = !toolsJson.isNullOrBlank()
+                put(
+                    "messages",
+                    buildMessages(
+                        request = request,
+                        echoReasoning = toolProtocol,
+                        replayToolCalls = toolProtocol,
+                    ),
+                )
                 // ### `max_tokens` 的下限
                 //
                 // 推理模型的思考过程与正文**共用**这一个额度：额度给少了，
@@ -833,6 +860,9 @@ class RemoteAiProvider(
                 delta["reasoning_content"]?.jsonPrimitive?.content
                     ?: delta["reasoning"]?.jsonPrimitive?.content
                     ?: ""
+            // finish_reason 只在最后一个 choices 里出现；空增量块里也会带。
+            // JsonNull 的 content 是字符串 "null"，必须排除。
+            val finishReason = first["finish_reason"]?.jsonPrimitive?.content?.takeIf { it != "null" }
             val calls =
                 delta["tool_calls"]?.jsonArray?.mapNotNull { element ->
                     val c = element.jsonObject
@@ -854,7 +884,14 @@ class RemoteAiProvider(
                                 .orEmpty(),
                     )
                 } ?: emptyList()
-            Chunk(content = content, toolCalls = calls, reasoning = reasoning, usage = usage, error = error)
+            Chunk(
+                content = content,
+                toolCalls = calls,
+                reasoning = reasoning,
+                usage = usage,
+                error = error,
+                finishReason = finishReason,
+            )
         }.getOrElse {
             PjmLogger.w(TAG, "解析流式增量失败（跳过该块）", it)
             Chunk.EMPTY
@@ -942,6 +979,13 @@ class RemoteAiProvider(
          * 真正的拒绝理由（到底哪个字段不被接受）被丢掉，降级阶梯也不会继续降级。
          */
         val error: String? = null,
+        /**
+         * 服务端声明的结束原因（`choices[0].finish_reason`）。
+         *
+         * 只在最后一块出现。非空表示「服务端认为这一轮说完了」；
+         * 为空且流被干净关闭时，内容可能只是被网关提前掐断的半截。
+         */
+        val finishReason: String? = null,
     ) {
         companion object {
             val EMPTY = Chunk("", emptyList())
@@ -1195,6 +1239,21 @@ internal fun buildMessages(
      * 非标准字段，所以不带工具时**不发**）。
      */
     echoReasoning: Boolean = false,
+    /**
+     * 请求里是否带了 `tools`。
+     *
+     * `assistant.tool_calls` / `role=tool` 只有在同一个请求里声明了 `tools` 时才成立。
+     * 不带工具时仍然回放它们会造出一个协议上自相矛盾的请求：
+     * - DeepSeek 思考模式：带 tool_calls 的 assistant 必须回传 reasoning_content，
+     *   而「不带工具」这一档正是为了绕开不受支持的字段，结果反而被 400 拦住；
+     * - 不支持函数调用的网关：tool 消息要么被拒、要么被静默丢掉。
+     *
+     * 所以调用方在 `buildRequestBody` 里让两者同进同退：没带 tools 时，
+     * 工具段退化成一条**普通 assistant 文本**（说明这里曾有工具调用、结果被省略），
+     * 而不是假装还能回放。这是「让对话能继续」的取舍：宁可丢一段工具输出，
+     * 也不要为了它把整轮卡死在 400 上。
+     */
+    replayToolCalls: Boolean = true,
 ): JsonArray {
     // 连续工具消息的缓冲：(tool_call_id, 工具名, 正文, 这一轮产出这些调用的推理过程)
     val pending = mutableListOf<PendingTool>()
@@ -1205,18 +1264,24 @@ internal fun buildMessages(
     // 正在构造的数组里，不是拼成一个独立数组再合并。
     fun flushTools(sink: kotlinx.serialization.json.JsonArrayBuilder) {
         if (pending.isEmpty()) return
-        // ### 拿不到推理过程时，这一组工具消息不能原样发
+        // ### 两种情况不能原样回放工具段
         //
-        // 带 tools 的请求里，声明了 tool_calls 的 assistant **必须**带回
-        // `reasoning_content`（DeepSeek 思考模式）。我们没有它的两种情况：
-        // 修复前落库的老数据、以及模型这次根本没吐推理（部分网关不返回）。
-        // 这时发空串照样 400 —— 实机见到过：同一句话，历史里有这种行就必定失败，
-        // 换一个新会话就正常。
+        // 1. **请求没带 tools**（`replayToolCalls = false`）：
+        //    assistant.tool_calls / role=tool 与「没有 tools 的请求」互相矛盾。
+        //    降级阶梯的 no-tools 档正是为了绕开不被接受的字段，若这里继续回放
+        //    工具调用，就会把一个普通 400 变成「reasoning_content 必须回传」的
+        //    假错 —— 用户最后看到的错误完全指不到真正的原因。
+        // 2. **拿不到推理过程**：带 tools 的请求里，声明了 tool_calls 的 assistant
+        //    必须带回 `reasoning_content`（DeepSeek 思考模式）。没有它的两种情况：
+        //    修复前落库的老数据、以及模型这次根本没吐推理（部分网关不返回）。
+        //    这时发空串照样 400 —— 实机见到过：同一句话，历史里有这种行就必定失败，
+        //    换一个新会话就正常。
         //
-        // 所以整组退化成**一条普通 assistant 文本**：它没有 tool_calls，
+        // 两种都整组退化成**一条普通 assistant 文本**：它没有 tool_calls，
         // 也就不触发「必须回传推理过程」的校验。工具输出会被省略 ——
         // 这是有意的取舍：让对话能继续，而不是为了保留一段旧工具输出卡死整轮。
-        val replayable = !echoReasoning || pending.any { !it.reasoning.isNullOrBlank() }
+        val replayable =
+            replayToolCalls && (!echoReasoning || pending.any { !it.reasoning.isNullOrBlank() })
         if (!replayable) {
             sink.add(
                 buildJsonObject {
@@ -1226,7 +1291,7 @@ internal fun buildMessages(
                         JsonPrimitive(
                             "（此处曾调用工具 " +
                                 pending.joinToString("、", transform = { it.toolName }) +
-                                "，但那次调用的推理过程没有留存，结果无法回放，已省略）",
+                                "，但这些调用与结果无法在本次请求里回放，已省略）",
                         ),
                     )
                 },
@@ -1378,7 +1443,10 @@ internal fun buildMessages(
         // 本轮提问：有图时由下面的多模态分支**一并**发出，
         // 这里不能先发一条纯文本 —— 否则图文同时存在时同一句话会发两遍，
         // 模型会以为用户把问题重复说了一次。
-        val hasImage = request.inputImage?.isNotEmpty() == true
+        // 用合并后的清单判断有没有图：只看 `inputImage` 会漏掉聊天附件
+        // （`inputImages`）—— 那样本轮提问会被当成纯文本先发一次，
+        // 而图片分支又认为「没图」，整批附件就此静默消失。
+        val hasImage = visionImages.isNotEmpty()
         request.inputText?.takeIf { it.isNotBlank() && !hasImage }?.let {
             add(
                 buildJsonObject {
@@ -1398,13 +1466,16 @@ internal fun buildMessages(
         // ### 为什么用 base64 而不是 URL
         // 图片来自资源柜，就在本机 —— 没有可让服务端拉取的公网地址。
         // `data:` URL 是唯一能让远端模型看到本机图片的方式。
-        request.inputImage?.let { bytes ->
-            if (bytes.isEmpty()) return@let
-            val mime = request.inputMimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
+        if (visionImages.isNotEmpty()) {
+            // **两个通道一起发**：`inputImage`（历史协议位）与 `inputImages`
+            // （聊天附件/PDF 渲染页）合并成同一条多模态消息。
+            // 只发单数位是这段装配曾经的漏洞：附件算进了 `visionImages`，
+            // 却从未参与发送 —— 模型看不到用户发的任何图，而 `hasImages`
+            // 仍为 true，视觉降级还会被无谓触发。
             addMultimodalUser(
                 this,
                 request.inputText?.takeIf { it.isNotBlank() },
-                listOf(ToolImage(bytes, mime)),
+                visionImages,
             )
         }
     }

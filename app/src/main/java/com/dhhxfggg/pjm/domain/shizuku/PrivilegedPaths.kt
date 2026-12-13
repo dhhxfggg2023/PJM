@@ -49,6 +49,34 @@ object PrivilegedPaths {
         return canonical == SHARED_ROOT || canonical.startsWith(SHARED_ROOT + "/")
     }
 
+    /**
+     * 解析符号链接后的真实路径；解析不了时返回 null。
+     *
+     * 单独抽出来是为了能被单测钉住：JVM 里造符号链接需要管理员权限，
+     * 但「真实路径落在白名单外就必须拒绝」这条判定不需要真的建链接。
+     */
+    internal fun realPath(
+        path: String,
+        resolve: (String) -> String? = { runCatching { File(it).canonicalPath }.getOrNull() },
+    ): String? = resolve(path)
+
+    /**
+     * 共享存储白名单，**跟随符号链接后再判一次**。
+     *
+     * 只做字符串归一化挡不住符号链接：以 shell(UID 2000) 身份运行时，
+     * `/storage/emulated/0/link` 指向 `/data/...` 也能通过纯字符串检查，
+     * read/walk 就会读到共享存储之外。AIDL 通道早就用 `canonicalPath` 复检，
+     * shell 通道必须用同一条不变量。
+     */
+    fun isSharedStorageFollowingLinks(
+        path: String,
+        resolve: (String) -> String? = { runCatching { File(it).canonicalPath }.getOrNull() },
+    ): Boolean {
+        if (!isSharedStorage(path)) return false
+        val real = realPath(path, resolve) ?: return false
+        return isSharedStorage(real)
+    }
+
     /** 是否位于指定根目录内（用于限制 copy 的落点），root 也用同一套归一化。 */
     fun isInside(
         path: String,
@@ -97,5 +125,20 @@ object PrivilegedPaths {
         val rest = canonical.removePrefix(SHARED_ROOT + "/")
         // 一级子目录（DCIM / Download / Pictures ...）不允许整体删除
         return rest.contains("/")
+    }
+
+    /**
+     * 删除安全判定，**跟随符号链接后再判一次**。
+     *
+     * 链接本身能通过路径白名单，但它指向的目标可能是一级目录（如 DCIM）——
+     * `deleteRecursively()` 会跟着链接把目标内容删掉，等于绕过了「一级目录不可删」。
+     */
+    fun isSafeDeleteTargetFollowingLinks(
+        path: String,
+        resolve: (String) -> String? = { runCatching { File(it).canonicalPath }.getOrNull() },
+    ): Boolean {
+        if (!isSafeDeleteTarget(path)) return false
+        val real = realPath(path, resolve) ?: return false
+        return isSafeDeleteTarget(real)
     }
 }

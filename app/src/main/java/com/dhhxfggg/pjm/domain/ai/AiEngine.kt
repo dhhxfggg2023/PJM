@@ -158,12 +158,18 @@ data class AiRequest(
      *
      * 模型/网关不支持视觉时用它重试：让模型基于文字正常回答，
      * 并按 [visionNotice] 如实告诉用户它看不到图，不编造图片内容。
+     *
+     * ### [inputImages] 也必须清掉
+     * 聊天附件走的是这个字段。只清 [inputImage] 的话，降级重试会把
+     * **同一批图**原样再发一遍，几乎必然再次失败 —— 而界面还会说
+     * 「已去掉图片重试」。两个图片通道必须一起清，否则「降级」是空操作。
      */
     fun withoutImages(visionNotice: String): AiRequest =
         copy(
             prompt = "$prompt\n\n$visionNotice",
             inputImage = null,
             inputMimeType = null,
+            inputImages = emptyList(),
             history = history.map { if (it.images.isEmpty()) it else it.copy(images = emptyList()) },
         )
 }

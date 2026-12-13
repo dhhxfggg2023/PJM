@@ -11,6 +11,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +79,14 @@ class ChatService
             val toolName: String,
             val description: String,
             val impact: String,
+            /**
+             * 这一轮属于哪个会话。
+             *
+             * 「本次会话内不再询问」的授权**只在这个会话里生效**：没有它时
+             * [sessionGrants] 只能按工具名记账，用户在 A 会话点的「本次允许」
+             * 会让 B 会话的同类操作也静默执行 —— 授权边界比文案承诺的宽。
+             */
+            val sessionId: String,
         )
 
         /** 正在等待用户决定的请求；null = 没有 */
@@ -92,13 +101,14 @@ class ChatService
          * 不会有「工具已经执行但状态没更新」的空档）。
          */
         private suspend fun awaitApproval(
+            sessionId: String,
             toolName: String,
             description: String,
             impact: String,
         ): Boolean {
             val id = UUID.randomUUID().toString()
             val deferred = CompletableDeferred<Boolean>()
-            _pendingApproval.value = ApprovalRequest(id, toolName, description, impact)
+            _pendingApproval.value = ApprovalRequest(id = id, toolName = toolName, description = description, impact = impact, sessionId = sessionId)
             pendingResponder = deferred
             try {
                 return deferred.await()
@@ -120,7 +130,7 @@ class ChatService
         ) {
             val request = _pendingApproval.value ?: return
             if (rememberForSession && approved) {
-                sessionGrants.value = sessionGrants.value + request.toolName
+                sessionGrants.grant(request.sessionId, request.toolName)
             }
             pendingResponder?.complete(approved)
         }
@@ -133,8 +143,14 @@ class ChatService
         @Volatile
         private var pendingResponder: CompletableDeferred<Boolean>? = null
 
-        /** 本会话内已授权的工具名（不再逐次询问） */
-        private val sessionGrants = MutableStateFlow<Set<String>>(emptySet())
+        /**
+         * 各会话内已授权的工具名（不再逐次询问）。
+         *
+         * **按会话分键**：这是「本会话内不再询问」的字面含义。用一个全局 Set
+         * 会让授权跨会话泄漏 —— 进程活着的整个期间都复用，切会话也不清。
+         * 记账与清理都收在 [SessionGrants] 里，别在这里再放一份平行状态。
+         */
+        private val sessionGrants = SessionGrants()
 
         /** 新建会话 */
         suspend fun createSession(firstMessage: String): ChatSessionEntity {
@@ -198,6 +214,8 @@ class ChatService
                 imageStore.delete(name)
             }
             chatDao.deleteSession(sessionId)
+            // 会话没了，它的「本次允许」也就没有意义了；留着只是让 Map 长大
+            sessionGrants.forget(sessionId)
         }
 
         /** 清空全部聊天记录 */
@@ -206,6 +224,7 @@ class ChatService
             imageStore.clearAll()
             attachmentStore.clearAll()
             chatDao.clearAllChat()
+            sessionGrants.clear()
         }
 
         /**
@@ -921,7 +940,7 @@ class ChatService
                             break
                         }
                         for (call in fresh) {
-                            val envelope = runTool(call, gate, readFileFragments)
+                            val envelope = runTool(sessionId, call, gate, readFileFragments)
                             // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
                             // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
                             pendingToolImages.addAll(envelope.images)
@@ -1102,6 +1121,7 @@ class ChatService
          *   用于检查联网工具的外发载荷里有没有它们。
          */
         private suspend fun runTool(
+            sessionId: String,
             call: AiToolCall,
             gate: PolicyGate,
             readFileFragments: MutableList<String>,
@@ -1130,13 +1150,14 @@ class ChatService
                 is PolicyGate.Decision.NeedsApproval -> {
                     // 本会话内已授权过同类操作就直接做，不再问。
                     // 删除类不参与这一档 —— 不可逆的操作永远逐次确认。
-                    if (tool.name in sessionGrants.value && tool.actionClass != AiActionClass.DELETE) {
+                    if (sessionGrants.isGranted(sessionId, tool.name) && tool.actionClass != AiActionClass.DELETE) {
                         val envelope = executeTool(call, tool)
                         collectReadFragments(call, tool, envelope, readFileFragments)
                         envelope
                     } else {
                         val approved =
                             awaitApproval(
+                                sessionId = sessionId,
                                 toolName = tool.name,
                                 description = approvalDescription(tool),
                                 impact = approvalImpact(tool),
@@ -1291,9 +1312,18 @@ class ChatService
                     )
                 }
             return try {
+                // ### 工具一律在 IO 线程执行
+                // 调用方（`ask`）跑在主线程的协程里，而工具里有文件 IO、数据库查询、
+                // `MediaMetadataRetriever` 解码。不切线程时它们全在主线程上跑 ——
+                // 一次「查媒体信息」就能卡住一帧甚至整屏。
+                // 切线程放在**这一层**而不是要求每个工具自己记得切：漏一个就是一次卡顿，
+                // 而漏掉的这类缺陷在门禁里完全看不出来。已经在工具内部切线程的不受影响。
+                //
                 // 每个工具自己声明上限：读文本与解压缩包不是一个量级，
                 // 统一写死要么误杀慢工具，要么让卡死的工具挂几分钟（见 [AiTool.timeoutMs]）。
-                withTimeout(tool.timeoutMs) { tool.execute(args) }
+                withContext(Dispatchers.IO) {
+                    withTimeout(tool.timeoutMs) { tool.execute(args) }
+                }
             } catch (timeout: TimeoutCancellationException) {
                 ToolEnvelope.Error(
                     toolName = call.name,

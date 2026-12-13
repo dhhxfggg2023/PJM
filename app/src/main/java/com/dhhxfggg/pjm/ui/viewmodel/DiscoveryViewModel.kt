@@ -305,17 +305,26 @@ class DiscoveryViewModel
             canTrim: Boolean,
         ) {
             if (globalIndex < 0 || !canTrim) return
-            // 副作用必须移出 update {}：update 是 CAS 重试循环，lambda 可能被调用多次。
-            // 而 deleteFile（IO 线程）与 onPageSettled（主线程）确实会并发写同一份 _window，
-            // 一旦重试，droppedHistory 里的条目就会被加/删两次 —— 向左回看出现重复页或直接丢页（#140）。
-            // 这里改成「读 → 算 → 一次性写回」，并把历史队列的改动放在写回之后单独做。
-            val current = _window.value
-            val newBase = computeWindow(current.items.size, globalIndex, current.baseIndex, WINDOW_KEEP_BEHIND)
-            val dropped = newBase - current.baseIndex
-            if (dropped <= 0) return
-            // 把裁掉的页留作历史，向左回看时可原样装回（同一个 displayId，播放器状态不重建）
-            val trimmed = current.items.take(dropped)
-            _window.value = current.copy(baseIndex = newBase, items = current.items.drop(dropped))
+            // 读 → 算 → 写必须**原子**完成。deleteFile（IO 线程）与 onPageSettled（主线程）
+            // 确实会同时写同一份 _window：非原子的「读旧值 → 算 → 写回」会丢更新 ——
+            // 删除落在读与写之间时，写回的是删除前的快照，已删条目就「复活」了。
+            //
+            // update {} 会因 CAS 重试而多次执行 lambda，所以里面**只写局部变量**；
+            // 历史队列的增删放在更新成功之后，重试不会导致重复入队（#140）。
+            var trimmed: List<DiscoveryItem> = emptyList()
+            _window.update { current ->
+                val newBase = computeWindow(current.items.size, globalIndex, current.baseIndex, WINDOW_KEEP_BEHIND)
+                val dropped = newBase - current.baseIndex
+                if (dropped <= 0) {
+                    trimmed = emptyList()
+                    current
+                } else {
+                    // 把裁掉的页留作历史，向左回看时可原样装回（同一个 displayId，播放器状态不重建）
+                    trimmed = current.items.take(dropped)
+                    current.copy(baseIndex = newBase, items = current.items.drop(dropped))
+                }
+            }
+            if (trimmed.isEmpty()) return
             // 历史队列的增删放在窗口写回之后：即便这里被打断，最坏也只是历史多几条或少几条，
             // 不会把窗口本身改坏（窗口的 state 才是页面对齐的依据）。
             synchronized(droppedHistory) {

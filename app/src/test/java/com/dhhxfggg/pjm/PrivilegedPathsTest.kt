@@ -34,6 +34,43 @@ class PrivilegedPathsTest {
         )
     }
 
+    /**
+     * 符号链接逃逸：字符串上完全合法的共享存储路径，真实路径却指向 /data。
+     *
+     * 用注入的 resolver 模拟「建了一个软链」——在 JVM 里真建符号链接需要管理员权限，
+     * 而这条判定本身不需要真的链接才能验证。
+     */
+    @Test
+    fun symlinkEscapeOutOfSharedStorageIsRejected() {
+        val link = "/storage/emulated/0/Downloads/link"
+        assertTrue("字符串白名单本来就放行它", PrivilegedPaths.isSharedStorage(link))
+        assertFalse(
+            "真实路径落在 /data 下必须拒绝",
+            PrivilegedPaths.isSharedStorageFollowingLinks(link) { "/data/data/com.x/files/secret" },
+        )
+        assertTrue(
+            "普通路径不受影响",
+            PrivilegedPaths.isSharedStorageFollowingLinks(link) { link },
+        )
+        assertFalse(
+            "解析不出真实路径时不能放行",
+            PrivilegedPaths.isSharedStorageFollowingLinks(link) { null },
+        )
+    }
+
+    /** 软链指向一级目录（DCIM）时，deleteRecursively 会跟着删掉整本相册 */
+    @Test
+    fun deleteThroughSymlinkToTopLevelDirIsRejected() {
+        val link = "/storage/emulated/0/Downloads/link"
+        assertTrue(PrivilegedPaths.isSafeDeleteTarget(link))
+        assertFalse(
+            PrivilegedPaths.isSafeDeleteTargetFollowingLinks(link) { "/storage/emulated/0/DCIM" },
+        )
+        assertTrue(
+            PrivilegedPaths.isSafeDeleteTargetFollowingLinks(link) { "/storage/emulated/0/Download/sub/a.txt" },
+        )
+    }
+
     @Test
     fun copyDestinationMustBeInsideAppExternalFiles() {
         val root = File("/storage/emulated/0/Android/data/com.dhhxfggg.pjm/files")
