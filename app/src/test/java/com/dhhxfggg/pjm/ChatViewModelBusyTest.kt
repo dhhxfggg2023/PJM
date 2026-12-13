@@ -21,6 +21,8 @@ import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -132,6 +134,8 @@ class ChatViewModelBusyTest {
                     },
                 providerStore = AiProviderStore(context),
                 fileUploader = AiFileUploader(context),
+                memoryStore = MemoryStore(context),
+                knowledgeStore = KnowledgeStore(context),
             )
         viewModel = ChatViewModel(service, AiProviderStore(context), AiPersonaStore(context), db.fileDao())
     }

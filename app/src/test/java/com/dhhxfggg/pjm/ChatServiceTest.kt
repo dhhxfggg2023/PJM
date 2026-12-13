@@ -24,6 +24,8 @@ import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -315,6 +317,8 @@ class ChatServiceTest {
                     },
                 providerStore = AiProviderStore(context),
                 fileUploader = AiFileUploader(context),
+                memoryStore = MemoryStore(context),
+                knowledgeStore = KnowledgeStore(context),
             )
         return chatService to registry
     }

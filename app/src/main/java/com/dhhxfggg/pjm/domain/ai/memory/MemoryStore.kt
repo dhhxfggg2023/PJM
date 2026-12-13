@@ -1,0 +1,197 @@
+package com.dhhxfggg.pjm.domain.ai.memory
+
+import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * 长期记忆的总开关与分项开关。
+ *
+ * ### 主开关默认关
+ * 默认就是普通聊天：不注入、不读写记忆、不起任何后台任务。
+ * 用户打开之后才需要为「它为什么记得这些」负责。
+ *
+ * @property masterEnabled 总开关（默认关）
+ * @property memoryEnabled 记忆注入（总开关打开后生效）
+ * @property knowledgeEnabled 知识库检索（总开关打开后生效）
+ */
+data class AiMemorySettings(
+    val masterEnabled: Boolean = false,
+    val memoryEnabled: Boolean = true,
+    val knowledgeEnabled: Boolean = true,
+)
+
+private val Context.aiMemoryDataStore by contextScopedDataStore(
+    name = "ai_memory",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
+/**
+ * 长期记忆的存储。
+ *
+ * 整本记忆序列化成一条 JSON 存 DataStore：条目之间没有外键关系，
+ * 一次写天然原子；不做 Room 表也就不需要迁移。
+ *
+ * ### 为什么所有写操作都在 `edit {}` 里读最新值
+ * 界面拿到的 `_state` 可能已经过期。用「读 → 改 → 写」在同一事务里完成，
+ * 避免两次点击互相覆盖（人格存储踩过同样的坑）。
+ */
+@Singleton
+class MemoryStore
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+    ) {
+        private val dataStore get() = context.applicationContext.aiMemoryDataStore
+
+        val settings: Flow<AiMemorySettings> =
+            dataStore.data.map { prefs ->
+                AiMemorySettings(
+                    masterEnabled = prefs[KEY_MASTER] ?: false,
+                    memoryEnabled = prefs[KEY_MEMORY] ?: true,
+                    knowledgeEnabled = prefs[KEY_KNOWLEDGE] ?: true,
+                )
+            }
+
+        val book: Flow<MemoryBook> = dataStore.data.map { prefs -> MemoryCodec.decode(prefs[KEY_BOOK]) }
+
+        suspend fun loadSettings(): AiMemorySettings = settings.first()
+
+        suspend fun load(): MemoryBook = book.first()
+
+        suspend fun saveSettings(settings: AiMemorySettings) {
+            dataStore.edit { prefs ->
+                prefs[KEY_MASTER] = settings.masterEnabled
+                prefs[KEY_MEMORY] = settings.memoryEnabled
+                prefs[KEY_KNOWLEDGE] = settings.knowledgeEnabled
+            }
+        }
+
+        /** 新增一条记忆；返回落库后的条目（界面直接用它更新列表） */
+        suspend fun addEntry(
+            text: String,
+            importance: Int = 3,
+            now: Long = System.currentTimeMillis(),
+        ): MemoryEntry? {
+            val trimmed = text.trim().take(MemoryEntry.MAX_TEXT_CHARS)
+            if (trimmed.isEmpty()) return null
+            var created: MemoryEntry? = null
+            dataStore.edit { prefs ->
+                val book = MemoryCodec.decode(prefs[KEY_BOOK])
+                val entry =
+                    MemoryEntry(
+                        id = UUID.randomUUID().toString(),
+                        text = trimmed,
+                        importance = importance.coerceIn(MemoryEntry.IMPORTANCE_RANGE),
+                        createdAt = now,
+                    )
+                val entries = trimToCap(listOf(entry) + book.entries)
+                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = entries))
+                created = entry
+            }
+            return created
+        }
+
+        suspend fun deleteEntry(id: String) {
+            dataStore.edit { prefs ->
+                val book = MemoryCodec.decode(prefs[KEY_BOOK])
+                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = book.entries.filterNot { it.id == id }))
+            }
+        }
+
+        suspend fun setPinned(
+            id: String,
+            pinned: Boolean,
+        ) {
+            dataStore.edit { prefs ->
+                val book = MemoryCodec.decode(prefs[KEY_BOOK])
+                val entries =
+                    book.entries.map { entry ->
+                        if (entry.id == id) entry.copy(pinned = pinned, importance = if (pinned) 5 else entry.importance) else entry
+                    }
+                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = entries))
+            }
+        }
+
+        suspend fun updateProfile(profile: String) {
+            dataStore.edit { prefs ->
+                val book = MemoryCodec.decode(prefs[KEY_BOOK])
+                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(profile = profile.take(MemoryBook.MAX_PROFILE_CHARS)))
+            }
+        }
+
+        /** 召回后记一次使用：越常用的记忆越牢（复述效应） */
+        suspend fun recordUsage(
+            ids: List<String>,
+            now: Long = System.currentTimeMillis(),
+        ) {
+            if (ids.isEmpty()) return
+            dataStore.edit { prefs ->
+                val book = MemoryCodec.decode(prefs[KEY_BOOK])
+                val used = ids.toSet()
+                val entries =
+                    book.entries.map { entry ->
+                        if (entry.id in used) entry.copy(lastUsedAt = now, useCount = entry.useCount + 1) else entry
+                    }
+                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = entries))
+            }
+        }
+
+        /** 合并导入：同 id 取新，其余按文本去重后追加 */
+        suspend fun merge(imported: MemoryBook) {
+            dataStore.edit { prefs ->
+                val local = MemoryCodec.decode(prefs[KEY_BOOK])
+                val byText = local.entries.associateBy { it.text.trim() }.toMutableMap()
+                imported.entries.forEach { entry ->
+                    val key = entry.text.trim()
+                    val existing = byText[key]
+                    byText[key] =
+                        if (existing == null) {
+                            entry
+                        } else {
+                            existing.copy(
+                                importance = maxOf(existing.importance, entry.importance),
+                                pinned = existing.pinned || entry.pinned,
+                                useCount = existing.useCount + entry.useCount,
+                            )
+                        }
+                }
+                val profile = if (local.profile.isBlank()) imported.profile else local.profile
+                val merged = MemoryBook(profile = profile, entries = trimToCap(byText.values.toList()))
+                prefs[KEY_BOOK] = MemoryCodec.encode(merged)
+            }
+        }
+
+        /** 上限 500 条：置顶与高重要度优先保留，其余按新到旧 */
+        private fun trimToCap(entries: List<MemoryEntry>): List<MemoryEntry> {
+            if (entries.size <= MAX_ENTRIES) return entries
+            val keep =
+                entries.sortedWith(
+                    compareByDescending<MemoryEntry> { it.pinned }
+                        .thenByDescending { it.importance }
+                        .thenByDescending { it.createdAt },
+                )
+            return keep.take(MAX_ENTRIES)
+        }
+
+        companion object {
+            /** 热记忆上限；超过后低分条目应进冷库（v1 先直接截断） */
+            const val MAX_ENTRIES = 500
+
+            private val KEY_MASTER = booleanPreferencesKey("master_enabled")
+            private val KEY_MEMORY = booleanPreferencesKey("memory_enabled")
+            private val KEY_KNOWLEDGE = booleanPreferencesKey("knowledge_enabled")
+            private val KEY_BOOK = stringPreferencesKey("memory_book")
+        }
+    }

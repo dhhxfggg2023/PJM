@@ -46,6 +46,7 @@ import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
+import com.dhhxfggg.pjm.ui.theme.PresetSage
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.PermissionScope
@@ -81,6 +82,8 @@ internal fun AiSettings(
     var showSearchPicker by remember { mutableStateOf(false) }
     var showSearchKey by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showMemoryDialog by remember { mutableStateOf(false) }
+    var showKnowledgeDialog by remember { mutableStateOf(false) }
 
     // 回调里要用到的文案在组合期先取好：
     // stringResource 只能在组合期调用，而保存结果是**回调**里才知道的。
@@ -116,6 +119,55 @@ internal fun AiSettings(
                 onClick = onOpenPersonas,
                 accent = PresetLavender,
             )
+        }
+
+        // ---- 长期记忆 ----
+        //
+        // 主开关默认关：关着时 ChatService 完全不读记忆库（见 memoryBlockOf），
+        // 请求与普通聊天逐字节一致。子项只在主开关打开后出现，
+        // 避免「开了子开关但主闸没开」的困惑。
+        SettingsCategory(title = stringResource(R.string.ai_memory_title)) {
+            Text(
+                text = stringResource(R.string.ai_memory_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            SettingsSwitch(
+                icon = iconPack.persona,
+                title = stringResource(R.string.ai_memory_enable),
+                description =
+                    if (state.memorySettings.masterEnabled) {
+                        stringResource(R.string.ai_memory_enable_desc_on)
+                    } else {
+                        stringResource(R.string.ai_memory_enable_desc_off)
+                    },
+                checked = state.memorySettings.masterEnabled,
+                onCheckedChange = { viewModel.saveMemorySettings(state.memorySettings.copy(masterEnabled = it)) },
+            )
+            if (state.memorySettings.masterEnabled) {
+                SettingsButton(
+                    icon = iconPack.persona,
+                    title = stringResource(R.string.ai_memory_manage),
+                    description = stringResource(R.string.ai_memory_manage_desc, state.memoryBook.entries.size),
+                    onClick = { showMemoryDialog = true },
+                    accent = PresetLavender,
+                )
+                SettingsSwitch(
+                    icon = iconPack.actionSearch,
+                    title = stringResource(R.string.ai_knowledge_enable),
+                    description = stringResource(R.string.ai_knowledge_desc),
+                    checked = state.memorySettings.knowledgeEnabled,
+                    onCheckedChange = { viewModel.saveMemorySettings(state.memorySettings.copy(knowledgeEnabled = it)) },
+                )
+                SettingsButton(
+                    icon = iconPack.actionSearch,
+                    title = stringResource(R.string.ai_knowledge_manage),
+                    description = stringResource(R.string.ai_knowledge_manage_desc, state.knowledgeDocs.size),
+                    onClick = { showKnowledgeDialog = true },
+                    accent = PresetSage,
+                )
+            }
         }
 
         // ---- 联网搜索 ----
@@ -344,6 +396,31 @@ internal fun AiSettings(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
+    }
+
+    // ---- 长期记忆：管理弹窗 ----
+    if (showMemoryDialog) {
+        MemoryManageDialog(
+            book = state.memoryBook,
+            iconPack = iconPack,
+            onAdd = viewModel::addMemory,
+            onDelete = viewModel::deleteMemory,
+            onTogglePin = { id, pinned -> viewModel.toggleMemoryPin(id, pinned) },
+            onSaveProfile = viewModel::saveMemoryProfile,
+            onDismiss = { showMemoryDialog = false },
+        )
+    }
+
+    // ---- 知识库：管理弹窗 ----
+    if (showKnowledgeDialog) {
+        KnowledgeManageDialog(
+            docs = state.knowledgeDocs,
+            iconPack = iconPack,
+            onAdd = viewModel::addKnowledge,
+            onDelete = viewModel::deleteKnowledge,
+            onToggleEnabled = { id, enabled -> viewModel.toggleKnowledge(id, enabled) },
+            onDismiss = { showKnowledgeDialog = false },
+        )
     }
 
     // ---- 恢复默认授权：一次改掉四档，也要二次确认 ----

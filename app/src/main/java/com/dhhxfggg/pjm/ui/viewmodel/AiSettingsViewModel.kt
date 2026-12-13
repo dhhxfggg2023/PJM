@@ -8,6 +8,11 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeDoc
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
+import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryBook
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -60,6 +65,8 @@ class AiSettingsViewModel
         private val personaStore: AiPersonaStore,
         private val providerStore: AiProviderStore,
         private val searchStore: SearchSettingsStore,
+        private val memoryStore: MemoryStore,
+        private val knowledgeStore: KnowledgeStore,
         private val chatService: ChatService,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
@@ -118,8 +125,68 @@ class AiSettingsViewModel
                 }
             }
             viewModelScope.launch {
+                // 长期记忆：开关与条目都是热流，增删改后本页摘要立刻跟着变
+                memoryStore.settings.collect { settings ->
+                    _state.update { it.copy(memorySettings = settings) }
+                }
+            }
+            viewModelScope.launch {
+                memoryStore.book.collect { book ->
+                    _state.update { it.copy(memoryBook = book) }
+                }
+            }
+            viewModelScope.launch {
+                knowledgeStore.docs.collect { docs ->
+                    _state.update { it.copy(knowledgeDocs = docs) }
+                }
+            }
+            viewModelScope.launch {
                 refreshSessionCount()
             }
+        }
+
+        /** 知识库：导入一段文本 */
+        fun addKnowledge(
+            title: String,
+            text: String,
+        ) {
+            viewModelScope.launch { runCatching { knowledgeStore.addDocument(title, text) } }
+        }
+
+        fun deleteKnowledge(id: String) {
+            viewModelScope.launch { runCatching { knowledgeStore.delete(id) } }
+        }
+
+        fun toggleKnowledge(
+            id: String,
+            enabled: Boolean,
+        ) {
+            viewModelScope.launch { runCatching { knowledgeStore.setEnabled(id, enabled) } }
+        }
+
+        /** 改长期记忆的开关（总开关 / 记忆 / 知识库） */
+        fun saveMemorySettings(next: AiMemorySettings) {
+            viewModelScope.launch { runCatching { memoryStore.saveSettings(next) } }
+        }
+
+        /** 手动记住一条 */
+        fun addMemory(text: String) {
+            viewModelScope.launch { runCatching { memoryStore.addEntry(text) } }
+        }
+
+        fun deleteMemory(id: String) {
+            viewModelScope.launch { runCatching { memoryStore.deleteEntry(id) } }
+        }
+
+        fun toggleMemoryPin(
+            id: String,
+            pinned: Boolean,
+        ) {
+            viewModelScope.launch { runCatching { memoryStore.setPinned(id, pinned) } }
+        }
+
+        fun saveMemoryProfile(profile: String) {
+            viewModelScope.launch { runCatching { memoryStore.updateProfile(profile) } }
         }
 
         /** 改联网搜索配置（提供方 / Key / 开关） */
@@ -206,6 +273,12 @@ class AiSettingsViewModel
             val providerSummary: String? = null,
             /** 联网搜索配置 */
             val searchSettings: SearchSettings = SearchSettings(),
+            /** 长期记忆开关 */
+            val memorySettings: AiMemorySettings = AiMemorySettings(),
+            /** 记忆库（画像 + 条目） */
+            val memoryBook: MemoryBook = MemoryBook.EMPTY,
+            /** 知识库文档 */
+            val knowledgeDocs: List<KnowledgeDoc> = emptyList(),
             /** 对话会话数 */
             val sessionCount: Int = 0,
             /** 是否已读完配置 */

@@ -6,6 +6,10 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgePrompt
+import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryPrompt
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
@@ -65,6 +69,8 @@ class ChatService
         private val cabinetFiles: CabinetFileLocator,
         private val providerStore: AiProviderStore,
         private val fileUploader: AiFileUploader,
+        private val memoryStore: MemoryStore,
+        private val knowledgeStore: KnowledgeStore,
     ) {
         /**
          * 一次待批准的请求。
@@ -1470,13 +1476,17 @@ class ChatService
             // 本轮提问：**有图时必须随图一起走**，见下方 inputImages 的说明。
             // 无图时留空 —— 这条消息已经在 history 里了，再设一次会重复。
             val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
+            // 长期记忆：总开关关着时既不读也不注入（默认就是普通聊天）。
+            val cue = currentText ?: rows.lastOrNull { it.role == ROLE_USER }?.content
+            val extraBlocks = longTermBlocks(cue)
+            val historyWithExtras = withExtraBlocks(messages, extraBlocks, questionInHistory = inputText == null)
             // 最后一道硬闸：无论上游装配出什么，都不允许把请求撑到硬上限以外
             // （见 [RequestBudget]）。裁的是整轮，不改消息内容。
             val history =
                 RequestBudget.trim(
                     prompt = promptText,
                     inputText = inputText,
-                    history = messages,
+                    history = historyWithExtras,
                     maxTokens = RequestBudget.hardLimit(contextWindow),
                 )
 
@@ -1490,6 +1500,56 @@ class ChatService
                 // （多模态图片很贵，而且模型已经看过并写进了回答）。
                 inputImages = inputImages,
             )
+        }
+
+        /**
+         * 长期记忆与知识库的注入块；总开关关着时返回空列表。
+         *
+         * ### 只读开关与库，不做写入
+         * 请求装配是热点路径（每一轮都要跑）。这里不更新 useCount/lastUsedAt ——
+         * 那会在每个请求上再写一次 DataStore，换来的收益远小于代价。
+         * 记忆的"越用越牢"由用户置顶与手改重要度来体现。
+         *
+         * ### 开关是硬保证
+         * 总开关关着时连库都不读：这就是「默认普通聊天」的实现方式。
+         */
+        private suspend fun longTermBlocks(question: String?): List<String> {
+            val settings = memoryStore.loadSettings()
+            if (!settings.masterEnabled) return emptyList()
+            val blocks = mutableListOf<String>()
+            if (settings.memoryEnabled) {
+                MemoryPrompt
+                    .blockFor(
+                        settings = settings,
+                        book = memoryStore.load(),
+                        cue = question.orEmpty(),
+                        now = System.currentTimeMillis(),
+                    )?.let { blocks.add(it) }
+            }
+            if (settings.knowledgeEnabled && !question.isNullOrBlank()) {
+                KnowledgePrompt.render(knowledgeStore.retrieve(question))?.let { blocks.add(it) }
+            }
+            return blocks
+        }
+
+        /**
+         * 把注入块插到**本轮问题之前**。
+         *
+         * 放在问题后面模型容易忽略；放在最前面又会被前面的摘要挤掉。
+         * 有图时问题走 inputText（不在 history 里），这时只能追加到最后。
+         */
+        private fun withExtraBlocks(
+            messages: List<AiMessage>,
+            blocks: List<String>,
+            questionInHistory: Boolean,
+        ): List<AiMessage> {
+            val usable = blocks.filter { it.isNotBlank() }
+            if (usable.isEmpty()) return messages
+            val extras = usable.map { AiMessage(role = ROLE_USER, content = it) }
+            if (!questionInHistory) return messages + extras
+            val index = messages.indexOfLast { it.role == ROLE_USER }
+            if (index < 0) return messages + extras
+            return messages.toMutableList().apply { addAll(index, extras) }
         }
 
         /** 会话标题：取首条用户消息的前若干字 */
