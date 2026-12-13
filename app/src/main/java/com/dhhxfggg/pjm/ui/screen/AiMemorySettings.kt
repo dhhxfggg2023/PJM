@@ -25,11 +25,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryBook
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
@@ -49,25 +51,18 @@ import com.dhhxfggg.pjm.ui.viewmodel.PackageNotice
  */
 @Composable
 internal fun AiMemorySettings(
+    onOpenMemoryList: () -> Unit = {},
+    onOpenKnowledgeList: () -> Unit = {},
     viewModel: AiSettingsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val iconPack = rememberIconPack()
-    var showMemoryDialog by remember { mutableStateOf(false) }
-    var showKnowledgeDialog by remember { mutableStateOf(false) }
     var showCandidates by remember { mutableStateOf(false) }
     var showConsolidatePicker by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var showArchiveClearConfirm by remember { mutableStateOf(false) }
-
-    // 文件导入走系统选择器。放在这里而不是弹窗里：
-    // 选择器是另一个界面，弹窗会退到它后面；权限与结果都归 Activity 管。
-    val knowledgeFilePicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            // 取消选择时 uri 为 null：什么都不做，弹窗还开着
-            if (uri != null) viewModel.importKnowledgeFile(uri)
-        }
 
     // 导入仍然用系统文件选择器：导出是分享出去，导入必须从用户指定的文件读。
     val memoryImporter =
@@ -143,6 +138,15 @@ internal fun AiMemorySettings(
             if (state.memorySettings.masterEnabled) {
                 SettingsButton(
                     icon = iconPack.persona,
+                    title = stringResource(R.string.ai_memory_profile),
+                    description =
+                        state.memoryBook.profile.ifBlank {
+                            stringResource(R.string.ai_memory_profile_empty)
+                        },
+                    onClick = { showProfileDialog = true },
+                )
+                SettingsButton(
+                    icon = iconPack.persona,
                     title = stringResource(R.string.ai_memory_manage),
                     description =
                         stringResource(
@@ -150,7 +154,7 @@ internal fun AiMemorySettings(
                             state.memoryBook.entries.size,
                             state.memoryCandidates.size,
                         ),
-                    onClick = { showMemoryDialog = true },
+                    onClick = onOpenMemoryList,
                 )
                 // 只有真的有候选时才出现。常驻一个「0 条」的入口，
                 // 用户会以为功能坏了；而候选是偶发产生的，出现本身就有信息量。
@@ -211,9 +215,9 @@ internal fun AiMemorySettings(
                     title = stringResource(R.string.ai_knowledge_manage),
                     description = stringResource(R.string.ai_knowledge_manage_desc, state.knowledgeDocs.size),
                     onClick = {
-                        // 上一次导入的提示只属于那一次操作，重新打开弹窗时不重复出现
+                        // 上一次导入的提示只属于那一次操作，进入列表时不重复出现
                         viewModel.clearKnowledgeImport()
-                        showKnowledgeDialog = true
+                        onOpenKnowledgeList()
                     },
                 )
             }
@@ -240,35 +244,6 @@ internal fun AiMemorySettings(
         SettingsBottomSpacer()
     }
 
-    // ---- 长期记忆：管理弹窗 ----
-    if (showMemoryDialog) {
-        MemoryManageDialog(
-            book = state.memoryBook,
-            iconPack = iconPack,
-            onAdd = viewModel::addMemory,
-            onDelete = viewModel::deleteMemory,
-            onTogglePin = { id, pinned -> viewModel.toggleMemoryPin(id, pinned) },
-            onSaveProfile = viewModel::saveMemoryProfile,
-            onDismiss = { showMemoryDialog = false },
-        )
-    }
-
-    // ---- 知识库：管理弹窗 ----
-    if (showKnowledgeDialog) {
-        KnowledgeManageDialog(
-            docs = state.knowledgeDocs,
-            busy = state.knowledgeImportBusy,
-            result = state.knowledgeImportResult,
-            iconPack = iconPack,
-            onAdd = viewModel::addKnowledge,
-            onImportFile = { knowledgeFilePicker.launch(KNOWLEDGE_MIME_TYPES) },
-            onImportUrl = viewModel::importKnowledgeUrl,
-            onDelete = viewModel::deleteKnowledge,
-            onToggleEnabled = { id, enabled -> viewModel.toggleKnowledge(id, enabled) },
-            onDismiss = { showKnowledgeDialog = false },
-        )
-    }
-
     // ---- 待确认的记忆 ----
     if (showCandidates) {
         MemoryCandidateDialog(
@@ -277,6 +252,17 @@ internal fun AiMemorySettings(
             onApprove = viewModel::approveMemoryCandidate,
             onReject = viewModel::rejectMemoryCandidate,
             onDismiss = { showCandidates = false },
+        )
+    }
+
+    if (showProfileDialog) {
+        MemoryProfileDialog(
+            current = state.memoryBook.profile,
+            onSave = {
+                viewModel.saveMemoryProfile(it)
+                showProfileDialog = false
+            },
+            onDismiss = { showProfileDialog = false },
         )
     }
 
@@ -439,24 +425,40 @@ private fun packageNoticeText(notice: PackageNotice): String =
     }
 
 /**
- * 知识库「从文件导入」时系统选择器允许的类型。
+ * 用户画像的编辑弹窗。
  *
- * ### 为什么这么列
- *  - 以 text 开头的 MIME（text/plain、text/html、text/markdown…）：txt / md / html / csv；
- *  - epub / docx / odt / rtf / mobi 各自有标准 MIME；
- *  - **application/octet-stream 必须留着**：国内不少文件管理器把 epub、mobi
- *    报成这个通用类型，去掉之后用户在列表里根本看不到自己的书。
- *    多放进来没有风险 —— 真正能不能读由 KnowledgeImporter 按扩展名判断，
- *    读不了会说清是哪一种读不了。
+ * 画像只有一段话，不值得单独一页；但它与「很多条的列表」是两件事，
+ * 所以入口放在记忆设置页，而不是塞进列表头部。
  */
-private val KNOWLEDGE_MIME_TYPES =
-    arrayOf(
-        "text/*",
-        "application/epub+zip",
-        "application/pdf",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.oasis.opendocument.text",
-        "application/rtf",
-        "application/x-mobipocket-ebook",
-        "application/octet-stream",
-    )
+@Composable
+private fun MemoryProfileDialog(
+    current: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var profile by remember(current) { mutableStateOf(current) }
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.ai_memory_profile),
+        confirmButton = {
+            PrimaryActionButton(
+                text = stringResource(R.string.action_save),
+                onClick = { onSave(profile.trim()) },
+            )
+        },
+        dismissButton = {
+            TextActionButton(text = stringResource(R.string.ai_cancel), onClick = onDismiss)
+        },
+    ) {
+        PjmTextField(
+            value = profile,
+            onValueChange = { profile = it.take(MemoryBook.MAX_PROFILE_CHARS) },
+            label = stringResource(R.string.ai_memory_profile),
+            placeholder = stringResource(R.string.ai_memory_profile_hint),
+            singleLine = false,
+            minLines = 2,
+            maxLines = 5,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}

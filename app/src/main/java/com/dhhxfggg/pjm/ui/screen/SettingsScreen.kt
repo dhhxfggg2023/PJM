@@ -435,6 +435,8 @@ fun SettingsScreen(
                                 SettingsPage.AiTasks -> stringResource(R.string.settings_title_ai_tasks)
                                 SettingsPage.AiSearch -> stringResource(R.string.settings_title_ai_search)
                                 SettingsPage.AiPermissions -> stringResource(R.string.settings_title_ai_permissions)
+                                SettingsPage.AiMemoryList -> stringResource(R.string.ai_memory_manage)
+                                SettingsPage.AiKnowledgeList -> stringResource(R.string.ai_knowledge_manage)
                                 SettingsPage.Maintenance -> stringResource(R.string.settings_cat_maintenance)
                                 null -> stringResource(R.string.settings_title)
                             },
@@ -565,11 +567,17 @@ fun SettingsScreen(
                         AiProvidersScreen(navState = aiProvidersNav)
                     SettingsPage.AiPersonas ->
                         AiPersonasScreen(navState = aiPersonasNav)
-                    SettingsPage.AiMemory -> AiMemorySettings()
+                    SettingsPage.AiMemory ->
+                        AiMemorySettings(
+                            onOpenMemoryList = { currentPage = SettingsPage.AiMemoryList },
+                            onOpenKnowledgeList = { currentPage = SettingsPage.AiKnowledgeList },
+                        )
                     SettingsPage.AiEmbedding -> AiEmbeddingSettings()
                     SettingsPage.AiTasks -> AiTaskSettings()
                     SettingsPage.AiSearch -> AiSearchSettings()
                     SettingsPage.AiPermissions -> AiPermissionSettings()
+                    SettingsPage.AiMemoryList -> AiMemoryListScreen()
+                    SettingsPage.AiKnowledgeList -> AiKnowledgeListScreen()
                     SettingsPage.Maintenance ->
                         MaintenanceSettings(
                             settingsViewModel = settingsViewModel,

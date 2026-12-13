@@ -45,11 +45,14 @@ internal enum class SettingsPage {
     AiTasks,
     AiSearch,
     AiPermissions,
+    AiMemoryList,
+    AiKnowledgeList,
     Maintenance,
 }
 
 /**
- * 二级页面在设置页里的层级：列表是 0，从列表点进去的页是 1，页里再点进去的是 2。
+ * 二级页面在设置页里的层级：列表是 0，从列表点进去的页是 1，
+ * 页里再点进去的是 2，记忆/资料管理这种第三层是 3。
  *
  * ### 为什么层级要集中定义
  * 预测性返回的动效必须知道「这一页的**下面**是哪一页」：拖到一半时滑进来的那一层，
@@ -63,8 +66,8 @@ internal enum class SettingsPage {
 internal fun settingsPageDepth(page: SettingsPage?): Int =
     when (page) {
         null -> 0
-        // 页里还有一页的两处：AI 助手 → 模型/人格/记忆/向量/后台任务/搜索/授权，
-        // 音频播放 → 均衡器
+        // 第二层：AI 助手 → 模型/人格/记忆/向量/后台任务/搜索/授权，
+        // 以及音频播放 → 均衡器
         SettingsPage.AiProviders,
         SettingsPage.AiPersonas,
         SettingsPage.AiMemory,
@@ -74,6 +77,8 @@ internal fun settingsPageDepth(page: SettingsPage?): Int =
         SettingsPage.AiPermissions,
         SettingsPage.Equalizer,
         -> 2
+        // 第三层：记忆与知识 → 记忆列表 / 资料列表
+        SettingsPage.AiMemoryList, SettingsPage.AiKnowledgeList -> 3
         else -> 1
     }
 
@@ -93,6 +98,7 @@ internal fun settingsPageParent(page: SettingsPage): SettingsPage? =
         SettingsPage.AiSearch,
         SettingsPage.AiPermissions,
         -> SettingsPage.Ai
+        SettingsPage.AiMemoryList, SettingsPage.AiKnowledgeList -> SettingsPage.AiMemory
         SettingsPage.Equalizer -> SettingsPage.Audio
         else -> null
     }
