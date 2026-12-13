@@ -591,7 +591,7 @@ object FileUtils {
      * 全项目只此一处定义。此前有三套口径：
      *  - 这里用 `contains(".pjm.")`：`report.pjm.pdf`、`a.pjm.zip` 都被误判成容器，
      *    于是普通文件进了「容器」分类、点开走解密路径失败；
-     *  - [com.dhhxfggg.pjm.domain.util.IngestionEngine] 用严格正则（正确）；
+     *  - [com.dhhxfggg.pjm.domain.util.IngestionEngine] 曾复制过同一份严格正则；
      *  - 命名迁移按 `contains(".pjm")` 收集候选（更宽）。
      * 三者边界不同，同一文件在不同路径上会被判成不同东西。
      */

@@ -75,12 +75,6 @@ class CabinetToolChainTest {
 
         override fun getFilesByCategory(category: String): Flow<List<FileEntity>> = flowOf(all.filter { it.category == category })
 
-        override suspend fun getFilesByCategoryPage(
-            category: String,
-            afterId: Long,
-            limit: Int,
-        ): List<FileEntity> = all.filter { it.category == category && it.id > afterId }.take(limit)
-
         override suspend fun getFilesByQueryPage(
             category: String,
             nameFilter: String,

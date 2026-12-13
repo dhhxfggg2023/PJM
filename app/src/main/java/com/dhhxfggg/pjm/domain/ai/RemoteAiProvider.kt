@@ -3,7 +3,6 @@ package com.dhhxfggg.pjm.domain.ai
 import android.content.Context
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.callAwait
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -526,6 +525,17 @@ class RemoteAiProvider(
 
         val outcome =
             suspendCancellableCoroutine { continuation ->
+                // 一条流只会结束一次。okhttp-sse 的四个回调并不互斥：
+                // 服务端发完 [DONE] 后正常关闭连接，onEvent 与 onClosed 会先后到达。
+                // 用 CAS 把「检查 + 占用恢复权」合成一个原子操作，后到的回调直接返回。
+                // 不能用 isActive + resume：两个线程可能同时看到 isActive == true，
+                // 后到的 resume 会抛 Already resumed。
+                val resumeGate = AtomicBoolean(false)
+
+                fun resumeOnce(result: AiResult) {
+                    if (!resumeGate.compareAndSet(false, true)) return
+                    continuation.resume(result)
+                }
                 val listener =
                     object : EventSourceListener() {
                         override fun onOpen(
@@ -542,7 +552,6 @@ class RemoteAiProvider(
                                 rejectStatus.set(response.code)
                                 rejectDetail.set(detail)
                                 resumeOnce(
-                                    continuation,
                                     AiResult.Failed(message = serverMessage(response.code, detail)),
                                 )
                             }
@@ -556,10 +565,10 @@ class RemoteAiProvider(
                         ) {
                             // [DONE] 表示流结束
                             if (data.trim() == DONE_MARKER) {
-                                resumeOnce(continuation, finishResult())
+                                resumeOnce(finishResult())
                                 // 恢复之后再主动关连接：服务端发完 [DONE] 未必立刻断开，
                                 // 不关就一直挂到 readTimeout，之后推的事件还会落到已结束的会话上。
-                                // cancel() 会回调 onFailure，但 resumeOnce 判过 isActive，
+                                // cancel() 会回调 onFailure，但 resumeOnce 的 CAS 已经占住恢复权，
                                 // 已经恢复的协程不会被第二次恢复。
                                 activeSource?.cancel()
                                 return
@@ -574,7 +583,6 @@ class RemoteAiProvider(
                                 rejectDetail.set(chunk.error)
                                 PjmLogger.w(TAG, "流里返回错误体: ${chunk.error}")
                                 resumeOnce(
-                                    continuation,
                                     AiResult.Failed(message = "服务端在流里返回了错误：" + chunk.error),
                                 )
                                 activeSource?.cancel()
@@ -610,7 +618,7 @@ class RemoteAiProvider(
                                 } else {
                                     finishResult()
                                 }
-                            resumeOnce(continuation, result)
+                            resumeOnce(result)
                         }
 
                         override fun onFailure(
@@ -624,7 +632,7 @@ class RemoteAiProvider(
                             // 不分出来的话历史里会留下一条看着正常、其实停在半句话的回答
                             // （见 AiResult.Success.truncated）。
                             if (hasContent()) {
-                                resumeOnce(continuation, success().copy(truncated = true))
+                                resumeOnce(success().copy(truncated = true))
                                 return
                             }
                             // 有响应体就说明是 HTTP 层的拒绝（可能是 4xx），
@@ -662,7 +670,7 @@ class RemoteAiProvider(
                                     cause = t,
                                 )
                             // 走到这里三者必然全空，交给统一判定保留上面更具体的原因。
-                            resumeOnce(continuation, finishResult(failure))
+                            resumeOnce(finishResult(failure))
                         }
                     }
                 val factory = EventSources.createFactory(client)
@@ -679,30 +687,6 @@ class RemoteAiProvider(
             status = status,
             rejectDetail = rejectDetail.get(),
         )
-    }
-
-    /**
-     * 幂等地恢复协程。
-     *
-     * ### 为什么不能直接 `continuation.resume(...)`
-     * okhttp-sse 的四个回调**不是互斥**的：
-     * 服务端发完 `[DONE]` 后正常关闭连接 → `onEvent` 收到 `[DONE]` 恢复一次，
-     * 紧接着 `onClosed` 又恢复一次。`Continuation.resume` 的第二次调用会抛
-     * `IllegalStateException("Already resumed")`。
-     *
-     * 异常不会崩 App（okhttp 的 AsyncCall 会兜住并写进它的日志），
-     * 但代价是**正常路径被异常路径掩盖**：第一次恢复的值本来是对的，
-     * 第二次抛出的异常会让时序变得不确定，而且这异常在日志里完全看不出原因。
-     *
-     * `isActive` 判断「协程是否还没被恢复」：已被恢复或已取消时直接跳过。
-     */
-    private fun resumeOnce(
-        continuation: CancellableContinuation<AiResult>,
-        result: AiResult,
-    ) {
-        if (continuation.isActive) {
-            continuation.resume(result)
-        }
     }
 
     /**

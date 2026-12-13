@@ -75,12 +75,6 @@ class FileRepositoryImpl
         // 分类列表是体积最大的快照，批量变更时同样只保留最新一份（#15 同理去掉深比较）
         override fun getFilesByCategory(category: String): Flow<List<FileEntity>> = fileDao.getFilesByCategory(category).conflate()
 
-        override suspend fun getFilesByCategoryPage(
-            category: String,
-            afterId: Long,
-            limit: Int,
-        ): List<FileEntity> = fileDao.getFilesByCategoryPage(category, afterId, limit)
-
         override suspend fun getFilesByQueryPage(
             category: String,
             nameFilter: String,

@@ -327,7 +327,12 @@ object TakeoverScanEngine {
                     lastModified = candidateMtimeSec(item),
                 ),
             )
-            if (!importOne(context, fileDao, item.uri)) {
+            val outcome =
+                importThenDeleteOriginal(
+                    import = { importOne(context, fileDao, item.uri) },
+                    delete = { deleteOrTrash(context, item.uri, item.dataPath) },
+                )
+            if (outcome == ImportDeleteOutcome.IMPORT_FAILED) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORT_FAILED)
                 PjmLogger.w(TAG, "入库失败，保留原文件: " + item.uri)
                 // 第一轮就因权限失败时不能静默：受限场景下每条候选都会走到这里，
@@ -348,11 +353,7 @@ object TakeoverScanEngine {
                 continue
             }
             importAttempts.remove(key)
-            // 入库已完成、删原件之前必须再查一次取消状态：此时被取消（onStopJob / onDestroy）
-            // 若照常删原件，而 IngestionEngine 的取消回滚会把库内副本删掉 —— 原件与副本同时消失。
-            // 取消时不删原件，账本保持 PENDING，下一轮重新入库。
-            currentCoroutineContext().ensureActive()
-            if (deleteOrTrash(context, item.uri, item.dataPath)) {
+            if (outcome == ImportDeleteOutcome.DELETED) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
             } else {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.DELETE_FAILED)
@@ -644,7 +645,12 @@ object TakeoverScanEngine {
                     lastModified = file.lastModified() / 1000L,
                 ),
             )
-            if (!importOne(context, fileDao, uri)) {
+            val outcome =
+                importThenDeleteOriginal(
+                    import = { importOne(context, fileDao, uri) },
+                    delete = { file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath) },
+                )
+            if (outcome == ImportDeleteOutcome.IMPORT_FAILED) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORT_FAILED)
                 // 只有真正失败这一次才递增；与媒体通道同一计数，一轮不再双加。
                 giveUpImport(key)
@@ -663,11 +669,7 @@ object TakeoverScanEngine {
                 return DirSweep(handled = handled, budgetExhausted = false, fullyScanned = false)
             }
             importAttempts.remove(key)
-            // 目录通道拿到的是真实文件，file.delete() 失败多半是分区只读或 selinux 拒绝；
-            // 仍走一次三级回退里的特权通道（此时 dataPath 就是该路径本身），
-            // 让 Shizuku/shell 身份再试一次，而不是直接把用户丢进 DELETE_FAILED。
-            val removed = file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath)
-            if (removed) {
+            if (outcome == ImportDeleteOutcome.DELETED) {
                 takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
                 handled++
             } else {
@@ -853,7 +855,7 @@ object TakeoverScanEngine {
         fileDao: FileDao,
         uri: Uri,
     ): Boolean =
-        runCatching {
+        try {
             val summary =
                 IngestionEngine.store(
                     context = context,
@@ -868,10 +870,37 @@ object TakeoverScanEngine {
             // 入库成功说明当前通道可用；把受限缓存写回 false，设置页状态才能恢复。
             if (summary.imported > 0) TakeoverPrefs.setRestricted(context, false)
             ok
-        }.getOrElse { e ->
-            PjmLogger.e(TAG, "接管入库异常: " + uri, e as? Exception)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // 取消不是「入库失败」：IngestionEngine 会回滚已写的副本，
+            // 这里若吞掉取消并返回 false，调用方会继续走失败分支甚至删除原件。
+            throw e
+        } catch (e: Throwable) {
+            PjmLogger.e(TAG, "接管入库异常: " + uri, e)
             false
         }
+
+    /** 入库完成之后、删除原件之前的唯一收尾顺序。 */
+    internal enum class ImportDeleteOutcome {
+        IMPORT_FAILED,
+        DELETED,
+        DELETE_FAILED,
+    }
+
+    /**
+     * 先入库，再在删除原件之前检查取消。
+     *
+     * 两条接管通道（媒体库与目录深扫）都必须走这里，否则取消正好落在
+     * 「入库成功」与「删原件」之间时，IngestionEngine 的取消回滚会删掉库内副本，
+     * 而原件又被照常删除 —— 用户同时失去原件与副本。
+     */
+    internal suspend fun importThenDeleteOriginal(
+        import: suspend () -> Boolean,
+        delete: suspend () -> Boolean,
+    ): ImportDeleteOutcome {
+        if (!import()) return ImportDeleteOutcome.IMPORT_FAILED
+        currentCoroutineContext().ensureActive()
+        return if (delete()) ImportDeleteOutcome.DELETED else ImportDeleteOutcome.DELETE_FAILED
+    }
 
     /**
      * 删除已入库的原文件（三级回退）。

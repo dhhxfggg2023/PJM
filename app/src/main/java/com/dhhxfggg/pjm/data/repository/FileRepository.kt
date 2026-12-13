@@ -21,21 +21,6 @@ interface FileRepository {
     fun getFilesByCategory(category: String): Flow<List<FileEntity>>
 
     /**
-     * 按主键游标分页取分类内的文件（键集分页）。
-     *
-     * 供「文件可能非常多」的浏览场景（如聊天选图）逐页加载：
-     * 每次只取一页实体，不把整个分类读进内存。
-     *
-     * @param afterId 只取 id 大于它的行；首页传 0。
-     * @param limit 每页条数。
-     */
-    suspend fun getFilesByCategoryPage(
-        category: String,
-        afterId: Long,
-        limit: Int,
-    ): List<FileEntity>
-
-    /**
      * 键集分页 + 过滤，供 AI 列清单用。
      *
      * ### 为什么不直接用 [getFilesByCategory] 再 take

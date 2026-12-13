@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingIndex
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.ui.screen.aiproviders.ApiKeyDialog
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
 
@@ -42,6 +45,12 @@ internal fun AiEmbeddingSettings(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val iconPack = rememberIconPack()
     var showEmbeddingPicker by remember { mutableStateOf(false) }
+    var showKeyDialog by remember { mutableStateOf(false) }
+
+    // Key 不在 DataStore 流里；从模型服务页切回来时主动重读，避免显示旧的「未保存」。
+    // 以档案 id 为 key：档案还没加载完时先等它，加载完再读一次。
+    val profileIds = state.profiles.map { it.id }
+    LaunchedEffect(profileIds) { viewModel.refreshProviderKeys() }
 
     val embeddingProfile = state.profiles.firstOrNull { it.id == state.embeddingSettings.providerId }
     val embeddingModel = embeddingProfile?.models?.firstOrNull { it.id == state.embeddingSettings.modelId }
@@ -90,6 +99,23 @@ internal fun AiEmbeddingSettings(
                         },
                     onClick = { showEmbeddingPicker = true },
                 )
+                // Key 归当前服务档案所有；这里只给出口，不复制第二份凭据。
+                // 没有这个入口时，用户选完向量模型不知道去哪填 Key —— 而缺 Key
+                // 的表现是第一次建索引才报 401。
+                if (embeddingProfile != null) {
+                    val hasKey = state.hasKeyOf[embeddingProfile.id] == true
+                    SettingsButton(
+                        icon = iconPack.setKey,
+                        title = stringResource(R.string.ai_label_api_key),
+                        description =
+                            if (hasKey) {
+                                stringResource(R.string.ai_embedding_key_set)
+                            } else {
+                                stringResource(R.string.ai_embedding_key_unset)
+                            },
+                        onClick = { showKeyDialog = true },
+                    )
+                }
                 Text(
                     text = stringResource(R.string.ai_embedding_privacy),
                     style = MaterialTheme.typography.bodySmall,
@@ -192,6 +218,30 @@ internal fun AiEmbeddingSettings(
                 )
             },
             onDismiss = { showEmbeddingPicker = false },
+        )
+    }
+
+    if (showKeyDialog && embeddingProfile != null) {
+        val keySavedMsg = stringResource(R.string.ai_key_saved)
+        val keySaveFailedMsg = stringResource(R.string.ai_key_save_failed)
+        ApiKeyDialog(
+            profile = embeddingProfile,
+            hasKey = state.hasKeyOf[embeddingProfile.id] == true,
+            onSave = { key ->
+                showKeyDialog = false
+                viewModel.saveEmbeddingApiKey(embeddingProfile.id, key) { ok ->
+                    if (ok) {
+                        AppNoticeBus.success(title = keySavedMsg)
+                    } else {
+                        AppNoticeBus.warning(title = keySaveFailedMsg)
+                    }
+                }
+            },
+            onClear = {
+                showKeyDialog = false
+                viewModel.clearEmbeddingApiKey(embeddingProfile.id)
+            },
+            onDismiss = { showKeyDialog = false },
         )
     }
 }

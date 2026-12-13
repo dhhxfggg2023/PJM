@@ -607,6 +607,8 @@
     <string name="ai_embedding_enable_desc_off">已关闭：只做字面检索，不发任何向量请求</string>
     <string name="ai_embedding_model">向量模型</string>
     <string name="ai_embedding_model_unset">还没选模型 · 选好并建立索引后才会生效</string>
+    <string name="ai_embedding_key_set">已保存 · 与当前服务档案共用，向量请求使用它</string>
+    <string name="ai_embedding_key_unset">未保存 · 建立索引前需要填写（与当前服务档案共用）</string>
     <string name="ai_embedding_pick_title">选择向量模型</string>
     <string name="ai_embedding_pick_desc">只能选支持 /embeddings 的模型（例如 text-embedding-3-small）。聊天模型不能拿来做向量。</string>
     <string name="ai_embedding_pick_empty">还没有可用的模型 —— 先去「模型服务」里配好地址，并手动加一个 embedding 模型。</string>
@@ -1192,7 +1194,6 @@
     <string name="reader_brightness_system">跟随系统</string>
     <string name="reader_keep_screen_on">保持屏幕常亮</string>
     <string name="reader_bar_toc">目录</string>
-    <string name="reader_bar_tts">听书</string>
     <string name="reader_bar_day">日间</string>
     <string name="reader_bar_night">夜间</string>
     <string name="reader_bar_settings">设置</string>
@@ -1203,12 +1204,4 @@
     <string name="reader_search_empty">没有找到匹配内容</string>
     <string name="reader_search_count">找到 %1$d 处匹配</string>
     <string name="reader_search_body">正文</string>
-    <string name="reader_tts_reading">正在朗读…</string>
-    <string name="reader_tts_prev">上一段</string>
-    <string name="reader_tts_next">下一段</string>
-    <string name="reader_tts_play">继续朗读</string>
-    <string name="reader_tts_pause">暂停朗读</string>
-    <string name="reader_tts_sleep_off">定时</string>
-    <string name="reader_tts_sleep_val">%1$d分钟</string>
-    <string name="reader_tts_close">关闭听书</string>
 </resources>

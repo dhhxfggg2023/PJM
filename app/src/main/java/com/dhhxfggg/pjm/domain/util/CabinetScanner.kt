@@ -579,12 +579,16 @@ object CabinetScanner {
                 }
             // 32×32 灰度按需读取并做小容量缓存：单张约 1KB，全库驻留量可控，
             // 且只有通过汉明、面积与比例过滤的少数候选对才会用到
-            val grayCache = HashMap<Int, ByteArray>()
+            // 按访问顺序逐出，而不是「满 4096 就全清」：全清会让紧接着的候选对
+            // 重新读同一批缓存文件；在几十万候选对的流式验证里，这个抖动会反复发生。
+            val grayCache =
+                object : LinkedHashMap<Int, ByteArray>(16, 0.75f, true) {
+                    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ByteArray>?): Boolean = size > 4096
+                }
 
             fun grayOf(index: Int): ByteArray? {
                 grayCache[index]?.let { return it }
                 val gray = ImageFingerprintCache.getGray32(context, fpList[index].first) ?: return null
-                if (grayCache.size >= 4096) grayCache.clear()
                 grayCache[index] = gray
                 return gray
             }
@@ -610,12 +614,14 @@ object CabinetScanner {
             }
 
             // 验证签名按需读取，最多缓存 512 张（约 2MB），避免每一对候选都读盘
-            val sigCache = HashMap<Int, ByteArray>()
+            val sigCache =
+                object : LinkedHashMap<Int, ByteArray>(16, 0.75f, true) {
+                    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ByteArray>?): Boolean = size > 512
+                }
 
             fun signatureOf(index: Int): ByteArray? {
                 sigCache[index]?.let { return it }
                 val sig = ImageFingerprintCache.getVerifySignature(context, fpList[index].first) ?: return null
-                if (sigCache.size >= 512) sigCache.clear()
                 sigCache[index] = sig
                 return sig
             }

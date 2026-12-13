@@ -1030,7 +1030,10 @@ class ChatService
                     finish(
                         sessionId = sessionId,
                         raw = final.text,
-                        endReason = AiEndReason.MAX_STEPS,
+                        // 工具轮次用尽后的收尾也可能被流中断：此时回答同样只是半截。
+                        // 不能因为「已经走到 MAX_STEPS」就把它当完整回答落库 ——
+                        // 历史里那条回答会看起来正常，而用户看到的是停在半句话的文本。
+                        endReason = if (final.truncated) AiEndReason.TRUNCATED else AiEndReason.MAX_STEPS,
                         reasoning = final.reasoning,
                         usage = usageTotal + final.usage,
                         contextUsage = final.usage,

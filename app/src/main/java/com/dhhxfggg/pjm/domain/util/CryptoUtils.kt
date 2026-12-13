@@ -127,6 +127,12 @@ object CryptoUtils {
      * @param len 变换长度
      * @param startIndex 数据流中的全局位置，用于对齐密钥流
      * @param mode 密钥流取字节方式；解历史容器必须用 [KeyStreamMode.LEGACY_MASK]
+     *
+     * ### 回退契约
+     * native 一旦开始写 [b]，就**不得再抛异常**：下面的 catch 会在同一块 buffer 上
+     * 再跑一遍 Kotlin 变换，已经异或过的前缀会被异或回去。当前 native 实现把所有
+     * 校验（空数组、越界、未知 mode、GetPrimitiveArrayCritical 失败）都放在写循环之前，
+     * 满足这条契约；以后往临界区里加任何可能抛异常的操作，都必须先改成写临时 buffer。
      */
     private fun transformBytesInPlace(
         b: ByteArray,

@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.ui.viewmodel
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
@@ -38,12 +39,14 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
@@ -243,7 +246,15 @@ class AiSettingsViewModel
             // 可选的服务档案与模型（选摘要模型时要列出来）
             viewModelScope.launch {
                 providerStore.profiles.collect { all ->
-                    _state.update { it.copy(profiles = all) }
+                    // 向量页要直接告诉用户「当前档案有没有 Key」。
+                    // Key 仍归 AiCredentialStore 所有，这里只读状态，不复制凭据。
+                    val hasKeyOf =
+                        withContext(Dispatchers.IO) {
+                            all.associate { profile ->
+                                profile.id to AiCredentialStore.hasKeyForProfile(appContext, profile.id)
+                            }
+                        }
+                    _state.update { it.copy(profiles = all, hasKeyOf = hasKeyOf) }
                 }
             }
             // 工具清单：注册表在启动时一次性装满，之后不再变化，所以读一次快照即可；
@@ -579,6 +590,56 @@ class AiSettingsViewModel
         }
 
         /**
+         * 给当前向量模型所在的服务档案保存 Key。
+         *
+         * 不另建一份「向量 Key」：/embeddings 与 /chat/completions 用的是同一份
+         * 档案凭据。复制一份出来就会出现「聊天换了 Key、向量还在用旧 Key」的静默不一致。
+         */
+        fun saveEmbeddingApiKey(
+            profileId: String,
+            apiKey: String,
+            onDone: (Boolean) -> Unit = {},
+        ) {
+            viewModelScope.launch {
+                val saved = AiCredentialStore.saveForProfile(appContext, profileId, apiKey)
+                if (saved) {
+                    _state.update {
+                        it.copy(hasKeyOf = it.hasKeyOf + (profileId to AiCredentialStore.hasKeyForProfile(appContext, profileId)))
+                    }
+                }
+                onDone(saved)
+            }
+        }
+
+        /**
+         * 重新读当前所有档案的 Key 状态。
+         *
+         * Key 存在 SharedPreferences 里，不是 DataStore 的流；用户在模型服务页
+         * 保存 Key 后返回，本页的 [UiState.hasKeyOf] 不会自动更新。进入向量页时
+         * 主动刷新一次，避免出现「服务页说已保存、向量页说未保存」的矛盾。
+         */
+        fun refreshProviderKeys() {
+            viewModelScope.launch {
+                val profiles = _state.value.profiles
+                val hasKeyOf =
+                    withContext(Dispatchers.IO) {
+                        profiles.associate { profile ->
+                            profile.id to AiCredentialStore.hasKeyForProfile(appContext, profile.id)
+                        }
+                    }
+                _state.update { it.copy(hasKeyOf = hasKeyOf) }
+            }
+        }
+
+        /** 清除当前向量模型所在档案的 Key（与对话模型共用，清掉后两者都会失败） */
+        fun clearEmbeddingApiKey(profileId: String) {
+            viewModelScope.launch {
+                AiCredentialStore.clearForProfile(appContext, profileId)
+                _state.update { it.copy(hasKeyOf = it.hasKeyOf + (profileId to false)) }
+            }
+        }
+
+        /**
          * 建立/补齐向量索引。
          *
          * 这是本页唯一会**批量**发请求的操作，所以它必须是用户点出来的：
@@ -788,6 +849,8 @@ class AiSettingsViewModel
             val digestCount: Int = 0,
             /** 全部服务档案（选摘要模型时要列出每份档案里的模型） */
             val profiles: List<com.dhhxfggg.pjm.domain.ai.AiProviderProfile> = emptyList(),
+            /** 每个服务档案是否已保存 Key（只读状态，凭据本身在 AiCredentialStore） */
+            val hasKeyOf: Map<String, Boolean> = emptyMap(),
             /** 已注册的能力清单（按包的注册顺序，每个都带当前停用状态） */
             val tools: List<ToolRow> = emptyList(),
             /** 被单独停用的能力名 */

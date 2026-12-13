@@ -583,6 +583,8 @@
     <string name="ai_embedding_enable_desc_off">Off: literal search only; no vector requests are sent</string>
     <string name="ai_embedding_model">Embedding model</string>
     <string name="ai_embedding_model_unset">No model yet · pick one and build the index to activate</string>
+    <string name="ai_embedding_key_set">Saved · shared with the current provider profile and used by embedding requests</string>
+    <string name="ai_embedding_key_unset">Not saved · required before building the index (shared with the current provider profile)</string>
     <string name="ai_embedding_pick_title">Choose an embedding model</string>
     <string name="ai_embedding_pick_desc">Pick a model that supports /embeddings (e.g. text-embedding-3-small). Chat models cannot produce embeddings.</string>
     <string name="ai_embedding_pick_empty">No models available — configure a base URL in Model services and add an embedding model manually.</string>
@@ -1177,7 +1179,6 @@
     <string name="reader_brightness_system">System</string>
     <string name="reader_keep_screen_on">Keep screen on</string>
     <string name="reader_bar_toc">TOC</string>
-    <string name="reader_bar_tts">Listen</string>
     <string name="reader_bar_day">Day</string>
     <string name="reader_bar_night">Night</string>
     <string name="reader_bar_settings">Settings</string>
@@ -1188,12 +1189,4 @@
     <string name="reader_search_empty">No matches found</string>
     <string name="reader_search_count">%1$d matches</string>
     <string name="reader_search_body">Body</string>
-    <string name="reader_tts_reading">Reading aloud…</string>
-    <string name="reader_tts_prev">Previous paragraph</string>
-    <string name="reader_tts_next">Next paragraph</string>
-    <string name="reader_tts_play">Resume reading</string>
-    <string name="reader_tts_pause">Pause reading</string>
-    <string name="reader_tts_sleep_off">Timer</string>
-    <string name="reader_tts_sleep_val">%1$dm</string>
-    <string name="reader_tts_close">Close TTS</string>
 </resources>

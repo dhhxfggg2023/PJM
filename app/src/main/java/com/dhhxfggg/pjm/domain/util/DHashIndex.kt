@@ -18,8 +18,10 @@ package com.dhhxfggg.pjm.domain.util
  * 索引只保证不漏，不保证不多：距离超标、宽高比或面积不符的对由调用方过滤。
  *
  * ## 复杂度
- * 建表 O(CHUNK_COUNT × n)；查询 O(n × CHUNK_COUNT × |PROBE_MASKS|)，大库
- * 约 1.06 亿次定长数组区间扫描，与 n 近似线性。
+ * 建表 O(CHUNK_COUNT × n)；查询是 n × CHUNK_COUNT × |PROBE_MASKS|
+ * （约 2788 次定长数组区间扫描/图），**线性于 n 但常数很大**：
+ * 38k 图约 1.06 亿次探测。它解决的是 O(n²) 的两两比较，不等于“很快”；
+ * 候选桶很长时，区间扫描还会继续放大。
  */
 internal class DHashIndex(
     private val hashes: LongArray,

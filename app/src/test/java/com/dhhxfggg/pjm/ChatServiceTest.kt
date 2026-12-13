@@ -7,6 +7,7 @@ import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
+import com.dhhxfggg.pjm.domain.ai.AiEndReason
 import com.dhhxfggg.pjm.domain.ai.AiFileUploader
 import com.dhhxfggg.pjm.domain.ai.AiPersona
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
@@ -23,6 +24,7 @@ import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
+import com.dhhxfggg.pjm.domain.ai.TRUNCATED_STREAM_MARK
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigest
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
@@ -305,6 +307,38 @@ class ChatServiceTest {
             onDelta: (String) -> Unit,
             toolsJson: String?,
         ): AiResult = AiResult.Failed("网络中断")
+    }
+
+    /** 连续提议 4 轮工具，最后收尾时流中断：截断不能因为 MAX_STEPS 被当成完整回答 */
+    private class ToolLoopThenTruncatedProvider : AiProvider {
+        private var round = 0
+
+        override val id: String = "tool-loop-truncated"
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = generateStreaming(request, {}, toolsJson)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            round++
+            return if (round <= ChatService.MAX_TOOL_ROUNDS) {
+                AiResult.Success(
+                    text = "",
+                    providerId = id,
+                    toolCalls = listOf(AiToolCall(id = "call-$round", name = "list_cabinet", arguments = "{\"round\":$round}")),
+                )
+            } else {
+                onDelta("最终回答")
+                AiResult.Success("最终回答", id, truncated = true)
+            }
+        }
     }
 
     @Before
@@ -598,6 +632,28 @@ class ChatServiceTest {
             val toolRows = service.messages(session.id).filter { it.role == "tool" }
             assertEquals("超时也要留下一条工具回执", 1, toolRows.size)
             assertTrue("模型必须知道自己撞了超时：${toolRows.first().content}", toolRows.first().content.contains("超过"))
+        }
+
+    @Test
+    fun truncatedFinalAnswerAfterToolLimitIsStoredAsTruncated() =
+        runBlocking {
+            // 4 轮工具之后进入无工具收尾；这一路以前固定写 MAX_STEPS，
+            // 没读 final.truncated，于是半截回答在历史里与完整回答一模一样。
+            val (service, _) = service(ToolLoopThenTruncatedProvider())
+            val session = service.createSession("查完再答")
+            val result = service.send(session.id, "查完再答")
+
+            assertTrue("有内容时仍应返回成功", result is ChatService.ChatResult.Success)
+            assertEquals(
+                "截断必须优先于 MAX_STEPS 报告",
+                AiEndReason.TRUNCATED,
+                (result as ChatService.ChatResult.Success).endReason,
+            )
+            val answer = service.messages(session.id).last { it.role == "assistant" }
+            assertTrue(
+                "落库正文必须带截断标记，实际：${answer.content}",
+                answer.content.endsWith(TRUNCATED_STREAM_MARK),
+            )
         }
 
     @Test

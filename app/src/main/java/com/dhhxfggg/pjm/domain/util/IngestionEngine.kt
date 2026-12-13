@@ -33,7 +33,6 @@ object IngestionEngine {
      *
      * 匹配范围刻意收窄：只认 `.pjm` 结尾或 `.pjm.` 后接数字，避免把 a.pjm.zip 这类普通文件误判为容器。
      */
-    private val PJM_NAME_PATTERN = Regex(""".*\.pjm(\.\d+)?$""", RegexOption.IGNORE_CASE)
 
     private const val TAG = "IngestionEngine"
 
@@ -205,7 +204,7 @@ object IngestionEngine {
                                 // 只认「.pjm 结尾」与「.pjm.<数字>」分卷：用 contains(".pjm.") 判断会把
                                 // a.pjm.zip、x.pjm.mp4 当成容器，走 strict 分支后解包失败直接抛错，
                                 // 既未解密也未被当作普通文件入库
-                                val nameIsPjm = PJM_NAME_PATTERN.matches(name)
+                                val nameIsPjm = FileUtils.isPjmFile(name)
                                 // 分享器可能改名或丢失后缀，仅靠文件名会漏判，使容器被当成普通文件
                                 // 存入 others 分类。名字不像 pjm 时再做内容级魔数检测，命中即按容器解密。
                                 val isPjm = nameIsPjm || CryptoUtils.isPjmUri(context, uri)
