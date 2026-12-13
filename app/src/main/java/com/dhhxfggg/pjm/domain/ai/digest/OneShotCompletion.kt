@@ -77,6 +77,7 @@ class OneShotCompletion
          * @param system 系统指令
          * @param user 用户正文
          * @param maxTokens 输出上限
+         * @param timeoutMillis 这一次调用的硬超时；默认值与客户端读超时一致
          */
         suspend fun complete(
             providerId: String,
@@ -84,6 +85,7 @@ class OneShotCompletion
             system: String,
             user: String,
             maxTokens: Int = 900,
+            timeoutMillis: Long = 90_000L,
         ): CompletionOutcome =
             withContext(Dispatchers.IO) {
                 val profile = providerStore.load().firstOrNull { it.id == providerId }
@@ -128,7 +130,11 @@ class OneShotCompletion
                         .build()
 
                 try {
-                    client.newCall(request).execute().use { response ->
+                    val call = client.newCall(request)
+                    // 每条通道可以有自己的硬超时：心情判断只等 3.5 秒，
+                    // 不能让一个卡住的服务把用户的下一条消息一起拖住。
+                    call.timeout().timeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                    call.execute().use { response ->
                         val raw = response.body?.string().orEmpty()
                         if (!response.isSuccessful) {
                             PjmLogger.w(TAG, "补全失败：HTTP " + response.code + " " + raw.take(200))

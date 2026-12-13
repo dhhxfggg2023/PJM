@@ -17,8 +17,8 @@ import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestService
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryConsolidator
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
-import com.dhhxfggg.pjm.domain.ai.mood.MoodSignal
-import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodAnalyzer
+import com.dhhxfggg.pjm.domain.ai.mood.MoodState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +57,7 @@ class ChatViewModel
         private val fileDao: FileDao,
         private val digestService: SessionDigestService,
         private val memoryStore: MemoryStore,
-        private val moodStore: MoodSignalStore,
+        private val moodAnalyzer: MoodAnalyzer,
         private val consolidator: MemoryConsolidator,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
@@ -128,13 +128,6 @@ class ChatViewModel
             viewModelScope.launch {
                 memoryStore.settings.collect { settings ->
                     _state.update { it.copy(memoryEnabled = settings.masterEnabled) }
-                }
-            }
-            // 状态标记是全局的：设置之后无论切到哪个会话都在，直到过期或被清掉。
-            viewModelScope.launch {
-                moodStore.signals.collect { signals ->
-                    val now = System.currentTimeMillis()
-                    _state.update { it.copy(moodSignals = signals.filter { signal -> signal.isActive(now) }) }
                 }
             }
         }
@@ -248,6 +241,8 @@ class ChatViewModel
                                 )
                             },
                         lastRounds = lastUsageMsg?.requestRounds?.takeIf { r -> r > 0 } ?: 1,
+                        // 语气判断属于上一段对话：换会话后不能沿用
+                        detectedMood = null,
                     )
                 }
                 refreshAttachments(sessionId)
@@ -272,6 +267,7 @@ class ChatViewModel
                     // 上一个对话选的临时人格不该自动带到下一个话题里。
                     sessionPersonaId = null,
                     personaLabel = personaLabelOf(it.personaBook, null),
+                    detectedMood = null,
                 )
             }
             clearStreaming()
@@ -342,6 +338,11 @@ class ChatViewModel
                         }
                     }
                     currentRoundSessionId = sessionId
+                    // 语气判断要影响**这一条**回答，所以必须排在发送之前。
+                    // 失败/超时/没开都返回 null，沿用上一条仍在有效期内的判断。
+                    runCatching { moodAnalyzer.analyze(sessionId, trimmed) }
+                        .getOrNull()
+                        ?.let { detected -> _state.update { it.copy(detectedMood = detected) } }
                     val result =
                         chatService.send(
                             sessionId = sessionId,
@@ -350,6 +351,7 @@ class ChatViewModel
                             // 窗口随模型走：涨了能多带几轮，降了要提前压掉旧轮，
                             // 否则会撞服务端的 400（用户只看到「请求被拒绝」）。
                             contextWindow = _state.value.contextWindow,
+                            mood = freshMood(),
                             onDelta = { delta ->
                                 buffer.append(delta)
                                 publishIfDue()
@@ -558,22 +560,17 @@ class ChatViewModel
             viewModelScope.launch { runCatching { memoryStore.addEntry(trimmed) } }
         }
 
-        /** 点预置项：已有同一句就移除，没有就加上 */
-        fun toggleMood(text: String) {
-            viewModelScope.launch { runCatching { moodStore.toggle(text) } }
-        }
-
-        /** 自己写的一句：已经有同样的话就不重复加 */
-        fun addMood(text: String) {
-            viewModelScope.launch { runCatching { moodStore.add(text) } }
-        }
-
-        fun removeMood(id: String) {
-            viewModelScope.launch { runCatching { moodStore.remove(id) } }
-        }
-
+        /** 清除这次判断；下一条消息会重新判断 */
         fun clearMood() {
-            viewModelScope.launch { runCatching { moodStore.clear() } }
+            _state.update { it.copy(detectedMood = null) }
+        }
+
+        /** 当前判断是否还在有效期内；过期就地清掉，避免旧判断一直挂着 */
+        private fun freshMood(now: Long = System.currentTimeMillis()): MoodState? {
+            val mood = _state.value.detectedMood ?: return null
+            if (mood.isFresh(now)) return mood
+            _state.update { it.copy(detectedMood = null) }
+            return null
         }
 
         fun regenerate(messageId: Long) {
@@ -590,6 +587,7 @@ class ChatViewModel
                             sessionId = sessionId,
                             messageId = messageId,
                             contextWindow = _state.value.contextWindow,
+                            mood = freshMood(),
                             onDelta = { delta ->
                                 buffer.append(delta)
                                 publishIfDue()
@@ -736,8 +734,8 @@ class ChatViewModel
              * 一个关掉了的功能还留着一个按钮，用户只会以为它坏了。
              */
             val memoryEnabled: Boolean = false,
-            /** 当前有效的「此刻状态」；空 = 没标记 */
-            val moodSignals: List<MoodSignal> = emptyList(),
+            /** AI 对当前语气的判断；null = 没有可用判断 */
+            val detectedMood: MoodState? = null,
             /** 「记住这条」正在编辑的草稿；null = 没有弹窗 */
             val memoryDraft: String? = null,
             /** 是否在等待模型 */

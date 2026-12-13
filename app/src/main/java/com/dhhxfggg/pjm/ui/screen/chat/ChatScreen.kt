@@ -342,7 +342,7 @@ fun ChatScreen(
             modelLabel = state.modelLabel,
             providerLabel = state.providerLabel,
             personaLabel = state.personaLabel,
-            moodCount = state.moodSignals.size,
+            moodLabel = state.detectedMood?.label,
             onNewSession = viewModel::newSession,
             onOpenSessions = { showSessionList = true },
             onOpenPersonas = { showPersonaPicker = true },
@@ -646,15 +646,16 @@ fun ChatScreen(
     }
 
     if (showMoodDialog) {
-        MoodDialog(
-            signals = state.moodSignals,
-            iconPack = iconPack,
-            onToggle = viewModel::toggleMood,
-            onRemove = viewModel::removeMood,
-            onAdd = viewModel::addMood,
-            onClear = viewModel::clearMood,
-            onDismiss = { showMoodDialog = false },
-        )
+        state.detectedMood?.let { mood ->
+            MoodDialog(
+                state = mood,
+                onClear = {
+                    viewModel.clearMood()
+                    showMoodDialog = false
+                },
+                onDismiss = { showMoodDialog = false },
+            )
+        }
     }
 
     if (cabinetPickerOpen) {
@@ -735,7 +736,7 @@ internal fun ChatTopBar(
     modelLabel: String,
     providerLabel: String,
     personaLabel: String,
-    moodCount: Int,
+    moodLabel: String?,
     onNewSession: () -> Unit,
     onOpenSessions: () -> Unit,
     onOpenPersonas: () -> Unit,
@@ -771,9 +772,12 @@ internal fun ChatTopBar(
                 )
             }
         }
-        // 状态放在人格左边：它描述的是「用户此刻」，比「用哪份人格」更靠前。
-        MoodChip(count = moodCount, onClick = onOpenMood)
-        Spacer(Modifier.width(4.dp))
+        // 心情放在人格左边：它描述的是「用户此刻」，比「用哪份人格」更靠前。
+        // 没有判断时不占位 —— 空标签会让用户以为它一直在盯着自己。
+        moodLabel?.let { label ->
+            MoodChip(label = label, onClick = onOpenMood)
+            Spacer(Modifier.width(4.dp))
+        }
         // 人格 chip：点开切换。
         // 用 chip 而不是再放一个图标按钮 —— 顶栏右侧已经有两个图标，
         // 第三个会挤成一条；而人格是「当前状态」，与那两个「动作」不是一类东西。

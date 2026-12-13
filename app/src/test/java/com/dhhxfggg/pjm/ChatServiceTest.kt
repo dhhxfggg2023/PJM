@@ -31,7 +31,7 @@ import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
-import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodState
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -356,7 +356,6 @@ class ChatServiceTest {
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
                 semanticRetrieval = semanticRetrievalForTest(context),
-                moodStore = MoodSignalStore(context),
                 toolPreferences = ToolPreferencesStore(context),
                 digestStore = SessionDigestStore(context),
             )
@@ -871,43 +870,37 @@ class ChatServiceTest {
      * 用户点了「全部清掉」，下一轮语气照旧 —— 而界面上已经显示为空。
      */
     @Test
-    fun moodSignalIsInjectedAndDisappearsWhenCleared() =
+    fun moodStateIsInjectedOnlyWhenProvided() =
         runBlocking {
             val provider = RecordingProvider()
             val (service, _) = service(provider)
             val session = service.createSession("状态")
-            val mood = MoodSignalStore(context)
-            mood.clear()
-            try {
-                mood.add("想被安慰")
-                service.send(session.id, "今天有点累")
-                val withMood =
-                    provider.requests
-                        .last()
-                        .history
-                        .map { it.content }
-                assertTrue(
-                    "状态必须进请求, 实际: " + withMood,
-                    withMood.any { it.contains("【此刻状态】") && it.contains("想被安慰") },
-                )
-                assertTrue(
-                    "必须标明这不是模型的情绪",
-                    withMood.any { it.contains("不是你的情绪") },
-                )
+            val mood = MoodState(label = "疲惫", tone = "安慰", confidence = 0.8, createdAt = System.currentTimeMillis())
+            service.send(session.id, "今天有点累", mood = mood)
+            val withMood =
+                provider.requests
+                    .last()
+                    .history
+                    .map { it.content }
+            assertTrue(
+                "判断必须进请求, 实际: " + withMood,
+                withMood.any { it.contains("【推断的语气】") && it.contains("疲惫") },
+            )
+            assertTrue(
+                "必须标明是推断、可能不准",
+                withMood.any { it.contains("可能不准") },
+            )
 
-                mood.clear()
-                service.send(session.id, "好点了")
-                val without =
-                    provider.requests
-                        .last()
-                        .history
-                        .map { it.content }
-                assertFalse(
-                    "清掉之后不能再注入, 实际: " + without,
-                    without.any { it.contains("【此刻状态】") },
-                )
-            } finally {
-                mood.clear()
-            }
+            // 不传 mood：不再注入，而不是沿用上一次
+            service.send(session.id, "好点了")
+            val without =
+                provider.requests
+                    .last()
+                    .history
+                    .map { it.content }
+            assertFalse(
+                "没传判断时不能注入, 实际: " + without,
+                without.any { it.contains("【推断的语气】") },
+            )
         }
 }

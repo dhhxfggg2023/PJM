@@ -13,7 +13,7 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryPrompt
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.mood.MoodPrompt
-import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodState
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
@@ -77,7 +77,6 @@ class ChatService
         private val memoryStore: MemoryStore,
         private val knowledgeStore: KnowledgeStore,
         private val semanticRetrieval: SemanticRetrieval,
-        private val moodStore: MoodSignalStore,
         private val toolPreferences: ToolPreferencesStore,
         private val digestStore: SessionDigestStore,
     ) {
@@ -302,6 +301,8 @@ class ChatService
             messageId: Long,
             /** 当前模型的上下文窗口（token）；null = 模型没声明 */
             contextWindow: Int? = null,
+            /** AI 对用户当前语气的判断；null = 不注入 */
+            mood: MoodState? = null,
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
         ): ChatResult {
@@ -358,6 +359,7 @@ class ChatService
                 excludeIds = staleIds,
                 // 新回答到手后才删旧尾巴，失败时旧回答原样保留。
                 replaceFrom = target.id,
+                mood = mood,
                 onDelta = onDelta,
                 onReset = onReset,
             )
@@ -385,6 +387,8 @@ class ChatService
             attachments: List<OutgoingAttachment> = emptyList(),
             /** 当前模型的上下文窗口（token）；null = 模型没声明，退回纯轮数策略 */
             contextWindow: Int? = null,
+            /** AI 对用户当前语气的判断；null = 不注入 */
+            mood: MoodState? = null,
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
             onUserMessageStored: suspend (String, Long) -> Unit = { _, _ -> },
@@ -439,6 +443,7 @@ class ChatService
                     // history 里同一句话（见 RemoteAiProvider 的 currentTurnDedupIndex）。
                     currentText = userContentWithAttachments(text, prepared),
                     contextWindow = contextWindow,
+                    mood = mood,
                     onDelta = onDelta,
                     onReset = onReset,
                 )
@@ -811,6 +816,8 @@ class ChatService
             replaceFrom: Long = 0L,
             /** 当前模型的上下文窗口（token）；null = 没声明，不按 token 裁 */
             contextWindow: Int? = null,
+            /** AI 对用户当前语气的判断；整轮（含工具轮）沿用同一个 */
+            mood: MoodState? = null,
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
         ): ChatResult {
@@ -903,6 +910,7 @@ class ChatService
                                 inputImages = if (round == 1) inputImages else emptyList(),
                                 currentText = if (round == 1) currentText else null,
                                 contextWindow = contextWindow,
+                                mood = mood,
                                 beforeId = beforeId,
                                 excludeIds = excludeIds,
                                 // 带上工具刚取回的图，构建请求后立即清空（只发这一轮）
@@ -1010,6 +1018,7 @@ class ChatService
                             sessionId = sessionId,
                             streak = null,
                             contextWindow = contextWindow,
+                            mood = mood,
                             beforeId = beforeId,
                             excludeIds = excludeIds,
                         ),
@@ -1400,6 +1409,8 @@ class ChatService
             toolImages: List<ToolImage> = emptyList(),
             /** 当前模型的上下文窗口（token）；null = 没声明 */
             contextWindow: Int? = null,
+            /** AI 对用户当前语气的判断；null = 不注入 */
+            mood: MoodState? = null,
         ): AiRequest {
             // 倒序取最近若干条，再翻回正序：正序是模型需要的方向，
             // 而「最近」只能靠倒序 + LIMIT 取到 —— 正序 + LIMIT 拿到的是最早的。
@@ -1521,9 +1532,9 @@ class ChatService
             val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
             // 长期记忆：总开关关着时既不读也不注入（默认就是普通聊天）。
             val cue = currentText ?: rows.lastOrNull { it.role == ROLE_USER }?.content
-            // 状态标记排在记忆前面：它是用户对**这一轮**的说明，最该先被看到。
-            // 读失败一律当成「没标」—— 一个语气提示不该把整轮聊天带崩。
-            val moodBlock = runCatching { MoodPrompt.render(moodStore.load(), System.currentTimeMillis()) }.getOrNull()
+            // 语气判断排在记忆前面：它描述的是「这一轮该怎么说话」。
+            // 过期或为空时 [MoodPrompt.render] 自己返回 null，不需要调用方判断。
+            val moodBlock = MoodPrompt.render(mood, System.currentTimeMillis())
             val extraBlocks =
                 buildList {
                     moodBlock?.let(::add)

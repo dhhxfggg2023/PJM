@@ -31,7 +31,7 @@ import com.dhhxfggg.pjm.domain.ai.memory.MemoryCandidateStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryConsolidator
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
-import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodAnalyzer
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -148,7 +148,6 @@ class ChatViewModelBusyTest {
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
                 semanticRetrieval = semanticRetrievalForTest(context),
-                moodStore = MoodSignalStore(context),
                 toolPreferences = ToolPreferencesStore(context),
                 digestStore = SessionDigestStore(context),
             )
@@ -166,7 +165,11 @@ class ChatViewModelBusyTest {
                     OneShotCompletion(context, AiProviderStore(context)),
                 ),
                 MemoryStore(context),
-                MoodSignalStore(context),
+                MoodAnalyzer(
+                    db.chatDao(),
+                    AiTaskModelStore(context),
+                    OneShotCompletion(context, AiProviderStore(context)),
+                ),
                 MemoryConsolidator(
                     db.chatDao(),
                     MemoryStore(context),

@@ -98,6 +98,7 @@ internal fun AiSettings(
     var showDigestPicker by remember { mutableStateOf(false) }
     var showConsolidatePicker by remember { mutableStateOf(false) }
     var showEmbeddingPicker by remember { mutableStateOf(false) }
+    var showMoodPicker by remember { mutableStateOf(false) }
     var showCandidates by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var showArchiveClearConfirm by remember { mutableStateOf(false) }
@@ -448,6 +449,53 @@ internal fun AiSettings(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
+            }
+        }
+
+        // ---- 心情识别 ----
+        //
+        // 它也是「在用户看不见的地方发请求」，所以同样是默认关 + 手动选模型。
+        // 但与摘要不同，它必须在**发送前**跑完：判断结果要影响这一条回答的语气。
+        SettingsCategory(title = stringResource(R.string.ai_mood_title)) {
+            Text(
+                text = stringResource(R.string.ai_mood_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            SettingsSwitch(
+                icon = iconPack.stateSparkle,
+                title = stringResource(R.string.ai_mood_enable),
+                description =
+                    if (state.taskModels.moodEnabled) {
+                        stringResource(R.string.ai_mood_enable_desc_on)
+                    } else {
+                        stringResource(R.string.ai_mood_enable_desc_off)
+                    },
+                checked = state.taskModels.moodEnabled,
+                onCheckedChange = { viewModel.saveTaskModels(state.taskModels.copy(moodEnabled = it)) },
+            )
+            if (state.taskModels.moodEnabled) {
+                val moodProfile = state.profiles.firstOrNull { it.id == state.taskModels.moodProviderId }
+                val moodModel = moodProfile?.models?.firstOrNull { it.id == state.taskModels.moodModelId }
+                SettingsButton(
+                    icon = iconPack.setAi,
+                    title = stringResource(R.string.ai_mood_model),
+                    description =
+                        if (moodProfile != null && moodModel != null) {
+                            moodProfile.displayName + " · " + moodModel.label
+                        } else {
+                            stringResource(R.string.ai_mood_model_unset)
+                        },
+                    onClick = { showMoodPicker = true },
+                    accent = PresetLavender,
+                )
+                Text(
+                    text = stringResource(R.string.ai_mood_privacy),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
             }
         }
 
@@ -904,6 +952,27 @@ internal fun AiSettings(
                 )
             },
             onDismiss = { showEmbeddingPicker = false },
+        )
+    }
+
+    // ---- 选心情判断模型 ----
+    if (showMoodPicker) {
+        TaskModelPickerDialog(
+            title = stringResource(R.string.ai_mood_pick_title),
+            description = stringResource(R.string.ai_mood_pick_desc),
+            emptyText = stringResource(R.string.ai_mood_pick_empty),
+            profiles = state.profiles,
+            iconPack = iconPack,
+            onPick = { profile, modelId ->
+                showMoodPicker = false
+                viewModel.saveTaskModels(
+                    state.taskModels.copy(
+                        moodProviderId = profile.id,
+                        moodModelId = modelId,
+                    ),
+                )
+            },
+            onDismiss = { showMoodPicker = false },
         )
     }
 

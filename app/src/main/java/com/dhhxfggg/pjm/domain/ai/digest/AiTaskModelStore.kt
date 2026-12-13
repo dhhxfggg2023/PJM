@@ -33,6 +33,9 @@ private val Context.aiTaskModelDataStore by contextScopedDataStore(
  * @property consolidateEnabled 从对话里整理记忆候选的开关（默认关）
  * @property consolidateProviderId 整理用的服务档案 id；null = 没选
  * @property consolidateModelId 整理用的模型 id；null = 没选
+ * @property moodEnabled 自动判断用户语气的开关（默认关）
+ * @property moodProviderId 判断心情用的服务档案 id；null = 没选
+ * @property moodModelId 判断心情用的模型 id；null = 没选
  */
 data class AiTaskModelSettings(
     val digestEnabled: Boolean = false,
@@ -41,6 +44,9 @@ data class AiTaskModelSettings(
     val consolidateEnabled: Boolean = false,
     val consolidateProviderId: String? = null,
     val consolidateModelId: String? = null,
+    val moodEnabled: Boolean = false,
+    val moodProviderId: String? = null,
+    val moodModelId: String? = null,
 ) {
     /**
      * 是否**真的**可以跑。
@@ -58,6 +64,10 @@ data class AiTaskModelSettings(
             consolidateEnabled &&
                 !consolidateProviderId.isNullOrBlank() &&
                 !consolidateModelId.isNullOrBlank()
+
+    /** 自动判断心情的三个条件 */
+    val moodReady: Boolean
+        get() = moodEnabled && !moodProviderId.isNullOrBlank() && !moodModelId.isNullOrBlank()
 }
 
 /**
@@ -84,6 +94,9 @@ class AiTaskModelStore
                     consolidateEnabled = prefs[KEY_CONSOLIDATE_ENABLED] ?: false,
                     consolidateProviderId = prefs[KEY_CONSOLIDATE_PROVIDER]?.takeIf { it.isNotBlank() },
                     consolidateModelId = prefs[KEY_CONSOLIDATE_MODEL]?.takeIf { it.isNotBlank() },
+                    moodEnabled = prefs[KEY_MOOD_ENABLED] ?: false,
+                    moodProviderId = prefs[KEY_MOOD_PROVIDER]?.takeIf { it.isNotBlank() },
+                    moodModelId = prefs[KEY_MOOD_MODEL]?.takeIf { it.isNotBlank() },
                 )
             }
 
@@ -114,6 +127,17 @@ class AiTaskModelStore
                 } else {
                     prefs[KEY_CONSOLIDATE_MODEL] = next.consolidateModelId
                 }
+                prefs[KEY_MOOD_ENABLED] = next.moodEnabled
+                if (next.moodProviderId.isNullOrBlank()) {
+                    prefs.remove(KEY_MOOD_PROVIDER)
+                } else {
+                    prefs[KEY_MOOD_PROVIDER] = next.moodProviderId
+                }
+                if (next.moodModelId.isNullOrBlank()) {
+                    prefs.remove(KEY_MOOD_MODEL)
+                } else {
+                    prefs[KEY_MOOD_MODEL] = next.moodModelId
+                }
             }
         }
 
@@ -124,5 +148,8 @@ class AiTaskModelStore
             val KEY_CONSOLIDATE_ENABLED = booleanPreferencesKey("consolidate_enabled")
             val KEY_CONSOLIDATE_PROVIDER = stringPreferencesKey("consolidate_provider")
             val KEY_CONSOLIDATE_MODEL = stringPreferencesKey("consolidate_model")
+            val KEY_MOOD_ENABLED = booleanPreferencesKey("mood_enabled")
+            val KEY_MOOD_PROVIDER = stringPreferencesKey("mood_provider")
+            val KEY_MOOD_MODEL = stringPreferencesKey("mood_model")
         }
     }

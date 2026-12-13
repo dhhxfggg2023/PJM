@@ -24,7 +24,6 @@ import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
-import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -167,7 +166,6 @@ class ToolApprovalFlowTest {
             memoryStore = MemoryStore(context),
             knowledgeStore = KnowledgeStore(context),
             semanticRetrieval = semanticRetrievalForTest(context),
-            moodStore = MoodSignalStore(context),
             toolPreferences = ToolPreferencesStore(context),
             digestStore = SessionDigestStore(context),
         )
