@@ -178,7 +178,7 @@ class SemanticRetrieval
                 var done = 0
                 val alreadyIndexed = total - missing.size
                 missing.chunked(BATCH_SIZE).forEachIndexed { batchIndex, batch ->
-                    val outcome = client.embed(settings.providerId!!, settings.modelId!!, batch)
+                    val outcome = client.embed(settings.baseUrl, settings.modelId, batch)
                     when (outcome) {
                         is EmbeddingOutcome.Failure -> {
                             index.save()
@@ -206,7 +206,7 @@ class SemanticRetrieval
             cue: String,
         ): FloatArray? =
             withTimeoutOrNull(CUE_TIMEOUT_MS) {
-                when (val outcome = client.embed(settings.providerId!!, settings.modelId!!, listOf(cue))) {
+                when (val outcome = client.embed(settings.baseUrl, settings.modelId, listOf(cue))) {
                     is EmbeddingOutcome.Failure -> null
                     is EmbeddingOutcome.Success -> outcome.vectors.firstOrNull()
                 }

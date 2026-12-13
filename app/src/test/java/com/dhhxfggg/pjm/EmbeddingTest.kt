@@ -2,9 +2,9 @@ package com.dhhxfggg.pjm
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
-import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
-import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingClient
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingCredentialStore
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingIndex
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingOutcome
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettings
@@ -53,8 +53,8 @@ class EmbeddingTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
     private lateinit var server: MockWebServer
 
-    private val providerId = "p1"
     private val modelId = "emb-model"
+    private lateinit var baseUrl: String
 
     @Volatile
     private var failing = false
@@ -95,21 +95,12 @@ class EmbeddingTest {
                 }
             }
         server.start()
+        baseUrl = server.url("/v1").toString().trimEnd('/')
         runBlocking {
-            AiProviderStore(context).saveAll(
-                listOf(
-                    AiProviderProfile(
-                        id = providerId,
-                        name = "测试",
-                        presetId = "custom",
-                        baseUrl = server.url("/v1").toString().trimEnd('/'),
-                        models = emptyList(),
-                        currentModelId = modelId,
-                    ),
-                ),
-            )
+            AiCredentialStore.clearForProfile(context, "chat-profile")
+            EmbeddingCredentialStore.clear(context)
             EmbeddingSettingsStore(context).save(
-                EmbeddingSettings(enabled = true, providerId = providerId, modelId = modelId),
+                EmbeddingSettings(enabled = true, baseUrl = baseUrl, modelId = modelId),
             )
             EmbeddingIndex(context).reset()
         }
@@ -134,7 +125,7 @@ class EmbeddingTest {
     private fun retrieval(index: EmbeddingIndex = EmbeddingIndex(context)): SemanticRetrieval =
         SemanticRetrieval(
             settingsStore = EmbeddingSettingsStore(context),
-            client = EmbeddingClient(context, AiProviderStore(context)),
+            client = EmbeddingClient(context),
             index = index,
             knowledgeStore = KnowledgeStore(context),
             memoryStore = MemoryStore(context),
@@ -232,7 +223,7 @@ class EmbeddingTest {
             assertTrue(semantic.status().complete)
 
             EmbeddingSettingsStore(context).save(
-                EmbeddingSettings(enabled = true, providerId = providerId, modelId = "another-emb"),
+                EmbeddingSettings(enabled = true, baseUrl = baseUrl, modelId = "another-emb"),
             )
             val status = retrieval(index).status()
             assertEquals("换模型后旧向量必须作废", 0, status.indexed)
@@ -256,9 +247,9 @@ class EmbeddingTest {
     @Test
     fun clientBatchesAndRejectsInconsistentDimensions() =
         runBlocking {
-            val client = EmbeddingClient(context, AiProviderStore(context))
+            val client = EmbeddingClient(context)
             val many = (1..17).map { "第" + it + "段文字" }
-            val result = client.embed(providerId, modelId, many)
+            val result = client.embed(baseUrl, modelId, many)
             assertTrue(result is EmbeddingOutcome.Success)
             val success = result as EmbeddingOutcome.Success
             assertEquals(17, success.vectors.size)
@@ -271,8 +262,8 @@ class EmbeddingTest {
     fun clientFailureIsReportedAndDoesNotThrow() =
         runBlocking {
             failing = true
-            val client = EmbeddingClient(context, AiProviderStore(context))
-            val result = client.embed(providerId, modelId, listOf("一段文字"))
+            val client = EmbeddingClient(context)
+            val result = client.embed(baseUrl, modelId, listOf("一段文字"))
             assertTrue(result is EmbeddingOutcome.Failure)
         }
 

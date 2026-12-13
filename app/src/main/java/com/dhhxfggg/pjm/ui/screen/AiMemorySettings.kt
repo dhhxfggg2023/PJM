@@ -46,8 +46,8 @@ import com.dhhxfggg.pjm.ui.viewmodel.PackageNotice
  * 拆成三块，每块只回答一个问题。
  *
  * ### 为什么语义检索不在这里
- * 向量模型是**模型配置**，不是记忆的一部分。它现在在 AI 首页的
- * 「向量模型」入口里，和对话模型并排但互不影响（见 [AiEmbeddingSettings]）。
+ * 向量服务是**独立的服务配置**，不是记忆的一部分。它现在在 AI 首页的
+ * 「向量服务」入口里，和对话模型并排但互不影响（见 [AiEmbeddingSettings]）。
  */
 @Composable
 internal fun AiMemorySettings(

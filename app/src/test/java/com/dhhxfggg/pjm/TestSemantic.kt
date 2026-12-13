@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm
 
 import android.content.Context
-import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingClient
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingIndex
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettingsStore
@@ -19,7 +18,7 @@ import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 fun semanticRetrievalForTest(context: Context): SemanticRetrieval =
     SemanticRetrieval(
         settingsStore = EmbeddingSettingsStore(context),
-        client = EmbeddingClient(context, AiProviderStore(context)),
+        client = EmbeddingClient(context),
         index = EmbeddingIndex(context),
         knowledgeStore = KnowledgeStore(context),
         memoryStore = MemoryStore(context),

@@ -32,11 +32,11 @@ import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
  * ### 为什么把原来的一整页拆开
  * 旧版把「模型服务、人格、长期记忆、知识库、语义检索、摘要、心情、
  * 联网搜索、授权、对话记录」放在同一条长列表里，一页三十多行、八组。
- * 用户要改一个开关，得先在两三屏里找它属于哪一组；而「向量模型」
+ * 用户要改一个开关，得先在两三屏里找它属于哪一组；而「向量服务」
  * 夹在记忆和知识之间，看起来像记忆的一部分，实际上它是独立的服务配置。
  *
  * 现在这一页只回答「去哪一页」，每一行都是一个明确的子页面：
- *  - **模型**：对话模型 / 向量模型，两个入口分开；
+ *  - **模型**：对话模型 / 向量服务，两个入口分开；
  *  - **人格**：人格库；
  *  - **记忆与知识**：记忆、知识库、候选、备份；
  *  - **后台任务**：长对话摘要、心情判断；
@@ -44,11 +44,10 @@ import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
  *  - **授权与工具**：授权范围与工具清单；
  *  - **对话记录**：清除全部记录。
  *
- * ### 为什么对话模型和向量模型分成两个入口
- * 两者是**不同的模型、不同的接口**：对话走 /chat/completions，
- * 向量走 /embeddings。放在同一个入口下，用户会以为「设了聊天模型
- * 就顺手能语义检索」，然后在第一次建索引时才发现要另选模型。
- * 这里把它们并排放在「模型」组里，但各自是独立的一行。
+ * ### 为什么对话模型和向量服务分成两个入口
+ * 两者不只是不同的模型，常常还是**不同的服务商、不同的 Key**：
+ * 对话走 /chat/completions，向量走 /embeddings。DeepSeek 这类服务
+ * 根本没有向量接口，所以向量页自带地址、模型与 Key，不从对话档案里选。
  */
 @Composable
 internal fun AiSettings(
@@ -68,18 +67,12 @@ internal fun AiSettings(
     val historyClearedMsg = stringResource(R.string.ai_clear_history_done)
     val sessionCount = state.sessionCount
 
-    // 向量模型那一行的摘要：和对话模型一样，先回答「现在生效的是什么」。
-    val embeddingProfile = state.profiles.firstOrNull { it.id == state.embeddingSettings.providerId }
-    val embeddingModel = embeddingProfile?.models?.firstOrNull { it.id == state.embeddingSettings.modelId }
+    // 向量服务那一行的摘要：它有自己的地址与模型，不再从对话模型档案里解析。
     val vectorSummary =
         when {
             !state.embeddingSettings.enabled -> stringResource(R.string.ai_hub_vector_model_off)
-            embeddingProfile != null && embeddingModel != null ->
-                stringResource(
-                    R.string.ai_hub_vector_model_on,
-                    embeddingProfile.displayName + " · " + embeddingModel.label,
-                )
-            else -> stringResource(R.string.ai_embedding_model_unset)
+            state.embeddingSettings.ready -> stringResource(R.string.ai_hub_vector_model_on, state.embeddingSettings.modelId)
+            else -> stringResource(R.string.ai_embedding_service_unset)
         }
 
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

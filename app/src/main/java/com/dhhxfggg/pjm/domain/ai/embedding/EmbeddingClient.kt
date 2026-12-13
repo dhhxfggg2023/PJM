@@ -1,8 +1,6 @@
 package com.dhhxfggg.pjm.domain.ai.embedding
 
 import android.content.Context
-import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
-import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +54,6 @@ class EmbeddingClient
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
-        private val providerStore: AiProviderStore,
     ) {
         private val client =
             OkHttpClient
@@ -67,15 +64,16 @@ class EmbeddingClient
                 .build()
 
         suspend fun embed(
-            providerId: String,
+            baseUrl: String,
             modelId: String,
             texts: List<String>,
         ): EmbeddingOutcome =
             withContext(Dispatchers.IO) {
                 if (texts.isEmpty()) return@withContext EmbeddingOutcome.Success(emptyList(), 0)
-                val profile = providerStore.load().firstOrNull { it.id == providerId }
-                if (profile == null) return@withContext EmbeddingOutcome.Failure("选定的服务档案已不存在")
-                if (profile.baseUrl.isBlank()) return@withContext EmbeddingOutcome.Failure("这个服务档案还没有地址")
+                if (baseUrl.isBlank()) return@withContext EmbeddingOutcome.Failure("还没有填向量服务地址")
+                if (modelId.isBlank()) return@withContext EmbeddingOutcome.Failure("还没有填向量模型名")
+                // Key 只解密一次：建立索引时一次会发几十批，逐批读 KeyStore 是纯浪费。
+                val apiKey = EmbeddingCredentialStore.load(context)
 
                 val all = ArrayList<FloatArray>(texts.size)
                 var dimension = -1
@@ -93,10 +91,9 @@ class EmbeddingClient
                     val request =
                         Request
                             .Builder()
-                            .url(profile.baseUrl.trimEnd('/') + "/embeddings")
+                            .url(baseUrl.trim().trimEnd('/') + "/embeddings")
                             .apply {
-                                val key = AiCredentialStore.loadForProfile(context, profile.id)
-                                if (key.isNotBlank()) header("Authorization", "Bearer " + key)
+                                if (apiKey.isNotBlank()) header("Authorization", "Bearer " + apiKey)
                             }.post(body.toRequestBody(JSON_MEDIA_TYPE))
                             .build()
                     try {

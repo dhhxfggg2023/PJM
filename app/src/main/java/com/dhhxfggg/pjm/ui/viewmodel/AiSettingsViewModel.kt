@@ -3,7 +3,6 @@ package com.dhhxfggg.pjm.ui.viewmodel
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
@@ -12,6 +11,7 @@ import com.dhhxfggg.pjm.domain.ai.backup.AiPackageIo
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelSettings
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelStore
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingCredentialStore
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettings
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettingsStore
 import com.dhhxfggg.pjm.domain.ai.embedding.SemanticBuildResult
@@ -149,6 +149,7 @@ class AiSettingsViewModel
 
         init {
             observe()
+            refreshEmbeddingKey()
         }
 
         /**
@@ -246,15 +247,7 @@ class AiSettingsViewModel
             // 可选的服务档案与模型（选摘要模型时要列出来）
             viewModelScope.launch {
                 providerStore.profiles.collect { all ->
-                    // 向量页要直接告诉用户「当前档案有没有 Key」。
-                    // Key 仍归 AiCredentialStore 所有，这里只读状态，不复制凭据。
-                    val hasKeyOf =
-                        withContext(Dispatchers.IO) {
-                            all.associate { profile ->
-                                profile.id to AiCredentialStore.hasKeyForProfile(appContext, profile.id)
-                            }
-                        }
-                    _state.update { it.copy(profiles = all, hasKeyOf = hasKeyOf) }
+                    _state.update { it.copy(profiles = all) }
                 }
             }
             // 工具清单：注册表在启动时一次性装满，之后不再变化，所以读一次快照即可；
@@ -589,53 +582,38 @@ class AiSettingsViewModel
             viewModelScope.launch { runCatching { embeddingStore.save(next) } }
         }
 
-        /**
-         * 给当前向量模型所在的服务档案保存 Key。
-         *
-         * 不另建一份「向量 Key」：/embeddings 与 /chat/completions 用的是同一份
-         * 档案凭据。复制一份出来就会出现「聊天换了 Key、向量还在用旧 Key」的静默不一致。
-         */
+        /** 保存向量服务自己的 Key；与对话模型的服务凭据完全分开 */
         fun saveEmbeddingApiKey(
-            profileId: String,
             apiKey: String,
             onDone: (Boolean) -> Unit = {},
         ) {
             viewModelScope.launch {
-                val saved = AiCredentialStore.saveForProfile(appContext, profileId, apiKey)
+                val saved = EmbeddingCredentialStore.save(appContext, apiKey)
                 if (saved) {
-                    _state.update {
-                        it.copy(hasKeyOf = it.hasKeyOf + (profileId to AiCredentialStore.hasKeyForProfile(appContext, profileId)))
-                    }
+                    _state.update { it.copy(embeddingHasKey = EmbeddingCredentialStore.hasKey(appContext)) }
                 }
                 onDone(saved)
             }
         }
 
         /**
-         * 重新读当前所有档案的 Key 状态。
+         * 重新读向量 Key 状态。
          *
-         * Key 存在 SharedPreferences 里，不是 DataStore 的流；用户在模型服务页
-         * 保存 Key 后返回，本页的 [UiState.hasKeyOf] 不会自动更新。进入向量页时
-         * 主动刷新一次，避免出现「服务页说已保存、向量页说未保存」的矛盾。
+         * Key 存在 SharedPreferences 里，不是 DataStore 的流；进入向量页时主动
+         * 刷新一次，避免显示旧状态。
          */
-        fun refreshProviderKeys() {
+        fun refreshEmbeddingKey() {
             viewModelScope.launch {
-                val profiles = _state.value.profiles
-                val hasKeyOf =
-                    withContext(Dispatchers.IO) {
-                        profiles.associate { profile ->
-                            profile.id to AiCredentialStore.hasKeyForProfile(appContext, profile.id)
-                        }
-                    }
-                _state.update { it.copy(hasKeyOf = hasKeyOf) }
+                val hasKey = withContext(Dispatchers.IO) { EmbeddingCredentialStore.hasKey(appContext) }
+                _state.update { it.copy(embeddingHasKey = hasKey) }
             }
         }
 
-        /** 清除当前向量模型所在档案的 Key（与对话模型共用，清掉后两者都会失败） */
-        fun clearEmbeddingApiKey(profileId: String) {
+        /** 清除向量服务的 Key；对话模型的服务凭据不受影响 */
+        fun clearEmbeddingApiKey() {
             viewModelScope.launch {
-                AiCredentialStore.clearForProfile(appContext, profileId)
-                _state.update { it.copy(hasKeyOf = it.hasKeyOf + (profileId to false)) }
+                EmbeddingCredentialStore.clear(appContext)
+                _state.update { it.copy(embeddingHasKey = false) }
             }
         }
 
@@ -849,8 +827,8 @@ class AiSettingsViewModel
             val digestCount: Int = 0,
             /** 全部服务档案（选摘要模型时要列出每份档案里的模型） */
             val profiles: List<com.dhhxfggg.pjm.domain.ai.AiProviderProfile> = emptyList(),
-            /** 每个服务档案是否已保存 Key（只读状态，凭据本身在 AiCredentialStore） */
-            val hasKeyOf: Map<String, Boolean> = emptyMap(),
+            /** 向量服务是否已保存 Key（只读状态，凭据在 EmbeddingCredentialStore） */
+            val embeddingHasKey: Boolean = false,
             /** 已注册的能力清单（按包的注册顺序，每个都带当前停用状态） */
             val tools: List<ToolRow> = emptyList(),
             /** 被单独停用的能力名 */
