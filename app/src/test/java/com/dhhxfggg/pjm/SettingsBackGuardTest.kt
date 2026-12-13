@@ -62,13 +62,17 @@ class SettingsBackGuardTest {
     }
 
     @Test
-    fun providersAndPersonasReturnToAiHub() {
-        val pattern =
-            "currentPage == SettingsPage\\.AiProviders \\|\\| currentPage == SettingsPage\\.AiPersonas" +
-                "[\\s\\S]*?currentPage = SettingsPage\\.Ai(?![A-Za-z])"
+    fun subPagesReturnThroughTheirParent() {
+        // AI 子页从 2 个变成 7 个之后，返回不能再靠一条写死的
+        // currentPage = SettingsPage.Ai：每加一个子页就要记得改这里一次。
+        // 统一走 settingsPageParent 之后，层级表是唯一事实来源。
         assertTrue(
-            "模型服务/人格是三层结构，内层退完后必须回 AI 助手页，不能直接关闭回设置首页",
-            Regex(pattern).containsMatchIn(goBackBlock),
+            "所有子页都必须按 settingsPageParent 退回父页面，不能写死某一页",
+            goBackBlock.contains("settingsPageParent(page)"),
+        )
+        assertTrue(
+            "不要恢复写死的 currentPage = SettingsPage.Ai 分支；新增子页会漏掉",
+            !goBackBlock.contains("currentPage = SettingsPage.Ai"),
         )
     }
 

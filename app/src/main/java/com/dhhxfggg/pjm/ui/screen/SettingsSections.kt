@@ -55,14 +55,15 @@ internal fun MainCategoryList(
         //     对话记录都在这一块。模型服务在这里给出直接入口（它仍是
         //     自己的二级页面），但首页不重复摆开关 —— 开关的唯一所有者还是
         //     AI 页，首页只负责「找得到」。
-        //  2. 【使用体验】改应用「怎么用、怎么玩」：外观、音频、发现页、底栏。
-        //     发现页归这一组：它管的是发现页怎么浏览，
-        //     跟「文件怎么入库」没有关系。
-        //  3. 【内容与导入】只管「文件」本身：怎么进库、怎么出库。
-        //  4. 【接管与系统】要跨到别的应用、要系统权限才成立的开关。
+        //  2. 【外观与导航】应用长什么样：主题、背景、底栏。
+        //  3. 【声音与播放】音频输出与均衡器。
+        //  4. 【浏览与发现】发现页默认怎么看、随机规则。
+        //  5. 【内容与导入】只管「文件」本身：怎么进库。
+        //  6. 【传输与分享】文件怎么出库、怎么发给别的设备。
+        //  7. 【接管与系统】要跨到别的应用、要系统权限才成立的开关。
         //     单独成组：它一旦打开就要常驻后台，代价与前三组不一样，
         //     不该混进「改个显示效果」那一列。
-        //  5. 【诊断与维护】出问题才来。维护页里那十几项不在这里展开
+        //  8. 【诊断与维护】出问题才来。维护页里那十几项不在这里展开
         //     （展开会让首页爆炸），只把入口说明写全，让人一眼看出里面有
         //     更新、校验、清理和重置。
         // ============================================================
@@ -91,8 +92,8 @@ internal fun MainCategoryList(
             )
         }
 
-        // ---- 2. 使用体验（改应用怎么用）----
-        SettingsCategory(title = stringResource(R.string.settings_group_general)) {
+        // ---- 2. 外观与导航（应用长什么样）----
+        SettingsCategory(title = stringResource(R.string.settings_group_appearance)) {
             SettingsButton(
                 icon = Lucide.Palette,
                 title = stringResource(R.string.settings_title_appearance),
@@ -105,23 +106,7 @@ internal fun MainCategoryList(
                 onClick = { onNavigate(SettingsPage.Appearance) },
                 accent = PresetLavender,
             )
-            SettingsButton(
-                icon = Lucide.Speaker,
-                title = stringResource(R.string.settings_title_audio_playback),
-                description = stringResource(R.string.settings_desc_audio_playback),
-                onClick = { onNavigate(SettingsPage.Audio) },
-                accent = PresetRose,
-            )
-            // 发现页：改「发现页默认怎么看」，属于使用体验。
-            // 放在「内容与导入」会让人先猜「浏览偏好」被归到内容里，找不到入口。
-            SettingsButton(
-                icon = Lucide.Compass,
-                title = stringResource(R.string.settings_title_discovery),
-                description = stringResource(R.string.settings_desc_discovery),
-                onClick = { onNavigate(SettingsPage.Discovery) },
-                accent = PresetLavender,
-            )
-            // 底部导航改的是整条底栏的外观与可达性，和上面三项同层：
+            // 底部导航改的是整条底栏的外观与可达性，和外观同层：
             // 都是「应用长什么样、怎么操作」，不涉及任何文件。
             SettingsButton(
                 icon = Lucide.LayoutGrid,
@@ -132,7 +117,31 @@ internal fun MainCategoryList(
             )
         }
 
-        // ---- 3. 内容与导入（文件怎么进库、怎么出库）----
+        // ---- 3. 声音与播放 ----
+        SettingsCategory(title = stringResource(R.string.settings_group_audio)) {
+            SettingsButton(
+                icon = Lucide.Speaker,
+                title = stringResource(R.string.settings_title_audio_playback),
+                description = stringResource(R.string.settings_desc_audio_playback),
+                onClick = { onNavigate(SettingsPage.Audio) },
+                accent = PresetRose,
+            )
+        }
+
+        // ---- 4. 浏览与发现 ----
+        // 发现页管的是「发现页默认怎么看」，单独成组：
+        // 放在「内容与导入」会让人先猜「浏览偏好」被归到文件里，找不到入口。
+        SettingsCategory(title = stringResource(R.string.settings_group_browse)) {
+            SettingsButton(
+                icon = Lucide.Compass,
+                title = stringResource(R.string.settings_title_discovery),
+                description = stringResource(R.string.settings_desc_discovery),
+                onClick = { onNavigate(SettingsPage.Discovery) },
+                accent = PresetLavender,
+            )
+        }
+
+        // ---- 5. 内容与导入（文件怎么进库）----
         SettingsCategory(title = stringResource(R.string.settings_group_content)) {
             SettingsButton(
                 icon = Lucide.Database,
@@ -165,8 +174,12 @@ internal fun MainCategoryList(
                 onClick = onOpenAppBackup,
                 accent = PresetSage,
             )
-            // 传输到电脑：方向相反（文件出库），但对象仍是同一批文件，
-            // 用户在心里把它们当同一件事（「我的文件怎么走」），所以放在这一组。
+        }
+
+        // ---- 6. 传输与分享（文件怎么出库）----
+        // 与「内容与导入」方向相反：那一组把文件收进来，这一组把文件送出去。
+        // 拆成两组后，用户不必在「入库规则」里找「传到电脑」。
+        SettingsCategory(title = stringResource(R.string.settings_group_transfer)) {
             SettingsButton(
                 icon = Lucide.MonitorSmartphone,
                 title = stringResource(R.string.settings_title_transfer),
@@ -176,7 +189,7 @@ internal fun MainCategoryList(
             )
         }
 
-        // ---- 4. 接管与系统（跨应用、要系统权限）----
+        // ---- 7. 接管与系统（跨应用、要系统权限）----
         // 单独成组而不是并进「内容与导入」：它改的不是入库规则，
         // 而是「允不允许本应用去别的应用的地盘取文件」，还要后台常驻权限。
         // 打开它是有代价的决定，所以给它自己一块，而不是混在文件列表里。
@@ -195,7 +208,7 @@ internal fun MainCategoryList(
             )
         }
 
-        // ---- 5. 诊断与维护（出问题才来）----
+        // ---- 8. 诊断与维护（出问题才来）----
         SettingsCategory(title = stringResource(R.string.settings_group_data)) {
             SettingsButton(
                 icon = Lucide.Wrench,

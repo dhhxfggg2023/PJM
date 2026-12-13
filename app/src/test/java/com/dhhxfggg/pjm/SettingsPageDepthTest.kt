@@ -54,15 +54,26 @@ class SettingsPageDepthTest {
 
     @Test
     fun threeLevelChainsAreDeclared() {
-        // 三层结构里的两条链：AI 助手 → 模型服务/人格、音频播放 → 均衡器。
-        // 少一条父页面映射，那条链的返回手势就会滑出设置列表而不是上一页。
+        // 三层结构里的两条链：AI 助手 → 模型/人格/记忆/向量/后台/搜索/授权、
+        // 音频播放 → 均衡器。少一条父页面映射，那条链的返回手势就会滑出
+        // 设置列表而不是上一页。
         assertEquals(SettingsPage.Ai, settingsPageParent(SettingsPage.AiProviders))
         assertEquals(SettingsPage.Ai, settingsPageParent(SettingsPage.AiPersonas))
+        assertEquals(SettingsPage.Ai, settingsPageParent(SettingsPage.AiMemory))
+        assertEquals(SettingsPage.Ai, settingsPageParent(SettingsPage.AiEmbedding))
+        assertEquals(SettingsPage.Ai, settingsPageParent(SettingsPage.AiTasks))
+        assertEquals(SettingsPage.Ai, settingsPageParent(SettingsPage.AiSearch))
+        assertEquals(SettingsPage.Ai, settingsPageParent(SettingsPage.AiPermissions))
         assertEquals(SettingsPage.Audio, settingsPageParent(SettingsPage.Equalizer))
         assertEquals(1, settingsPageDepth(SettingsPage.Ai))
         assertEquals(1, settingsPageDepth(SettingsPage.Audio))
         assertEquals(2, settingsPageDepth(SettingsPage.AiProviders))
         assertEquals(2, settingsPageDepth(SettingsPage.AiPersonas))
+        assertEquals(2, settingsPageDepth(SettingsPage.AiMemory))
+        assertEquals(2, settingsPageDepth(SettingsPage.AiEmbedding))
+        assertEquals(2, settingsPageDepth(SettingsPage.AiTasks))
+        assertEquals(2, settingsPageDepth(SettingsPage.AiSearch))
+        assertEquals(2, settingsPageDepth(SettingsPage.AiPermissions))
         assertEquals(2, settingsPageDepth(SettingsPage.Equalizer))
     }
 

@@ -35,6 +35,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderPresets
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
+import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -428,6 +429,14 @@ private fun ModelsSection(
                     color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
                 )
+                if (profile.models.any { isEmbeddingModelId(it.id) }) {
+                    Text(
+                        text = stringResource(R.string.ai_providers_embedding_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+                    )
+                }
             } else if (!isDetecting) {
                 // 说清**为什么**没识别出来：笼统的「请检查地址或 Key」
                 // 会让刚填完 Key 的人怀疑自己填错了（真正原因常是 HTTP 401，

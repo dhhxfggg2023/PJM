@@ -64,6 +64,10 @@ data class AiModelEntry(
  * 只是不会被**自动**选中。
  */
 internal fun isChatModelId(id: String): Boolean {
+    // 先排除向量模型：isChatModelId 的标记表只列了常见的非聊天模型，
+    // 不包含 gte- / e5- / jina- / voyage- 这些 embedding 家族。
+    // 两套判断各写一份时，自动选聊天模型会选中向量模型（请求直接失败）。
+    if (isEmbeddingModelId(id)) return false
     val name = id.lowercase()
     val nonChatMarkers =
         listOf(
@@ -78,6 +82,35 @@ internal fun isChatModelId(id: String): Boolean {
             "clip",
         )
     return nonChatMarkers.none { name.contains(it) }
+}
+
+/**
+ * 名字看起来是**向量（embedding）模型**的 id。
+ *
+ * ### 为什么不能只看 isChatModelId
+ * isChatModelId 排除了 whisper、tts、dall-e 等所有非聊天模型，
+ * 但语义检索只要 embedding；把语音模型列进「向量模型」里同样是错的。
+ *
+ * ### 为什么只能按名字猜
+ * OpenAI 兼容的 /models 只回模型 id，不声明能力。真正能不能算向量，
+ * 只有调用 /embeddings 才知道。所以这里只用于**默认过滤**，
+ * 界面必须保留「显示全部模型」的出口：命名不规范的向量模型仍要选得到。
+ */
+internal fun isEmbeddingModelId(id: String): Boolean {
+    val name = id.lowercase()
+    val markers =
+        listOf(
+            "embed",
+            "bge-",
+            "gte-",
+            "e5-",
+            "jina-",
+            "voyage-",
+            "cohere-embed",
+            "nomic-embed",
+            "mxbai-embed",
+        )
+    return markers.any { name.contains(it) }
 }
 
 /**

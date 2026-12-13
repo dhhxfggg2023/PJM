@@ -40,6 +40,11 @@ internal enum class SettingsPage {
     Ai,
     AiProviders,
     AiPersonas,
+    AiMemory,
+    AiEmbedding,
+    AiTasks,
+    AiSearch,
+    AiPermissions,
     Maintenance,
 }
 
@@ -58,8 +63,17 @@ internal enum class SettingsPage {
 internal fun settingsPageDepth(page: SettingsPage?): Int =
     when (page) {
         null -> 0
-        // 页里还有一页的两处：AI 助手 → 模型服务/人格，音频播放 → 均衡器
-        SettingsPage.AiProviders, SettingsPage.AiPersonas, SettingsPage.Equalizer -> 2
+        // 页里还有一页的两处：AI 助手 → 模型/人格/记忆/向量/后台任务/搜索/授权，
+        // 音频播放 → 均衡器
+        SettingsPage.AiProviders,
+        SettingsPage.AiPersonas,
+        SettingsPage.AiMemory,
+        SettingsPage.AiEmbedding,
+        SettingsPage.AiTasks,
+        SettingsPage.AiSearch,
+        SettingsPage.AiPermissions,
+        SettingsPage.Equalizer,
+        -> 2
         else -> 1
     }
 
@@ -71,7 +85,14 @@ internal fun settingsPageDepth(page: SettingsPage?): Int =
  */
 internal fun settingsPageParent(page: SettingsPage): SettingsPage? =
     when (page) {
-        SettingsPage.AiProviders, SettingsPage.AiPersonas -> SettingsPage.Ai
+        SettingsPage.AiProviders,
+        SettingsPage.AiPersonas,
+        SettingsPage.AiMemory,
+        SettingsPage.AiEmbedding,
+        SettingsPage.AiTasks,
+        SettingsPage.AiSearch,
+        SettingsPage.AiPermissions,
+        -> SettingsPage.Ai
         SettingsPage.Equalizer -> SettingsPage.Audio
         else -> null
     }

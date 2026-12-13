@@ -35,6 +35,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderPresets
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
+import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
@@ -365,6 +366,19 @@ internal fun ModelRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (isEmbeddingModelId(model.id)) {
+            Text(
+                text = stringResource(R.string.ai_model_badge_embedding),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.primary,
+                modifier =
+                    Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(scheme.primary.copy(alpha = 0.1f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+            )
+            Spacer(Modifier.width(6.dp))
         }
         // 思考强度入口**永远显示**。
         //

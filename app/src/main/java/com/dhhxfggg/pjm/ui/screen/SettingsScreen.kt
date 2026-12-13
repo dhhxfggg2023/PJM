@@ -195,11 +195,6 @@ fun SettingsScreen(
         when {
             currentPage == SettingsPage.AiProviders && aiProvidersNav.goBack() -> Unit
             currentPage == SettingsPage.AiPersonas && aiPersonasNav.goBack() -> Unit
-            // 模型服务/人格是从「AI 助手」页进入的三层结构。内层退完后回 AI 助手页，
-            // 不能直接 closePage() 跳回设置首页 —— 那会跳过一级，表现为「返回连跳两级」。
-            currentPage == SettingsPage.AiProviders || currentPage == SettingsPage.AiPersonas -> {
-                currentPage = SettingsPage.Ai
-            }
             else -> {
                 val page = currentPage
                 if (page == null) {
@@ -208,7 +203,8 @@ fun SettingsScreen(
                     // 但左上角按钮会用同一个 lambda，所以这一支必须存在。
                     onBack()
                 } else {
-                    // 其余二级页：有父页面就先退一层（均衡器 → 音频播放），没有就退回设置列表。
+                    // 有父页面就先退一层（AI 子页 → AI 助手、均衡器 → 音频播放），
+                    // 没有父页面才退回设置列表。
                     // 父页面只认 settingsPageParent 这一份表 —— 在这里另抄一份就会和层级表分叉，
                     // 「退完直接掉回设置首页、跨过中间那层」正是这么来的。
                     val parent = settingsPageParent(page)
@@ -434,6 +430,11 @@ fun SettingsScreen(
                                     aiProvidersNav.detailTitle ?: stringResource(R.string.ai_providers_title)
                                 SettingsPage.AiPersonas ->
                                     aiPersonasNav.detailTitle ?: stringResource(R.string.ai_personas_title)
+                                SettingsPage.AiMemory -> stringResource(R.string.settings_title_ai_memory)
+                                SettingsPage.AiEmbedding -> stringResource(R.string.settings_title_ai_embedding)
+                                SettingsPage.AiTasks -> stringResource(R.string.settings_title_ai_tasks)
+                                SettingsPage.AiSearch -> stringResource(R.string.settings_title_ai_search)
+                                SettingsPage.AiPermissions -> stringResource(R.string.settings_title_ai_permissions)
                                 SettingsPage.Maintenance -> stringResource(R.string.settings_cat_maintenance)
                                 null -> stringResource(R.string.settings_title)
                             },
@@ -554,11 +555,21 @@ fun SettingsScreen(
                         AiSettings(
                             onOpenProviders = { currentPage = SettingsPage.AiProviders },
                             onOpenPersonas = { currentPage = SettingsPage.AiPersonas },
+                            onOpenMemory = { currentPage = SettingsPage.AiMemory },
+                            onOpenEmbedding = { currentPage = SettingsPage.AiEmbedding },
+                            onOpenTasks = { currentPage = SettingsPage.AiTasks },
+                            onOpenSearch = { currentPage = SettingsPage.AiSearch },
+                            onOpenPermissions = { currentPage = SettingsPage.AiPermissions },
                         )
                     SettingsPage.AiProviders ->
                         AiProvidersScreen(navState = aiProvidersNav)
                     SettingsPage.AiPersonas ->
                         AiPersonasScreen(navState = aiPersonasNav)
+                    SettingsPage.AiMemory -> AiMemorySettings()
+                    SettingsPage.AiEmbedding -> AiEmbeddingSettings()
+                    SettingsPage.AiTasks -> AiTaskSettings()
+                    SettingsPage.AiSearch -> AiSearchSettings()
+                    SettingsPage.AiPermissions -> AiPermissionSettings()
                     SettingsPage.Maintenance ->
                         MaintenanceSettings(
                             settingsViewModel = settingsViewModel,

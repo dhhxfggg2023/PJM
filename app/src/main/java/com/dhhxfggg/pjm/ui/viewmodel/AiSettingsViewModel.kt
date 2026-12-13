@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 /**
@@ -71,7 +72,6 @@ data class PackageNotice(
     val arg: String? = null,
 ) {
     enum class Kind {
-        EXPORT_OK,
         EXPORT_EMPTY,
         EXPORT_FAILED,
         IMPORT_INVALID,
@@ -84,15 +84,31 @@ data class PackageNotice(
 }
 
 /**
- * AI 设置页的状态层。
+ * 一份等待交给系统分享的导出文件。
  *
- * ### 这一页管四份配置，四个所有者
+ * 导出改成了「写进缓存 + 打开系统分享」，而不是让用户先选保存位置：
+ * 文件已经写好，界面只需要拿它去拉起 chooser。文件不能放在 VM 之外
+ * 临时拼路径，否则分享那一刻文件可能已被清理。
+ */
+data class ShareRequest(
+    val file: File,
+    val mimeType: String,
+)
+
+/**
+ * AI 设置**这一组页面**的状态层。
+ *
+ * AI 首页只放出口，具体配置分散在模型、人格、记忆、向量、后台任务、
+ * 联网搜索、授权这几个子页里；它们共用同一个 ViewModel，避免每个子页
+ * 各读一遍磁盘、各存一份可能互相覆盖的快照。
+ *
+ * ### 四份配置，四个所有者
  *  - 模型服务 → [AiProviderStore]（独立 DataStore，**列表与编辑在另一个页面**）
  *  - 人格     → [AiPersonaStore]（独立 DataStore，**列表与编辑在另一个页面**）
  *  - 授权范围 → [AgentPolicyStore]（独立 DataStore）
  *  - 对话记录 → Room（聊天表）
  *
- * 本页只做「总线」：显示每份配置的摘要 + 给出口。
+ * 首页只做「总线」：显示每份配置的摘要 + 给出口。
  *
  * ### 为什么人格与模型服务都不在本页直接编辑
  * 两者都是**多条目**的：模型服务有 N 份档案，人格有 N 份。塞进本页会得到一个
@@ -353,17 +369,21 @@ class AiSettingsViewModel
          * 冷库也一起带上：这份文件的用途就是「换机 / 备份」，
          * 只带走热记忆等于把刚被挤出去的那部分留在旧机器上。
          */
-        fun exportMemory(uri: Uri) {
+        fun exportMemory() {
             runPackageTask {
                 val book = memoryStore.load()
                 val archive = MemoryArchive.read(appContext)
                 val text = MemoryPackage.encode(book, archive)
-                val written = AiPackageIo.writeText(appContext, uri, text)
-                written
-                    .fold(
-                        onSuccess = { PackageNotice(PackageNotice.Kind.EXPORT_OK) },
-                        onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
-                    )
+                val written = AiPackageIo.writeExportFile(appContext, AiPackageIo.exportName("pjm-memory"), text)
+                written.fold(
+                    onSuccess = { file ->
+                        _state.update {
+                            it.copy(pendingShare = ShareRequest(file, "application/json"))
+                        }
+                        null
+                    },
+                    onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
+                )
             }
         }
 
@@ -416,7 +436,7 @@ class AiSettingsViewModel
         }
 
         /** 导出知识包（逐份带原文） */
-        fun exportKnowledge(uri: Uri) {
+        fun exportKnowledge() {
             runPackageTask {
                 val docs =
                     knowledgeStore.load().mapNotNull { doc ->
@@ -429,12 +449,21 @@ class AiSettingsViewModel
                         )
                     }
                 if (docs.isEmpty()) return@runPackageTask PackageNotice(PackageNotice.Kind.EXPORT_EMPTY)
-                val written = AiPackageIo.writeText(appContext, uri, KnowledgePackage.encode(docs))
-                written
-                    .fold(
-                        onSuccess = { PackageNotice(PackageNotice.Kind.EXPORT_OK) },
-                        onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
+                val written =
+                    AiPackageIo.writeExportFile(
+                        appContext,
+                        AiPackageIo.exportName("pjm-knowledge"),
+                        KnowledgePackage.encode(docs),
                     )
+                written.fold(
+                    onSuccess = { file ->
+                        _state.update {
+                            it.copy(pendingShare = ShareRequest(file, "application/json"))
+                        }
+                        null
+                    },
+                    onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
+                )
             }
         }
 
@@ -486,6 +515,11 @@ class AiSettingsViewModel
         /** 清掉一次性的导入/导出结果 */
         fun clearPackageNotice() {
             _state.update { it.copy(packageNotice = null) }
+        }
+
+        /** 分享已经拉起（或失败已提示），清掉请求避免重组时再弹一次 */
+        fun clearPendingShare() {
+            _state.update { it.copy(pendingShare = null) }
         }
 
         private fun refreshArchiveCount() {
@@ -712,6 +746,8 @@ class AiSettingsViewModel
             val packageBusy: Boolean = false,
             /** 最近一次导入/导出的结果；null 表示没有要提示的 */
             val packageNotice: PackageNotice? = null,
+            /** 刚写好、等待界面打开系统分享的导出文件 */
+            val pendingShare: ShareRequest? = null,
             /** 已解析、等待用户确认的记忆包 */
             val pendingMemoryImport: MemoryPackage.Content? = null,
             /** 已解析、等待用户确认的知识包 */

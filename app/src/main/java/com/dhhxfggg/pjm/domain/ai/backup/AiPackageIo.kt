@@ -5,6 +5,10 @@ import android.net.Uri
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 记忆包 / 知识包的读写：把「一段文本」与「一个用户选的文件」对接起来。
@@ -57,24 +61,57 @@ object AiPackageIo {
             }.onFailure { PjmLogger.w(TAG, "读取导入文件失败", it as? Exception) }
         }
 
-    /** 写一个文本文件（导出）。覆盖是用户已经确认过的「保存到这里」 */
-    suspend fun writeText(
+    /**
+     * 写一份导出文件到缓存目录，交给系统分享。
+     *
+     * ### 为什么不再让用户先选保存位置
+     * 导出记忆包 / 知识包的下一步几乎总是「存到网盘、发给自己、传到电脑」。
+     * 走 CreateDocument 要求用户先决定一个本地目录，再打开另一个应用去发送，
+     * 多一步而且容易存到自己找不到的地方。改成写进缓存后拉起 ACTION_SEND，
+     * 系统分享面板里同时有「保存到文件」与各种接收方。
+     *
+     * ### 文件生命周期
+     * 文件留在 cacheDir/ai_exports，**不能**在分享后立刻删：接收方可能还在读。
+     * 每次写入时顺手清掉 24 小时前的旧文件，和 pjm_named_share 的回收策略一致。
+     */
+    suspend fun writeExportFile(
         context: Context,
-        uri: Uri,
+        fileName: String,
         text: String,
-    ): Result<Unit> =
+    ): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val out =
-                    context.contentResolver.openOutputStream(uri, "wt")
-                        ?: throw IllegalArgumentException("写不进去：这个位置不可写")
-                out.use {
-                    it.write(text.toByteArray(Charsets.UTF_8))
-                    it.flush()
+                val dir = File(context.cacheDir, EXPORT_DIR)
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw IllegalStateException("无法创建导出缓存目录")
                 }
-                Unit
+                val now = System.currentTimeMillis()
+                dir.listFiles()?.forEach { old ->
+                    if (old.isFile && now - old.lastModified() > EXPORT_TTL_MS) old.delete()
+                }
+                val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val target = File(dir, safeName)
+                val temp = File(dir, safeName + ".tmp")
+                temp.writeText(text, Charsets.UTF_8)
+                if (!temp.renameTo(target)) {
+                    temp.delete()
+                    throw IllegalStateException("无法写入导出文件")
+                }
+                target
             }.onFailure { PjmLogger.w(TAG, "写导出文件失败", it as? Exception) }
         }
 
+    /** 导出文件名：前缀 + 毫秒级时间戳，同一分钟连续导出也不会互相覆盖 */
+    fun exportName(prefix: String): String {
+        val format = SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US)
+        return prefix + "-" + format.format(Date()) + ".json"
+    }
+
     private const val TAG = "AiPackageIo"
+
+    /** 导出文件目录：已经在 file_paths.xml 里单独暴露给 FileProvider */
+    private const val EXPORT_DIR = "ai_exports"
+
+    /** 导出缓存保留 24 小时：给接收方留足读取时间，又不会无限堆积 */
+    private const val EXPORT_TTL_MS = 24L * 60 * 60 * 1000
 }
