@@ -32,6 +32,24 @@ object ContextManager {
     private const val SUMMARY_HEAD_CHARS = 60
 
     /**
+     * 摘要整体的字符上限。
+     *
+     * ### 为什么必须封顶
+     * 摘要是**逐条列举**的：老会话有 200 轮就有 200 行，一行约 70 字 ——
+     * 一万四千字塞进每轮请求。那不是「压缩」，而是把丢不掉的历史换个形式继续膨胀，
+     * 而且越聊越贵：用户在长会话里只看到费用线性上涨，找不到原因。
+     *
+     * 1200 字约等于 1200 token，对「知道我先前聊过什么」够用了。
+     * 超出时保留**离当前最近的那一段**（与正在继续的话题最相关），
+     * 更早的折成一行「更早的 N 条已省略」——
+     * 明确说省了，比悄悄截断诚实：模型知道自己看到的是节选。
+     */
+    private const val MAX_SUMMARY_CHARS = 1_200
+
+    /** 摘要最多列多少条（与字符上限一起生效，先到先算） */
+    private const val MAX_SUMMARY_LINES = 24
+
+    /**
      * 一次上下文装配的结果。
      *
      * @property items 真正要发出去的历史（按时间顺序）
@@ -189,7 +207,27 @@ object ContextManager {
                 "- ${line.speaker}：$first" + if (first.length >= SUMMARY_HEAD_CHARS) "…" else ""
             }
         if (rendered.isEmpty()) return null
-        return "（以下是较早对话的摘要）\n" + rendered.joinToString("\n")
+
+        // 从**最后一条**往前取：摘要是给「接着聊」用的，离当前越近越有用。
+        // 条数与字符数两个上限谁先到算谁。
+        val kept = ArrayDeque<String>()
+        var used = 0
+        for (i in rendered.indices.reversed()) {
+            val entry = rendered[i]
+            if (kept.size >= MAX_SUMMARY_LINES) break
+            val cost = entry.length + 1
+            if (used + cost > MAX_SUMMARY_CHARS) break
+            kept.addFirst(entry)
+            used += cost
+        }
+        val omitted = rendered.size - kept.size
+        val header =
+            if (omitted > 0) {
+                "（以下是较早对话的摘要；更早的 $omitted 条已省略）"
+            } else {
+                "（以下是较早对话的摘要）"
+            }
+        return header + "\n" + kept.joinToString("\n")
     }
 
     /**

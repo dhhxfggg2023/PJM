@@ -285,4 +285,47 @@ class ContextManagerTest {
     fun clip_keepsShortTextAsIs() {
         assertEquals("短", ContextManager.clip("短"))
     }
+
+    /**
+     * 摘要必须封顶。
+     *
+     * 这是「长会话越聊越贵」的根因：摘要逐条列举，200 轮就是 200 行，
+     * 每轮请求都带上它，费用随会话长度线性上涨，而用户看不出为什么。
+     */
+    @Test
+    fun compress_capsTotalLengthAndReportsOmittedCount() {
+        val lines =
+            (1..400).map { i ->
+                ContextManager.SummaryLine("用户", "第" + i.toString().padStart(3, '0') + "轮：" + "这是一段比较长的提问内容，".repeat(6))
+            }
+        val summary = ContextManager.compress(lines)
+        assertNotNull(summary)
+        // 1200 上限 + 一行表头（含省略条数）
+        assertTrue("摘要不能无限膨胀: " + summary!!.length, summary.length <= 1_300)
+        assertTrue("省略了多少条要说出来", summary.contains("已省略"))
+    }
+
+    /** 截断时保留**离当前最近**的那几条：它们与正在继续的话题最相关 */
+    @Test
+    fun compress_keepsTheNewestLinesWhenCapped() {
+        val lines = (1..400).map { i -> ContextManager.SummaryLine("用户", "第" + i.toString().padStart(3, '0') + "轮") }
+        val summary = ContextManager.compress(lines)!!
+        assertTrue(summary.contains("第400轮"))
+        assertTrue("最早的那几条应该已经被省略", !summary.contains("第001轮"))
+    }
+
+    /** 长会话装配出来的摘要也不会随着轮数增长 */
+    @Test
+    fun pack_longConversation_summaryStaysBounded() {
+        val items =
+            mutableListOf<Msg>()
+        repeat(300) { i ->
+            items.add(user("第$i 轮：请帮我看一下这个文件的内容，它可能有问题"))
+            items.add(assistant("第$i 轮的回答：这个文件里有一段很长的说明，我读完了"))
+        }
+        val packed = ContextManager.pack(items, isNewRound, summarize, keepRecent = 5)
+        val summary = packed.summary
+        assertNotNull(summary)
+        assertTrue("摘要 token 不能随轮数增长: " + ContextManager.estimateTokens(summary!!), ContextManager.estimateTokens(summary) <= 1_400)
+    }
 }
