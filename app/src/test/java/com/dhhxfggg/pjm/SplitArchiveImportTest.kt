@@ -153,7 +153,12 @@ class SplitArchiveImportTest {
                     fileDao = db.fileDao(),
                 )
 
-            assertEquals("能导的必须照导（一个失败不拖累其余）", 2, summary.imported)
+            assertEquals(
+                "能导的必须照导（一个失败不拖累其余） summary=$summary " +
+                    "db=" + db.fileDao().getFilesByCategoryOnce(CabinetManager.CAT_TEXTS).map { it.name },
+                2,
+                summary.imported,
+            )
             assertEquals("打不开的那一个计一次失败", 1, summary.failed)
             assertEquals(2, db.fileDao().getFilesByCategoryOnce(CabinetManager.CAT_TEXTS).size)
         }

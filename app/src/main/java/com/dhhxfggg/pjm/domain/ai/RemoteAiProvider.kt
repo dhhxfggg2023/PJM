@@ -139,8 +139,12 @@ class RemoteAiProvider(
             var lastRejected = false
             // 服务端已经明确拒绝思考强度：后面带它的档位一律跳过
             var skipReasoning = false
-            STREAM_VARIANTS.forEachIndexed { index, variant ->
-                val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
+            RemoteRequestVariants.STREAM.forEachIndexed { index, variant ->
+                val redundant =
+                    index > 0 &&
+                        !variant.withTools &&
+                        toolsJson.isNullOrBlank() &&
+                        RemoteRequestVariants.STREAM[index - 1].withTools
                 if (redundant) return@forEachIndexed
                 // 已经被明确拒绝的字段不再重复发送（见 [Attempt.rejectDetail]）
                 if (shouldSkipVariant(variant.withReasoning, skipReasoning)) return@forEachIndexed
@@ -200,9 +204,13 @@ class RemoteAiProvider(
             var lastRejected = false
             // 服务端已经明确拒绝思考强度：后面带它的档位一律跳过
             var skipReasoning = false
-            STREAM_VARIANTS.forEachIndexed { index, variant ->
+            RemoteRequestVariants.STREAM.forEachIndexed { index, variant ->
                 // 「去掉工具」这一档在没有工具清单时与上一档完全一样，跳过免得白跑
-                val redundant = index > 0 && !variant.withTools && toolsJson.isNullOrBlank() && STREAM_VARIANTS[index - 1].withTools
+                val redundant =
+                    index > 0 &&
+                        !variant.withTools &&
+                        toolsJson.isNullOrBlank() &&
+                        RemoteRequestVariants.STREAM[index - 1].withTools
                 if (redundant) return@forEachIndexed
                 // 已经被明确拒绝的字段不再重复发送（见 [Attempt.rejectDetail]）
                 if (shouldSkipVariant(variant.withReasoning, skipReasoning)) return@forEachIndexed
@@ -283,23 +291,6 @@ class RemoteAiProvider(
         val rejectDetail: String = "",
     )
 
-    /**
-     * 请求形状的降级梯度：从「全能力」到「最保守」。
-     *
-     * 顺序按「哪个字段最可能被拒」排：工具清单最挑模型，用量统计最挑网关，
-     * 思考强度只挑推理模型，`max_tokens` 最后（几乎所有家都认它）。
-     * 最后一档改用非流式 —— 个别网关的 SSE 实现本身就是坏的。
-     */
-    private data class RequestVariant(
-        /** 日志里用的名字，出问题时能看出是哪一档 */
-        val label: String,
-        val stream: Boolean,
-        val withTools: Boolean,
-        val withStreamOptions: Boolean,
-        val withReasoning: Boolean,
-        val withMaxTokens: Boolean,
-    )
-
     /** 一次 HTTP 调用：流式走 SSE，非流式一次性读响应体 */
     private suspend fun callOnce(
         config: ResolvedConfig,
@@ -352,7 +343,7 @@ class RemoteAiProvider(
                     // 真因（reasoning_content 没回传）只有原文里写着。
                     PjmLogger.w(TAG, "服务端 ${response.code} 原文: $detail")
                     Attempt(
-                        result = AiResult.Failed(message = serverMessage(response.code, detail)),
+                        result = AiResult.Failed(message = RemoteAiErrorMessages.serverMessage(response.code, detail)),
                         rejected = response.code in 400..499,
                         status = response.code,
                         rejectDetail = detail,
@@ -392,64 +383,7 @@ class RemoteAiProvider(
             throw e
         } catch (e: Exception) {
             PjmLogger.e(TAG, "AI 调用失败", e)
-            Attempt(AiResult.Failed(message = describeNetworkFailure(e), cause = e))
-        }
-
-    /**
-     * 把服务端的 4xx 原文翻译成「用户能动手改」的一句话。
-     *
-     * 直接把 `{"error":{"message":"...","type":"invalid_request_error"}}` 丢给用户
-     * 等于没报错：他不知道该改模型、改地址，还是这个模型就是不支持工具。
-     */
-    private fun serverMessage(
-        code: Int,
-        detail: String,
-    ): String {
-        val hint =
-            when {
-                // 400 里最常见的三种：字段不被支持、模型名不对、模型不支持函数调用
-                code == 400 && detail.contains("tool", ignoreCase = true) ->
-                    "这个模型可能不支持工具调用（已自动改用不带工具的请求再试）"
-                code == 400 && detail.contains("max_completion_tokens", ignoreCase = true) ->
-                    "服务不接受 max_tokens；已自动改用不带 max_tokens 的请求再试"
-                code == 400 && detail.contains("reasoning_content", ignoreCase = true) ->
-                    "网关要求把上一轮的推理过程（reasoning_content）原样回传；" +
-                        "本轮已补齐，仍失败的话换一个非思考模型试"
-                code == 400 && detail.contains("reasoning", ignoreCase = true) ->
-                    "这个模型不支持所选思考强度，请在模型列表里改成「不指定」"
-                code == 401 || code == 403 -> "API Key 无效或没有权限，请到设置里重新填写"
-                code == 404 ->
-                    "接口地址不对：填服务商给的 base_url（例如 https://api.deepseek.com），" +
-                        "程序会接 /chat/completions；不要自行补 /v1，除非服务商明确要求"
-                code == 413 -> "上下文太长，试试新建一个会话"
-                code == 429 -> "请求太频繁或额度用完了"
-                code in 500..599 -> "服务端出错了，稍后重试"
-                else -> null
-            }
-        val body = detail.take(200)
-        return buildString {
-            append("服务返回 ")
-            append(code)
-            if (hint != null) {
-                append("：")
-                append(hint)
-            }
-            if (body.isNotBlank()) {
-                if (hint == null) append("：") else append("（原文：")
-                append(body)
-                if (hint != null) append("）")
-            }
-        }
-    }
-
-    /** 网络异常 → 可读原因。`null message` 的异常（如连接被重置）原本会显示成空白 */
-    private fun describeNetworkFailure(e: Exception): String =
-        when (e) {
-            is java.net.UnknownHostException -> "连不上服务器：域名解析失败，检查地址与网络"
-            is java.net.SocketTimeoutException -> "连接超时：服务端没有响应"
-            is javax.net.ssl.SSLException -> "HTTPS 握手失败：证书或代理有问题"
-            is java.io.IOException -> "网络中断：" + (e.message ?: e.javaClass.simpleName)
-            else -> e.message ?: e.javaClass.simpleName
+            Attempt(AiResult.Failed(message = RemoteAiErrorMessages.describeNetworkFailure(e), cause = e))
         }
 
     /**
@@ -546,7 +480,7 @@ class RemoteAiProvider(
                         ) {
                             if (!response.isSuccessful) {
                                 // 把服务端原文读出来：`服务返回 400` 这一句本身
-                                // 对用户没有任何可操作性，得让 serverMessage() 翻译。
+                                // 对用户没有任何可操作性，得让 RemoteAiErrorMessages 翻译。
                                 val detail =
                                     runCatching { response.body?.string()?.take(300) }
                                         .getOrNull()
@@ -554,7 +488,7 @@ class RemoteAiProvider(
                                 rejectStatus.set(response.code)
                                 rejectDetail.set(detail)
                                 resumeOnce(
-                                    AiResult.Failed(message = serverMessage(response.code, detail)),
+                                    AiResult.Failed(message = RemoteAiErrorMessages.serverMessage(response.code, detail)),
                                 )
                             }
                         }
@@ -674,8 +608,8 @@ class RemoteAiProvider(
                                 AiResult.Failed(
                                     message =
                                         when {
-                                            code > 0 -> serverMessage(code, detail)
-                                            t is Exception -> describeNetworkFailure(t)
+                                            code > 0 -> RemoteAiErrorMessages.serverMessage(code, detail)
+                                            t is Exception -> RemoteAiErrorMessages.describeNetworkFailure(t)
                                             else -> t?.message ?: "连接失败"
                                         },
                                     cause = t,
@@ -1041,54 +975,6 @@ class RemoteAiProvider(
          * （能返回 JSON，但 `Accept: text/event-stream` 时挂住或直接 500）。
          * 到这一档时前端不会再逐字出现，但至少能拿到答案，而不是一片报错。
          */
-        private val STREAM_VARIANTS =
-            listOf(
-                // 1. 全能力：工具 + 用量统计 + 思考强度 + 输出上限，流式
-                RequestVariant(
-                    label = "full",
-                    stream = true,
-                    withTools = true,
-                    withStreamOptions = true,
-                    withReasoning = true,
-                    withMaxTokens = true,
-                ),
-                // 2. 去掉工具清单：模型不支持函数调用时最常见的那次 400
-                RequestVariant(
-                    label = "no-tools",
-                    stream = true,
-                    withTools = false,
-                    withStreamOptions = true,
-                    withReasoning = true,
-                    withMaxTokens = true,
-                ),
-                // 3. 再去掉 stream_options：网关不认这个字段
-                RequestVariant(
-                    label = "no-stream-options",
-                    stream = true,
-                    withTools = false,
-                    withStreamOptions = false,
-                    withReasoning = true,
-                    withMaxTokens = true,
-                ),
-                // 4. 再去掉思考强度：模型不支持 reasoning_effort
-                RequestVariant(
-                    label = "no-reasoning",
-                    stream = true,
-                    withTools = false,
-                    withStreamOptions = false,
-                    withReasoning = false,
-                    withMaxTokens = true,
-                ),
-                // 5. 最保守的非流式：只留 model + messages
-                RequestVariant(
-                    label = "minimal-non-stream",
-                    stream = false,
-                    withTools = false,
-                    withStreamOptions = false,
-                    withReasoning = false,
-                    withMaxTokens = false,
-                ),
-            )
     }
 }
 

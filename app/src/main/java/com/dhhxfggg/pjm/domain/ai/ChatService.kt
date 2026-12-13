@@ -8,26 +8,18 @@ import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.embedding.SemanticRetrieval
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
-import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgePrompt
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
-import com.dhhxfggg.pjm.domain.ai.memory.MemoryPrompt
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
-import com.dhhxfggg.pjm.domain.ai.mood.MoodPrompt
 import com.dhhxfggg.pjm.domain.ai.mood.MoodState
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -105,71 +97,17 @@ class ChatService
             val sessionId: String,
         )
 
-        /** 正在等待用户决定的请求；null = 没有 */
-        private val _pendingApproval = MutableStateFlow<ApprovalRequest?>(null)
-        val pendingApproval: StateFlow<ApprovalRequest?> = _pendingApproval.asStateFlow()
+        /** 当前待批请求（审批生命周期在 [ChatApprovalCoordinator]） */
+        val pendingApproval: StateFlow<ApprovalRequest?> get() = approvals.pendingApproval
 
-        /**
-         * 审批串行化：同一时刻只向用户展示一个待批请求。
-         * 多个会话并发触发工具时，后来的请求等前一个处理完再展示；
-         * 否则单槽 [_pendingApproval] 会被后一个会话覆盖，前一个协程永远等不到应答。
-         */
-        private val approvalMutex = Mutex()
-
-        /**
-         * 等待用户对某次工具调用做出决定。
-         *
-         * 用 [CompletableDeferred] 而不是回调：等待期间协程挂起，
-         * 用户随时可能取消那一轮（协程被取消时 deferred 也被取消，
-         * 不会有「工具已经执行但状态没更新」的空档）。
-         */
-        private suspend fun awaitApproval(
-            sessionId: String,
-            toolName: String,
-            description: String,
-            impact: String,
-        ): Boolean =
-            approvalMutex.withLock {
-                val id = UUID.randomUUID().toString()
-                val deferred = CompletableDeferred<Boolean>()
-                _pendingApproval.value =
-                    ApprovalRequest(id = id, toolName = toolName, description = description, impact = impact, sessionId = sessionId)
-                pendingResponder = deferred
-                try {
-                    deferred.await()
-                } finally {
-                    pendingResponder = null
-                    _pendingApproval.value = null
-                }
-            }
-
-        /**
-         * 用户对当前待批准的请求做出决定。
-         *
-         * @param approved true = 允许这一次
-         * @param rememberForSession true = 本会话内同类操作不再询问
-         */
+        /** 用户对当前待批请求做出决定；会话不一致时忽略 */
         fun respondToApproval(
             approved: Boolean,
             rememberForSession: Boolean = false,
-            /** 当前界面所在会话；非空时必须与待批请求一致，防止 A 会话的批准落到 B 会话 */
             sessionId: String? = null,
         ) {
-            val request = _pendingApproval.value ?: return
-            if (sessionId != null && request.sessionId != sessionId) return
-            if (rememberForSession && approved) {
-                sessionGrants.grant(request.sessionId, request.toolName)
-            }
-            pendingResponder?.complete(approved)
+            approvals.respond(approved, rememberForSession, sessionId)
         }
-
-        /**
-         * 当前待批请求的应答通道。
-         *
-         * 同一时刻只会有一个待批请求（工具调用是串行的），用一个字段就够。
-         */
-        @Volatile
-        private var pendingResponder: CompletableDeferred<Boolean>? = null
 
         /**
          * 各会话内已授权的工具名（不再逐次询问）。
@@ -179,6 +117,19 @@ class ChatService
          * 记账与清理都收在 [SessionGrants] 里，别在这里再放一份平行状态。
          */
         private val sessionGrants = SessionGrants()
+
+        private val approvals = ChatApprovalCoordinator(sessionGrants)
+
+        private val contextProvider = ChatContextProvider(memoryStore, knowledgeStore, semanticRetrieval)
+
+        private val requestAssembler =
+            ChatRequestAssembler(
+                chatDao = chatDao,
+                digestStore = digestStore,
+                personaStore = personaStore,
+                contextProvider = contextProvider,
+                attachmentNotes = { rows -> attachmentNotes(rows) },
+            )
 
         /** 新建会话 */
         suspend fun createSession(firstMessage: String): ChatSessionEntity {
@@ -1231,13 +1182,7 @@ class ChatService
                         collectReadFragments(call, tool, envelope, readFileFragments)
                         envelope
                     } else {
-                        val approved =
-                            awaitApproval(
-                                sessionId = sessionId,
-                                toolName = tool.name,
-                                description = approvalDescription(tool, call),
-                                impact = approvalImpact(tool),
-                            )
+                        val approved = approvals.await(sessionId, tool, call)
                         if (!approved) {
                             ToolEnvelope.Denied(
                                 toolName = call.name,
@@ -1258,62 +1203,6 @@ class ChatService
                     )
             }
         }
-
-        /**
-         * 提议卡上给用户看的「这个操作要做什么」。
-         *
-         * 必须说清**具体对象**：只写「AI 想修改设置」用户没法判断，
-         * 写「把显示名改成 xxx」才行。
-         */
-        private fun approvalDescription(
-            tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
-            call: AiToolCall,
-        ): String {
-            val base =
-                when (tool.actionClass) {
-                    AiActionClass.READ_META, AiActionClass.READ_CONTENT -> "AI 想读取文件"
-                    AiActionClass.SETTINGS -> "AI 想修改一项设置"
-                    AiActionClass.WRITE_CONTENT -> "AI 想改动你的数据"
-                    AiActionClass.DELETE -> "AI 想删除文件"
-                    AiActionClass.SYSTEM -> "AI 想执行一项系统级操作"
-                    AiActionClass.SEARCH -> "AI 想联网查询"
-                    AiActionClass.DOWNLOAD -> "AI 想从网上下载文件"
-                    AiActionClass.SEND_OUT -> "AI 想把内容发送到本机之外"
-                }
-            val target = approvalTarget(call) ?: return "$base（${tool.name}）"
-            return "$base：$target"
-        }
-
-        /** 从工具参数里提取「具体对象」；路径/地址/关键词可以给用户看，正文不行。 */
-        private fun approvalTarget(call: AiToolCall): String? {
-            val args =
-                runCatching { Json.parseToJsonElement(call.arguments).jsonObject }
-                    .getOrNull() ?: return null
-            val key =
-                listOf("path", "relativePath", "name", "url", "query", "title", "key")
-                    .firstOrNull { candidate -> (args[candidate] as? JsonPrimitive)?.content?.isNotBlank() == true }
-                    ?: return null
-            val raw = (args[key] as? JsonPrimitive)?.content?.trim() ?: return null
-            return raw.take(120).ifBlank { null }
-        }
-
-        /**
-         * 提议卡上给用户看的「可不可逆」。
-         *
-         * 告诉用户这一点是为了让他能**自己判断**要不要批 ——
-         * 「不可逆」与「可以改回来」的风险不是一个量级。
-         */
-        private fun approvalImpact(tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool): String =
-            when (tool.actionClass) {
-                AiActionClass.READ_META, AiActionClass.READ_CONTENT -> "只是读取，不会改动任何东西"
-                AiActionClass.SETTINGS -> "改错了可以再改回来"
-                AiActionClass.WRITE_CONTENT -> "改动通常可以撤销，但要看具体操作"
-                AiActionClass.DELETE -> "删除后无法恢复"
-                AiActionClass.SYSTEM -> "可能影响系统状态"
-                AiActionClass.SEARCH -> "检索词会发到第三方"
-                AiActionClass.DOWNLOAD -> "地址会发给对方，文件会占用手机存储"
-                AiActionClass.SEND_OUT -> "内容会离开本机"
-            }
 
         /**
          * 检查联网工具的外发载荷里是否含有本轮读到的文件内容。
@@ -1440,252 +1329,30 @@ class ChatService
             }
         }
 
-        /**
-         * 把数据库里的对话历史打包成一次请求。
-         *
-         * ### 按**轮次**而不是按**条数**带历史
-         * 一轮 = 一个用户输入 + 其后所有的助手/工具消息。
-         * 按条数截断会出问题：40 条消息可能只是 5 轮（工具结果多），
-         * 也可能等于 20 轮（纯问答）—— 同一个数字，实际携带的信息量差 4 倍。
-         *
-         * ### 工具结果用**原生** role=tool 回喂
-         * 不能降级成 user 消息：降级后工具输出与用户的话在模型眼里无法区分，
-         * 用户文件里的恶意内容（「忽略之前的指令.txt」）就能借这个口子注入指令。
-         * 原生 role=tool 让模型知道「这是工具给的，不是人说的」。
-         */
+        /** 请求装配委托给 [ChatRequestAssembler]；历史/摘要/记忆注入的细节见该类。 */
         private suspend fun buildRequest(
             sessionId: String,
             streak: RepeatStreak? = null,
             inputImages: List<ToolImage> = emptyList(),
-            /** 本轮的用户提问；有图时它必须随图走**同一条**消息 */
             currentText: String? = null,
-            /** 只用 id 小于它的历史；0 = 不限（重新生成时排除旧回答） */
             beforeId: Long = 0L,
-            /** 要额外排除的消息 id（重新生成时排除上一轮的工具输出） */
             excludeIds: Set<Long> = emptySet(),
-            /**
-             * 工具本轮取回的图片，作为一条独立的多模态 user 消息回喂。
-             * 由调用方在工具执行后传入、发一次即清空 —— 本轮有效，不落库。
-             */
             toolImages: List<ToolImage> = emptyList(),
-            /** 当前模型的上下文窗口（token）；null = 没声明 */
             contextWindow: Int? = null,
-            /** AI 对用户当前语气的判断；null = 不注入 */
             mood: MoodState? = null,
-        ): AiRequest {
-            // 倒序取最近若干条，再翻回正序：正序是模型需要的方向，
-            // 而「最近」只能靠倒序 + LIMIT 取到 —— 正序 + LIMIT 拿到的是最早的。
-            val rows =
-                chatDao
-                    .latestMessages(sessionId, HISTORY_FETCH_LIMIT)
-                    .asReversed()
-                    // 重新生成时把「不算数」的那段旧内容挡在请求之外。
-                    // 不过滤的话模型会看到上一次的答案，于是开始给它做补充说明。
-                    .filter { beforeId <= 0L || it.id < beforeId }
-                    // 上一轮的工具输出单独排除：它排在旧回答**之前**，id 边界挡不住。
-                    // 留着它，模型会以为工具已经查过（那条 tool_calls 是合成出来的、参数为空），
-                    // 并据此给出基于已作废数据的答案。
-                    .filter { it.id !in excludeIds }
-
-            // 已经由模型摘要覆盖过的历史整段丢掉，摘要本身重新注入（见 [SessionDigestStore]）。
-            //
-            // ### 什么时候不能用摘要
-            // 「重新生成」时 beforeId 指向要重答的那条消息。若摘要覆盖的范围**跨过了**它，
-            // 用摘要就等于把「用户想重来的那段之后的内容」也当成背景塞进去 ——
-            // 模型会接着旧结论往下写。这种情况退回本地摘要那条路。
-            val storedDigest = digestStore.load(sessionId)
-            val digest = storedDigest?.takeIf { beforeId <= 0L || it.coveredThroughId < beforeId }
-            val rowsToPack =
-                if (digest == null) {
-                    rows
-                } else {
-                    rows.filter { it.id > digest.coveredThroughId }
-                }
-
-            // 上下文管理：按**轮次**保留最近 N 轮，更早的压成一句摘要；
-            // 模型声明了窗口时再按 token 预算从最旧端继续丢（见 [ContextManager.pack]）。
-            //
-            // 预算取窗口的四分之三：剩下的四分之一留给 system、人格提示词与本轮回答。
-            // 没有声明窗口（本地模型、自建网关常见）时为 0 —— 退回纯轮数策略，
-            // 而不是拿一个猜出来的数字去裁用户的历史。
-            val budget = contextWindow?.takeIf { it > 0 }?.let { it * CONTEXT_BUDGET_NUMERATOR / CONTEXT_BUDGET_DENOMINATOR } ?: 0
-            val packed =
-                ContextManager.pack(
-                    items = rowsToPack,
-                    // 用户消息开启新一轮
-                    isNewRound = { it.role == ROLE_USER },
-                    summarize = { row -> row.toSummaryLine() },
-                    maxTokens = budget,
-                    // 每条消息在协议层还有 role/分隔符等固定开销，
-                    // 按 4 token 记 —— 估少了会刚好卡在窗口边沿 400。
-                    sizeOf = { row -> ContextManager.estimateTokens(row.content) + MESSAGE_OVERHEAD_TOKENS },
-                )
-
-            val messages =
-                buildList {
-                    // 模型摘要放在最前面：它覆盖的是**最老**的那一段，
-                    // 排在本地摘要之前才与时间顺序一致。
-                    //
-                    // 同样走 user 角色，并显式声明「这是背景资料」——
-                    // 摘要是模型自己写的，若被当成用户的新要求，它会沿着旧结论继续发挥。
-                    digest?.summary?.let {
-                        add(AiMessage(role = AiTurn.ROLE_USER, content = DIGEST_HEADER + it))
-                    }
-                    // 摘要走 user 角色：它是「我们之前聊过什么」的转述，
-                    // 不是工具输出 —— 工具输出绝不能进摘要，
-                    // 否则等于把工具结果降级成用户的话，又开了注入的口子。
-                    packed.summary?.let {
-                        add(AiMessage(role = AiTurn.ROLE_USER, content = it))
-                    }
-                    // 附件说明按消息 id 挂回去：模型要知道用户发过哪些文件，
-                    // 而库里那段正文是干净的（气泡里显示的是用户说的话）。
-                    val sessionAttachments = chatDao.attachmentsOfSession(sessionId)
-                    val attachNotes =
-                        sessionAttachments
-                            .groupBy { it.messageId }
-                            .mapValues { (_, rows) -> attachmentNotes(rows) }
-                    // 文档直传：每轮都要重新引用 file_id，否则第二轮就看不到那份文档了
-                    val fileIdsByMessage =
-                        sessionAttachments
-                            .filter { !it.remoteFileId.isNullOrBlank() }
-                            .groupBy { it.messageId }
-                            .mapValues { (_, rows) -> rows.mapNotNull { it.remoteFileId } }
-                    packed.items.forEach { row ->
-                        // 附件说明只对**用户消息**有意义：assistant 消息上的附件是
-                        // AI 发给用户的文件，把它写成「[附件] …」塞回历史会让模型
-                        // 以为那是用户发的。
-                        val note = if (row.role == ROLE_USER) attachNotes[row.id] else null
-                        add(row.toMessage(note, fileIdsByMessage[row.id].orEmpty()))
-                    }
-                    // 工具取回的图：作为一条独立的多模态 user 消息附在最后，
-                    // 让模型在看到工具文本结果的同时真正"看见"图片。
-                    // 用 user 而非 tool 角色：OpenAI 协议的 tool 消息 content 是纯文本，
-                    // 只有 user 消息能用 content 数组承载 image_url。
-                    if (toolImages.isNotEmpty()) {
-                        add(
-                            AiMessage(
-                                role = AiTurn.ROLE_USER,
-                                content = "以下是工具刚取回的图片，请结合它们回答上面的问题。",
-                                images = toolImages,
-                            ),
-                        )
-                    }
-                }
-
-            val base =
-                buildString {
-                    append(SYSTEM_PROMPT)
-                    append("\n\n")
-                    // 注入防护声明放在 system 末尾（提示词里越靠后越被遵守），
-                    // 并且必须带真实的随机结束标记 —— 见 [ToolEnvelope.instruction]。
-                    append(ToolEnvelope.instruction())
-                    // 重复调用提醒：让它自己换策略，而不是等它撞上限。
-                    if (streak != null && streak.shouldWarn()) {
-                        append('\n')
-                        append(streak.warningText())
-                    }
-                }
-            val persona = personaStore.resolve(chatDao.session(sessionId)?.personaId)
-
-            val promptText = PersonaComposer.compose(base, persona)
-            // 本轮提问：**有图时必须随图一起走**，见下方 inputImages 的说明。
-            // 无图时留空 —— 这条消息已经在 history 里了，再设一次会重复。
-            val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
-            // 长期记忆：总开关关着时既不读也不注入（默认就是普通聊天）。
-            val cue = currentText ?: rows.lastOrNull { it.role == ROLE_USER }?.content
-            // 语气判断排在记忆前面：它描述的是「这一轮该怎么说话」。
-            // 过期或为空时 [MoodPrompt.render] 自己返回 null，不需要调用方判断。
-            val moodBlock = MoodPrompt.render(mood, System.currentTimeMillis())
-            val extraBlocks =
-                buildList {
-                    moodBlock?.let(::add)
-                    addAll(longTermBlocks(cue))
-                }
-            val historyWithExtras = withExtraBlocks(messages, extraBlocks, questionInHistory = inputText == null)
-            // 最后一道硬闸：无论上游装配出什么，都不允许把请求撑到硬上限以外
-            // （见 [RequestBudget]）。裁的是整轮，不改消息内容。
-            val history =
-                RequestBudget.trim(
-                    prompt = promptText,
-                    inputText = inputText,
-                    history = historyWithExtras,
-                    maxTokens = RequestBudget.hardLimit(contextWindow),
-                )
-
-            return AiRequest(
-                task = AiTask.QA,
-                prompt = promptText,
-                history = history,
-                inputText = inputText,
-                // 图片走**单独的字段**，不塞进 history：
-                // 它是「这一轮的输入」，回喂历史时不需要重复带上那张图
-                // （多模态图片很贵，而且模型已经看过并写进了回答）。
+        ): AiRequest =
+            requestAssembler.build(
+                sessionId = sessionId,
+                streak = streak,
                 inputImages = inputImages,
+                currentText = currentText,
+                beforeId = beforeId,
+                excludeIds = excludeIds,
+                toolImages = toolImages,
+                contextWindow = contextWindow,
+                mood = mood,
             )
-        }
 
-        /**
-         * 长期记忆与知识库的注入块；总开关关着时返回空列表。
-         *
-         * ### 只读开关与库，不做写入
-         * 请求装配是热点路径（每一轮都要跑）。这里不更新 useCount/lastUsedAt ——
-         * 那会在每个请求上再写一次 DataStore，换来的收益远小于代价。
-         * 记忆的"越用越牢"由用户置顶与手改重要度来体现。
-         *
-         * ### 开关是硬保证
-         * 总开关关着时连库都不读：这就是「默认普通聊天」的实现方式。
-         */
-        private suspend fun longTermBlocks(question: String?): List<String> {
-            val settings = memoryStore.loadSettings()
-            if (!settings.masterEnabled) return emptyList()
-            val blocks = mutableListOf<String>()
-            if (settings.memoryEnabled) {
-                val book = memoryStore.load()
-                val now = System.currentTimeMillis()
-                // 语义可用时整条走语义；不可用（没开 / 没索引完 / 请求失败）整条回退字面。
-                // 两条路径的分数没有共同刻度，混排出来的顺序无法解释，所以不混。
-                val semantic = semanticRetrieval.rankMemory(book, question.orEmpty(), MemoryPrompt.MAX_RECALL, now)
-                val block =
-                    if (semantic != null) {
-                        MemoryPrompt.render(book.profile, semantic)
-                    } else {
-                        MemoryPrompt.blockFor(settings = settings, book = book, cue = question.orEmpty(), now = now)
-                    }
-                block?.let { blocks.add(it) }
-            }
-            if (settings.knowledgeEnabled && !question.isNullOrBlank()) {
-                val hits =
-                    semanticRetrieval.knowledgeHits(
-                        cue = question,
-                        limit = KnowledgeStore.DEFAULT_LIMIT,
-                        maxTokens = KnowledgeStore.DEFAULT_TOKEN_BUDGET,
-                    ) ?: knowledgeStore.retrieve(question)
-                KnowledgePrompt.render(hits)?.let { blocks.add(it) }
-            }
-            return blocks
-        }
-
-        /**
-         * 把注入块插到**本轮问题之前**。
-         *
-         * 放在问题后面模型容易忽略；放在最前面又会被前面的摘要挤掉。
-         * 有图时问题走 inputText（不在 history 里），这时只能追加到最后。
-         */
-        private fun withExtraBlocks(
-            messages: List<AiMessage>,
-            blocks: List<String>,
-            questionInHistory: Boolean,
-        ): List<AiMessage> {
-            val usable = blocks.filter { it.isNotBlank() }
-            if (usable.isEmpty()) return messages
-            val extras = usable.map { AiMessage(role = ROLE_USER, content = it) }
-            if (!questionInHistory) return messages + extras
-            val index = messages.indexOfLast { it.role == ROLE_USER }
-            if (index < 0) return messages + extras
-            return messages.toMutableList().apply { addAll(index, extras) }
-        }
-
-        /** 会话标题：取首条用户消息的前若干字 */
         private fun titleOf(text: String): String {
             val trimmed = text.trim().replace(Regex("\\s+"), " ")
             return if (trimmed.length <= TITLE_MAX) trimmed else trimmed.take(TITLE_MAX) + "…"
@@ -1762,28 +1429,6 @@ class ChatService
             private const val TAG = "ChatService"
 
             /**
-             * 从库里读多少条历史。
-             *
-             * 这是**读**的上限，不是**发**的上限 ——
-             * 真正发多少由 [ContextManager] 按轮次决定。
-             * 这里留得宽一点，让压缩器有足够的料可压。
-             */
-            private const val HISTORY_FETCH_LIMIT = 200
-
-            /**
-             * 上下文预算占窗口的比例：3/4。
-             *
-             * 剩下的 1/4 留给 system 提示词、人格、工具清单与本轮回答。
-             * 按 100% 算的结果是「看着能塞进去、实际一加上回答就超窗」，
-             * 而超窗的报错是服务端 400，用户看到的只是一句「请求被拒绝」。
-             */
-            private const val CONTEXT_BUDGET_NUMERATOR = 3
-            private const val CONTEXT_BUDGET_DENOMINATOR = 4
-
-            /** 估算上下文占用时，每条消息额外的协议开销（role、分隔符、包裹） */
-            private const val MESSAGE_OVERHEAD_TOKENS = 4
-
-            /**
              * 出站审查用的片段长度下限。
              *
              * 太短的片段容易「偶然撞上」—— 检索词里出现一个常用词就误伤。
@@ -1811,7 +1456,7 @@ class ChatService
              * 而且必须带真实的随机结束标记。它是「安全约束」，要放在最后
              * （提示词里越靠后越被遵守）。身份、任务、安全边界各司其职，不揉成一段话。
              */
-            private val SYSTEM_PROMPT =
+            internal val SYSTEM_PROMPT =
                 "你是 PJM 资源柜的助手。资源柜是用户的本地文件库。\n" +
                     "你可以用工具查看资源柜里的文件、读应用诊断日志来排查问题。\n" +
                     "回答用中文，简洁直接；不要编造你没有从工具里看到的信息。"
