@@ -171,6 +171,14 @@ internal fun AiSettings(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
+            // 记忆与人格是两个独立的东西（用户的原话：「像插件一样互不影响」）。
+            // 这行不是装饰：在此之前，用户只能从「换了人格记忆还在」这件事上猜。
+            Text(
+                text = stringResource(R.string.ai_memory_independent),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
             SettingsSwitch(
                 icon = iconPack.persona,
                 title = stringResource(R.string.ai_memory_enable),

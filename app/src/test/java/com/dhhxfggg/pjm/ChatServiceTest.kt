@@ -8,6 +8,8 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
 import com.dhhxfggg.pjm.domain.ai.AiFileUploader
+import com.dhhxfggg.pjm.domain.ai.AiPersona
+import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProvider
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
@@ -27,6 +29,7 @@ import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
+import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
@@ -808,5 +811,52 @@ class ChatServiceTest {
                 "重新生成的请求里必须有本轮提问",
                 allContents.any { it.contains("这个问题") },
             )
+        }
+
+    /**
+     * 记忆与人格互相独立：换人格不改变注入的记忆。
+     *
+     * 用户对「作用域」的定义是「两个插件，互不影响」—— 所以这里没有
+     * 「某份人格的记忆」这种东西。这个测试钉住的是**独立性本身**：
+     * 如果哪天有人把记忆挂到人格下面，这里会红。
+     */
+    @Test
+    fun memoryInjectionIsIndependentOfTheActivePersona() =
+        runBlocking {
+            val provider = RecordingProvider()
+            val (service, _) = service(provider)
+            val session = service.createSession("进度")
+
+            MemoryStore(context).saveSettings(AiMemorySettings(masterEnabled = true))
+            MemoryStore(context).addEntry("用户在做 PJM")
+            AiPersonaStore(context).save(
+                AiPersonaBook(
+                    personas =
+                        listOf(
+                            AiPersona(id = "a", name = "A", prompt = "用一句话回答"),
+                            AiPersona(id = "b", name = "B", prompt = "详细展开"),
+                        ),
+                    defaultId = "a",
+                ),
+            )
+
+            service.setSessionPersona(session.id, "a")
+            service.send(session.id, "PJM 进度")
+            service.setSessionPersona(session.id, "b")
+            service.send(session.id, "PJM 进度")
+
+            assertEquals(2, provider.requests.size)
+            val first = provider.requests[0]
+            val second = provider.requests[1]
+            val memoryBlock = { request: AiRequest ->
+                request.history.map { it.content }.first { it.contains("【相关记忆】") }
+            }
+            assertEquals(
+                "换人格之后，注入的记忆块必须一字不差",
+                memoryBlock(first),
+                memoryBlock(second),
+            )
+            assertTrue("人格 A 应该生效", first.prompt.contains("用一句话回答"))
+            assertTrue("人格 B 应该生效", second.prompt.contains("详细展开"))
         }
 }

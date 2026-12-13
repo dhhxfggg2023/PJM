@@ -480,6 +480,7 @@
     <!-- 长期记忆 -->
     <string name="ai_memory_title">长期记忆</string>
     <string name="ai_memory_desc">开启后 AI 才会跨对话记得你。默认关闭；关闭时请求内容与普通聊天完全一致。</string>
+    <string name="ai_memory_independent">记忆是全局的，与当前用哪份人格无关：换人格不会换掉或清空记忆，人格也不会读写记忆。</string>
     <string name="ai_memory_enable">启用长期记忆</string>
     <string name="ai_memory_enable_desc_on">已开启：每轮带上一小段画像与相关记忆（不超过 240 token）</string>
     <string name="ai_memory_enable_desc_off">已关闭：不读、不写、不注入</string>
