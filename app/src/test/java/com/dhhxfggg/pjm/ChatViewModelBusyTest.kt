@@ -29,6 +29,7 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -144,6 +145,7 @@ class ChatViewModelBusyTest {
                 fileUploader = AiFileUploader(context),
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
+                moodStore = MoodSignalStore(context),
                 toolPreferences = ToolPreferencesStore(context),
                 digestStore = SessionDigestStore(context),
             )
@@ -161,6 +163,7 @@ class ChatViewModelBusyTest {
                     OneShotCompletion(context, AiProviderStore(context)),
                 ),
                 MemoryStore(context),
+                MoodSignalStore(context),
             )
     }
 

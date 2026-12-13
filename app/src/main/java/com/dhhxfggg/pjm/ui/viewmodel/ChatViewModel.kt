@@ -16,6 +16,8 @@ import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestService
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodSignal
+import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,7 @@ class ChatViewModel
         private val fileDao: FileDao,
         private val digestService: SessionDigestService,
         private val memoryStore: MemoryStore,
+        private val moodStore: MoodSignalStore,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -123,6 +126,13 @@ class ChatViewModel
             viewModelScope.launch {
                 memoryStore.settings.collect { settings ->
                     _state.update { it.copy(memoryEnabled = settings.masterEnabled) }
+                }
+            }
+            // 状态标记是全局的：设置之后无论切到哪个会话都在，直到过期或被清掉。
+            viewModelScope.launch {
+                moodStore.signals.collect { signals ->
+                    val now = System.currentTimeMillis()
+                    _state.update { it.copy(moodSignals = signals.filter { signal -> signal.isActive(now) }) }
                 }
             }
         }
@@ -543,6 +553,24 @@ class ChatViewModel
             viewModelScope.launch { runCatching { memoryStore.addEntry(trimmed) } }
         }
 
+        /** 点预置项：已有同一句就移除，没有就加上 */
+        fun toggleMood(text: String) {
+            viewModelScope.launch { runCatching { moodStore.toggle(text) } }
+        }
+
+        /** 自己写的一句：已经有同样的话就不重复加 */
+        fun addMood(text: String) {
+            viewModelScope.launch { runCatching { moodStore.add(text) } }
+        }
+
+        fun removeMood(id: String) {
+            viewModelScope.launch { runCatching { moodStore.remove(id) } }
+        }
+
+        fun clearMood() {
+            viewModelScope.launch { runCatching { moodStore.clear() } }
+        }
+
         fun regenerate(messageId: Long) {
             val sessionId = _state.value.sessionId ?: return
             if (sendJob?.isActive == true || _state.value.isBusy) return
@@ -703,6 +731,8 @@ class ChatViewModel
              * 一个关掉了的功能还留着一个按钮，用户只会以为它坏了。
              */
             val memoryEnabled: Boolean = false,
+            /** 当前有效的「此刻状态」；空 = 没标记 */
+            val moodSignals: List<MoodSignal> = emptyList(),
             /** 「记住这条」正在编辑的草稿；null = 没有弹窗 */
             val memoryDraft: String? = null,
             /** 是否在等待模型 */

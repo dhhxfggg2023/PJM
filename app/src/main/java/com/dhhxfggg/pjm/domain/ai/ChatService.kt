@@ -11,6 +11,8 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgePrompt
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryPrompt
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodPrompt
+import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
@@ -73,6 +75,7 @@ class ChatService
         private val fileUploader: AiFileUploader,
         private val memoryStore: MemoryStore,
         private val knowledgeStore: KnowledgeStore,
+        private val moodStore: MoodSignalStore,
         private val toolPreferences: ToolPreferencesStore,
         private val digestStore: SessionDigestStore,
     ) {
@@ -1516,7 +1519,14 @@ class ChatService
             val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
             // 长期记忆：总开关关着时既不读也不注入（默认就是普通聊天）。
             val cue = currentText ?: rows.lastOrNull { it.role == ROLE_USER }?.content
-            val extraBlocks = longTermBlocks(cue)
+            // 状态标记排在记忆前面：它是用户对**这一轮**的说明，最该先被看到。
+            // 读失败一律当成「没标」—— 一个语气提示不该把整轮聊天带崩。
+            val moodBlock = runCatching { MoodPrompt.render(moodStore.load(), System.currentTimeMillis()) }.getOrNull()
+            val extraBlocks =
+                buildList {
+                    moodBlock?.let(::add)
+                    addAll(longTermBlocks(cue))
+                }
             val historyWithExtras = withExtraBlocks(messages, extraBlocks, questionInHistory = inputText == null)
             // 最后一道硬闸：无论上游装配出什么，都不允许把请求撑到硬上限以外
             // （见 [RequestBudget]）。裁的是整轮，不改消息内容。

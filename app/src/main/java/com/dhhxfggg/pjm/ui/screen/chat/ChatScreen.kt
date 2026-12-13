@@ -138,6 +138,7 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     var showSessionList by remember { mutableStateOf(false) }
     var showPersonaPicker by remember { mutableStateOf(false) }
+    var showMoodDialog by remember { mutableStateOf(false) }
 
     // 回到聊天页时重读一次配置：用户可能刚在设置页换了服务或换了模型。
     // VM 是 hiltViewModel()（作用域到导航条目），切 Tab 回来时**不会**重建 ——
@@ -341,9 +342,11 @@ fun ChatScreen(
             modelLabel = state.modelLabel,
             providerLabel = state.providerLabel,
             personaLabel = state.personaLabel,
+            moodCount = state.moodSignals.size,
             onNewSession = viewModel::newSession,
             onOpenSessions = { showSessionList = true },
             onOpenPersonas = { showPersonaPicker = true },
+            onOpenMood = { showMoodDialog = true },
             canSwitchPersona = state.personaBook.personas.size > 1,
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -642,6 +645,18 @@ fun ChatScreen(
         )
     }
 
+    if (showMoodDialog) {
+        MoodDialog(
+            signals = state.moodSignals,
+            iconPack = iconPack,
+            onToggle = viewModel::toggleMood,
+            onRemove = viewModel::removeMood,
+            onAdd = viewModel::addMood,
+            onClear = viewModel::clearMood,
+            onDismiss = { showMoodDialog = false },
+        )
+    }
+
     if (cabinetPickerOpen) {
         CabinetAttachmentPicker(
             iconPack = iconPack,
@@ -720,9 +735,11 @@ internal fun ChatTopBar(
     modelLabel: String,
     providerLabel: String,
     personaLabel: String,
+    moodCount: Int,
     onNewSession: () -> Unit,
     onOpenSessions: () -> Unit,
     onOpenPersonas: () -> Unit,
+    onOpenMood: () -> Unit,
     canSwitchPersona: Boolean,
 ) {
     Row(
@@ -754,6 +771,9 @@ internal fun ChatTopBar(
                 )
             }
         }
+        // 状态放在人格左边：它描述的是「用户此刻」，比「用哪份人格」更靠前。
+        MoodChip(count = moodCount, onClick = onOpenMood)
+        Spacer(Modifier.width(4.dp))
         // 人格 chip：点开切换。
         // 用 chip 而不是再放一个图标按钮 —— 顶栏右侧已经有两个图标，
         // 第三个会挤成一条；而人格是「当前状态」，与那两个「动作」不是一类东西。

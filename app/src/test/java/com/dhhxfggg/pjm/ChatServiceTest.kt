@@ -31,6 +31,7 @@ import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
+import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
@@ -47,6 +48,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -353,6 +355,7 @@ class ChatServiceTest {
                 fileUploader = AiFileUploader(context),
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
+                moodStore = MoodSignalStore(context),
                 toolPreferences = ToolPreferencesStore(context),
                 digestStore = SessionDigestStore(context),
             )
@@ -858,5 +861,52 @@ class ChatServiceTest {
             )
             assertTrue("人格 A 应该生效", first.prompt.contains("用一句话回答"))
             assertTrue("人格 B 应该生效", second.prompt.contains("详细展开"))
+        }
+
+    /**
+     * 状态标记会进请求，清掉之后立刻消失。
+     *
+     * 「清掉」这条不能省：只在内存里过滤、库里还留着的话，
+     * 用户点了「全部清掉」，下一轮语气照旧 —— 而界面上已经显示为空。
+     */
+    @Test
+    fun moodSignalIsInjectedAndDisappearsWhenCleared() =
+        runBlocking {
+            val provider = RecordingProvider()
+            val (service, _) = service(provider)
+            val session = service.createSession("状态")
+            val mood = MoodSignalStore(context)
+            mood.clear()
+            try {
+                mood.add("想被安慰")
+                service.send(session.id, "今天有点累")
+                val withMood =
+                    provider.requests
+                        .last()
+                        .history
+                        .map { it.content }
+                assertTrue(
+                    "状态必须进请求, 实际: " + withMood,
+                    withMood.any { it.contains("【此刻状态】") && it.contains("想被安慰") },
+                )
+                assertTrue(
+                    "必须标明这不是模型的情绪",
+                    withMood.any { it.contains("不是你的情绪") },
+                )
+
+                mood.clear()
+                service.send(session.id, "好点了")
+                val without =
+                    provider.requests
+                        .last()
+                        .history
+                        .map { it.content }
+                assertFalse(
+                    "清掉之后不能再注入, 实际: " + without,
+                    without.any { it.contains("【此刻状态】") },
+                )
+            } finally {
+                mood.clear()
+            }
         }
 }
