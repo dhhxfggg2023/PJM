@@ -30,11 +30,17 @@ private val Context.aiTaskModelDataStore by contextScopedDataStore(
  * @property digestEnabled 长对话自动摘要的开关（默认关：关着时一次请求都不发）
  * @property digestProviderId 摘要用的服务档案 id；null = 没选
  * @property digestModelId 摘要用的模型 id；null = 没选
+ * @property consolidateEnabled 从对话里整理记忆候选的开关（默认关）
+ * @property consolidateProviderId 整理用的服务档案 id；null = 没选
+ * @property consolidateModelId 整理用的模型 id；null = 没选
  */
 data class AiTaskModelSettings(
     val digestEnabled: Boolean = false,
     val digestProviderId: String? = null,
     val digestModelId: String? = null,
+    val consolidateEnabled: Boolean = false,
+    val consolidateProviderId: String? = null,
+    val consolidateModelId: String? = null,
 ) {
     /**
      * 是否**真的**可以跑。
@@ -45,6 +51,13 @@ data class AiTaskModelSettings(
      */
     val digestReady: Boolean
         get() = digestEnabled && !digestProviderId.isNullOrBlank() && !digestModelId.isNullOrBlank()
+
+    /** 整理记忆的三个条件；与摘要各自独立，可以只开一个 */
+    val consolidateReady: Boolean
+        get() =
+            consolidateEnabled &&
+                !consolidateProviderId.isNullOrBlank() &&
+                !consolidateModelId.isNullOrBlank()
 }
 
 /**
@@ -68,6 +81,9 @@ class AiTaskModelStore
                     digestEnabled = prefs[KEY_DIGEST_ENABLED] ?: false,
                     digestProviderId = prefs[KEY_DIGEST_PROVIDER]?.takeIf { it.isNotBlank() },
                     digestModelId = prefs[KEY_DIGEST_MODEL]?.takeIf { it.isNotBlank() },
+                    consolidateEnabled = prefs[KEY_CONSOLIDATE_ENABLED] ?: false,
+                    consolidateProviderId = prefs[KEY_CONSOLIDATE_PROVIDER]?.takeIf { it.isNotBlank() },
+                    consolidateModelId = prefs[KEY_CONSOLIDATE_MODEL]?.takeIf { it.isNotBlank() },
                 )
             }
 
@@ -87,6 +103,17 @@ class AiTaskModelStore
                 } else {
                     prefs[KEY_DIGEST_MODEL] = next.digestModelId
                 }
+                prefs[KEY_CONSOLIDATE_ENABLED] = next.consolidateEnabled
+                if (next.consolidateProviderId.isNullOrBlank()) {
+                    prefs.remove(KEY_CONSOLIDATE_PROVIDER)
+                } else {
+                    prefs[KEY_CONSOLIDATE_PROVIDER] = next.consolidateProviderId
+                }
+                if (next.consolidateModelId.isNullOrBlank()) {
+                    prefs.remove(KEY_CONSOLIDATE_MODEL)
+                } else {
+                    prefs[KEY_CONSOLIDATE_MODEL] = next.consolidateModelId
+                }
             }
         }
 
@@ -94,5 +121,8 @@ class AiTaskModelStore
             val KEY_DIGEST_ENABLED = booleanPreferencesKey("digest_enabled")
             val KEY_DIGEST_PROVIDER = stringPreferencesKey("digest_provider")
             val KEY_DIGEST_MODEL = stringPreferencesKey("digest_model")
+            val KEY_CONSOLIDATE_ENABLED = booleanPreferencesKey("consolidate_enabled")
+            val KEY_CONSOLIDATE_PROVIDER = stringPreferencesKey("consolidate_provider")
+            val KEY_CONSOLIDATE_MODEL = stringPreferencesKey("consolidate_model")
         }
     }

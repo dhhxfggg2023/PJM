@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
@@ -49,6 +50,7 @@ import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
@@ -93,6 +95,8 @@ internal fun AiSettings(
     var showKnowledgeDialog by remember { mutableStateOf(false) }
     var showToolCatalog by remember { mutableStateOf(false) }
     var showDigestPicker by remember { mutableStateOf(false) }
+    var showConsolidatePicker by remember { mutableStateOf(false) }
+    var showCandidates by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var showArchiveClearConfirm by remember { mutableStateOf(false) }
 
@@ -195,10 +199,58 @@ internal fun AiSettings(
                 SettingsButton(
                     icon = iconPack.persona,
                     title = stringResource(R.string.ai_memory_manage),
-                    description = stringResource(R.string.ai_memory_manage_desc, state.memoryBook.entries.size),
+                    description =
+                        stringResource(
+                            R.string.ai_memory_manage_desc,
+                            state.memoryBook.entries.size,
+                            state.memoryCandidates.size,
+                        ),
                     onClick = { showMemoryDialog = true },
                     accent = PresetLavender,
                 )
+                // 只有真的有候选时才出现。常驻一个「0 条」的入口，
+                // 用户会以为功能坏了；而候选是偶发产生的，出现本身就有信息量。
+                if (state.memoryCandidates.isNotEmpty()) {
+                    SettingsButton(
+                        icon = iconPack.actionListPlus,
+                        title = stringResource(R.string.ai_memory_candidate_title),
+                        description = stringResource(R.string.ai_memory_candidate_desc, state.memoryCandidates.size),
+                        onClick = { showCandidates = true },
+                        accent = PresetSage,
+                    )
+                }
+                SettingsSwitch(
+                    icon = iconPack.actionListPlus,
+                    title = stringResource(R.string.ai_memory_consolidate),
+                    description =
+                        if (state.taskModels.consolidateEnabled) {
+                            stringResource(R.string.ai_memory_consolidate_desc_on)
+                        } else {
+                            stringResource(R.string.ai_memory_consolidate_desc_off)
+                        },
+                    checked = state.taskModels.consolidateEnabled,
+                    onCheckedChange = {
+                        viewModel.saveTaskModels(state.taskModels.copy(consolidateEnabled = it))
+                    },
+                )
+                if (state.taskModels.consolidateEnabled) {
+                    val consolidateProfile =
+                        state.profiles.firstOrNull { it.id == state.taskModels.consolidateProviderId }
+                    val consolidateModel =
+                        consolidateProfile?.models?.firstOrNull { it.id == state.taskModels.consolidateModelId }
+                    SettingsButton(
+                        icon = iconPack.setAi,
+                        title = stringResource(R.string.ai_memory_consolidate_model),
+                        description =
+                            if (consolidateProfile != null && consolidateModel != null) {
+                                consolidateProfile.displayName + " · " + consolidateModel.label
+                            } else {
+                                stringResource(R.string.ai_memory_consolidate_model_unset)
+                            },
+                        onClick = { showConsolidatePicker = true },
+                        accent = PresetLavender,
+                    )
+                }
                 SettingsButton(
                     icon = iconPack.actionOpen,
                     title = stringResource(R.string.ai_backup_title),
@@ -677,56 +729,55 @@ internal fun AiSettings(
     // 平铺成「档案 · 模型」而不是两级菜单：摘要只需要选**一个**模型，
     // 两级菜单多一次点击，而可选组合本来就不多。
     if (showDigestPicker) {
-        val choices =
-            state.profiles
-                .filter { it.enabled && it.isComplete }
-                .flatMap { profile -> profile.models.map { profile to it } }
-        PjmAeroDialog(
-            onDismissRequest = { showDigestPicker = false },
+        TaskModelPickerDialog(
             title = stringResource(R.string.ai_digest_pick_title),
-            confirmButton = {
-                TextActionButton(
-                    text = stringResource(R.string.ai_cancel),
-                    onClick = { showDigestPicker = false },
+            description = stringResource(R.string.ai_digest_pick_desc),
+            emptyText = stringResource(R.string.ai_digest_pick_empty),
+            profiles = state.profiles,
+            iconPack = iconPack,
+            onPick = { profile, modelId ->
+                showDigestPicker = false
+                viewModel.saveTaskModels(
+                    state.taskModels.copy(
+                        digestProviderId = profile.id,
+                        digestModelId = modelId,
+                    ),
                 )
             },
-        ) {
-            Column {
-                Text(
-                    text = stringResource(R.string.ai_digest_pick_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
+            onDismiss = { showDigestPicker = false },
+        )
+    }
+
+    // ---- 选记忆整理模型 ----
+    if (showConsolidatePicker) {
+        TaskModelPickerDialog(
+            title = stringResource(R.string.ai_memory_consolidate_pick_title),
+            description = stringResource(R.string.ai_memory_consolidate_pick_desc),
+            emptyText = stringResource(R.string.ai_memory_consolidate_pick_empty),
+            profiles = state.profiles,
+            iconPack = iconPack,
+            onPick = { profile, modelId ->
+                showConsolidatePicker = false
+                viewModel.saveTaskModels(
+                    state.taskModels.copy(
+                        consolidateProviderId = profile.id,
+                        consolidateModelId = modelId,
+                    ),
                 )
-                if (choices.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.ai_digest_pick_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-                        items(choices.size) { index ->
-                            val (profile, model) = choices[index]
-                            SettingsButton(
-                                icon = iconPack.setAi,
-                                title = model.label,
-                                description = profile.displayName + " · " + model.id,
-                                onClick = {
-                                    showDigestPicker = false
-                                    viewModel.saveTaskModels(
-                                        state.taskModels.copy(
-                                            digestProviderId = profile.id,
-                                            digestModelId = model.id,
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
+            },
+            onDismiss = { showConsolidatePicker = false },
+        )
+    }
+
+    // ---- 待确认的记忆 ----
+    if (showCandidates) {
+        MemoryCandidateDialog(
+            candidates = state.memoryCandidates,
+            iconPack = iconPack,
+            onApprove = viewModel::approveMemoryCandidate,
+            onReject = viewModel::rejectMemoryCandidate,
+            onDismiss = { showCandidates = false },
+        )
     }
 
     // ---- 工具清单 ----
@@ -850,6 +901,63 @@ private fun PermissionRow(
             dangerIndex = if (dangerLast) options.lastIndex else null,
             modifier = Modifier.padding(top = 10.dp),
         )
+    }
+}
+
+/**
+ * 选一个「后台任务用的模型」。
+ *
+ * 摘要与记忆整理共用这一份：两处都只需要从「档案 · 模型」里挑一个，
+ * 各写一遍的话，迟早一处支持停用的档案、另一处忘掉。
+ */
+@Composable
+private fun TaskModelPickerDialog(
+    title: String,
+    description: String,
+    emptyText: String,
+    profiles: List<AiProviderProfile>,
+    iconPack: IconPack,
+    onPick: (AiProviderProfile, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val choices =
+        profiles
+            .filter { it.enabled && it.isComplete }
+            .flatMap { profile -> profile.models.map { profile to it } }
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = title,
+        confirmButton = {
+            TextActionButton(text = stringResource(R.string.ai_cancel), onClick = onDismiss)
+        },
+    ) {
+        Column {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            if (choices.isEmpty()) {
+                Text(
+                    text = emptyText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    items(choices.size) { index ->
+                        val (profile, model) = choices[index]
+                        SettingsButton(
+                            icon = iconPack.setAi,
+                            title = model.label,
+                            description = profile.displayName + " · " + model.id,
+                            onClick = { onPick(profile, model.id) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

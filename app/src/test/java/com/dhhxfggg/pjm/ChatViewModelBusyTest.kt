@@ -27,6 +27,8 @@ import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryCandidateStore
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryConsolidator
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.mood.MoodSignalStore
@@ -164,6 +166,13 @@ class ChatViewModelBusyTest {
                 ),
                 MemoryStore(context),
                 MoodSignalStore(context),
+                MemoryConsolidator(
+                    db.chatDao(),
+                    MemoryStore(context),
+                    MemoryCandidateStore(context),
+                    AiTaskModelStore(context),
+                    OneShotCompletion(context, AiProviderStore(context)),
+                ),
             )
     }
 

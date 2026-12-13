@@ -14,6 +14,7 @@ import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestService
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryConsolidator
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.mood.MoodSignal
@@ -57,6 +58,7 @@ class ChatViewModel
         private val digestService: SessionDigestService,
         private val memoryStore: MemoryStore,
         private val moodStore: MoodSignalStore,
+        private val consolidator: MemoryConsolidator,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -370,6 +372,9 @@ class ChatViewModel
                     // 放在 send 之后而不是 ChatService 里，是为了让「什么时候花这笔钱」
                     // 有一个明确的所有者 —— 答案是「一轮成功回答之后」。
                     viewModelScope.launch { digestService.maybeDigest(sessionId) }
+                    // 记忆候选：与摘要各自独立地判断「够不够、开没开」。
+                    // 它只往待确认队列里放，不写记忆库 —— 见 MemoryConsolidator。
+                    viewModelScope.launch { consolidator.maybeExtract(sessionId) }
                 }
             sendJob = job
             job.invokeOnCompletion { cause ->

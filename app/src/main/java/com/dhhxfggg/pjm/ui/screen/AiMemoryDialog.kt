@@ -33,6 +33,7 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportFailure
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportOutcome
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeLimits
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryBook
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryCandidate
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.ui.component.CompactActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -166,6 +167,111 @@ private fun MemoryRow(
             contentDescription = stringResource(R.string.ai_memory_delete),
             tint = scheme.onSurfaceVariant,
             modifier = Modifier.size(PjmIconSize.Card).clickable(onClick = onDelete),
+        )
+    }
+}
+
+/**
+ * 待确认记忆的审阅弹窗。
+ *
+ * ### 为什么单独一个弹窗
+ * 记忆管理弹窗里已经有画像、条目列表、新增框三块。再塞一个候选列表，
+ * 正文会超出现有的高度上限，最后几行被裁掉 —— 用户看不到，也就不会处理。
+ *
+ * ### 采纳 / 忽略都是逐条的
+ * 不做「全部采纳」：这些是模型从对话里猜的，正是最需要一条条看的东西。
+ */
+@Composable
+internal fun MemoryCandidateDialog(
+    candidates: List<MemoryCandidate>,
+    iconPack: IconPack,
+    onApprove: (String) -> Unit,
+    onReject: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.ai_memory_candidate_title),
+        confirmButton = {
+            TextActionButton(text = stringResource(R.string.ai_knowledge_close), onClick = onDismiss)
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.ai_memory_candidate_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            if (candidates.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.ai_memory_candidate_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(candidates, key = { it.id }) { candidate ->
+                        MemoryCandidateRow(
+                            candidate = candidate,
+                            iconPack = iconPack,
+                            onApprove = { onApprove(candidate.id) },
+                            onReject = { onReject(candidate.id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryCandidateRow(
+    candidate: MemoryCandidate,
+    iconPack: IconPack,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(AppShapes.inner).padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = candidate.text,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text =
+                    if (candidate.kind == MemoryCandidate.Kind.REFLECTION) {
+                        stringResource(R.string.ai_memory_candidate_reflection)
+                    } else {
+                        stringResource(R.string.ai_memory_candidate_fact)
+                    },
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = iconPack.actionCheck,
+            contentDescription = stringResource(R.string.ai_memory_candidate_approve),
+            tint = scheme.primary,
+            modifier = Modifier.size(PjmIconSize.Card).clickable(onClick = onApprove),
+        )
+        Spacer(Modifier.width(10.dp))
+        Icon(
+            imageVector = iconPack.actionClose,
+            contentDescription = stringResource(R.string.ai_memory_candidate_reject),
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(PjmIconSize.Card).clickable(onClick = onReject),
         )
     }
 }

@@ -107,6 +107,44 @@ class MemoryStore
             return created
         }
 
+        /**
+         * 与 [addEntry] 相同，但同一句话已经在库里时**不重复添加**。
+         *
+         * 候选采纳走这条路：用户可能先手动记了同一句话，或者两个会话
+         * 整理出了同一条。手动「添加一条记忆」仍走 [addEntry] ——
+         * 用户明确要加两遍是他的自由，自动流程不该替他做这个决定。
+         *
+         * @return 新增的条目；已存在时返回 null
+         */
+        suspend fun addUnique(
+            text: String,
+            importance: Int = 3,
+            now: Long = System.currentTimeMillis(),
+        ): MemoryEntry? {
+            val trimmed = text.trim().take(MemoryEntry.MAX_TEXT_CHARS)
+            if (trimmed.isEmpty()) return null
+            val key = MemoryCandidateParser.normalize(trimmed)
+            var created: MemoryEntry? = null
+            var dropped: List<MemoryEntry> = emptyList()
+            dataStore.edit { prefs ->
+                val book = MemoryCodec.decode(prefs[KEY_BOOK])
+                if (book.entries.any { MemoryCandidateParser.normalize(it.text) == key }) return@edit
+                val entry =
+                    MemoryEntry(
+                        id = UUID.randomUUID().toString(),
+                        text = trimmed,
+                        importance = importance.coerceIn(MemoryEntry.IMPORTANCE_RANGE),
+                        createdAt = now,
+                    )
+                val (entries, overflow) = trimToCap(listOf(entry) + book.entries)
+                dropped = overflow
+                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = entries))
+                created = entry
+            }
+            MemoryArchive.append(context, dropped)
+            return created
+        }
+
         suspend fun deleteEntry(id: String) {
             dataStore.edit { prefs ->
                 val book = MemoryCodec.decode(prefs[KEY_BOOK])

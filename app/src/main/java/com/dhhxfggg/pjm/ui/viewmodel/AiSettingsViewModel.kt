@@ -22,6 +22,8 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryArchive
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryBook
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryCandidate
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryCandidateStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryPackage
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
@@ -107,6 +109,7 @@ class AiSettingsViewModel
         private val providerStore: AiProviderStore,
         private val searchStore: SearchSettingsStore,
         private val memoryStore: MemoryStore,
+        private val memoryCandidates: MemoryCandidateStore,
         private val knowledgeStore: KnowledgeStore,
         private val knowledgeImporter: KnowledgeImporter,
         private val chatService: ChatService,
@@ -179,6 +182,11 @@ class AiSettingsViewModel
             viewModelScope.launch {
                 memoryStore.book.collect { book ->
                     _state.update { it.copy(memoryBook = book) }
+                }
+            }
+            viewModelScope.launch {
+                memoryCandidates.pending.collect { list ->
+                    _state.update { it.copy(memoryCandidates = list) }
                 }
             }
             viewModelScope.launch {
@@ -506,6 +514,25 @@ class AiSettingsViewModel
             viewModelScope.launch { runCatching { memoryStore.addEntry(text) } }
         }
 
+        /**
+         * 采纳一条候选：先写记忆库，再移除候选。
+         *
+         * 顺序不能反。反过来的话，写库失败时候选已经没了 ——
+         * 用户点了「采纳」，结果两边都没有，而且没有任何提示。
+         */
+        fun approveMemoryCandidate(id: String) {
+            val candidate = _state.value.memoryCandidates.firstOrNull { it.id == id } ?: return
+            viewModelScope.launch {
+                runCatching { memoryStore.addUnique(candidate.text, candidate.importance) }
+                runCatching { memoryCandidates.remove(id) }
+            }
+        }
+
+        /** 忽略：这句话以后不会再被整理出来 */
+        fun rejectMemoryCandidate(id: String) {
+            viewModelScope.launch { runCatching { memoryCandidates.reject(id) } }
+        }
+
         fun deleteMemory(id: String) {
             viewModelScope.launch { runCatching { memoryStore.deleteEntry(id) } }
         }
@@ -609,6 +636,8 @@ class AiSettingsViewModel
             val memorySettings: AiMemorySettings = AiMemorySettings(),
             /** 记忆库（画像 + 条目） */
             val memoryBook: MemoryBook = MemoryBook.EMPTY,
+            /** 从对话里整理出来、等用户确认的记忆 */
+            val memoryCandidates: List<MemoryCandidate> = emptyList(),
             /** 知识库文档 */
             val knowledgeDocs: List<KnowledgeDoc> = emptyList(),
             /** 正在导入（文件解析 / 网页抓取） */
