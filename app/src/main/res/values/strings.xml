@@ -346,7 +346,7 @@
     <string name="ai_perm_delete_title">删除文件</string>
     <string name="ai_perm_delete_desc">从资源柜里删掉文件，删了找不回来。所以这一档没有「允许」：要删就逐次问你，或者彻底拒绝。</string>
     <string name="ai_perm_search_title">联网</string>
-    <string name="ai_perm_search_desc">搜索、打开网页。检索词由 AI 自己拟，可能带上你刚聊的内容。允许时直接查；每次询问时查之前弹卡；拒绝时它不能上网。</string>
+    <string name="ai_perm_search_desc">搜索、打开网页、按链接下载文件。检索词与地址由 AI 自己拟，可能带上你刚聊的内容。允许时直接查；每次询问时查之前弹卡；拒绝时它不能上网。下载还要「修改」也允许 —— 它是联网加上写入，两项里更严的那个说了算。</string>
     <string name="ai_perm_reset">恢复默认授权</string>
     <string name="ai_perm_reset_desc">四档全部回到「拒绝」，也就是刚装好应用时的状态。</string>
     <string name="ai_perm_reset_done">授权已恢复为全部拒绝</string>

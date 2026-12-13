@@ -326,7 +326,7 @@
     <string name="ai_perm_delete_title">Delete files</string>
     <string name="ai_perm_delete_desc">Removes files from the vault with no undo. There is deliberately no Allow here: deletions ask you every single time, or are refused outright.</string>
     <string name="ai_perm_search_title">Go online</string>
-    <string name="ai_perm_search_desc">Search and open web pages. Queries are written by the AI and may include what you just discussed. Allow searches directly; Ask shows a card first; Deny keeps it offline.</string>
+    <string name="ai_perm_search_desc">Search, open web pages, and download files from a link. Queries and addresses are written by the AI and may include what you just discussed. Allow searches directly; Ask shows a card first; Deny keeps it offline. Downloads also need Modify: they combine network access with writing, and the stricter of the two wins.</string>
     <string name="ai_perm_reset">Reset permissions</string>
     <string name="ai_perm_reset_desc">All four back to Deny — exactly the state right after installing.</string>
     <string name="ai_perm_reset_done">Permissions reset to all denied</string>

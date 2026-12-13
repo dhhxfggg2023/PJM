@@ -80,6 +80,7 @@ class PolicyGate(
             AiActionClass.SYSTEM -> "当前设置不允许 AI 执行系统操作。可在设置里开启。"
             AiActionClass.SEND_OUT -> "该操作会把内容发送到本机之外，不在 AI 的授权范围内。"
             AiActionClass.SEARCH -> "当前设置不允许 AI 联网查询。可在设置里开启。"
+            AiActionClass.DOWNLOAD -> "当前设置不允许 AI 联网下载文件（需要「联网」与「修改」都允许）。"
         }
 
     /** 需要批准时给模型看的说明 */
@@ -92,6 +93,7 @@ class PolicyGate(
             AiActionClass.DELETE -> "这个操作要删除数据，需要你确认。"
             AiActionClass.SYSTEM -> "这个操作要动系统级的东西，需要你确认。"
             AiActionClass.SEARCH -> "这个操作要联网查询，需要你确认。"
+            AiActionClass.DOWNLOAD -> "这个操作要从网上下载文件并写进资源柜，需要你确认。"
             AiActionClass.SEND_OUT -> "该操作会把内容发送到本机之外，不在 AI 的授权范围内。"
         }
 }

@@ -1205,6 +1205,7 @@ class ChatService
                 AiActionClass.DELETE -> "AI 想删除数据"
                 AiActionClass.SYSTEM -> "AI 想执行一项系统级操作"
                 AiActionClass.SEARCH -> "AI 想联网查询"
+                AiActionClass.DOWNLOAD -> "AI 想从网上下载一个文件存进资源柜"
                 AiActionClass.SEND_OUT -> "AI 想把内容发送到本机之外"
             }
 
@@ -1222,6 +1223,7 @@ class ChatService
                 AiActionClass.DELETE -> "删除后无法恢复"
                 AiActionClass.SYSTEM -> "可能影响系统状态"
                 AiActionClass.SEARCH -> "检索词会发到第三方"
+                AiActionClass.DOWNLOAD -> "地址会发给对方，文件会占用手机存储"
                 AiActionClass.SEND_OUT -> "内容会离开本机"
             }
 

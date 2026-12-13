@@ -39,6 +39,20 @@ enum class AiActionClass {
     /** 改显示名、入库、打包混淆 —— 需批准 */
     WRITE_CONTENT,
 
+    /**
+     * 从外部地址把文件下载进本机。
+     *
+     * ### 为什么它不能并进 [WRITE_CONTENT] 或 [SEARCH]
+     * 这两个类别各自只描述了一半：**下载同时是联网与写库**。
+     * 并进 [SEARCH] 会让「允许联网搜索」顺带允许模型往库里塞任意文件；
+     * 并进 [WRITE_CONTENT] 又会让关掉联网的人照样被模型驱动去抓任意地址。
+     *
+     * 所以它单独成一类，由 [com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy.decisionFor]
+     * 取「联网」与「修改」两项里**更严**的那个 —— 任一项是「每次询问」就问，
+     * 任一项是「拒绝」就拒绝。规则是确定性的，不依赖模型自我约束。
+     */
+    DOWNLOAD,
+
     /** 删文件、清缓存 —— 永远需批准 */
     DELETE,
 

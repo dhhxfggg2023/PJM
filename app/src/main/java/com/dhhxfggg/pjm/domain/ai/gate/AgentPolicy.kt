@@ -54,6 +54,10 @@ data class AgentPolicy(
             // 不可逆：不允许静默执行
             AiActionClass.DELETE, AiActionClass.SYSTEM -> if (delete == Access.Allow) Access.Ask else delete
             AiActionClass.SEARCH -> search
+            // 下载 = 联网 + 写库：取更严的那一项。
+            // 「允许联网、拒绝修改」时下载被拒绝；两项都是允许时才算允许；
+            // 任一项是「每次询问」就问一次 —— 两个开关拼出来的语义必须能一句话说清。
+            AiActionClass.DOWNLOAD -> maxOf(search, modify)
             // 外发恒定拒绝：它必须每次明示目标主机，不是一个能一直打开的开关。
             AiActionClass.SEND_OUT -> Access.Deny
         }

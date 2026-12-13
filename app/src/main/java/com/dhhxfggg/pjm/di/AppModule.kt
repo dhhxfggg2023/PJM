@@ -16,6 +16,7 @@ import com.dhhxfggg.pjm.domain.ai.AndroidCabinetFileLocator
 import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
 import com.dhhxfggg.pjm.domain.ai.RegistryAiEngine
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
+import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -101,6 +102,16 @@ abstract class AppModule {
         @Provides
         @Singleton
         fun provideChatDao(database: AppDatabase): ChatDao = database.chatDao()
+
+        /**
+         * 提供分段下载器。
+         *
+         * 做成单例而不是各处 new：每个实例都有自己的连接池与线程池，
+         * 两个实例并存时同一主机的连接会各占一份，服务端看到的并发数翻倍。
+         */
+        @Provides
+        @Singleton
+        fun provideSegmentedDownloader(): SegmentedDownloader = SegmentedDownloader()
 
         /** 提供远端 AI 提供方。 */
         @Provides

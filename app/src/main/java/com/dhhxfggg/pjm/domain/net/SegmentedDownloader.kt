@@ -1,0 +1,635 @@
+package com.dhhxfggg.pjm.domain.net
+
+import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
+import com.dhhxfggg.pjm.domain.util.PjmLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * 一次下载的目标与参数。
+ *
+ * @property url 地址；必须是 http/https 且通过 [WebUrlGuard]（校验发生在 [SegmentedDownloader] 内，
+ *   调用方绕不过去 —— 否则「AI 能不能下载任意地址」就取决于每个调用点有没有记得检查）
+ * @property target 落盘位置；所在目录不存在时自动创建
+ * @property connections 期望的分段数；实际段数还会受文件大小约束（见 [MIN_SEGMENT_BYTES]）
+ * @property maxBytes 体积上限；超过直接失败，不落半截文件
+ * @property resume 是否复用上一次中断留下的进度
+ */
+data class DownloadRequest(
+    val url: String,
+    val target: File,
+    val connections: Int = DEFAULT_CONNECTIONS,
+    val maxBytes: Long = MAX_BYTES,
+    val resume: Boolean = true,
+) {
+    companion object {
+        const val DEFAULT_CONNECTIONS = 4
+
+        /** 上限 8：再多不会更快，只会把服务端当成压测对象 */
+        const val MAX_CONNECTIONS = 8
+
+        /** 3 GB：手机上再大的单文件没有实际意义，而写满存储的后果是整机不可用 */
+        const val MAX_BYTES = 3L * 1024 * 1024 * 1024
+
+        /** 小于这个尺寸不切段：握手与元数据的开销会超过并行带来的收益 */
+        const val MIN_SEGMENT_BYTES = 1024L * 1024
+    }
+}
+
+/**
+ * 下载进度。
+ *
+ * @property downloaded 已写入字节数（分段时是各段之和）
+ * @property total 总字节数；未知时为 0（服务端没给 Content-Length）
+ */
+data class DownloadProgress(
+    val downloaded: Long,
+    val total: Long,
+) {
+    /** 0f..1f；总长未知时返回 0（界面据此显示不确定进度条） */
+    val fraction: Float
+        get() = if (total > 0) (downloaded.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+}
+
+/** 失败原因。分类型而不是只给一句话：调用方要据此决定「要不要提示用户改地址」 */
+enum class DownloadFailure {
+    /** 地址不合法（非 http/https、内网、带凭据、太长） */
+    INVALID_URL,
+
+    /** 服务端回了非 2xx */
+    HTTP_ERROR,
+
+    /** 连不上 / 超时 / 写到一半断了 */
+    NETWORK,
+
+    /** 超过 [DownloadRequest.maxBytes] */
+    TOO_LARGE,
+
+    /** 服务端说这个文件是空的 */
+    EMPTY,
+}
+
+/** 一次下载的结果 */
+sealed interface DownloadResult {
+    /**
+     * @property connections 实际用了几个连接（1 表示没用上分段）
+     * @property suggestedName 服务端给的或从地址里推出来的文件名；推不出来时为 null
+     */
+    data class Success(
+        val file: File,
+        val bytes: Long,
+        val connections: Int,
+        val suggestedName: String?,
+    ) : DownloadResult
+
+    data class Failure(
+        val reason: DownloadFailure,
+        val detail: String? = null,
+    ) : DownloadResult {
+        /** 给用户看的一句话；[detail] 只在有具体信息时附上 */
+        fun message(): String = detail ?: reason.describe()
+    }
+}
+
+/** 失败原因的默认说明；拼在设置页与聊天回执里，不出现英文枚举名 */
+fun DownloadFailure.describe(): String =
+    when (this) {
+        DownloadFailure.INVALID_URL -> "地址不可用（只支持 http/https，且不能是内网或本机地址）"
+        DownloadFailure.HTTP_ERROR -> "服务器拒绝了这次下载"
+        DownloadFailure.NETWORK -> "网络中断，下载没有完成"
+        DownloadFailure.TOO_LARGE -> "文件超过上限，已中止"
+        DownloadFailure.EMPTY -> "服务器说这个文件是空的"
+    }
+
+/**
+ * 分段下载器：一个文件切成几段、并行拉取、可断点续传。
+ *
+ * ### 为什么不是「开 N 个线程各下一部分」这么简单
+ * 有三件事必须同时成立，否则下下来的文件是坏的，而且**看起来跟成功一样**：
+ *  1. **服务端真的支持 Range**。不支持时它会对带 Range 头的请求回 200 + 整个文件体；
+ *     这时候把响应当成某一段写进去，文件就错了。所以要先用一个 1 字节的探测请求确认 206。
+ *  2. **压缩会毁掉字节偏移**。Content-Encoding: gzip 之后，Range 指的是压缩流的字节，
+ *     不是原文。所以每个请求都显式要求 identity 编码。
+ *  3. **续传必须先确认远端没变**。中途版本换了，续传会把两份内容的片段拼在一起 ——
+ *     文件能打开，内容是乱码。所以用 ETag/Last-Modified/总长做一致性判断，不一致就从头来。
+ *
+ * ### 续传的粒度
+ * 进度记在目标文件旁边的「<文件名>.download」（JSON）里，按段记「这段写了多少」。
+ * 进程被杀时最多丢掉**正在写的那一段**的进度 —— 已完成的段不受影响。
+ * 记成每段一个临时文件也能做到更细，但那样多一遍合并复制（大文件等于写两遍 IO），不值。
+ *
+ * ### 取消
+ * 循环里每读一块就检查一次协程是否被取消。阻塞读本身打断不了，
+ * 但单次读有 60 秒超时兜底，实际表现是「点了停止很快就停」。
+ */
+class SegmentedDownloader(
+    private val client: OkHttpClient = defaultClient(),
+) {
+    /**
+     * 开始下载。
+     *
+     * @param onProgress 进度回调；**可能在任意后台线程**被调用，
+     *   实现方自己负责线程安全（界面走 StateFlow 更新即可）
+     * @return 成功或失败；**取消不在这里体现** —— 协程取消会原样抛出去，
+     *   让调用方区分「用户点了停止」与「下载失败」
+     */
+    suspend fun download(
+        request: DownloadRequest,
+        onProgress: (DownloadProgress) -> Unit = {},
+    ): DownloadResult =
+        withContext(Dispatchers.IO) {
+            val verdict = WebUrlGuard.check(request.url)
+            if (verdict !is WebUrlGuard.Verdict.Ok) {
+                return@withContext DownloadResult.Failure(
+                    reason = DownloadFailure.INVALID_URL,
+                    detail = verdict.describe(),
+                )
+            }
+            val url = verdict.url
+            request.target.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
+
+            val probe =
+                try {
+                    probe(url)
+                } catch (e: IOException) {
+                    return@withContext DownloadResult.Failure(e.failureKind(), e.message)
+                }
+            val total = probe.total
+            if (total != null && total > request.maxBytes) {
+                return@withContext DownloadResult.Failure(
+                    reason = DownloadFailure.TOO_LARGE,
+                    detail = "文件 " + total + " 字节，超过上限 " + request.maxBytes,
+                )
+            }
+            if (total == 0L) return@withContext DownloadResult.Failure(DownloadFailure.EMPTY)
+
+            try {
+                // 总长未知（分块传输）或不支持 Range：只能一条连接顺序拉，续传也无从谈起。
+                if (total == null || !probe.ranged) {
+                    return@withContext streamSingle(url, request, probe, onProgress)
+                }
+                return@withContext streamSegmented(url, request, total, probe, onProgress)
+            } catch (e: IOException) {
+                PjmLogger.w(TAG, "下载失败：" + url, e)
+                DownloadResult.Failure(e.failureKind(), e.message)
+            }
+        }
+
+    // ---- 探测 ----
+
+    /** 探测结果 */
+    private class Probe(
+        /** 支持 Range 且拿得到总长 */
+        val ranged: Boolean,
+        val total: Long?,
+        val etag: String?,
+        val disposition: String?,
+    )
+
+    /**
+     * 用 1 字节的 Range 探测。
+     *
+     * 拿到 206 说明服务端支持分段，Content-Range 里带着总长；
+     * 拿到 200 说明它忽略了 Range —— 那这一次响应就是**整个文件**，
+     * 直接关掉、改走单连接，不必再发一次请求去确认。
+     */
+    private fun probe(url: HttpUrl): Probe {
+        val request =
+            Request
+                .Builder()
+                .url(url)
+                // 只要 1 字节：这是一次能力探测，不是为了取内容
+                .header("Range", "bytes=0-0")
+                .header("Accept-Encoding", "identity")
+                .get()
+                .build()
+        client.newCall(request).execute().use { response ->
+            val disposition = response.header("Content-Disposition")
+            val etag = response.header("ETag") ?: response.header("Last-Modified")
+            if (response.code == HTTP_PARTIAL) {
+                val total = parseContentRangeTotal(response.header("Content-Range"))
+                return Probe(ranged = total != null, total = total, etag = etag, disposition = disposition)
+            }
+            if (!response.isSuccessful) throw HttpStatusException(response.code)
+            // 200：服务端忽略了 Range。contentLength 可能为 -1（分块传输）。
+            val length = response.body?.contentLength()?.takeIf { it >= 0 }
+            return Probe(ranged = false, total = length, etag = etag, disposition = disposition)
+        }
+    }
+
+    // ---- 单连接 ----
+
+    /**
+     * 一条连接顺序拉完。
+     *
+     * 写进临时文件再改名：中途失败时目标文件要么不存在、要么是上一次的完整文件，
+     * 不会留下一个「看起来下完了」的半截文件（这类文件最容易被当成完整的去打开）。
+     */
+    private suspend fun streamSingle(
+        url: HttpUrl,
+        request: DownloadRequest,
+        probe: Probe,
+        onProgress: (DownloadProgress) -> Unit,
+    ): DownloadResult {
+        val temp = File(request.target.parentFile, request.target.name + PART_SUFFIX)
+        val throttler = ProgressThrottle()
+        var written = 0L
+        val req =
+            Request
+                .Builder()
+                .url(url)
+                .header("Accept-Encoding", "identity")
+                .get()
+                .build()
+        client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) throw HttpStatusException(response.code)
+            val body = response.body ?: throw IOException("响应没有正文")
+            val total = body.contentLength().takeIf { it >= 0 } ?: probe.total ?: 0L
+            body.byteStream().use { input ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        written += read
+                        if (written > request.maxBytes) {
+                            temp.delete()
+                            return DownloadResult.Failure(DownloadFailure.TOO_LARGE, null)
+                        }
+                        output.write(buffer, 0, read)
+                        if (throttler.shouldEmit()) onProgress(DownloadProgress(written, total))
+                    }
+                }
+            }
+        }
+        if (written == 0L) {
+            temp.delete()
+            return DownloadResult.Failure(DownloadFailure.EMPTY)
+        }
+        if (request.target.exists()) request.target.delete()
+        if (!temp.renameTo(request.target)) {
+            // 改名失败（跨分区、目标被占用）：退回复制，别把已经下好的内容丢掉
+            temp.copyTo(request.target, overwrite = true)
+            temp.delete()
+        }
+        onProgress(DownloadProgress(written, written))
+        return DownloadResult.Success(
+            file = request.target,
+            bytes = written,
+            connections = 1,
+            suggestedName = DownloadNames.suggest(url, probe.disposition),
+        )
+    }
+
+    // ---- 分段 ----
+
+    /**
+     * 切段并行下载。
+     *
+     * 先用 setLength 把目标文件撑到总长：每段在自己的偏移上写，
+     * 互不重叠，也就不需要锁。续传时按 meta 里记的「每段写了多少」接着写。
+     */
+    private suspend fun streamSegmented(
+        url: HttpUrl,
+        request: DownloadRequest,
+        total: Long,
+        probe: Probe,
+        onProgress: (DownloadProgress) -> Unit,
+    ): DownloadResult {
+        val metaFile = metaFileOf(request.target)
+        val segments = planSegments(total, connectionsFor(total, request.connections))
+
+        // 续传：URL、总长、ETag 三者都一致才算数。
+        // 少比一项就可能把两次不同内容拼在一起 —— 后果是文件能打开、内容是坏的。
+        val resumed = if (request.resume) readMeta(metaFile) else null
+        val reusable =
+            resumed != null &&
+                resumed.url == url.toString() &&
+                resumed.total == total &&
+                resumed.etag == probe.etag &&
+                resumed.written.size == segments.size &&
+                request.target.isFile &&
+                request.target.length() == total
+        val written = if (reusable) resumed.written.copyOf() else LongArray(segments.size)
+
+        RandomAccessFile(request.target, "rw").use { it.setLength(total) }
+
+        val done = AtomicLong(written.sum())
+        val throttler = ProgressThrottle()
+        val writtenLock = Any()
+        val metaLock = Any()
+
+        fun persist() {
+            val snapshot = synchronized(writtenLock) { written.copyOf() }
+            synchronized(metaLock) {
+                writeMeta(metaFile, url.toString(), probe.etag, total, snapshot)
+            }
+        }
+
+        // 开工前先落一次盘：上一次的进度若对不上会被这里覆盖成 0
+        persist()
+
+        try {
+            coroutineScope {
+                segments
+                    .map { segment ->
+                        async(Dispatchers.IO) {
+                            val finish = streamSegment(url, segment, request.target, written[segment.index], request.maxBytes)
+                            synchronized(writtenLock) { written[segment.index] = finish }
+                            val sum = done.addAndGet(finish)
+                            if (throttler.shouldEmit()) onProgress(DownloadProgress(sum, total))
+                            persist()
+                        }
+                    }.awaitAll()
+            }
+        } catch (e: IOException) {
+            // 已完成的段要留住：下次续传从它们之后开始
+            persist()
+            throw e
+        }
+
+        val size = request.target.length()
+        if (size != total) throw IOException("下载完成但长度不对：" + size + " != " + total)
+        metaFile.delete()
+        onProgress(DownloadProgress(total, total))
+        return DownloadResult.Success(
+            file = request.target,
+            bytes = total,
+            connections = segments.size,
+            suggestedName = DownloadNames.suggest(url, probe.disposition),
+        )
+    }
+
+    /**
+     * 拉一段。
+     *
+     * 每段自己开一个 [RandomAccessFile]：同一个句柄在多线程里先 seek 再 write
+     * 不是一次原子操作，两个线程可能互相把对方的写位置带偏 ——
+     * 表现是文件长度对、内容错位，而且只在并发时才复现。
+     */
+    private suspend fun streamSegment(
+        url: HttpUrl,
+        segment: Segment,
+        target: File,
+        already: Long,
+        maxBytes: Long,
+    ): Long {
+        if (already >= segment.size) return already
+        var written = already
+        var attempt = 0
+        while (true) {
+            try {
+                return streamSegmentOnce(url, segment, target, written, maxBytes)
+            } catch (e: IOException) {
+                // 瞬时断流很常见（移动网络切换、服务端限流）。重试两次，
+                // 每次从**当前写入位置**续 —— 已写的字节不重下。
+                if (attempt >= MAX_RETRIES) throw e
+                attempt++
+                PjmLogger.w(TAG, "分段下载中断，重试第 " + attempt + " 次：" + e.message)
+                delay(RETRY_DELAY_MS * attempt)
+            }
+        }
+    }
+
+    private suspend fun streamSegmentOnce(
+        url: HttpUrl,
+        segment: Segment,
+        target: File,
+        already: Long,
+        maxBytes: Long,
+    ): Long {
+        val from = segment.start + already
+        val request =
+            Request
+                .Builder()
+                .url(url)
+                .header("Range", "bytes=" + from + "-" + segment.endInclusive)
+                // 见类注释第 2 条：压缩会毁掉字节偏移
+                .header("Accept-Encoding", "identity")
+                .get()
+                .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == HTTP_OK) throw IOException("服务端不支持断点续传（对 Range 请求回了 200）")
+            if (response.code != HTTP_PARTIAL) throw HttpStatusException(response.code)
+            val body = response.body ?: throw IOException("响应没有正文")
+            var written = already
+            RandomAccessFile(target, "rw").use { file ->
+                file.seek(from)
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (written < segment.size) {
+                        currentCoroutineContext().ensureActive()
+                        val want = minOf(buffer.size.toLong(), segment.size - written).toInt()
+                        val read = input.read(buffer, 0, want)
+                        if (read <= 0) break
+                        written += read
+                        if (written > maxBytes) throw IOException("超过体积上限")
+                        file.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (written < segment.size) throw IOException("这一段的连接提前结束了")
+            return written
+        }
+    }
+
+    // ---- 元数据 ----
+
+    private fun metaFileOf(target: File): File = File(target.parentFile, target.name + META_SUFFIX)
+
+    private class DownloadMeta(
+        val url: String,
+        val etag: String?,
+        val total: Long,
+        val written: LongArray,
+    )
+
+    /** 读断点信息；读不懂就当没有（一个坏文件不该让用户被迫重下整份内容） */
+    private fun readMeta(file: File): DownloadMeta? {
+        val raw = runCatching { file.readText() }.getOrNull() ?: return null
+        val root = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+        val url = (root["url"] as? JsonPrimitive)?.contentOrNull ?: return null
+        val total = (root["total"] as? JsonPrimitive)?.longOrNull ?: return null
+        val written =
+            (root["written"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+                ?.toLongArray()
+                ?: return null
+        return DownloadMeta(url, (root["etag"] as? JsonPrimitive)?.contentOrNull, total, written)
+    }
+
+    /**
+     * 写断点信息。
+     *
+     * 写临时文件再改名：断点文件本身只用来加速，但**半截的它**会被读成
+     * 「这一段写了 N 字节」而 N 是假的 —— 下次续传就会跳过没写的数据。
+     */
+    private fun writeMeta(
+        file: File,
+        url: String,
+        etag: String?,
+        total: Long,
+        written: LongArray,
+    ) {
+        val text =
+            buildJsonObject {
+                put("url", JsonPrimitive(url))
+                put("etag", JsonPrimitive(etag))
+                put("total", JsonPrimitive(total))
+                put("written", buildJsonArray { written.forEach { add(JsonPrimitive(it)) } })
+            }.toString()
+        val temp = File(file.parentFile, file.name + ".tmp")
+        runCatching {
+            temp.writeText(text)
+            if (file.exists()) file.delete()
+            temp.renameTo(file)
+        }
+    }
+
+    companion object {
+        private const val TAG = "SegmentedDownloader"
+
+        private const val HTTP_OK = 200
+        private const val HTTP_PARTIAL = 206
+
+        private const val BUFFER_SIZE = 64 * 1024
+        private const val MAX_RETRIES = 2
+        private const val RETRY_DELAY_MS = 400L
+
+        /** 续传元数据的后缀；与目标文件同目录、同名前缀 */
+        const val META_SUFFIX = ".download"
+
+        /** 单连接模式的临时文件后缀 */
+        private const val PART_SUFFIX = ".part"
+
+        /** 默认连接参数：读超时给足（大文件一次读可能很久），连接超时不用长 */
+        fun defaultClient(): OkHttpClient =
+            OkHttpClient
+                .Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+
+        /**
+         * 实际开几段。
+         *
+         * 按 [DownloadRequest.MIN_SEGMENT_BYTES] 反推：一个 2 MB 的文件切成 8 段，
+         * 每段 256 KB，握手成本就已经超过并行收益了。
+         */
+        internal fun connectionsFor(
+            total: Long,
+            requested: Int,
+        ): Int {
+            val bySize = (total / DownloadRequest.MIN_SEGMENT_BYTES).toInt().coerceAtLeast(1)
+            return requested.coerceIn(1, DownloadRequest.MAX_CONNECTIONS).coerceAtMost(bySize)
+        }
+
+        /** 把 [total] 字节均分成至多 [connections] 段（末段吃掉除不尽的余数） */
+        internal fun planSegments(
+            total: Long,
+            connections: Int,
+        ): List<Segment> {
+            val count = connections.coerceIn(1, DownloadRequest.MAX_CONNECTIONS)
+            if (total <= 0) return listOf(Segment(0, 0, 0))
+            val chunk = (total + count - 1) / count
+            val out = mutableListOf<Segment>()
+            var start = 0L
+            var index = 0
+            while (start < total) {
+                val end = minOf(start + chunk - 1, total - 1)
+                out.add(Segment(index++, start, end))
+                start = end + 1
+            }
+            return out
+        }
+
+        /**
+         * 从 Content-Range 头里取总长（形如 bytes 0-0/12345）。
+         *
+         * 总长写成 * 表示未知 —— 返回 null，调用方退回单连接。
+         */
+        internal fun parseContentRangeTotal(header: String?): Long? =
+            header
+                ?.substringAfter('/')
+                ?.trim()
+                ?.toLongOrNull()
+                ?.takeIf { it > 0 }
+
+        /** 进度节流：每 200ms 最多回调一次 —— 64 KB 一块的回调频率会让界面每帧重组好几次 */
+        private class ProgressThrottle {
+            private var last = 0L
+
+            fun shouldEmit(): Boolean {
+                val now = System.currentTimeMillis()
+                if (now - last < 200L) return false
+                last = now
+                return true
+            }
+        }
+    }
+}
+
+/**
+ * 一段：闭区间字节范围 [start, endInclusive]。
+ *
+ * 闭区间而不是半开区间：HTTP 的 Range 头两端都含，
+ * 转成半开区间每次都要 -1/+1，少一次换算就少一个差一错误。
+ */
+internal data class Segment(
+    val index: Int,
+    val start: Long,
+    val endInclusive: Long,
+) {
+    val size: Long get() = endInclusive - start + 1
+}
+
+/**
+ * 服务端回了非 2xx。
+ *
+ * 单独一个类型而不是普通 IOException：失败原因要分得开 ——
+ * 「地址写错了 / 文件不存在」和「网络断了」对用户是两个完全不同的下一步，
+ * 都报成「网络中断」会让人一直在查网络。
+ */
+private class HttpStatusException(
+    val code: Int,
+) : IOException("HTTP " + code)
+
+/** 异常 → 失败原因 */
+private fun IOException.failureKind(): DownloadFailure = if (this is HttpStatusException) DownloadFailure.HTTP_ERROR else DownloadFailure.NETWORK
+
+/** 拒绝原因的一句话说明（给用户看） */
+internal fun WebUrlGuard.Verdict.describe(): String =
+    when (this) {
+        is WebUrlGuard.Verdict.Ok -> "地址可用"
+        is WebUrlGuard.Verdict.Rejected ->
+            when (reason) {
+                WebUrlGuard.Reason.SCHEME -> "只支持 http/https 地址"
+                WebUrlGuard.Reason.CREDENTIALS -> "地址里不能带用户名密码"
+                WebUrlGuard.Reason.TOO_LONG -> "地址太长"
+                WebUrlGuard.Reason.PRIVATE_HOST -> "不能下载内网或本机地址"
+                WebUrlGuard.Reason.QUERY_TOO_LONG -> "地址里带了太多内容"
+            }
+    }

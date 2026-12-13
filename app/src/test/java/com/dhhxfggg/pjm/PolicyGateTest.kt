@@ -163,6 +163,30 @@ class PolicyGateTest {
     }
 
     @Test
+    fun downloadNeedsBothNetworkAndModify() {
+        // 下载 = 联网 + 写库。两项里任一项没放开，下载就必须被拦住 ——
+        // 否则「允许联网搜索」会顺带允许模型往库里塞任意文件，
+        // 或者「允许改名」会顺带允许模型去抓任意地址。
+        val searchOnly = AgentPolicy(read = Access.Allow, modify = Access.Deny, search = Access.Allow)
+        assertEquals(Access.Deny, searchOnly.decisionFor(AiActionClass.DOWNLOAD))
+
+        val modifyOnly = AgentPolicy(read = Access.Allow, modify = Access.Allow, search = Access.Deny)
+        assertEquals(Access.Deny, modifyOnly.decisionFor(AiActionClass.DOWNLOAD))
+
+        val both = AgentPolicy(modify = Access.Allow, search = Access.Allow)
+        assertEquals(Access.Allow, both.decisionFor(AiActionClass.DOWNLOAD))
+
+        // 任一项要问，就问一次
+        val askModify = AgentPolicy(modify = Access.Ask, search = Access.Allow)
+        assertEquals(Access.Ask, askModify.decisionFor(AiActionClass.DOWNLOAD))
+        val askSearch = AgentPolicy(modify = Access.Allow, search = Access.Ask)
+        assertEquals(Access.Ask, askSearch.decisionFor(AiActionClass.DOWNLOAD))
+
+        // 默认（全关）连问都不问，直接拒绝
+        assertEquals(Access.Deny, AgentPolicy().decisionFor(AiActionClass.DOWNLOAD))
+    }
+
+    @Test
     fun accessParse_fallsBackToDeny() {
         // 落库字符串认不出来时必须按「拒绝」：失败方向只能是关，不能是开。
         assertEquals(Access.Allow, Access.parse("Allow"))

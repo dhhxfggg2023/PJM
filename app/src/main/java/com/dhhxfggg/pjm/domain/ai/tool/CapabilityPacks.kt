@@ -94,10 +94,11 @@ class WebPack
     constructor(
         private val searchTool: WebSearchTool,
         private val readPageTool: ReadWebPageTool,
+        private val downloadTool: DownloadUrlTool,
     ) : CapabilityPack {
         override val id: String = ID
 
-        override val tools: List<AiTool> = listOf(searchTool, readPageTool)
+        override val tools: List<AiTool> = listOf(searchTool, readPageTool, downloadTool)
 
         companion object {
             const val ID = "web"
