@@ -145,10 +145,21 @@ class MemoryStore
             return created
         }
 
-        suspend fun deleteEntry(id: String) {
+        suspend fun deleteEntry(id: String) = deleteEntries(setOf(id))
+
+        /**
+         * 一次删除多条记忆。
+         *
+         * 选择模式可能一次勾几百条；逐条 deleteEntry 会做几百次 DataStore
+         * 读改写，既慢又可能在两次写之间被别的操作插队。这里在一次 edit
+         * 事务里过滤掉全部目标 id。
+         */
+        suspend fun deleteEntries(ids: Collection<String>) {
+            if (ids.isEmpty()) return
+            val targets = ids.toSet()
             dataStore.edit { prefs ->
                 val book = MemoryCodec.decode(prefs[KEY_BOOK])
-                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = book.entries.filterNot { it.id == id }))
+                prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = book.entries.filterNot { it.id in targets }))
             }
         }
 

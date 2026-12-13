@@ -349,6 +349,20 @@ class AiSettingsViewModel
             viewModelScope.launch { runCatching { knowledgeStore.delete(id) } }
         }
 
+        /** 一次删除多份资料（选择模式） */
+        fun deleteKnowledgeMany(ids: Collection<String>) {
+            if (ids.isEmpty()) return
+            viewModelScope.launch { runCatching { knowledgeStore.deleteMany(ids) } }
+        }
+
+        /**
+         * 全文搜索知识库正文。
+         *
+         * 读取与匹配在 [KnowledgeStore.searchText] 的 IO 上下文里完成；
+         * 本方法保持挂起，让界面能用 LaunchedEffect 的取消来中止旧查询。
+         */
+        suspend fun searchKnowledgeText(query: String): Map<String, String> = runCatching { knowledgeStore.searchText(query) }.getOrDefault(emptyMap())
+
         fun toggleKnowledge(
             id: String,
             enabled: Boolean,
@@ -631,6 +645,12 @@ class AiSettingsViewModel
 
         fun deleteMemory(id: String) {
             viewModelScope.launch { runCatching { memoryStore.deleteEntry(id) } }
+        }
+
+        /** 一次删除多条记忆（选择模式） */
+        fun deleteMemories(ids: Collection<String>) {
+            if (ids.isEmpty()) return
+            viewModelScope.launch { runCatching { memoryStore.deleteEntries(ids) } }
         }
 
         fun toggleMemoryPin(

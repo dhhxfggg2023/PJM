@@ -10,6 +10,8 @@ import com.dhhxfggg.pjm.domain.ai.SearchTokens
 import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -107,12 +109,74 @@ class KnowledgeStore
                 File(dir(), id + ".txt").takeIf { it.isFile }?.readText(Charsets.UTF_8)
             }
 
-        suspend fun delete(id: String) =
+        /**
+         * 按正文全文搜索资料，返回命中的资料 id 与一句上下文片段。
+         *
+         * ### 为什么逐行读，而不是先 readText 再 contains
+         * 一份资料上限约 40 万字，几百份就是几十 MB。全读进内存再搜，
+         * 每次输入都会分配一大片临时字符串。这里用 bufferedReader 逐行读，
+         * 命中第一行就停，内存只保留当前行与片段。
+         *
+         * ### 为什么要让调用方防抖 + 取消
+         * 这个函数会遍历所有资料文件。输入框每敲一个字都调用一次全量扫描，
+         * 低端机会明显卡顿。界面侧应先 debounce，并在新查询到来时取消旧协程；
+         * 这里每处理一份资料检查一次取消（大文件内部不切分）。
+         *
+         * @return 资料 id → 命中片段；查询少于 2 个字时返回空（避免单字全库扫描）
+         */
+        suspend fun searchText(
+            query: String,
+            snippetRadius: Int = 36,
+        ): Map<String, String> =
             withContext(Dispatchers.IO) {
-                File(dir(), id + ".txt").delete()
-                chunkCache.remove(id)
+                val needle = query.trim()
+                if (needle.length < 2) return@withContext emptyMap()
+                val context = currentCoroutineContext()
+                load()
+                    .mapNotNull { doc ->
+                        context.ensureActive()
+                        val file = File(dir(), doc.id + ".txt")
+                        if (!file.isFile) return@mapNotNull null
+                        val snippet =
+                            runCatching {
+                                file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                                    lines.firstNotNullOfOrNull { line ->
+                                        val index = line.indexOf(needle, ignoreCase = true)
+                                        if (index < 0) {
+                                            null
+                                        } else {
+                                            searchSnippet(line, index, needle.length, snippetRadius)
+                                        }
+                                    }
+                                }
+                            }.getOrNull()
+                        snippet?.let { doc.id to it }
+                    }.toMap()
+            }
+
+        suspend fun delete(id: String) = deleteMany(setOf(id))
+
+        /**
+         * 一次删除多份资料。
+         *
+         * 选择模式可能一次勾几十上百份。逐份 delete 会做同样多次 DataStore
+         * 读改写；这里先删文件、清块缓存，再在一次事务里过滤元数据。
+         * 文件先删是刻意的：元数据还在但原文没了时，检索只会少一份资料，
+         * 而不会把已删资料继续当成可用来源。
+         */
+        suspend fun deleteMany(ids: Collection<String>) =
+            withContext(Dispatchers.IO) {
+                if (ids.isEmpty()) return@withContext
+                val targets = ids.toSet()
+                targets.forEach { id ->
+                    File(dir(), id + ".txt").delete()
+                    chunkCache.remove(id)
+                }
                 dataStore.edit { prefs ->
-                    prefs[KEY_DOCS] = KnowledgeCodec.encode(KnowledgeCodec.decode(prefs[KEY_DOCS]).filterNot { it.id == id })
+                    prefs[KEY_DOCS] =
+                        KnowledgeCodec.encode(
+                            KnowledgeCodec.decode(prefs[KEY_DOCS]).filterNot { it.id in targets },
+                        )
                 }
             }
 
@@ -225,3 +289,25 @@ class KnowledgeStore
             private val KEY_DOCS = stringPreferencesKey("knowledge_docs")
         }
     }
+
+/**
+ * 从一行原文里截出命中位置附近的一段，压成单行。
+ *
+ * 片段只用于「为什么这条会出现在结果里」，不追求可读的段落边界；
+ * 换行与连续空白会被压成一个空格，避免片段把卡片撑高。
+ */
+private fun searchSnippet(
+    line: String,
+    index: Int,
+    length: Int,
+    radius: Int,
+): String {
+    val start = (index - radius).coerceAtLeast(0)
+    val end = (index + length + radius).coerceAtMost(line.length)
+    val body = line.substring(start, end).replace(Regex("\\s+"), " ").trim()
+    return buildString {
+        if (start > 0) append("…")
+        append(body)
+        if (end < line.length) append("…")
+    }
+}

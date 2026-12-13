@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.ui.screen
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,8 +33,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
+import com.dhhxfggg.pjm.ui.component.CheckboxTone
 import com.dhhxfggg.pjm.ui.component.CompactActionButton
+import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
@@ -67,6 +72,9 @@ internal fun AiMemoryListScreen(
     var filter by remember { mutableStateOf(MemoryFilter.All) }
     var sort by remember { mutableStateOf(MemorySort.Recent) }
     var showAdd by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val book = state.memoryBook
     val entries = book.entries
@@ -74,14 +82,36 @@ internal fun AiMemoryListScreen(
     val pinnedCount = remember(entries) { entries.count { it.pinned } }
     val usedCount = remember(entries) { entries.count { it.useCount > 0 } }
     val filtering = query.isNotBlank() || filter != MemoryFilter.All
+    val visibleIds = remember(filtered) { filtered.mapTo(HashSet()) { it.id } }
+    // 筛选变了就丢掉不可见的选中项：删除只能作用于当前看到的结果，
+    // 否则用户换了筛选后按删除，会连带删掉屏幕上根本没出现的条目。
+    LaunchedEffect(visibleIds) { selected = selected.intersect(visibleIds) }
+    val effectiveSelected = selected.intersect(visibleIds)
+    val allVisibleSelected = filtered.isNotEmpty() && effectiveSelected.size == filtered.size
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 6.dp)) {
-            Text(
-                text = stringResource(R.string.ai_memory_stats, entries.size, pinnedCount, usedCount),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.ai_memory_stats, entries.size, pinnedCount, usedCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (entries.isNotEmpty()) {
+                    TextActionButton(
+                        text =
+                            stringResource(
+                                if (selectionMode) R.string.ai_library_done else R.string.ai_library_select,
+                            ),
+                        icon = if (selectionMode) iconPack.actionCheck else iconPack.actionSelectAll,
+                        onClick = {
+                            selectionMode = !selectionMode
+                            if (!selectionMode) selected = emptySet()
+                        },
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PjmTextField(
@@ -92,12 +122,14 @@ internal fun AiMemoryListScreen(
                     placeholder = stringResource(R.string.ai_memory_search_hint),
                     singleLine = true,
                 )
-                Spacer(Modifier.width(8.dp))
-                CompactActionButton(
-                    text = stringResource(R.string.ai_memory_add_action),
-                    icon = iconPack.actionPlus,
-                    onClick = { showAdd = true },
-                )
+                if (!selectionMode) {
+                    Spacer(Modifier.width(8.dp))
+                    CompactActionButton(
+                        text = stringResource(R.string.ai_memory_add_action),
+                        icon = iconPack.actionPlus,
+                        onClick = { showAdd = true },
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -123,6 +155,44 @@ internal fun AiMemoryListScreen(
                 selectedIndex = sort.ordinal,
                 onSelect = { sort = MemorySort.entries[it] },
             )
+            if (selectionMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_library_selected_count, effectiveSelected.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextActionButton(
+                        text =
+                            stringResource(
+                                if (allVisibleSelected) {
+                                    R.string.ai_library_deselect_all
+                                } else {
+                                    R.string.ai_library_select_all_visible
+                                },
+                            ),
+                        icon = iconPack.actionSelectAll,
+                        onClick = {
+                            selected =
+                                if (allVisibleSelected) {
+                                    selected - visibleIds
+                                } else {
+                                    selected + visibleIds
+                                }
+                        },
+                    )
+                    DangerActionButton(
+                        text = stringResource(R.string.ai_library_delete),
+                        icon = iconPack.actionDelete,
+                        enabled = effectiveSelected.isNotEmpty(),
+                        onClick = { showDeleteConfirm = true },
+                    )
+                }
+            }
             if (filtering) {
                 Text(
                     text = stringResource(R.string.ai_memory_match_count, filtered.size),
@@ -158,6 +228,16 @@ internal fun AiMemoryListScreen(
                     MemoryCard(
                         entry = entry,
                         iconPack = iconPack,
+                        selectionMode = selectionMode,
+                        selected = entry.id in effectiveSelected,
+                        onToggleSelected = {
+                            selected =
+                                if (entry.id in selected) {
+                                    selected - entry.id
+                                } else {
+                                    selected + entry.id
+                                }
+                        },
                         onTogglePin = { viewModel.toggleMemoryPin(entry.id, !entry.pinned) },
                         onDelete = { viewModel.deleteMemory(entry.id) },
                     )
@@ -176,6 +256,21 @@ internal fun AiMemoryListScreen(
             onDismiss = { showAdd = false },
         )
     }
+
+    if (showDeleteConfirm) {
+        LibraryDeleteConfirmDialog(
+            title = stringResource(R.string.ai_library_delete_memory_confirm_title),
+            message = stringResource(R.string.ai_library_delete_memory_confirm_desc, effectiveSelected.size),
+            confirmText = stringResource(R.string.ai_library_delete_memory_confirm_action, effectiveSelected.size),
+            onConfirm = {
+                viewModel.deleteMemories(effectiveSelected)
+                selected = emptySet()
+                selectionMode = false
+                showDeleteConfirm = false
+            },
+            onDismiss = { showDeleteConfirm = false },
+        )
+    }
 }
 
 private fun MemoryFilter.labelRes(): Int =
@@ -189,6 +284,9 @@ private fun MemoryFilter.labelRes(): Int =
 private fun MemoryCard(
     entry: MemoryEntry,
     iconPack: com.dhhxfggg.pjm.ui.theme.IconPack,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onToggleSelected: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -201,18 +299,35 @@ private fun MemoryCard(
         }.joinToString(" · ")
 
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 4.dp)
+                .clickable(enabled = selectionMode, onClick = onToggleSelected),
         colors = CardDefaults.cardColors(containerColor = scheme.surface.copy(alpha = 0.86f)),
         border =
             BorderStroke(
                 0.5.dp,
-                if (entry.pinned) scheme.primary.copy(alpha = 0.45f) else scheme.outlineVariant,
+                when {
+                    selectionMode && selected -> scheme.primary
+                    selectionMode -> scheme.outlineVariant
+                    entry.pinned -> scheme.primary.copy(alpha = 0.45f)
+                    else -> scheme.outlineVariant
+                },
             ),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selectionMode) {
+                PjmCheckbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelected() },
+                    tone = CheckboxTone.Danger,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = entry.text,
@@ -227,22 +342,24 @@ private fun MemoryCard(
                     maxLines = 1,
                 )
             }
-            PjmIconButton(
-                icon = iconPack.actionBookmark,
-                contentDescription = stringResource(if (entry.pinned) R.string.ai_memory_unpin else R.string.ai_memory_pin),
-                onClick = onTogglePin,
-                tint = if (entry.pinned) scheme.primary else null,
-                containerSize = 44.dp,
-                iconSize = 19.dp,
-            )
-            PjmIconButton(
-                icon = iconPack.actionDelete,
-                contentDescription = stringResource(R.string.ai_memory_delete),
-                onClick = onDelete,
-                danger = true,
-                containerSize = 44.dp,
-                iconSize = 19.dp,
-            )
+            if (!selectionMode) {
+                PjmIconButton(
+                    icon = iconPack.actionBookmark,
+                    contentDescription = stringResource(if (entry.pinned) R.string.ai_memory_unpin else R.string.ai_memory_pin),
+                    onClick = onTogglePin,
+                    tint = if (entry.pinned) scheme.primary else null,
+                    containerSize = 44.dp,
+                    iconSize = 19.dp,
+                )
+                PjmIconButton(
+                    icon = iconPack.actionDelete,
+                    contentDescription = stringResource(R.string.ai_memory_delete),
+                    onClick = onDelete,
+                    danger = true,
+                    containerSize = 44.dp,
+                    iconSize = 19.dp,
+                )
+            }
         }
     }
 }

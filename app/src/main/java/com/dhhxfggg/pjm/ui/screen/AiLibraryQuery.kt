@@ -96,12 +96,16 @@ internal fun queryKnowledge(
     query: String,
     filter: KnowledgeFilter,
     sort: KnowledgeSort,
+    fullTextMatches: Set<String> = emptySet(),
 ): List<KnowledgeDoc> {
     val needle = query.trim()
     return docs
         .asSequence()
-        .filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }
         .filter {
+            needle.isEmpty() ||
+                it.title.contains(needle, ignoreCase = true) ||
+                it.id in fullTextMatches
+        }.filter {
             when (filter) {
                 KnowledgeFilter.All -> true
                 KnowledgeFilter.Enabled -> it.enabled

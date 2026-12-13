@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.ui.screen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,8 +38,11 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeDoc
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportFailure
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeImportOutcome
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeLimits
+import com.dhhxfggg.pjm.ui.component.CheckboxTone
 import com.dhhxfggg.pjm.ui.component.CompactActionButton
+import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
@@ -48,6 +53,7 @@ import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
+import kotlinx.coroutines.delay
 
 /**
  * 知识库的完整管理页。
@@ -75,6 +81,11 @@ internal fun AiKnowledgeListScreen(
     var showImportMenu by remember { mutableStateOf(false) }
     var showPaste by remember { mutableStateOf(false) }
     var showLink by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var fullTextMatches by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var fullTextBusy by remember { mutableStateOf(false) }
 
     val filePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -82,18 +93,58 @@ internal fun AiKnowledgeListScreen(
         }
 
     val docs = state.knowledgeDocs
-    val filtered = remember(docs, query, filter, sort) { queryKnowledge(docs, query, filter, sort) }
+    val needle = query.trim()
+    // 全文搜索在 IO 上做，输入先防抖；查询一变，旧的 LaunchedEffect 会被取消，
+    // 不会出现「后输的字先返回、结果被旧查询覆盖」。
+    LaunchedEffect(needle, docs) {
+        fullTextMatches = emptyMap()
+        if (needle.length < 2) {
+            fullTextBusy = false
+            return@LaunchedEffect
+        }
+        fullTextBusy = true
+        try {
+            delay(350)
+            fullTextMatches = viewModel.searchKnowledgeText(needle)
+        } finally {
+            fullTextBusy = false
+        }
+    }
+    val filtered =
+        remember(docs, needle, filter, sort, fullTextMatches) {
+            queryKnowledge(docs, needle, filter, sort, fullTextMatches.keys)
+        }
     val enabledCount = remember(docs) { docs.count { it.enabled } }
     val totalChars = remember(docs) { docs.sumOf { it.charCount } }
     val filtering = query.isNotBlank() || filter != KnowledgeFilter.All
+    val visibleIds = remember(filtered) { filtered.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(visibleIds) { selected = selected.intersect(visibleIds) }
+    val effectiveSelected = selected.intersect(visibleIds)
+    val allVisibleSelected = filtered.isNotEmpty() && effectiveSelected.size == filtered.size
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 6.dp)) {
-            Text(
-                text = stringResource(R.string.ai_knowledge_stats, docs.size, enabledCount, totalChars),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.ai_knowledge_stats, docs.size, enabledCount, totalChars),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (docs.isNotEmpty()) {
+                    TextActionButton(
+                        text =
+                            stringResource(
+                                if (selectionMode) R.string.ai_library_done else R.string.ai_library_select,
+                            ),
+                        icon = if (selectionMode) iconPack.actionCheck else iconPack.actionSelectAll,
+                        onClick = {
+                            selectionMode = !selectionMode
+                            if (!selectionMode) selected = emptySet()
+                        },
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PjmTextField(
@@ -104,13 +155,15 @@ internal fun AiKnowledgeListScreen(
                     placeholder = stringResource(R.string.ai_knowledge_search_hint),
                     singleLine = true,
                 )
-                Spacer(Modifier.width(8.dp))
-                CompactActionButton(
-                    text = stringResource(R.string.ai_knowledge_import_button),
-                    icon = iconPack.actionImport,
-                    enabled = !state.knowledgeImportBusy,
-                    onClick = { showImportMenu = true },
-                )
+                if (!selectionMode) {
+                    Spacer(Modifier.width(8.dp))
+                    CompactActionButton(
+                        text = stringResource(R.string.ai_knowledge_import_button),
+                        icon = iconPack.actionImport,
+                        enabled = !state.knowledgeImportBusy,
+                        onClick = { showImportMenu = true },
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -136,9 +189,52 @@ internal fun AiKnowledgeListScreen(
                 selectedIndex = sort.ordinal,
                 onSelect = { sort = KnowledgeSort.entries[it] },
             )
+            if (selectionMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_library_selected_count, effectiveSelected.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextActionButton(
+                        text =
+                            stringResource(
+                                if (allVisibleSelected) {
+                                    R.string.ai_library_deselect_all
+                                } else {
+                                    R.string.ai_library_select_all_visible
+                                },
+                            ),
+                        icon = iconPack.actionSelectAll,
+                        onClick = {
+                            selected =
+                                if (allVisibleSelected) {
+                                    selected - visibleIds
+                                } else {
+                                    selected + visibleIds
+                                }
+                        },
+                    )
+                    DangerActionButton(
+                        text = stringResource(R.string.ai_library_delete),
+                        icon = iconPack.actionDelete,
+                        enabled = effectiveSelected.isNotEmpty(),
+                        onClick = { showDeleteConfirm = true },
+                    )
+                }
+            }
             if (filtering) {
                 Text(
-                    text = stringResource(R.string.ai_knowledge_match_count, filtered.size),
+                    text =
+                        if (fullTextBusy) {
+                            stringResource(R.string.ai_knowledge_searching_fulltext)
+                        } else {
+                            stringResource(R.string.ai_knowledge_match_count, filtered.size)
+                        },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
@@ -172,6 +268,17 @@ internal fun AiKnowledgeListScreen(
                     KnowledgeCard(
                         doc = doc,
                         iconPack = iconPack,
+                        snippet = fullTextMatches[doc.id],
+                        selectionMode = selectionMode,
+                        selected = doc.id in effectiveSelected,
+                        onToggleSelected = {
+                            selected =
+                                if (doc.id in selected) {
+                                    selected - doc.id
+                                } else {
+                                    selected + doc.id
+                                }
+                        },
                         onToggleEnabled = { viewModel.toggleKnowledge(doc.id, !doc.enabled) },
                         onDelete = { viewModel.deleteKnowledge(doc.id) },
                     )
@@ -248,6 +355,21 @@ internal fun AiKnowledgeListScreen(
             onDismiss = { showLink = false },
         )
     }
+
+    if (showDeleteConfirm) {
+        LibraryDeleteConfirmDialog(
+            title = stringResource(R.string.ai_library_delete_knowledge_confirm_title),
+            message = stringResource(R.string.ai_library_delete_knowledge_confirm_desc, effectiveSelected.size),
+            confirmText = stringResource(R.string.ai_library_delete_knowledge_confirm_action, effectiveSelected.size),
+            onConfirm = {
+                viewModel.deleteKnowledgeMany(effectiveSelected)
+                selected = emptySet()
+                selectionMode = false
+                showDeleteConfirm = false
+            },
+            onDismiss = { showDeleteConfirm = false },
+        )
+    }
 }
 
 private fun KnowledgeFilter.labelRes(): Int =
@@ -262,6 +384,10 @@ private fun KnowledgeFilter.labelRes(): Int =
 private fun KnowledgeCard(
     doc: KnowledgeDoc,
     iconPack: com.dhhxfggg.pjm.ui.theme.IconPack,
+    snippet: String?,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onToggleSelected: () -> Unit,
     onToggleEnabled: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -275,14 +401,35 @@ private fun KnowledgeCard(
         ).joinToString(" · ")
 
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 4.dp)
+                .clickable(enabled = selectionMode, onClick = onToggleSelected),
         colors = CardDefaults.cardColors(containerColor = scheme.surface.copy(alpha = 0.86f)),
-        border = BorderStroke(0.5.dp, if (doc.enabled) scheme.outlineVariant else scheme.error.copy(alpha = 0.35f)),
+        border =
+            BorderStroke(
+                0.5.dp,
+                when {
+                    selectionMode && selected -> scheme.primary
+                    selectionMode -> scheme.outlineVariant
+                    doc.enabled -> scheme.outlineVariant
+                    else -> scheme.error.copy(alpha = 0.35f)
+                },
+            ),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selectionMode) {
+                PjmCheckbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelected() },
+                    tone = CheckboxTone.Danger,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = doc.title,
@@ -297,23 +444,35 @@ private fun KnowledgeCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!snippet.isNullOrBlank()) {
+                    Text(
+                        text = snippet,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.9f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
             }
-            PjmIconButton(
-                icon = iconPack.actionCheck,
-                contentDescription = stringResource(R.string.ai_knowledge_enable),
-                onClick = onToggleEnabled,
-                tint = if (doc.enabled) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.4f),
-                containerSize = 44.dp,
-                iconSize = 19.dp,
-            )
-            PjmIconButton(
-                icon = iconPack.actionDelete,
-                contentDescription = stringResource(R.string.ai_knowledge_delete),
-                onClick = onDelete,
-                danger = true,
-                containerSize = 44.dp,
-                iconSize = 19.dp,
-            )
+            if (!selectionMode) {
+                PjmIconButton(
+                    icon = iconPack.actionCheck,
+                    contentDescription = stringResource(R.string.ai_knowledge_enable),
+                    onClick = onToggleEnabled,
+                    tint = if (doc.enabled) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    containerSize = 44.dp,
+                    iconSize = 19.dp,
+                )
+                PjmIconButton(
+                    icon = iconPack.actionDelete,
+                    contentDescription = stringResource(R.string.ai_knowledge_delete),
+                    onClick = onDelete,
+                    danger = true,
+                    containerSize = 44.dp,
+                    iconSize = 19.dp,
+                )
+            }
         }
     }
 }

@@ -167,4 +167,20 @@ class AiLibraryQueryTest {
         val docs = listOf(doc("a", "Kotlin"))
         assertTrue(queryKnowledge(docs, "不存在的标题", KnowledgeFilter.All, KnowledgeSort.Recent).isEmpty())
     }
+
+    @Test
+    fun fullTextMatchIdsAreIncludedEvenWhenTitleDoesNotMatch() {
+        val docs = listOf(doc("a", "Kotlin 协程"), doc("b", "Rust 所有权"))
+
+        val result =
+            queryKnowledge(
+                docs,
+                "内存安全",
+                KnowledgeFilter.All,
+                KnowledgeSort.Recent,
+                fullTextMatches = setOf("b"),
+            )
+
+        assertEquals(listOf("b"), result.map { it.id })
+    }
 }
