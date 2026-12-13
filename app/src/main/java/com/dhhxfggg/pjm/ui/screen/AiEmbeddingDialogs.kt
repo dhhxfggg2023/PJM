@@ -1,11 +1,15 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,10 +23,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingOutcome
+import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import java.util.Locale
 
 /**
  * 配置向量服务：地址 + 模型名。
@@ -36,10 +44,28 @@ internal fun EmbeddingServiceDialog(
     initialModelId: String,
     onSave: (baseUrl: String, modelId: String) -> Unit,
     onDismiss: () -> Unit,
+    onTest: (baseUrl: String, modelId: String, onDone: (EmbeddingOutcome) -> Unit) -> Unit,
+    onFetchModels: (baseUrl: String, onDone: (ModelFetchResult) -> Unit) -> Unit,
 ) {
     var baseUrl by remember { mutableStateOf(initialBaseUrl) }
     var modelId by remember { mutableStateOf(initialModelId) }
+    var testing by remember { mutableStateOf(false) }
+    var testText by remember { mutableStateOf<String?>(null) }
+    var testOk by remember { mutableStateOf(false) }
+    var fetching by remember { mutableStateOf(false) }
+    var fetchText by remember { mutableStateOf<String?>(null) }
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     val scheme = MaterialTheme.colorScheme
+    // 回调里不做 Compose 资源查询（Lint 会拦 LocalContext.getString）；
+    // 在组合期取出模板，回调里只做格式化。
+    val testOkTemplate = stringResource(R.string.ai_embedding_test_ok)
+    val testFailedTemplate = stringResource(R.string.ai_embedding_test_failed)
+    val fetchOkTemplate = stringResource(R.string.ai_embedding_fetch_ok)
+    val fetchEmpty = stringResource(R.string.ai_embedding_fetch_empty)
+    val fetchFailedTemplate = stringResource(R.string.ai_embedding_fetch_failed)
+    val fetchUnreachable = stringResource(R.string.ai_embedding_fetch_unreachable)
+    val fetchUnparsable = stringResource(R.string.ai_embedding_fetch_unparsable)
+    val fetchBlank = stringResource(R.string.ai_embedding_fetch_blank)
     val trimmedBase = baseUrl.trim().trimEnd('/')
     val trimmedModel = modelId.trim()
     val valid =
@@ -63,7 +89,7 @@ internal fun EmbeddingServiceDialog(
             )
         },
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text(
                 text = stringResource(R.string.ai_embedding_service_dialog_desc),
                 style = MaterialTheme.typography.bodySmall,
@@ -98,6 +124,89 @@ internal fun EmbeddingServiceDialog(
                     color = scheme.error,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextActionButton(
+                    text = stringResource(if (testing) R.string.ai_embedding_testing else R.string.ai_embedding_test),
+                    enabled = valid && !testing,
+                    onClick = {
+                        testing = true
+                        testText = null
+                        onTest(trimmedBase, trimmedModel) { outcome ->
+                            testing = false
+                            testOk = outcome is EmbeddingOutcome.Success
+                            testText =
+                                when (outcome) {
+                                    is EmbeddingOutcome.Success ->
+                                        String.format(Locale.getDefault(), testOkTemplate, outcome.dimension)
+                                    is EmbeddingOutcome.Failure ->
+                                        String.format(Locale.getDefault(), testFailedTemplate, outcome.message)
+                                }
+                        }
+                    },
+                )
+                TextActionButton(
+                    text = stringResource(if (fetching) R.string.ai_embedding_fetching else R.string.ai_embedding_fetch),
+                    enabled = trimmedBase.isNotBlank() && !fetching,
+                    onClick = {
+                        fetching = true
+                        fetchText = null
+                        fetchedModels = emptyList()
+                        onFetchModels(trimmedBase) { result ->
+                            fetching = false
+                            when (result) {
+                                is ModelFetchResult.Success -> {
+                                    val embeddingLike = result.models.filter { isEmbeddingModelId(it.id) }
+                                    val visible = (embeddingLike.ifEmpty { result.models }).map { it.id }
+                                    // 有些网关会列出上百个模型；弹窗只展示前 30 个，避免把设置页撑爆。
+                                    fetchedModels = visible.take(30)
+                                    fetchText =
+                                        if (visible.isEmpty()) {
+                                            fetchEmpty
+                                        } else {
+                                            String.format(Locale.getDefault(), fetchOkTemplate, visible.size)
+                                        }
+                                }
+                                is ModelFetchResult.HttpError ->
+                                    fetchText = String.format(Locale.getDefault(), fetchFailedTemplate, "HTTP ${result.code}")
+                                is ModelFetchResult.Unreachable ->
+                                    fetchText =
+                                        String.format(Locale.getDefault(), fetchFailedTemplate, result.detail ?: fetchUnreachable)
+                                ModelFetchResult.Unparsable ->
+                                    fetchText = String.format(Locale.getDefault(), fetchFailedTemplate, fetchUnparsable)
+                                ModelFetchResult.BlankUrl ->
+                                    fetchText = String.format(Locale.getDefault(), fetchFailedTemplate, fetchBlank)
+                            }
+                        }
+                    },
+                )
+            }
+            testText?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (testOk) scheme.primary else scheme.error,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            fetchText?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            if (fetchedModels.isNotEmpty()) {
+                fetchedModels.forEach { id ->
+                    TextActionButton(
+                        text = id,
+                        onClick = { modelId = id },
+                    )
+                }
             }
         }
     }

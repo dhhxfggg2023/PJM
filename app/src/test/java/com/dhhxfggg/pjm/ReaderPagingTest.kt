@@ -6,6 +6,7 @@ import com.dhhxfggg.pjm.domain.reader.BookFormat
 import com.dhhxfggg.pjm.ui.screen.ReaderFontFamily
 import com.dhhxfggg.pjm.ui.screen.TapTurnMode
 import com.dhhxfggg.pjm.ui.screen.detectHeadingIndices
+import com.dhhxfggg.pjm.ui.screen.firstSourceAtLeast
 import com.dhhxfggg.pjm.ui.screen.localWindowRange
 import com.dhhxfggg.pjm.ui.screen.readPageCache
 import com.dhhxfggg.pjm.ui.screen.writePageCache
@@ -20,6 +21,18 @@ import java.io.File
  * 页缓存往返、窗口计算与标题识别回归测试。
  */
 class ReaderPagingTest {
+    @Test
+    fun firstSourceAtLeastFindsLowerBoundInMonotonicMapping() {
+        val mapping = intArrayOf(0, 2, 2, 5, 9)
+        assertEquals(0, firstSourceAtLeast(mapping, 0))
+        assertEquals(1, firstSourceAtLeast(mapping, 1))
+        assertEquals(1, firstSourceAtLeast(mapping, 2))
+        assertEquals(3, firstSourceAtLeast(mapping, 3))
+        assertEquals(4, firstSourceAtLeast(mapping, 9))
+        assertEquals(-1, firstSourceAtLeast(mapping, 10))
+        assertEquals(-1, firstSourceAtLeast(intArrayOf(), 1))
+    }
+
     @Test
     fun pageCacheRoundTripsSplitMapping() {
         val file = File.createTempFile("pjm-pagecache-", ".pag")

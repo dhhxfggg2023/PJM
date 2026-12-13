@@ -306,6 +306,7 @@ class ChatService
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
         ): ChatResult {
+            if (providerRegistry.providers().isEmpty()) AiStartupGate.awaitReady()
             val messages = chatDao.messages(sessionId)
             val target =
                 messages.firstOrNull { it.id == messageId }
@@ -393,6 +394,7 @@ class ChatService
             onReset: () -> Unit = {},
             onUserMessageStored: suspend (String, Long) -> Unit = { _, _ -> },
         ): ChatResult {
+            if (providerRegistry.providers().isEmpty()) AiStartupGate.awaitReady()
             val now = System.currentTimeMillis()
             // 本地附件先落盘再写行：先写行后落盘的话，落盘失败会留下一条指向不存在文件的记录，
             // 界面每次渲染都要处理一次「读不出来」。

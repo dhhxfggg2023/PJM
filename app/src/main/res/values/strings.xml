@@ -365,6 +365,18 @@
     <string name="ai_embedding_service_invalid">服务地址要以 http:// 或 https:// 开头</string>
     <string name="ai_embedding_service_save">保存</string>
     <string name="ai_embedding_key_desc">Key 只保存在本机 AndroidKeyStore；向量请求只使用这一份，不读取对话模型的 Key。</string>
+    <string name="ai_embedding_test">测试连接</string>
+    <string name="ai_embedding_testing">正在测试…</string>
+    <string name="ai_embedding_test_ok">连接成功 · 返回 %1$d 维向量</string>
+    <string name="ai_embedding_test_failed">连接失败：%1$s</string>
+    <string name="ai_embedding_fetch">拉取模型</string>
+    <string name="ai_embedding_fetching">正在拉取…</string>
+    <string name="ai_embedding_fetch_ok">拉到 %1$d 个模型，点击填入</string>
+    <string name="ai_embedding_fetch_empty">服务没有返回模型，手动填模型名</string>
+    <string name="ai_embedding_fetch_failed">拉取失败：%1$s</string>
+    <string name="ai_embedding_fetch_unreachable">连不上服务</string>
+    <string name="ai_embedding_fetch_unparsable">返回的不是模型列表</string>
+    <string name="ai_embedding_fetch_blank">先填服务地址</string>
     <string name="ai_model_badge_embedding">向量</string>
     <string name="ai_providers_embedding_hint">带「向量」标记的是嵌入模型，只用于语义检索；设为当前聊天模型会调用失败。语义检索在「AI 助手 → 向量服务」里独立配置。</string>
     <string name="ai_backup_share_title">分享备份包</string>
@@ -1110,6 +1122,7 @@
     <string name="ai_providers_detected">共 %1$d 个模型</string>
     <!-- 识别失败时显示的 %1$d 个模型来自**预设出厂值**，不是服务端识别结果 -->
     <string name="ai_providers_preset_models">%1$d 个模型来自预设，尚未从服务端确认</string>
+    <string name="ai_providers_waiting_for_key">先填 API Key，保存后自动识别模型</string>
     <string name="ai_providers_detecting">正在识别可用模型…</string>
     <string name="ai_providers_detect_failed">没能识别模型，请检查地址或 Key</string>
     <string name="ai_providers_retry_detect">重新识别</string>

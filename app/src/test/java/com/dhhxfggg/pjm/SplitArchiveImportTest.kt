@@ -2,11 +2,13 @@ package com.dhhxfggg.pjm
 
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -18,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -37,16 +40,31 @@ import java.util.zip.ZipOutputStream
 class SplitArchiveImportTest {
     private lateinit var context: Context
     private lateinit var db: AppDatabase
+    private lateinit var tempRoot: File
 
     @Before
     fun setUp() {
-        context = ApplicationProvider.getApplicationContext()
+        val base: Context = ApplicationProvider.getApplicationContext()
+        // 资源柜写在 filesDir 下，而 Robolectric 全量跑时 Application 目录可能被别的用例
+        // 或后台任务碰到。给这个类一个独立的临时根目录，避免「能导的照导」随机变 1 条。
+        tempRoot = Files.createTempDirectory("pjm-split-import-").toFile()
+        val files = File(tempRoot, "files").apply { mkdirs() }
+        val cache = File(tempRoot, "cache").apply { mkdirs() }
+        context =
+            object : ContextWrapper(base) {
+                override fun getFilesDir(): File = files
+
+                override fun getCacheDir(): File = cache
+            }
+        CabinetTasks.resetForTest()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
     }
 
     @After
     fun tearDown() {
         db.close()
+        CabinetTasks.resetForTest()
+        tempRoot.deleteRecursively()
     }
 
     private fun buildZip(entries: Map<String, String>): ByteArray {

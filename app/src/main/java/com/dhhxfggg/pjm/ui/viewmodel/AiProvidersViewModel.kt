@@ -19,11 +19,13 @@ import com.dhhxfggg.pjm.domain.ai.isChatModelId
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
 
@@ -69,14 +71,18 @@ class AiProvidersViewModel
         private suspend fun refreshNow() {
             val profiles = providerStore.load()
             val activeId = providerStore.loadActiveId()
+            // hasKeyForProfile 会解密 AndroidKeyStore；档案多时不能放在主线程扫一遍。
+            val hasKeyOf =
+                withContext(Dispatchers.IO) {
+                    profiles.associate { profile ->
+                        profile.id to AiCredentialStore.hasKeyForProfile(context.applicationContext, profile.id)
+                    }
+                }
             _state.update {
                 it.copy(
                     profiles = profiles,
                     activeId = activeId,
-                    hasKeyOf =
-                        profiles.associate { profile ->
-                            profile.id to AiCredentialStore.hasKeyForProfile(context.applicationContext, profile.id)
-                        },
+                    hasKeyOf = hasKeyOf,
                     loaded = true,
                 )
             }
@@ -143,7 +149,10 @@ class AiProvidersViewModel
                 // 闪一下列表，用户会以为「选完就退回去了」。
                 refreshNow()
                 onCreated(profile.id)
-                if (profile.baseUrl.isNotBlank()) {
+                // 需要 Key 的新档案刚刚创建，Key 必然为空。此时先不拉 /models：
+                // 请求只会 401，详情页还会先显示一次「识别失败」，用户却还没机会填 Key。
+                // 保存 Key 时 saveApiKey() 会重新识别，那一次才是有效的。
+                if (profile.baseUrl.isNotBlank() && !preset.requiresApiKey) {
                     detectModels(profile, applyToStore = true)
                 }
             }

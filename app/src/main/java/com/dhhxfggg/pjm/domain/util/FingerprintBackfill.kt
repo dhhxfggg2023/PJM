@@ -48,6 +48,9 @@ object FingerprintBackfill {
     /** 启动后延迟，让首屏与缩略图任务先跑 */
     private const val INITIAL_DELAY_MS = 8_000L
 
+    /** 本轮失败路径上限：坏库/大量已删文件时不能让集合无限增长 */
+    private const val MAX_FAILED_PATHS = 512
+
     /**
      * 进程内单飞标志。
      *
@@ -113,6 +116,11 @@ object FingerprintBackfill {
             }
             val filled = fillBatch(context, fileDao, batch, failed)
             total += filled
+            if (failed.size >= MAX_FAILED_PATHS) {
+                PjmLogger.i(TAG, "本轮失败条目达到上限（${failed.size}），剩余留待下次启动")
+                onFinished(total)
+                return
+            }
             if (filled == 0) {
                 // 这一批一条都没补上：剩下的多半是「磁盘上已经没有」的条目。
                 // 继续转只会每 3 秒重读同一批（旧实现就是这样无限空转的），本轮收工，

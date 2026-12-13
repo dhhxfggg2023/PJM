@@ -66,8 +66,17 @@ class DiscoveryQueue(
 
     /**
      * 本次会话已经交出过的路径（进程内；重建时由浏览历史播种）。
+     *
+     * 用 10k 上限的 LRU 而不是无界 HashSet：浏览历史本身是**持久化的唯一真相**，
+     * 这里只补「已交出但还没来得及写历史」的窗口；几十万条全部塞进内存没有意义。
+     * 被逐出的旧路径仍在 view_history 里，下一次补队照样会被 DAO 过滤掉。
      */
-    private val servedThisSession = HashSet<String>()
+    private val servedThisSession: MutableSet<String> =
+        java.util.Collections.newSetFromMap(
+            object : LinkedHashMap<String, Boolean>(16, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > MAX_SERVED_PATHS
+            },
+        )
 
     /**
      * 本轮里「不可用」的路径（磁盘上已删 / 时长无效 / 0 字节）。
@@ -119,6 +128,11 @@ class DiscoveryQueue(
      */
     var roundRestarts: Int = 0
         private set
+
+    private companion object {
+        /** 本次会话去重集合上限；持久化浏览历史才是完整记录 */
+        const val MAX_SERVED_PATHS = 10_000
+    }
 
     /**
      * 用持久化历史播种「本次会话交出过什么」，由调用方在 ViewModel 构造时调用一次。

@@ -32,6 +32,9 @@ object CabinetScanner {
     /** 回写 contentHash 的批量大小：逐条写入会让数万文件产生同等数量的事务与写锁 */
     private const val HASH_FLUSH_BATCH = 500
 
+    /** 单次 IN 查询的最大 key 数：SQLite 变量上限因版本而异，400 足够保守 */
+    private const val QUERY_CHUNK = 400
+
     /** 完整性校验的键集分页大小：一页实体常驻内存，几百条在「占用可控」与「查询次数」之间取平衡 */
     private const val INTEGRITY_PAGE_SIZE = 400
 
@@ -240,71 +243,51 @@ object CabinetScanner {
         onProgress: (Float) -> Unit,
     ): List<DuplicateGroup> =
         withContext(CabinetManager.PjmDispatchers.IO) {
-            // 用可变副本就地回写算出的 hash，避免末尾再全库读取一次：
-            // 数万行时两遍全库读取纯属浪费，且两次读取之间还可能出现
-            // 「刚写入又被并发替换覆盖」的窗口
-            // 全库读入内存必须改成**按分类分批**（#66）：
-            // 一次 getAllFiles().first() 把整个库的实体读进内存，
-            // 数万条时峰值可达数十 MB（每条含多个 String 字段）。
-            // 逐分类取：峰值降到「单分类旧行 + 当前分类的新行」。
-            val allFiles = mutableListOf<FileEntity>()
-            CabinetManager.CATEGORIES.forEach { cat ->
-                currentCoroutineContext().ensureActive()
-                allFiles.addAll(fileDao.getFilesByCategoryOnce(cat))
+            // 先让 SQL 只聚合出「至少出现两次」的 size / MD5 / 感知指纹，再按这些 key
+            // 取回候选实体。旧实现把全库实体读进 allFiles，再建三份计数 map 过滤候选；
+            // 数万条时峰值是「全库实体 + 三份 map」，而真正的重复候选通常少得多。
+            // 这里仍保留三类候选来源，语义与旧实现一致：
+            //  1) 同大小（内容相同必然同大小）；
+            //  2) 同 MD5（库里可能存着过期指纹，必须重新核对）；
+            //  3) 同感知指纹（覆盖大小不同、重封装过的视频）。
+            val duplicateSizes = fileDao.getDuplicateSizes()
+            currentCoroutineContext().ensureActive()
+            val duplicateHashes = fileDao.getDuplicateContentHashes()
+            currentCoroutineContext().ensureActive()
+            val duplicatePerceptual = fileDao.getDuplicatePerceptualHashes()
+            if (duplicateSizes.isEmpty() && duplicateHashes.isEmpty() && duplicatePerceptual.isEmpty()) {
+                return@withContext emptyList()
             }
+            val candidateById = LinkedHashMap<Long, FileEntity>()
+            duplicateSizes.chunked(QUERY_CHUNK).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                fileDao.getFilesBySizes(chunk).forEach { candidateById[it.id] = it }
+            }
+            duplicateHashes.chunked(QUERY_CHUNK).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                fileDao.getFilesByContentHashes(chunk).forEach { candidateById[it.id] = it }
+            }
+            duplicatePerceptual.chunked(QUERY_CHUNK).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                fileDao.getFilesByPerceptualHashes(chunk).forEach { candidateById[it.id] = it }
+            }
+            val allFiles = candidateById.values.toMutableList()
             // 预先建 path 到下标映射：回写 hash 时 O(1) 定位，
             // 在大库上用 indexOfFirst 会退化成 O(n²)
             val indexByPath = HashMap<String, Int>(allFiles.size * 2)
             allFiles.forEachIndexed { i, e -> indexByPath[e.relativePath] = i }
-            // 本轮要亲自核对指纹的候选行，两类来源：
-            // 1) **与别的行同大小** —— 内容相同则大小必然相同，
-            //    所以「同大小」这一类覆盖了全部真正的重复（内容不同但大小相同的行会被核对后排除）。
-            // 2) **与别的行存着同一份指纹** —— 库里那份指纹可能已经过期
-            //    （文件在磁盘上被改写、或指纹来自别的写入方），
-            //    两个互不相干的文件可能因此被分进同一组并被预勾选删除。
-            //    这一类必须重算一次才能确认它们到底是不是重复；
-            //    它也是唯一能覆盖「感知指纹相同但大小不同」（重封装视频）的口径。
-            //
-            // 两个口径都要：只按同大小挑会漏掉第 2 类（尤其是大小不同的重复视频），
-            // 只按「有指纹」挑则会让一轮查重把全库重算一遍 MD5（全库读盘），
-            // 代价与「每次查重都全量重算」等价。
-            val sizeCounts =
-                allFiles
-                    .groupingBy { it.size }
-                    .eachCount()
-            val hashCounts =
-                allFiles
-                    .mapNotNull { it.contentHash }
-                    .groupingBy { it }
-                    .eachCount()
-            // 感知指纹单独统计：它与 MD5 分属两列，混在一起统计会让「MD5 与视频指纹撞值」
-            // 这种不可能发生的事影响候选选取
-            val perceptualCounts =
-                allFiles
-                    .mapNotNull { it.perceptualHash }
-                    .groupingBy { it }
-                    .eachCount()
-            val candidates =
-                allFiles.filter { e ->
-                    val sharedBySize = (sizeCounts[e.size] ?: 0) > 1
-                    val storedHash = e.contentHash
-                    val sharedByHash = storedHash != null && (hashCounts[storedHash] ?: 0) > 1
-                    val storedFp = e.perceptualHash
-                    val sharedByFp = storedFp != null && (perceptualCounts[storedFp] ?: 0) > 1
-                    sharedBySize || sharedByHash || sharedByFp
-                }
             // 没有候选就没有任何行需要核对，本轮直接结束：
             // 顺带避开「除以 0 个候选」算出 NaN 进度
-            if (candidates.isEmpty()) return@withContext emptyList()
+            if (allFiles.isEmpty()) return@withContext emptyList()
             // 攒够一批再落库：逐条写入会让数万文件产生同等数量的事务与写锁
             val pendingHashes = ArrayList<FileEntity>()
             // 本轮亲自核对过指纹的行（按 relativePath 记录）。
             // 只有这些行才允许进入末尾的重复分组：库里存着的哈希可能来自上一轮、
             // 来自别的写入方，或对应的内容早已在磁盘上变了。
             val verifiedPaths = HashSet<String>()
-            candidates.forEachIndexed { i, entity ->
+            allFiles.forEachIndexed { i, entity ->
                 if (CabinetManager.isTaskCancelled(CabinetManager.TASK_DUPLICATES)) throw CancellationException("精确查重已取消")
-                onProgress(i.toFloat() / candidates.size)
+                onProgress(i.toFloat() / allFiles.size)
                 val file = CabinetManager.getFileFromEntity(context, entity)
                 // **算哈希之前**先取样一次 size/mtime：这是「算哈希期间文件有没有被改写」的
                 // 唯一有效防线。算完之后才取 actualSize、再立刻拿 file.length()

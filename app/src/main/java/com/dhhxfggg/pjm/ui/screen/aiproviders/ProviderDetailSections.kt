@@ -313,6 +313,7 @@ private fun ModelsSection(
     // 不需要 Key 的服务（本机 Ollama / LM Studio）不适用这条。
     val requiresKey = AiProviderPresets.byId(profile.presetId)?.requiresApiKey ?: true
     val modelsVerified = hasKey || !requiresKey
+    val waitingForKey = requiresKey && !hasKey && !isDetecting
 
     // 只默认展开当前模型；其余收在「查看全部 N 个模型」后面。
     //
@@ -333,6 +334,7 @@ private fun ModelsSection(
                     text =
                         when {
                             isDetecting -> stringResource(R.string.ai_providers_detecting)
+                            waitingForKey -> stringResource(R.string.ai_providers_waiting_for_key)
                             // 这个数量是不是**服务端识别**来的？
                             //
                             // 判据用 `requiresKey && !hasKey` 而不是「上次识别失败过」：
@@ -348,8 +350,10 @@ private fun ModelsSection(
                         },
                     style = MaterialTheme.typography.labelSmall,
                     color =
-                        if (!isDetecting && (detectFailure != null || !modelsVerified)) {
+                        if (!isDetecting && detectFailure != null) {
                             scheme.error
+                        } else if (waitingForKey) {
+                            scheme.primary
                         } else {
                             scheme.onSurfaceVariant.copy(alpha = 0.8f)
                         },
@@ -371,7 +375,7 @@ private fun ModelsSection(
                             ),
                         icon = iconPack.actionListPlus,
                         onClick = onDetect,
-                        enabled = profile.baseUrl.isNotBlank(),
+                        enabled = profile.baseUrl.isNotBlank() && !waitingForKey,
                     )
                 }
             }

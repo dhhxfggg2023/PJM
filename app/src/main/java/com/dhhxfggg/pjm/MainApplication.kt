@@ -23,6 +23,7 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.debug.DebugChatSimEntry
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
+import com.dhhxfggg.pjm.domain.ai.AiStartupGate
 import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
@@ -217,34 +218,33 @@ class MainApplication :
                 .onFailure { e -> PjmLogger.w("MainApplication", "Shizuku 初始化失败: ${e.message}") }
         }
 
-        // 注册远端 AI 提供方：注册表是运行期选提供方的唯一入口，
-        // 界面（走 AiEngine）与聊天编排（走注册表）看到的是同一份判断。
-        // 注册失败不影响 App 其余功能 —— AI 只是可选能力。
-        runCatching {
-            val entry = EntryPointAccessors.fromApplication(this, MainAppEntryPoint::class.java)
-            entry.aiProviderRegistry().register(entry.remoteAiProvider())
-        }.onFailure { e -> PjmLogger.w("MainApplication", "AI 提供方注册失败（AI 功能不可用）: ${e.message}") }
-
-        // 把能力包装进注册表。必须早于任何一次对话 —— 聊天装配请求时会枚举能力清单，
-        // 注册表为空的那一刻发出去的请求是一个「没有任何工具」的请求。
-        //
-        // 放在 AI 提供方注册之后：两者互相独立，但同属「启动时装配」这一件事，
-        // 读代码的人应该在一处看到全部装配动作。
-        runCatching {
-            val failed =
-                EntryPointAccessors
-                    .fromApplication(this, MainAppEntryPoint::class.java)
-                    .capabilityBootstrap()
-                    .install()
-            // 能力缺失是「AI 莫名不会做某件事」的成因，只写日志用户永远看不见。
-            // 用应用内提示条告诉他一次 —— 这不是错误弹窗，是让静默失效变得可见。
-            if (failed.isNotEmpty()) {
-                AppNoticeBus.warning(
-                    title = getString(R.string.toast_capability_partial),
-                    detail = failed.joinToString("、"),
-                )
+        // AI provider 与能力包装配原本在 onCreate 主线程同步跑：EntryPointAccessors
+        // 会实例化整段 Hilt 图（Room / DataStore / 工具包），是首帧前最大的同步块之一。
+        // 现在挪到后台，并用 AiStartupGate 保证「聊天开始前注册表已装配」：
+        // ChatService / AiProviderRegistry 会 awaitReady()，而不是让用户发出空工具请求。
+        AiStartupGate.arm()
+        applicationScope.launch(Dispatchers.Default) {
+            try {
+                val entry = EntryPointAccessors.fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
+                // 注册远端 AI 提供方：注册表是运行期选提供方的唯一入口，
+                // 界面（走 AiEngine）与聊天编排（走注册表）看到的是同一份判断。
+                entry.aiProviderRegistry().register(entry.remoteAiProvider())
+                // 能力包必须早于任何一次对话：聊天装配请求时会枚举能力清单。
+                val failed = entry.capabilityBootstrap().install()
+                if (failed.isNotEmpty()) {
+                    AppNoticeBus.warning(
+                        title = getString(R.string.toast_capability_partial),
+                        detail = failed.joinToString("、"),
+                    )
+                }
+            } catch (e: Throwable) {
+                // 注册失败不影响 App 其余功能 —— AI 只是可选能力。
+                PjmLogger.w("MainApplication", "AI 启动装配失败（AI 功能不可用）: ${e.message}", e)
+            } finally {
+                // 即使失败也放行：聊天应报「AI 不可用」，而不是永远等闸门。
+                AiStartupGate.markReady()
             }
-        }.onFailure { e -> PjmLogger.w("MainApplication", "能力包装配失败（AI 没有可用工具）: ${e.message}") }
+        }
 
         // 调试版：首次启动写入一段覆盖全部消息形态的模拟对话（release 变体是空实现）。
         // 放在能力包装配之后：它要往数据库写附件行，而那些行引用的库内文件
@@ -258,14 +258,15 @@ class MainApplication :
             }
         }
 
-        // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）
-        try {
-            EntryPointAccessors
-                .fromApplication(this, MainAppEntryPoint::class.java)
-                .thumbnailSyncManager()
-                .scheduleSync(initialDelayMs = 3000)
-        } catch (e: Exception) {
-            PjmLogger.w("MainApplication", "ThumbnailSyncManager 初始化失败: ${e.message}")
+        // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）。
+        // EntryPointAccessors 会实例化 Hilt 图，挪到后台；scheduleSync 自己会再延迟。
+        applicationScope.launch(Dispatchers.Default) {
+            runCatching {
+                EntryPointAccessors
+                    .fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
+                    .thumbnailSyncManager()
+                    .scheduleSync(initialDelayMs = 3000)
+            }.onFailure { e -> PjmLogger.w("MainApplication", "ThumbnailSyncManager 初始化失败: ${e.message}") }
         }
 
         PjmLogger.i("MainApplication", "PJM 应用引擎已启动，兼容层支持: $IS_SEVEN_ZIP_ENABLED")

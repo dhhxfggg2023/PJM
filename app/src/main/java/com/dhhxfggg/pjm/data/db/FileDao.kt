@@ -322,6 +322,36 @@ interface FileDao {
     @Query("SELECT size FROM files WHERE category = :category")
     suspend fun getSizesByCategory(category: String): List<Long>
 
+    /** 只返回「至少出现两次」的大小，供查重先缩小候选集，避免把全库实体读进内存 */
+    @Query("SELECT size FROM files GROUP BY size HAVING COUNT(*) > 1")
+    suspend fun getDuplicateSizes(): List<Long>
+
+    /** 只返回「至少出现两次」的 MD5 */
+    @Query(
+        "SELECT contentHash FROM files WHERE contentHash IS NOT NULL " +
+            "GROUP BY contentHash HAVING COUNT(*) > 1",
+    )
+    suspend fun getDuplicateContentHashes(): List<String>
+
+    /** 只返回「至少出现两次」的感知指纹（视频） */
+    @Query(
+        "SELECT perceptualHash FROM files WHERE perceptualHash IS NOT NULL " +
+            "GROUP BY perceptualHash HAVING COUNT(*) > 1",
+    )
+    suspend fun getDuplicatePerceptualHashes(): List<String>
+
+    /** 按大小批量取候选实体；调用方负责分块，避免 SQLite 变量数上限 */
+    @Query("SELECT * FROM files WHERE size IN (:sizes)")
+    suspend fun getFilesBySizes(sizes: List<Long>): List<FileEntity>
+
+    /** 按 MD5 批量取候选实体；调用方负责分块 */
+    @Query("SELECT * FROM files WHERE contentHash IN (:hashes)")
+    suspend fun getFilesByContentHashes(hashes: List<String>): List<FileEntity>
+
+    /** 按感知指纹批量取候选实体；调用方负责分块 */
+    @Query("SELECT * FROM files WHERE perceptualHash IN (:hashes)")
+    suspend fun getFilesByPerceptualHashes(hashes: List<String>): List<FileEntity>
+
     /** 分类内文件数，随机抽取按它计算 offset 上界与均匀分布 */
     @Query("SELECT COUNT(*) FROM files WHERE category = :category")
     suspend fun getCountByCategory(category: String): Int

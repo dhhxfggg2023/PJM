@@ -229,4 +229,19 @@ object CabinetTasks {
     fun notifyResult(result: OperationResult) {
         _operationResults.tryEmit(result)
     }
+
+    /**
+     * 测试专用：清空进程级任务状态。
+     *
+     * 这些状态是 object 单例，Robolectric 全量跑时不会随单个测试的 Context 重建；
+     * 上一个用例留下的取消标志或 active 占位会让下一个用例的入库随机少一条。
+     */
+    internal fun resetForTest() {
+        autoClearJobs.values.forEach { it.cancel() }
+        autoClearJobs.clear()
+        runningJobs.clear()
+        cancelFlags.clear()
+        activeTaskIds.clear()
+        _activeTasks.value = emptyList()
+    }
 }

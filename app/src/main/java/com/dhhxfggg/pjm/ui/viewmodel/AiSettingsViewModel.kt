@@ -3,15 +3,20 @@ package com.dhhxfggg.pjm.ui.viewmodel
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhhxfggg.pjm.domain.ai.AiModelCatalog
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.ai.AiStartupGate
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.backup.AiPackageIo
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelSettings
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelStore
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingClient
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingCredentialStore
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingOutcome
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettings
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettingsStore
 import com.dhhxfggg.pjm.domain.ai.embedding.SemanticBuildResult
@@ -143,6 +148,8 @@ class AiSettingsViewModel
         private val digestStore: SessionDigestStore,
         private val embeddingStore: EmbeddingSettingsStore,
         private val semanticRetrieval: SemanticRetrieval,
+        private val embeddingClient: EmbeddingClient,
+        private val modelCatalog: AiModelCatalog,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -272,18 +279,22 @@ class AiSettingsViewModel
          * 但那一刻 App 正在重启）。所以这里不做订阅，进页面重读一次即可。
          */
         private fun refreshTools() {
-            val rows =
-                toolRegistry.entries().map { registered ->
-                    ToolRow(
-                        packId = registered.packId,
-                        name = registered.tool.name,
-                        actionClass = registered.tool.actionClass,
+            viewModelScope.launch {
+                // 真实 App 里能力包装配已挪到后台；先等闸门，避免设置页短暂显示空清单。
+                AiStartupGate.awaitReady()
+                val rows =
+                    toolRegistry.entries().map { registered ->
+                        ToolRow(
+                            packId = registered.packId,
+                            name = registered.tool.name,
+                            actionClass = registered.tool.actionClass,
+                        )
+                    }
+                _state.update { state ->
+                    state.copy(
+                        tools = rows.map { it.copy(disabled = it.name in state.disabledTools) },
                     )
                 }
-            _state.update { state ->
-                state.copy(
-                    tools = rows.map { it.copy(disabled = it.name in state.disabledTools) },
-                )
             }
         }
 
@@ -614,6 +625,32 @@ class AiSettingsViewModel
             viewModelScope.launch {
                 EmbeddingCredentialStore.clear(appContext)
                 _state.update { it.copy(embeddingHasKey = false) }
+            }
+        }
+
+        /**
+         * 用一条最小输入验证向量服务地址、模型和 Key。
+         *
+         * 只发一条短文本；成功返回维度，失败返回 HTTP / 网络原因。
+         * 它不写索引，也不改变任何配置，纯粹是「填完先试一下」。
+         */
+        fun testEmbeddingService(
+            baseUrl: String,
+            modelId: String,
+            onDone: (EmbeddingOutcome) -> Unit,
+        ) {
+            viewModelScope.launch {
+                onDone(embeddingClient.embed(baseUrl.trim(), modelId.trim(), listOf("PJM embedding test")))
+            }
+        }
+
+        /** 从 /models 拉模型名；Key 用独立的向量槽位，不读聊天档案 */
+        fun fetchEmbeddingModels(
+            baseUrl: String,
+            onDone: (ModelFetchResult) -> Unit,
+        ) {
+            viewModelScope.launch {
+                onDone(modelCatalog.fetch(baseUrl.trim(), EmbeddingCredentialStore.load(appContext)))
             }
         }
 

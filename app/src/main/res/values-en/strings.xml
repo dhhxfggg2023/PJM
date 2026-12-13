@@ -342,6 +342,18 @@
     <string name="ai_embedding_service_invalid">The service URL must start with http:// or https://.</string>
     <string name="ai_embedding_service_save">Save</string>
     <string name="ai_embedding_key_desc">The key is stored only in the local AndroidKeyStore; embedding requests use this key and never read the chat model key.</string>
+    <string name="ai_embedding_test">Test connection</string>
+    <string name="ai_embedding_testing">Testing…</string>
+    <string name="ai_embedding_test_ok">Connected · %1$d-dimensional vector returned</string>
+    <string name="ai_embedding_test_failed">Connection failed: %1$s</string>
+    <string name="ai_embedding_fetch">Fetch models</string>
+    <string name="ai_embedding_fetching">Fetching…</string>
+    <string name="ai_embedding_fetch_ok">%1$d models found; tap one to fill it</string>
+    <string name="ai_embedding_fetch_empty">The service returned no models; enter a model name manually</string>
+    <string name="ai_embedding_fetch_failed">Fetch failed: %1$s</string>
+    <string name="ai_embedding_fetch_unreachable">service unreachable</string>
+    <string name="ai_embedding_fetch_unparsable">response is not a model list</string>
+    <string name="ai_embedding_fetch_blank">enter the service URL first</string>
     <string name="ai_model_badge_embedding">Embedding</string>
     <string name="ai_providers_embedding_hint">Models tagged Embedding are for semantic search only; selecting one as the chat model will fail. Configure semantic search separately under AI assistant → Embedding service.</string>
     <string name="ai_backup_share_title">Share backup pack</string>
@@ -1099,6 +1111,7 @@
     <string name="ai_providers_test_fail">Cannot connect</string>
     <string name="ai_providers_detected">%1$d models</string>
     <string name="ai_providers_preset_models">%1$d models from the preset — not confirmed by the server yet</string>
+    <string name="ai_providers_waiting_for_key">Add an API key; models are detected after saving</string>
     <string name="ai_providers_detecting">Detecting available models…</string>
     <string name="ai_providers_detect_failed">Could not detect models — check the URL or key</string>
     <string name="ai_providers_retry_detect">Detect again</string>

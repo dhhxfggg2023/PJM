@@ -190,6 +190,8 @@ internal fun AiEmbeddingSettings(
                 viewModel.saveEmbeddingSettings(settings.copy(baseUrl = baseUrl, modelId = modelId))
             },
             onDismiss = { showServiceDialog = false },
+            onTest = { baseUrl, modelId, done -> viewModel.testEmbeddingService(baseUrl, modelId, done) },
+            onFetchModels = { baseUrl, done -> viewModel.fetchEmbeddingModels(baseUrl, done) },
         )
     }
 

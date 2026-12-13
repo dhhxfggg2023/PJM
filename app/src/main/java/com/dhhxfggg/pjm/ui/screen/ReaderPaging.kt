@@ -243,6 +243,24 @@ internal fun paragraphToPage(
     paragraphIndex: Int,
 ): Int = Paginator.pageOf(starts, paragraphIndex)
 
+/**
+ * 在单调递增的「显示页 → 源段落」映射里找第一个 >= target 的下标。
+ *
+ * 源段落在整本书里是单调的，所以可以二分；找不到返回 -1。
+ */
+internal fun firstSourceAtLeast(
+    sourceOfDisplay: IntArray,
+    target: Int,
+): Int {
+    var low = 0
+    var high = sourceOfDisplay.size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (sourceOfDisplay[mid] < target) low = mid + 1 else high = mid
+    }
+    return if (low < sourceOfDisplay.size) low else -1
+}
+
 internal fun percentOf(
     page: Int,
     total: Int,

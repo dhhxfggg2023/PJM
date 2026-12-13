@@ -79,6 +79,9 @@ class AiProviderRegistry
          * 只返回 null 的话界面只能说「AI 不可用」，用户无从下手。
          */
         suspend fun select(): Selection {
+            // 真实 App 启动时 provider 注册已挪到后台；注册表为空才需要等。
+            // 测试通常自己注册好 provider，因此会立即返回。
+            if (providers().isEmpty()) AiStartupGate.awaitReady()
             val list = providers()
             if (list.isEmpty()) {
                 return Selection(

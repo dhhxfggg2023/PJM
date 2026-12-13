@@ -242,7 +242,7 @@ fun ReaderScreen(
     }
 
     val displayIndexOfIn: (PaginatedLayout, Int) -> Int = { active, source ->
-        val idx = active.sourceOfDisplay.indexOfFirst { it >= source }
+        val idx = firstSourceAtLeast(active.sourceOfDisplay, source)
         if (idx >= 0) idx else active.displayParagraphs.lastIndex.coerceAtLeast(0)
     }
 

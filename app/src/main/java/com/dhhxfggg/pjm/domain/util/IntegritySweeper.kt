@@ -3,12 +3,17 @@ package com.dhhxfggg.pjm.domain.util
 import android.content.Context
 import com.dhhxfggg.pjm.data.db.FileDao
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -41,6 +46,9 @@ object IntegritySweeper {
     private const val KEY_CURSOR = "cursor_path"
     private const val KEY_TOTAL_BAD = "total_bad"
     private const val KEY_LAST_SUMMARY = "last_summary"
+
+    /** 单批内最多同时读几个文件算 MD5；3 路是吞吐与「别抢用户 IO」的折中 */
+    private const val HASH_CONCURRENCY = 3
 
     /** 每轮抽查的文件数：约 1GB 读取量，数秒完成，全库约 45 轮走完一圈 */
     const val BATCH_SIZE = 500
@@ -175,33 +183,24 @@ object IntegritySweeper {
                 var noFingerprint = 0
                 val problems = mutableListOf<String>()
 
-                batch.forEach { entity ->
-                    val file = CabinetManager.getFileFromEntity(context, entity)
-                    if (!file.exists()) {
-                        missing++
-                        problems += "${entity.name} ｜ 文件已丢失"
-                        return@forEach
+                // 一批 500 个文件串行算 MD5 会让后台抽查拖到分钟级；用 3 路有界并发。
+                // 不能再高：抽查是「低优先级、别和用户抢 IO」的任务，读盘并发拉满反而更糟。
+                val permits = Semaphore(HASH_CONCURRENCY)
+                val results =
+                    coroutineScope {
+                        batch
+                            .map { entity ->
+                                async {
+                                    permits.withPermit { checkOne(context, entity) }
+                                }
+                            }.awaitAll()
                     }
-                    if (isHashComparable(entity.contentHash)) {
-                        val actual = CabinetScanner.calculateHash(file)
-                        when {
-                            // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
-                            // 直接与已存哈希比较恒为不相等，会把健康文件误报为已损坏
-                            actual == null -> {
-                                skipped++
-                                PjmLogger.w("IntegritySweeper", "跳过 ${entity.name}：读取失败，无法计算哈希")
-                            }
-                            actual != entity.contentHash -> {
-                                corrupted++
-                                problems += "${entity.name} ｜ 内容不一致（可能已损坏）"
-                            }
-                        }
-                    } else {
-                        // 没有可比的指纹（contentHash 为 null）：本轮没有对它做任何结论，
-                        // 不能计入「已抽查」。视频若有感知指纹也算「未按字节校验」——
-                        // 感知指纹只证明内容特征相似，不证明一字节没坏。
-                        noFingerprint++
-                    }
+                results.forEach { result ->
+                    if (result.missing) missing++
+                    if (result.skipped) skipped++
+                    if (result.corrupted) corrupted++
+                    if (result.noFingerprint) noFingerprint++
+                    result.problem?.let { problems += it }
                 }
                 // 真正比对过的数量 = 本批 − 丢失 − 无指纹
                 val actuallyChecked = batch.size - missing - noFingerprint
@@ -235,6 +234,42 @@ object IntegritySweeper {
                 Report(batch.size, missing, corrupted, totalBad, wrapped, problems, skipped, noFingerprint)
             }
         }
+
+    /** 单个文件的抽查结论；用数据类而不是回调，避免并发时多个线程同时改局部计数 */
+    private data class CheckResult(
+        val missing: Boolean = false,
+        val corrupted: Boolean = false,
+        val skipped: Boolean = false,
+        val noFingerprint: Boolean = false,
+        val problem: String? = null,
+    )
+
+    private suspend fun checkOne(
+        context: Context,
+        entity: com.dhhxfggg.pjm.data.model.FileEntity,
+    ): CheckResult {
+        val file = CabinetManager.getFileFromEntity(context, entity)
+        if (!file.exists()) {
+            return CheckResult(missing = true, problem = "${entity.name} ｜ 文件已丢失")
+        }
+        if (!isHashComparable(entity.contentHash)) {
+            // 没有可比的指纹：本轮没有对它做任何结论，不能计入「已抽查」。
+            return CheckResult(noFingerprint = true)
+        }
+        val actual = CabinetScanner.calculateHash(file)
+        return when {
+            // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
+            // 直接与已存哈希比较恒为不相等，会把健康文件误报为已损坏。
+            actual == null -> {
+                PjmLogger.w("IntegritySweeper", "跳过 ${entity.name}：读取失败，无法计算哈希")
+                CheckResult(skipped = true)
+            }
+            actual != entity.contentHash -> {
+                CheckResult(corrupted = true, problem = "${entity.name} ｜ 内容不一致（可能已损坏）")
+            }
+            else -> CheckResult()
+        }
+    }
 
     /** 上次抽查的可读摘要（供设置页展示），没有则返回 null */
     fun lastSummary(context: Context): String? {
