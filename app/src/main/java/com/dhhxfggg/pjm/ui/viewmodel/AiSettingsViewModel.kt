@@ -19,6 +19,9 @@ import com.dhhxfggg.pjm.domain.ai.memory.MemoryBook
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
+import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
+import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
+import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +77,8 @@ class AiSettingsViewModel
         private val knowledgeStore: KnowledgeStore,
         private val knowledgeImporter: KnowledgeImporter,
         private val chatService: ChatService,
+        private val toolRegistry: AiToolRegistry,
+        private val toolPreferences: ToolPreferencesStore,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -149,6 +154,54 @@ class AiSettingsViewModel
             viewModelScope.launch {
                 refreshSessionCount()
             }
+            // 工具清单：注册表在启动时一次性装满，之后不再变化，所以读一次快照即可；
+            // 会变的是**停用名单**，它与快照合成出每一行的实际状态。
+            refreshTools()
+            viewModelScope.launch {
+                toolPreferences.disabled.collect { disabled ->
+                    _state.update { state ->
+                        state.copy(
+                            disabledTools = disabled,
+                            tools = state.tools.map { it.copy(disabled = it.name in disabled) },
+                        )
+                    }
+                }
+            }
+        }
+
+        /**
+         * 读一次能力清单。
+         *
+         * 注册表侧不是热流：包在启动时注册完就固定了（卸载/重装包会发生，
+         * 但那一刻 App 正在重启）。所以这里不做订阅，进页面重读一次即可。
+         */
+        private fun refreshTools() {
+            val rows =
+                toolRegistry.entries().map { registered ->
+                    ToolRow(
+                        packId = registered.packId,
+                        name = registered.tool.name,
+                        actionClass = registered.tool.actionClass,
+                    )
+                }
+            _state.update { state ->
+                state.copy(
+                    tools = rows.map { it.copy(disabled = it.name in state.disabledTools) },
+                )
+            }
+        }
+
+        /** 单独启用/停用一个能力（闸门会按这份名单硬拒绝，不只是从清单里拿掉） */
+        fun setToolEnabled(
+            name: String,
+            enabled: Boolean,
+        ) {
+            viewModelScope.launch { runCatching { toolPreferences.setEnabled(name, enabled) } }
+        }
+
+        /** 一键恢复：把所有被停用的能力重新打开 */
+        fun enableAllTools() {
+            viewModelScope.launch { runCatching { toolPreferences.enableAll() } }
         }
 
         /** 知识库：粘贴的文本 */
@@ -330,6 +383,10 @@ class AiSettingsViewModel
             val knowledgeImportBusy: Boolean = false,
             /** 最近一次导入的结果；null 表示没有要显示的提示 */
             val knowledgeImportResult: KnowledgeImportOutcome? = null,
+            /** 已注册的能力清单（按包的注册顺序，每个都带当前停用状态） */
+            val tools: List<ToolRow> = emptyList(),
+            /** 被单独停用的能力名 */
+            val disabledTools: Set<String> = emptySet(),
             /** 对话会话数 */
             val sessionCount: Int = 0,
             /** 是否已读完配置 */
@@ -338,4 +395,17 @@ class AiSettingsViewModel
             /** 当前默认人格（人格入口那一行的说明） */
             val defaultPersona get() = personaBook.resolve()
         }
+
+        /**
+         * 工具清单里的一行。
+         *
+         * @property name 模型调用时用的函数名，原样显示（与聊天里的工具记录对得上）
+         * @property disabled 用户单独停用了它
+         */
+        data class ToolRow(
+            val packId: String,
+            val name: String,
+            val actionClass: AiActionClass,
+            val disabled: Boolean = false,
+        )
     }

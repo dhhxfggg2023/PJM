@@ -31,6 +31,7 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
+import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -319,6 +320,7 @@ class ChatServiceTest {
                 fileUploader = AiFileUploader(context),
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
+                toolPreferences = ToolPreferencesStore(context),
             )
         return chatService to registry
     }

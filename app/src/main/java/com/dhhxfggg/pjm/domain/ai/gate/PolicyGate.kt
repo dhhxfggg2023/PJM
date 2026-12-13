@@ -34,6 +34,15 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiTool
  */
 class PolicyGate(
     private val policy: AgentPolicy,
+    /**
+     * 用户在工具清单里逐个停用的能力名。
+     *
+     * 它**优先于**类别裁决：一个被单独停用的能力，无论所在类别是「允许」还是
+     * 「每次询问」，都直接拒绝。理由见 [com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore]：
+     * 类别粒度回答不了「这一类里某一件我不想让它做」，而如果这里只是不执行
+     * 而返回「询问」，用户点的每一次确认都只是在重复他已经表达过的意思。
+     */
+    private val disabled: Set<String> = emptySet(),
 ) {
     /** 裁决结果 */
     sealed class Decision {
@@ -58,8 +67,10 @@ class PolicyGate(
     }
 
     /** 裁决一次工具调用 */
-    fun decide(tool: AiTool): Decision =
-        when (policy.decisionFor(tool.actionClass)) {
+    fun decide(tool: AiTool): Decision {
+        // 单独停用优先：它比类别更窄，也更晚被用户表达
+        if (tool.name in disabled) return Decision.Rejected(reason = DISABLED_REASON)
+        return when (policy.decisionFor(tool.actionClass)) {
             AgentPolicy.Access.Allow -> Decision.Allowed
             AgentPolicy.Access.Ask ->
                 Decision.NeedsApproval(
@@ -68,6 +79,7 @@ class PolicyGate(
                 )
             AgentPolicy.Access.Deny -> Decision.Rejected(reason = reasonFor(tool.actionClass))
         }
+    }
 
     /** 拒绝时给模型看的说明 */
     private fun reasonFor(actionClass: AiActionClass): String =
@@ -96,4 +108,9 @@ class PolicyGate(
             AiActionClass.DOWNLOAD -> "这个操作要从网上下载文件并写进资源柜，需要你确认。"
             AiActionClass.SEND_OUT -> "该操作会把内容发送到本机之外，不在 AI 的授权范围内。"
         }
+
+    companion object {
+        /** 被单独停用时回给模型的话。要给出恢复路径，否则它只会重复尝试 */
+        const val DISABLED_REASON = "这个能力已被用户在设置里单独停用，不要再用它。可以在设置 → AI 助手 → 工具清单里重新启用。"
+    }
 }

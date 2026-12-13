@@ -13,6 +13,7 @@ import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
+import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ class ChatService
         private val fileUploader: AiFileUploader,
         private val memoryStore: MemoryStore,
         private val knowledgeStore: KnowledgeStore,
+        private val toolPreferences: ToolPreferencesStore,
     ) {
         /**
          * 一次待批准的请求。
@@ -802,8 +804,11 @@ class ChatService
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
         ): ChatResult {
-            // 闸门只读设置页的动作类别开关：开=静默放行，关=拒绝。
-            val gate = PolicyGate(policyStore.load())
+            // 闸门读两样东西：动作类别的三档，以及逐个能力的停用名单。
+            // 名单在**这一轮开始时**读一次并整轮沿用 —— 与策略快照同一个口径：
+            // 同一轮里前后两次裁决必须一致，否则模型会看到「刚才还能用，现在不能」。
+            val disabled = toolPreferences.loadDisabled()
+            val gate = PolicyGate(policyStore.load(), disabled)
             // 联网工具只在**真的配好了**的时候才出现在清单里。
             //
             // 不过滤的后果很具体：模型会看到一个 web_search，然后兴致勃勃地调用它，
@@ -813,7 +818,10 @@ class ChatService
             val searchUsable = searchAccess.resolve() != null
             val toolsJson =
                 toolRegistry.toolSpecsJson { tool ->
-                    tool.actionClass != AiActionClass.SEARCH || searchUsable
+                    // 被停用的能力不进清单；**但拦住执行的是闸门**（见 PolicyGate.decide），
+                    // 只从清单里拿掉的话，模型报出名字照样能调起来。
+                    tool.name !in disabled &&
+                        (tool.actionClass != AiActionClass.SEARCH || searchUsable)
                 }
 
             // 选提供方只有 [AiProviderRegistry.select] 一个所有者 ——

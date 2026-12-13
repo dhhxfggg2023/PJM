@@ -30,6 +30,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityPack
+import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -163,6 +164,7 @@ class ToolApprovalFlowTest {
             fileUploader = AiFileUploader(context),
             memoryStore = MemoryStore(context),
             knowledgeStore = KnowledgeStore(context),
+            toolPreferences = ToolPreferencesStore(context),
         )
     }
 

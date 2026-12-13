@@ -86,6 +86,7 @@ internal fun AiSettings(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showMemoryDialog by remember { mutableStateOf(false) }
     var showKnowledgeDialog by remember { mutableStateOf(false) }
+    var showToolCatalog by remember { mutableStateOf(false) }
 
     // 文件导入走系统选择器。放在这里而不是弹窗里：
     // 选择器是另一个界面，弹窗会退到它后面；权限与结果都归 Activity 管。
@@ -302,6 +303,20 @@ internal fun AiSettings(
             // 的 ai_perm_intro，那里才是它该出现的地方（讲适用范围，而不是伪装成一个设置）。
             // 闸门本身没动：AgentPolicy 里 SEND_OUT 仍然恒为 Deny，将来真有工具声明它，
             // 它也照样被拒 —— 去掉的只是这行说明，不是那道闸。
+            // 工具清单：把「四档授权」底下到底有哪些能力摊开。
+            // 它放在授权范围这一组里而不是单独一组，因为用户带着
+            // 「这个开关到底管了什么」的疑问来到这里。
+            SettingsButton(
+                icon = iconPack.actionOpen,
+                title = stringResource(R.string.ai_tool_catalog),
+                description =
+                    if (state.disabledTools.isEmpty()) {
+                        stringResource(R.string.ai_tool_catalog_desc, state.tools.size)
+                    } else {
+                        stringResource(R.string.ai_tool_catalog_desc_count, state.tools.size, state.disabledTools.size)
+                    },
+                onClick = { showToolCatalog = true },
+            )
             SettingsButton(
                 icon = iconPack.actionRotate,
                 title = stringResource(R.string.ai_perm_reset),
@@ -438,6 +453,17 @@ internal fun AiSettings(
             onDelete = viewModel::deleteKnowledge,
             onToggleEnabled = { id, enabled -> viewModel.toggleKnowledge(id, enabled) },
             onDismiss = { showKnowledgeDialog = false },
+        )
+    }
+
+    // ---- 工具清单 ----
+    if (showToolCatalog) {
+        ToolCatalogDialog(
+            tools = state.tools,
+            policy = state.policy,
+            onToggle = viewModel::setToolEnabled,
+            onEnableAll = viewModel::enableAllTools,
+            onDismiss = { showToolCatalog = false },
         )
     }
 

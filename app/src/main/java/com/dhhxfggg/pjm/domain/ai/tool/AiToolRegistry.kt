@@ -43,6 +43,15 @@ class AiToolRegistry
         fun all(): List<AiTool> = packs.flatMap { it.tools }
 
         /**
+         * 带归属的能力清单：每个能力连同「是哪个包带来的」。
+         *
+         * 设置页的工具清单要按包分组显示。让界面自己去拿 [packIds] 再逐包取
+         * 是拿不到能力的 —— 注册表对外只暴露了平铺的 [all]。
+         * 归属这件事的所有者在这里，所以清单也在这里产出。
+         */
+        fun entries(): List<RegisteredTool> = packs.flatMap { pack -> pack.tools.map { RegisteredTool(pack.id, it) } }
+
+        /**
          * 按名字查找能力。
          *
          * 模型报出的名字查不到就说明这个能力不存在（没注册、或已被注销），
@@ -116,6 +125,16 @@ class AiToolRegistry
          */
         fun toolSpecsJson(include: (AiTool) -> Boolean = { true }): String = buildToolSpecs(all().filter(include))
     }
+
+/**
+ * 一个能力连同它的归属。
+ *
+ * @property packId 注册它的包；同 id 的包被注销时，这个能力会一起消失
+ */
+data class RegisteredTool(
+    val packId: String,
+    val tool: AiTool,
+)
 
 /**
  * 把能力清单拼成 OpenAI 兼容的 `tools` 数组。

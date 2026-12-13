@@ -28,6 +28,7 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
+import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
@@ -136,6 +137,7 @@ class ChatViewModelBusyTest {
                 fileUploader = AiFileUploader(context),
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
+                toolPreferences = ToolPreferencesStore(context),
             )
         viewModel = ChatViewModel(service, AiProviderStore(context), AiPersonaStore(context), db.fileDao())
     }
