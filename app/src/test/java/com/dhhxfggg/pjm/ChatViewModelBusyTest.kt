@@ -147,6 +147,7 @@ class ChatViewModelBusyTest {
                 fileUploader = AiFileUploader(context),
                 memoryStore = MemoryStore(context),
                 knowledgeStore = KnowledgeStore(context),
+                semanticRetrieval = semanticRetrievalForTest(context),
                 moodStore = MoodSignalStore(context),
                 toolPreferences = ToolPreferencesStore(context),
                 digestStore = SessionDigestStore(context),

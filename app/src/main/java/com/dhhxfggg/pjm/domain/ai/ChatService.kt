@@ -5,6 +5,7 @@ import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
+import com.dhhxfggg.pjm.domain.ai.embedding.SemanticRetrieval
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgePrompt
@@ -75,6 +76,7 @@ class ChatService
         private val fileUploader: AiFileUploader,
         private val memoryStore: MemoryStore,
         private val knowledgeStore: KnowledgeStore,
+        private val semanticRetrieval: SemanticRetrieval,
         private val moodStore: MoodSignalStore,
         private val toolPreferences: ToolPreferencesStore,
         private val digestStore: SessionDigestStore,
@@ -1566,16 +1568,27 @@ class ChatService
             if (!settings.masterEnabled) return emptyList()
             val blocks = mutableListOf<String>()
             if (settings.memoryEnabled) {
-                MemoryPrompt
-                    .blockFor(
-                        settings = settings,
-                        book = memoryStore.load(),
-                        cue = question.orEmpty(),
-                        now = System.currentTimeMillis(),
-                    )?.let { blocks.add(it) }
+                val book = memoryStore.load()
+                val now = System.currentTimeMillis()
+                // 语义可用时整条走语义；不可用（没开 / 没索引完 / 请求失败）整条回退字面。
+                // 两条路径的分数没有共同刻度，混排出来的顺序无法解释，所以不混。
+                val semantic = semanticRetrieval.rankMemory(book, question.orEmpty(), MemoryPrompt.MAX_RECALL, now)
+                val block =
+                    if (semantic != null) {
+                        MemoryPrompt.render(book.profile, semantic)
+                    } else {
+                        MemoryPrompt.blockFor(settings = settings, book = book, cue = question.orEmpty(), now = now)
+                    }
+                block?.let { blocks.add(it) }
             }
             if (settings.knowledgeEnabled && !question.isNullOrBlank()) {
-                KnowledgePrompt.render(knowledgeStore.retrieve(question))?.let { blocks.add(it) }
+                val hits =
+                    semanticRetrieval.knowledgeHits(
+                        cue = question,
+                        limit = KnowledgeStore.DEFAULT_LIMIT,
+                        maxTokens = KnowledgeStore.DEFAULT_TOKEN_BUDGET,
+                    ) ?: knowledgeStore.retrieve(question)
+                KnowledgePrompt.render(hits)?.let { blocks.add(it) }
             }
             return blocks
         }

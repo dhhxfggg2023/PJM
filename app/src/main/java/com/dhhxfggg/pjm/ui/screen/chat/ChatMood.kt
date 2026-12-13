@@ -200,7 +200,7 @@ internal fun MoodDialog(
             PjmTextField(
                 value = draft,
                 onValueChange = { draft = it.take(MoodSignal.MAX_TEXT_CHARS) },
-                label = stringResource(R.string.chat_mood_title),
+                label = stringResource(R.string.chat_mood_custom_label),
                 placeholder = stringResource(R.string.chat_mood_custom_hint),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),

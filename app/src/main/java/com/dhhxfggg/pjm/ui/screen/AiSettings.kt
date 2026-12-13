@@ -40,6 +40,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingIndex
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
@@ -96,6 +97,7 @@ internal fun AiSettings(
     var showToolCatalog by remember { mutableStateOf(false) }
     var showDigestPicker by remember { mutableStateOf(false) }
     var showConsolidatePicker by remember { mutableStateOf(false) }
+    var showEmbeddingPicker by remember { mutableStateOf(false) }
     var showCandidates by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var showArchiveClearConfirm by remember { mutableStateOf(false) }
@@ -280,6 +282,121 @@ internal fun AiSettings(
                     },
                     accent = PresetSage,
                 )
+                // 语义检索：影响记忆与知识两条召回路径，所以放在它们后面，
+                // 而不是塞进知识库——用户会以为它只对知识库生效。
+                SettingsSwitch(
+                    icon = iconPack.actionSearch,
+                    title = stringResource(R.string.ai_embedding_title),
+                    description =
+                        if (state.embeddingSettings.enabled) {
+                            stringResource(R.string.ai_embedding_enable_desc_on)
+                        } else {
+                            stringResource(R.string.ai_embedding_enable_desc_off)
+                        },
+                    checked = state.embeddingSettings.enabled,
+                    onCheckedChange = {
+                        viewModel.saveEmbeddingSettings(state.embeddingSettings.copy(enabled = it))
+                    },
+                )
+                if (state.embeddingSettings.enabled) {
+                    val embeddingProfile =
+                        state.profiles.firstOrNull { it.id == state.embeddingSettings.providerId }
+                    val embeddingModel =
+                        embeddingProfile?.models?.firstOrNull { it.id == state.embeddingSettings.modelId }
+                    SettingsButton(
+                        icon = iconPack.setAi,
+                        title = stringResource(R.string.ai_embedding_model),
+                        description =
+                            if (embeddingProfile != null && embeddingModel != null) {
+                                embeddingProfile.displayName + " · " + embeddingModel.label
+                            } else {
+                                stringResource(R.string.ai_embedding_model_unset)
+                            },
+                        onClick = { showEmbeddingPicker = true },
+                        accent = PresetLavender,
+                    )
+                    // 隐私代价必须写在开关旁边，而不是藏进帮助页：
+                    // 打开它就意味着原文会离开这台设备。
+                    Text(
+                        text = stringResource(R.string.ai_embedding_privacy),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    state.semanticStatus?.let { status ->
+                        if (status.tooLarge) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.ai_embedding_too_large,
+                                        status.total,
+                                        EmbeddingIndex.MAX_ENTRIES,
+                                    ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                            )
+                        } else {
+                            Text(
+                                text =
+                                    if (status.total == 0) {
+                                        stringResource(R.string.ai_embedding_empty)
+                                    } else {
+                                        stringResource(R.string.ai_embedding_status, status.indexed, status.total)
+                                    },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                            )
+                            if (status.total > 0 && !status.complete) {
+                                Text(
+                                    text = stringResource(R.string.ai_embedding_status_partial),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    SettingsButton(
+                        icon = iconPack.actionRotate,
+                        title = stringResource(R.string.ai_embedding_build),
+                        description =
+                            if (state.semanticBusy) {
+                                val progress = state.semanticProgress
+                                if (progress != null) {
+                                    stringResource(R.string.ai_embedding_building, progress.first, progress.second)
+                                } else {
+                                    stringResource(R.string.ai_embedding_building, 0, 0)
+                                }
+                            } else {
+                                stringResource(R.string.ai_embedding_build_desc)
+                            },
+                        onClick = viewModel::buildSemanticIndex,
+                        accent = PresetSage,
+                    )
+                    state.semanticError?.let { message ->
+                        Text(
+                            text = stringResource(R.string.ai_embedding_build_failed, message),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                    state.semanticAdded?.let { added ->
+                        Text(
+                            text =
+                                if (added == 0) {
+                                    stringResource(R.string.ai_embedding_build_latest)
+                                } else {
+                                    stringResource(R.string.ai_embedding_build_done, added)
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -766,6 +883,27 @@ internal fun AiSettings(
                 )
             },
             onDismiss = { showConsolidatePicker = false },
+        )
+    }
+
+    // ---- 选向量模型 ----
+    if (showEmbeddingPicker) {
+        TaskModelPickerDialog(
+            title = stringResource(R.string.ai_embedding_pick_title),
+            description = stringResource(R.string.ai_embedding_pick_desc),
+            emptyText = stringResource(R.string.ai_embedding_pick_empty),
+            profiles = state.profiles,
+            iconPack = iconPack,
+            onPick = { profile, modelId ->
+                showEmbeddingPicker = false
+                viewModel.saveEmbeddingSettings(
+                    state.embeddingSettings.copy(
+                        providerId = profile.id,
+                        modelId = modelId,
+                    ),
+                )
+            },
+            onDismiss = { showEmbeddingPicker = false },
         )
     }
 

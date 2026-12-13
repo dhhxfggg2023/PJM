@@ -127,6 +127,23 @@ class KnowledgeStore
         }
 
         /**
+         * 所有**启用中**资料的原文块。
+         *
+         * 建向量索引与语义检索共用这一份：两边各切一次，迟早会因为
+         * 切块策略或缓存状态不同而拿到不一样的分块。
+         */
+        suspend fun allChunks(): List<KnowledgeChunk> =
+            withContext(Dispatchers.IO) {
+                load()
+                    .filter { it.enabled }
+                    .flatMap { doc ->
+                        chunksOf(doc).mapIndexed { index, text ->
+                            KnowledgeChunk(docId = doc.id, title = doc.title, order = index, text = text)
+                        }
+                    }
+            }
+
+        /**
          * 检索最相关的几块原文。
          *
          * @param cue 用户这一轮的问题

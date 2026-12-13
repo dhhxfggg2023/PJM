@@ -34,6 +34,19 @@ data class KnowledgeHit(
     val score: Double,
 )
 
+/**
+ * 一份资料里的一个原文块，带出处。
+ *
+ * 向量索引需要「文本 + 标题」：命中后要能告诉模型这段话出自哪里，
+ * 而只存字符串会把出处丢掉。
+ */
+data class KnowledgeChunk(
+    val docId: String,
+    val title: String,
+    val order: Int,
+    val text: String,
+)
+
 object KnowledgeCodec {
     const val VERSION = 1
 

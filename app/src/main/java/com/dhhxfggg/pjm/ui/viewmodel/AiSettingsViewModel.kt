@@ -11,6 +11,11 @@ import com.dhhxfggg.pjm.domain.ai.backup.AiPackageIo
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelSettings
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelStore
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettings
+import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettingsStore
+import com.dhhxfggg.pjm.domain.ai.embedding.SemanticBuildResult
+import com.dhhxfggg.pjm.domain.ai.embedding.SemanticRetrieval
+import com.dhhxfggg.pjm.domain.ai.embedding.SemanticStatus
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeDoc
@@ -117,6 +122,8 @@ class AiSettingsViewModel
         private val toolPreferences: ToolPreferencesStore,
         private val taskModelStore: AiTaskModelStore,
         private val digestStore: SessionDigestStore,
+        private val embeddingStore: EmbeddingSettingsStore,
+        private val semanticRetrieval: SemanticRetrieval,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -202,6 +209,13 @@ class AiSettingsViewModel
             viewModelScope.launch {
                 taskModelStore.settings.collect { next ->
                     _state.update { it.copy(taskModels = next) }
+                }
+            }
+            // 语义检索：开关、模型、索引进度都是本页要回答的问题
+            viewModelScope.launch {
+                embeddingStore.settings.collect { next ->
+                    _state.update { it.copy(embeddingSettings = next) }
+                    refreshSemanticStatus()
                 }
             }
             // 摘要条数：让「这个功能真的在工作」可被观察
@@ -509,6 +523,54 @@ class AiSettingsViewModel
             viewModelScope.launch { runCatching { taskModelStore.save(next) } }
         }
 
+        /** 语义检索的开关与服务/模型 */
+        fun saveEmbeddingSettings(next: EmbeddingSettings) {
+            // 换了模型/开关后，上一次「已新增 N 段」不再属于当前配置，先清掉
+            _state.update { it.copy(semanticAdded = null, semanticError = null) }
+            viewModelScope.launch { runCatching { embeddingStore.save(next) } }
+        }
+
+        /**
+         * 建立/补齐向量索引。
+         *
+         * 这是本页唯一会**批量**发请求的操作，所以它必须是用户点出来的：
+         * 打开开关只代表「可以用」，什么时候为整个库付钱由这一下决定。
+         */
+        fun buildSemanticIndex() {
+            if (_state.value.semanticBusy) return
+            viewModelScope.launch {
+                _state.update {
+                    it.copy(
+                        semanticBusy = true,
+                        semanticProgress = 0 to 0,
+                        semanticAdded = null,
+                        semanticError = null,
+                    )
+                }
+                val result =
+                    runCatching {
+                        semanticRetrieval.build { done, total ->
+                            _state.update { current -> current.copy(semanticProgress = done to total) }
+                        }
+                    }.getOrElse { SemanticBuildResult.Failure(it.message ?: "未知错误") }
+                _state.update {
+                    it.copy(
+                        semanticBusy = false,
+                        semanticProgress = null,
+                        semanticAdded = (result as? SemanticBuildResult.Success)?.added,
+                        semanticError = (result as? SemanticBuildResult.Failure)?.message,
+                    )
+                }
+                refreshSemanticStatus()
+            }
+        }
+
+        /** 进度变了、开关换了都重读一次；读失败不显示旧数字 */
+        private suspend fun refreshSemanticStatus() {
+            val status = runCatching { semanticRetrieval.status() }.getOrNull()
+            _state.update { it.copy(semanticStatus = status) }
+        }
+
         /** 手动记住一条 */
         fun addMemory(text: String) {
             viewModelScope.launch { runCatching { memoryStore.addEntry(text) } }
@@ -656,6 +718,16 @@ class AiSettingsViewModel
             val pendingKnowledgeImport: List<KnowledgePackage.Doc>? = null,
             /** 后台任务模型（长对话摘要） */
             val taskModels: AiTaskModelSettings = AiTaskModelSettings(),
+            /** 语义检索的开关与服务/模型 */
+            val embeddingSettings: EmbeddingSettings = EmbeddingSettings(),
+            /** 已索引段落数 / 总段落数 */
+            val semanticStatus: SemanticStatus? = null,
+            val semanticBusy: Boolean = false,
+            /** 建立索引的进度（done to total）；null = 没在跑 */
+            val semanticProgress: Pair<Int, Int>? = null,
+            /** 上一次建立索引新增了几段；null = 还没建过 */
+            val semanticAdded: Int? = null,
+            val semanticError: String? = null,
             /** 已经有摘要的会话数 */
             val digestCount: Int = 0,
             /** 全部服务档案（选摘要模型时要列出每份档案里的模型） */
