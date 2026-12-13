@@ -11,6 +11,7 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.data.repository.CategoryListCache
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.OperationTask
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
@@ -93,7 +94,12 @@ class MainViewModel
                     CabinetManager.CAT_OTHERS,
                 ).forEach { category ->
                     runCatching {
-                        CategoryListCache.put(category, repository.getFilesByCategory(category).first())
+                        // 版本号必须在**查询之前**取：查询期间若发生入库/删除，
+                        // 这批「旧版本下查出的列表」会带上新版本号，被缓存判成新鲜 ——
+                        // 用户会在一段时间内看到已删除的文件、或看不到刚导入的。
+                        val version = CabinetTasks.currentDataVersion()
+                        val files = repository.getFilesByCategory(category).first()
+                        CategoryListCache.put(category, files, version)
                     }
                 }
             }

@@ -135,8 +135,10 @@ internal fun AiSettings(
                 title = stringResource(R.string.ai_search_enable),
                 description =
                     when {
-                        state.searchSettings.isUsable -> stringResource(R.string.ai_search_ready)
                         state.searchSettings.provider == null -> stringResource(R.string.ai_search_need_provider)
+                        // DeepSeek 不需要单独 Key：无论开关开没开，都别提示「还差一个 Key」
+                        state.searchSettings.provider?.needsKey == false -> stringResource(R.string.ai_search_use_chat_key)
+                        state.searchSettings.isUsable -> stringResource(R.string.ai_search_ready)
                         else -> stringResource(R.string.ai_search_need_key)
                     },
                 checked = state.searchSettings.enabled,
@@ -150,19 +152,29 @@ internal fun AiSettings(
                         ?: stringResource(R.string.ai_search_not_configured),
                 onClick = { showSearchPicker = true },
             )
-            // Key 那一行只在选了服务之后才有意义：没选服务时问「Key 填什么」无从说起。
+            // Key 那一行只在「这家真的需要单独 Key」时才有意义：
+            // DeepSeek 与对话服务共用一个 Key，再让用户填一遍只会填错。
             state.searchSettings.provider?.let { provider ->
-                SettingsButton(
-                    icon = iconPack.actionOpen,
-                    title = stringResource(R.string.ai_search_key_title),
-                    description =
-                        if (state.searchSettings.apiKey.isNullOrBlank()) {
-                            stringResource(R.string.ai_search_key_unset)
-                        } else {
-                            stringResource(R.string.ai_search_key_set)
-                        },
-                    onClick = { showSearchKey = true },
-                )
+                if (provider.needsKey) {
+                    SettingsButton(
+                        icon = iconPack.actionOpen,
+                        title = stringResource(R.string.ai_search_key_title),
+                        description =
+                            if (state.searchSettings.apiKey.isNullOrBlank()) {
+                                stringResource(R.string.ai_search_key_unset)
+                            } else {
+                                stringResource(R.string.ai_search_key_set)
+                            },
+                        onClick = { showSearchKey = true },
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.ai_search_deepseek_reuse),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
 

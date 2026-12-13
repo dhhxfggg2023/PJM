@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -215,7 +216,10 @@ class ThumbnailSyncManager
             }
             val batchByPath = missing.associateBy { it.relativePath }
             val batch = batchPaths.mapNotNull { batchByPath[it] }
-            var generated = 0
+            // 并发自增必须用原子类型：下面每个 async 都在不同线程上跑，
+            // 普通 Int 的 `++` 会丢计数（读-改-写不是原子的），
+            // 而「本轮有没有产出」决定要不要重置退避。
+            val generated = AtomicInteger(0)
             // 必须真的并发，否则 decodeSemaphore(3) 形同虚设（#82）：
             // batch.forEach { ... decodeSemaphore.withPermit { ... } } 是不行的，
             // forEach 本身串行 —— 同一时刻只有 1 个解码在跑，信号量的许可数毫无意义。
@@ -229,7 +233,7 @@ class ThumbnailSyncManager
                                 withContext(Dispatchers.IO) {
                                     try {
                                         if (ThumbnailCache.generateVideoThumbnail(context, entity) != null) {
-                                            generated++
+                                            generated.incrementAndGet()
                                             // 这个视频能出缩略图，把它从失败计数里清掉
                                             failedAttempts.remove(entity.relativePath)
                                         } else {
@@ -248,7 +252,7 @@ class ThumbnailSyncManager
                     }.awaitAll()
             }
             // 本轮真的产出了缩略图 → 重置退避；一个都没产出说明卡在坏文件上
-            if (generated > 0) idleRounds = 0
+            if (generated.get() > 0) idleRounds = 0
             // 从已经算好的 missing 派生，不要对全库视频再逐条 stat 一遍
             // （那是 O(N) 次磁盘 IO，恰好与本同步任务「降低后台 IO」的目标相反）。
             return ThumbnailSyncPolicy.hasRemaining(missingPaths, failedAttempts)

@@ -232,12 +232,13 @@ internal fun providerInitial(profile: AiProviderProfile): String {
 /**
  * 预设 id → 品牌图标。
  *
- * 图标来自 simple-icons（CC0），商标归各公司，仅用于标识服务来源。
+ * 图标来自 simple-icons（CC0）与 lobe-icons（MIT），商标归各公司，仅用于标识服务来源。
  * 新增预设时在这里加一行即可；没有对应图标就返回 null，界面回落到首字母。
  */
 internal fun providerBrandIcon(presetId: String): Int? =
     when (presetId) {
         "deepseek" -> R.drawable.ic_provider_deepseek
+        "zhipu" -> R.drawable.ic_provider_zhipu
         "moonshot" -> R.drawable.ic_provider_moonshot
         "openai" -> R.drawable.ic_provider_openai
         "ollama" -> R.drawable.ic_provider_ollama

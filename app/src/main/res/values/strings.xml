@@ -355,7 +355,7 @@
 
     <!-- 联网搜索配置 -->
     <string name="ai_search_group">联网搜索</string>
-    <string name="ai_search_desc">开启后 AI 可以自己上网查资料、读网页正文。搜索服务与对话模型是两套凭据。</string>
+    <string name="ai_search_desc">开启后 AI 可以自己上网查资料、读网页正文。DeepSeek 官方搜索与对话服务共用一个 Key，不用另填；Tavily 是另一个平台，需要单独填写。</string>
     <string name="ai_search_enable">启用联网搜索</string>
     <string name="ai_search_provider">搜索服务</string>
     <string name="ai_search_not_configured">未配置</string>
@@ -366,6 +366,8 @@
     <string name="ai_search_key_desc">这里填的是搜索服务的 Key，不是对话模型的 Key。填错会一直提示无权限。</string>
     <string name="ai_search_get_key">去申请 Key</string>
     <string name="ai_search_ready">可用</string>
+    <string name="ai_search_use_chat_key">使用当前对话服务的 Key</string>
+    <string name="ai_search_deepseek_reuse">DeepSeek 官方搜索使用当前对话服务的地址与 Key，不需要单独填写。若当前对话服务不是 DeepSeek 兼容网关、或不支持 /tools/search，请改用 Tavily。</string>
     <string name="ai_search_need_provider">先选一个搜索服务</string>
     <string name="ai_search_need_key">还差一个 Key</string>
     <string name="ai_group_history">对话记录</string>
@@ -397,6 +399,7 @@
     <string name="ai_personas_delete_confirm">删除</string>
     <string name="ai_personas_delete_desc">将删除「%1$s」。聊天记录不受影响；把它当默认人格的对话会改用剩下的人格。此操作不可撤销。</string>
     <string name="chat_persona_follow_default">跟随默认</string>
+    <string name="chat_persona_follow_default_desc">以后修改默认人格时，这个对话跟着变；指定某一份则固定不变。</string>
     <string name="chat_persona_dialog_title">这个对话用哪份人格</string>
     <string name="chat_persona_dialog_desc">只影响这个对话，其它对话各用各的。默认人格在「设置 → AI 助手 → 人格」里改。</string>
     <string name="ai_desc_history">对话记录明文存在本机，不参与云备份</string>

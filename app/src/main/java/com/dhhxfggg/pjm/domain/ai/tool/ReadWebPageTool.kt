@@ -2,8 +2,8 @@ package com.dhhxfggg.pjm.domain.ai.tool
 
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.ToolOutputLimit
+import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
-import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.callAwait
 import kotlinx.coroutines.CancellationException
@@ -49,7 +49,7 @@ import javax.inject.Singleton
 class ReadWebPageTool
     @Inject
     constructor(
-        private val settingsStore: SearchSettingsStore,
+        private val searchAccess: SearchAccessResolver,
     ) : AiTool {
         // 两个超时各管一段：connectTimeout 管「连不上」，callTimeout 管「连上了但很久
         // 都没完整结束」。整体上限比只卡读超时更符合用户预期 —— 连接、写请求、读响应
@@ -168,17 +168,16 @@ class ReadWebPageTool
          * 单独抽出来是为了能**提前返回**：普通函数的 `return` 不牵扯协程块的类型推断。
          */
         private suspend fun read(url: String): ToolEnvelope {
-            val settings = settingsStore.load()
-            if (!settings.isUsable) return notConfigured()
-            val provider = settings.provider ?: return notConfigured()
-            val apiKey = settings.apiKey.orEmpty()
+            // 与 web_search 共用同一份凭据解析：DeepSeek 复用当前对话服务的 Key
+            val access = searchAccess.resolve() ?: return notConfigured()
+            val provider = access.provider
 
             val outcome =
                 when (provider) {
                     // 官方抓取接口：`url` 进，`title` + Markdown 正文出
-                    SearchProvider.DEEPSEEK -> fetchDeepSeek(apiKey, url)
+                    SearchProvider.DEEPSEEK -> fetchDeepSeek(access.fetchUrl, access.apiKey, url)
                     // 提取接口：`urls` 进，`results[0].raw_content` 出
-                    SearchProvider.TAVILY -> extractTavily(apiKey, url)
+                    SearchProvider.TAVILY -> extractTavily(access.fetchUrl, access.apiKey, url)
                 }
 
             return when (outcome) {
@@ -189,11 +188,12 @@ class ReadWebPageTool
 
         /** 按官方抓取接口取正文：`{"url": "..."}` → `{"title","content"}` */
         private suspend fun fetchDeepSeek(
+            endpoint: String,
             apiKey: String,
             url: String,
         ): PageOutcome {
             val body = buildJsonObject { put("url", JsonPrimitive(url)) }.toString()
-            return post(ENDPOINT_DEEPSEEK_FETCH, apiKey, body) { text ->
+            return post(endpoint, apiKey, body) { text ->
                 val root = Json.parseToJsonElement(text) as? JsonObject
                 val content = root?.rawText("content").orEmpty()
                 // 成功码但正文为空，等价于「没读到东西」。当成成功返回空正文会让
@@ -208,17 +208,16 @@ class ReadWebPageTool
 
         /** 按提取接口取正文：`{"urls":["..."]}` → `results[0].raw_content` */
         private suspend fun extractTavily(
+            endpoint: String,
             apiKey: String,
             url: String,
         ): PageOutcome {
             val body =
                 buildJsonObject {
                     put("urls", JsonArray(listOf(JsonPrimitive(url))))
-                    // 鉴权头是现行文档的写法；请求体里的 api_key 是旧字段，一并带上
-                    // 以兼容仍只认它的账户。两处是同一个值，不会互相冲突。
-                    put("api_key", JsonPrimitive(apiKey))
+                    // Key 只放鉴权头：body 里再塞一份只会多一处明文凭据
                 }.toString()
-            return post(ENDPOINT_TAVILY_EXTRACT, apiKey, body) { text ->
+            return post(endpoint, apiKey, body) { text ->
                 val root = Json.parseToJsonElement(text) as? JsonObject
                 val first = (root?.get("results") as? JsonArray)?.firstOrNull() as? JsonObject
                 val content = first?.rawText("raw_content").orEmpty()
@@ -371,8 +370,9 @@ class ReadWebPageTool
                 // 读网页与联网搜索共用同一份配置，用户容易只看到页面上的「搜索」两个字，
                 // 所以这里把「同一份配置」说出来，免得他以为另有一处开关没找到
                 message =
-                    "联网搜索未配置或未开启（读网页与搜索共用同一份配置）：" +
-                        "请到「设置 → AI → 联网搜索」里选择服务、填入 Key 并打开开关。",
+                    "联网搜索不可用（读网页与搜索共用同一份配置）：" +
+                        "请到「设置 → AI → 联网搜索」里选择服务并打开开关。" +
+                        "DeepSeek 官方搜索会复用当前对话服务的 Key；Tavily 需要单独填写。",
             )
 
         /** 一次抓取请求的结果：要么拿到正文，要么拿到给用户看的失败原因 */
@@ -391,12 +391,6 @@ class ReadWebPageTool
 
         companion object {
             private const val TAG = "ReadWebPageTool"
-
-            /** 官方抓取端点 */
-            private const val ENDPOINT_DEEPSEEK_FETCH = "https://api.deepseek.com/v1/tools/fetch"
-
-            /** 提取端点 */
-            private const val ENDPOINT_TAVILY_EXTRACT = "https://api.tavily.com/extract"
 
             /** 正文最多取这么多字符，超出部分不再送进上下文 */
             private const val CONTENT_MAX_CHARS = 8_000

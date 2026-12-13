@@ -337,47 +337,65 @@ class CabinetMaintenanceController(
             var ok = 0
             var failed = 0
             try {
-                val all = mutableListOf<FileEntity>()
-                CabinetManager.CATEGORIES.forEach { cat ->
-                    currentCoroutineContext().ensureActive()
-                    all.addAll(fileDao.getFilesByCategoryOnce(cat))
-                }
-                // 只处理真正缺 MD5 的。已经是 MD5 的跳过，不重复读盘；
-                // 存着感知指纹（历史数据）的也算缺 —— 它的 contentHash 不是 MD5。
-                val targets = all.filter { !IntegritySweeper.isHashComparable(it.contentHash) }
-                if (targets.isEmpty()) {
+                // 按「无限大的库」设计：只读「缺指纹」的行，一页一页来。
+                // 原实现把全库实体读进来再 filter —— 四万行的库点一次「补建指纹」
+                // 就分配几十 MB，而其中绝大多数行根本不缺指纹。
+                val prefix = CabinetScanner.VIDEO_FP_PREFIX
+                val totalTargets =
+                    fileDao.countFilesMissingContentHash(
+                        perceptualPrefix = prefix,
+                        prefixLength = prefix.length,
+                    )
+                if (totalTargets <= 0) {
                     onDone(0, 0)
                     return@launch
                 }
-                targets.forEachIndexed { index, entity ->
+                var done = 0
+                var afterId = 0L
+                while (true) {
                     currentCoroutineContext().ensureActive()
-                    CabinetManager.updateProgress(
-                        index.toFloat() / targets.size,
-                        app.getString(R.string.status_computing_fingerprints, index, targets.size),
-                        taskId = CabinetManager.TASK_SYNC,
-                    )
-                    val file = runCatching { CabinetManager.getFileFromEntity(app, entity) }.getOrNull()
-                    if (file == null || !file.exists() || !file.isFile) {
-                        failed++
-                        return@forEachIndexed
+                    val page =
+                        fileDao.getFilesMissingContentHash(
+                            afterId = afterId,
+                            perceptualPrefix = prefix,
+                            prefixLength = prefix.length,
+                            // 一页 100：足够摊销查询，又不会让一次点击占住几十 MB
+                            limit = 100,
+                        )
+                    if (page.isEmpty()) break
+                    for (entity in page) {
+                        currentCoroutineContext().ensureActive()
+                        CabinetManager.updateProgress(
+                            done.toFloat() / totalTargets,
+                            app.getString(R.string.status_computing_fingerprints, done, totalTargets),
+                            taskId = CabinetManager.TASK_SYNC,
+                        )
+                        val file = runCatching { CabinetManager.getFileFromEntity(app, entity) }.getOrNull()
+                        if (file == null || !file.exists() || !file.isFile) {
+                            failed++
+                            done++
+                            continue
+                        }
+                        val hash = runCatching { CabinetScanner.calculateHash(file) }.getOrNull()
+                        if (hash == null) {
+                            // 读失败（文件被占用 / IO 错误）：保持原状，下次还能再试
+                            failed++
+                        } else {
+                            // 只写 contentHash 一列，perceptualHash 原样保留。
+                            // 定向 UPDATE 而非整行 upsert：算指纹期间用户可能已经删了这个文件，
+                            // upsert 会把刚删掉的行重新插回去，变成「有行、无文件」的幽灵条目。
+                            runCatching { fileDao.updateContentHash(entity.relativePath, hash) }
+                                .onSuccess { ok++ }
+                                .onFailure { failed++ }
+                        }
+                        done++
                     }
-                    val hash = runCatching { CabinetScanner.calculateHash(file) }.getOrNull()
-                    if (hash == null) {
-                        // 读失败（文件被占用 / IO 错误）：保持原状，下次还能再试
-                        failed++
-                    } else {
-                        // 只写 contentHash 一列，perceptualHash 原样保留。
-                        // 定向 UPDATE 而非整行 upsert：算指纹期间用户可能已经删了这个文件，
-                        // upsert 会把刚删掉的行重新插回去，变成「有行、无文件」的幽灵条目。
-                        runCatching { fileDao.updateContentHash(entity.relativePath, hash) }
-                            .onSuccess { ok++ }
-                            .onFailure { failed++ }
-                    }
+                    afterId = page.last().id
                 }
                 CabinetManager.updateProgress(1f, app.getString(R.string.status_sync_complete), taskId = CabinetManager.TASK_SYNC)
                 delay(800.milliseconds)
                 CabinetManager.clearProgress(CabinetManager.TASK_SYNC)
-                if (targets.isNotEmpty()) CabinetManager.triggerRefresh()
+                if (totalTargets > 0) CabinetManager.triggerRefresh()
                 onDone(ok, failed)
             } catch (e: CancellationException) {
                 throw e

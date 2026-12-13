@@ -334,7 +334,7 @@
     <string name="ai_perm_reset_confirm_desc">All four scopes go back to Deny: the AI will no longer list, read, change or delete anything in the vault. Conversations already under way are unaffected.</string>
 
     <string name="ai_search_group">Web search</string>
-    <string name="ai_search_desc">When on, the AI can search the web and read page text itself. The search service and the chat model use separate credentials.</string>
+    <string name="ai_search_desc">When on, the AI can search the web and read page text itself. DeepSeek search reuses the chat service key, so no separate key is needed; Tavily is a different platform and needs its own key.</string>
     <string name="ai_search_enable">Enable web search</string>
     <string name="ai_search_provider">Search service</string>
     <string name="ai_search_not_configured">Not configured</string>
@@ -345,6 +345,8 @@
     <string name="ai_search_key_desc">This is the search service key, not the chat model key. A wrong key here keeps reporting no permission.</string>
     <string name="ai_search_get_key">Get a key</string>
     <string name="ai_search_ready">Ready</string>
+    <string name="ai_search_use_chat_key">Uses the chat service key</string>
+    <string name="ai_search_deepseek_reuse">DeepSeek search uses the current chat service address and key; no separate key is needed. If the chat service is not a DeepSeek-compatible gateway or does not support /tools/search, use Tavily instead.</string>
     <string name="ai_search_need_provider">Pick a search service first</string>
     <string name="ai_search_need_key">A key is still missing</string>
     <string name="ai_group_history">Conversation history</string>
@@ -376,6 +378,7 @@
     <string name="ai_personas_delete_confirm">Delete</string>
     <string name="ai_personas_delete_desc">This deletes “%1$s”. Conversation history is kept; conversations using it fall back to another persona. It cannot be undone.</string>
     <string name="chat_persona_follow_default">Follow default</string>
+    <string name="chat_persona_follow_default_desc">This chat follows the default persona when it changes; a pinned persona stays fixed.</string>
     <string name="chat_persona_dialog_title">Persona for this conversation</string>
     <string name="chat_persona_dialog_desc">Applies to this conversation only; other conversations keep their own. Change the default under Settings → AI assistant → Personas.</string>
     <string name="ai_desc_history">Conversations are stored in plain text on this device and excluded from cloud backup</string>

@@ -27,6 +27,16 @@ object TakeoverPrefs {
     private const val KEY_BOOT_FAIL_AT = "boot_fail_at"
     private const val KEY_BOOT_FAIL_REASON = "boot_fail_reason"
 
+    /**
+     * 计数器读改写的进程内锁。
+     *
+     * SharedPreferences 的 `edit {}` 默认 `apply()`：锁释放时新值可能还没落盘，
+     * 另一个线程紧接着读到的还是旧值 —— 自增就丢了。所以：[synchronized] 包住
+     * 「读 + 写」，并且写用 `commit = true` 同步落盘。
+     * 这些计数只在开机失败/后台空档时写一次，不值得为它引入协程或数据库。
+     */
+    private val counterLock = Any()
+
     /** 0 才表示「还没有接管任何应用」 */
     fun managedCount(context: Context): Int = prefs(context).getInt(KEY_APP_COUNT, 0)
 
@@ -94,14 +104,15 @@ object TakeoverPrefs {
         context: Context,
         reason: String,
     ) {
-        // 自增必须在 edit 事务里读最新值：开机广播与定时任务会并发写，
-        // 「先 getInt 再 putInt(count+1)」的两步写法会丢计数，
-        // 而「连续失败 N 次才提示」的判定就建立在这个计数上。
+        // 开机广播与定时任务会并发写，而「连续失败 N 次才提示」的判定
+        // 就建立在这个计数上。读改写 + 落盘必须一起原子完成（见 [counterLock]）。
         val prefs = prefs(context)
-        prefs.edit {
-            putInt(KEY_BOOT_FAIL_COUNT, prefs.getInt(KEY_BOOT_FAIL_COUNT, 0) + 1)
-            putLong(KEY_BOOT_FAIL_AT, System.currentTimeMillis())
-            putString(KEY_BOOT_FAIL_REASON, reason.take(200))
+        synchronized(counterLock) {
+            prefs.edit(commit = true) {
+                putInt(KEY_BOOT_FAIL_COUNT, prefs.getInt(KEY_BOOT_FAIL_COUNT, 0) + 1)
+                putLong(KEY_BOOT_FAIL_AT, System.currentTimeMillis())
+                putString(KEY_BOOT_FAIL_REASON, reason.take(200))
+            }
         }
     }
 
@@ -151,12 +162,14 @@ object TakeoverPrefs {
         context: Context,
         gapMs: Long,
     ) {
-        // 同 [recordBootFailure]：自增放在 edit 事务里，避免并发写丢计数。
+        // 同 [recordBootFailure]：读改写 + 同步落盘在同一把锁里，避免并发写丢计数。
         val prefs = prefs(context)
-        prefs.edit {
-            putInt(KEY_GAP_COUNT, prefs.getInt(KEY_GAP_COUNT, 0) + 1)
-            putLong(KEY_LAST_GAP_AT, System.currentTimeMillis())
-            putLong(KEY_LAST_GAP_MS, gapMs.coerceAtLeast(0L))
+        synchronized(counterLock) {
+            prefs.edit(commit = true) {
+                putInt(KEY_GAP_COUNT, prefs.getInt(KEY_GAP_COUNT, 0) + 1)
+                putLong(KEY_LAST_GAP_AT, System.currentTimeMillis())
+                putLong(KEY_LAST_GAP_MS, gapMs.coerceAtLeast(0L))
+            }
         }
     }
 

@@ -46,7 +46,10 @@ enum class SearchProvider(
     DEEPSEEK(
         id = "deepseek",
         title = "DeepSeek 官方搜索",
-        needsKey = true,
+        // 不再要求单独填 Key：同一个平台的搜索与对话共用一个 Key，
+        // 由 [SearchAccessResolver] 从当前对话档案里取（见它的注释）。
+        // 旧配置里单独填过的 Key 仍然有效，优先级更高。
+        needsKey = false,
         keyUrl = "https://platform.deepseek.com/api_keys",
     ),
 
@@ -79,14 +82,15 @@ private val Context.aiSearchDataStore by contextScopedDataStore(
  * 联网搜索的配置：用哪家、Key 是什么、开没开。
  *
  * ### 为什么 Key 单独存
- * 搜索服务的 Key 不是对话模型的 Key（Tavily 完全是另一个平台）。
- * 混进 [com.dhhxfggg.pjm.domain.ai.AiCredentialStore] 会与档案绑定关系混在一起，
- * 而搜索是**全局一份**配置 —— 它不属于某个模型服务档案。
+ * Tavily 完全是另一个平台，它的 Key 不属于任何模型服务档案。
+ * DeepSeek 不需要这一份：搜索与对话共用同一个 Key，
+ * 由 [SearchAccessResolver] 从当前对话档案里解析（旧配置里单独填过的仍然优先）。
  *
- * ### 为什么不加密
- * 与对话 Key 一样，这里是明文存 DataStore。理由是 Android 上真正安全的
- * 存储只有 Keystore 加密，而搜索 Key 相比对话 Key 权限更小（只能花搜索额度）。
- * 如果将来要收口，两个存储一起改成 Keystore 加密，而不是只改一个。
+ * ### 加密
+ * 与对话 Key 一样走 AndroidKeyStore AES-GCM（见 [SearchCredentialCipher]）。
+ * 旧版本写下的**明文**没有 `v1:` 前缀：读出时原样使用，下一次保存或
+ * [load] 时自动升级成密文。密钥库不可用的极老设备上退回明文，并记一次日志 ——
+ * 那类设备上对话 Key 也同样无法加密，不是搜索单独的问题。
  */
 @Singleton
 class SearchSettingsStore
@@ -102,12 +106,36 @@ class SearchSettingsStore
                 SearchSettings(
                     enabled = prefs[KEY_ENABLED] ?: false,
                     providerId = prefs[KEY_PROVIDER_ID],
-                    apiKey = prefs[KEY_API_KEY],
+                    apiKey = decodeKey(prefs[KEY_API_KEY]),
                 )
             }
 
-        /** 读一次 */
-        suspend fun load(): SearchSettings = settings.first()
+        /** 读一次。顺手把旧版明文升级成密文（幂等）。 */
+        suspend fun load(): SearchSettings {
+            migrateLegacyKey()
+            return settings.first()
+        }
+
+        /** 存储值 → 明文；密文解不开时按「没有 Key」处理，不把密文当成 Key 发出去 */
+        private fun decodeKey(stored: String?): String? {
+            if (stored.isNullOrBlank()) return null
+            if (!SearchCredentialCipher.looksSealed(stored)) return stored
+            return SearchCredentialCipher.open(stored)
+        }
+
+        /**
+         * 旧版明文 → 密文。
+         *
+         * 读的时候已经能兼容明文，为什么还要主动迁移：用户升级后可能**再也不保存**
+         * 搜索配置，明文就会一直躺在磁盘上。
+         */
+        private suspend fun migrateLegacyKey() {
+            dataStore.edit { prefs ->
+                val raw = prefs[KEY_API_KEY] ?: return@edit
+                if (SearchCredentialCipher.looksSealed(raw)) return@edit
+                SearchCredentialCipher.seal(raw)?.let { prefs[KEY_API_KEY] = it }
+            }
+        }
 
         /** 整份保存 */
         suspend fun save(next: SearchSettings) {
@@ -121,7 +149,9 @@ class SearchSettingsStore
                 if (next.apiKey.isNullOrBlank()) {
                     prefs.remove(KEY_API_KEY)
                 } else {
-                    prefs[KEY_API_KEY] = next.apiKey
+                    // 密钥库不可用时 seal 返回 null：那台设备只能明文存，
+                    // 与对话 Key 的降级口径一致，不让搜索功能直接不可用。
+                    prefs[KEY_API_KEY] = SearchCredentialCipher.seal(next.apiKey) ?: next.apiKey
                 }
             }
         }
@@ -138,7 +168,7 @@ class SearchSettingsStore
  *
  * @property enabled 用户是否开了联网搜索
  * @property providerId 用哪家；null = 还没选
- * @property apiKey 该家的 Key
+ * @property apiKey 该家的 Key（读取时已解密）；DeepSeek 可以为空（复用对话服务的 Key）
  */
 data class SearchSettings(
     val enabled: Boolean = false,

@@ -32,6 +32,9 @@ object CabinetScanner {
     /** 回写 contentHash 的批量大小：逐条写入会让数万文件产生同等数量的事务与写锁 */
     private const val HASH_FLUSH_BATCH = 500
 
+    /** 完整性校验的键集分页大小：一页实体常驻内存，几百条在「占用可控」与「查询次数」之间取平衡 */
+    private const val INTEGRITY_PAGE_SIZE = 400
+
     /**
      * 视频感知指纹在 `contentHash` 列中的前缀标记。
      *
@@ -101,13 +104,12 @@ object CabinetScanner {
         onProgress: (Float) -> Unit,
     ): Map<String, List<FileEntity>> =
         withContext(CabinetManager.PjmDispatchers.IO) {
-            // 逐分类取，不把全库读进内存（#66）：
-            // 一次 getAllFiles().first() 读全库实体，数万条时峰值数十 MB。
-            val all = mutableListOf<FileEntity>()
-            CabinetManager.CATEGORIES.forEach { cat ->
-                currentCoroutineContext().ensureActive()
-                all.addAll(fileDao.getFilesByCategoryOnce(cat))
-            }
+            // 按「无限大的库」设计：逐分类、按键集分页读，任何时刻只持有一页实体。
+            //
+            // 原实现虽然写了「逐分类」，却把所有分类都 add 进一个 `all` ——
+            // 效果与一次读全库没有区别（数万条实体峰值数十 MB）。
+            // 孤儿检测需要一份「库里有哪些路径」的集合：那只是字符串，比带多个字段的
+            // 实体小一个量级，且没有分页替代品，所以保留。
             val missing = mutableListOf<FileEntity>()
             val corrupted = mutableListOf<FileEntity>()
             // 没参与比对的记录：contentHash 为 null（MD5 指纹尚未建立）。
@@ -115,44 +117,62 @@ object CabinetScanner {
             // 「系统一切正常」就只代表「剩下的那些文件正常」—— 用户以为查过了，
             // 真损坏时反而毫无提示。这里单独成桶，由界面如实告知未覆盖的范围。
             val unchecked = mutableListOf<FileEntity>()
+            val knownPaths = HashSet<String>()
+            // 进度需要总量：COUNT 只走索引，不把行读出来
+            var total = 0
+            CabinetManager.CATEGORIES.forEach { cat ->
+                total += runCatching { fileDao.getCountByCategory(cat) }.getOrDefault(0)
+            }
+            var processed = 0
             // 进度节流：数万文件逐条回调会产生同等数量的 StateFlow 更新与界面重组，
             // 因此只在跨过 1% 或距上次上报 200ms 以上时回调
             var lastProgress = -1f
             var lastReportAt = 0L
-            all.forEachIndexed { i, e ->
-                // 取消必须在这里生效：这是整个校验最耗时的循环（每条都要读文件算 MD5），
-                // 只有两端的 ensureActive() 是不够的 —— 取消请求会在主循环里被完全忽略，
-                // 用户按了取消却要等全库算完才看到「已中止」（进度条一直走）。
-                currentCoroutineContext().ensureActive()
-                val progress = i.toFloat() / all.size
-                val nowMs = System.currentTimeMillis()
-                if (progress - lastProgress >= 0.01f || nowMs - lastReportAt >= 200L) {
-                    onProgress(progress)
-                    lastProgress = progress
-                    lastReportAt = nowMs
-                }
-                val f = CabinetManager.getFileFromEntity(context, e)
-                val hash = e.contentHash
-                // 只对「确定是 MD5」的记录做字节级校验。
-                // 判定规则（null 尚未计算 / fp: 前缀的感知指纹）由 [IntegritySweeper.isHashComparable]
-                // 单独定义，这里直接复用：规则抄成两份迟早会漂移，漂移后「设置页手动检查」
-                // 与「后台抽查」会给出互相矛盾的结论。
-                // 视频**也在**比对范围内：按文件名排除视频会让补建出来的 MD5
-                // 永远用不上，用户点多少次「补建指纹」都收敛不了。
-                val md5Comparable = IntegritySweeper.isHashComparable(hash)
-                when {
-                    !f.exists() -> missing.add(e)
-                    md5Comparable -> {
-                        val actual = calculateHash(f)
-                        // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
-                        // 直接与已存哈希比较会把健康文件误报为已损坏。
-                        // 读失败的这一条同样没有完成比对，计入 unchecked 而不是「已校验」。
+            CabinetManager.CATEGORIES.forEach { cat ->
+                var afterId = 0L
+                while (true) {
+                    // 取消必须在这里生效：这是整个校验最耗时的循环（每条都要读文件算 MD5），
+                    // 只有两端的 ensureActive() 是不够的 —— 取消请求会在主循环里被完全忽略，
+                    // 用户按了取消却要等全库算完才看到「已中止」（进度条一直走）。
+                    currentCoroutineContext().ensureActive()
+                    val page = fileDao.getFilesByCategoryPage(cat, afterId, INTEGRITY_PAGE_SIZE)
+                    if (page.isEmpty()) break
+                    for (e in page) {
+                        currentCoroutineContext().ensureActive()
+                        knownPaths.add(e.relativePath)
+                        processed++
+                        val progress = if (total > 0) (processed.toFloat() / total).coerceIn(0f, 1f) else 0f
+                        val nowMs = System.currentTimeMillis()
+                        if (progress - lastProgress >= 0.01f || nowMs - lastReportAt >= 200L) {
+                            onProgress(progress)
+                            lastProgress = progress
+                            lastReportAt = nowMs
+                        }
+                        val f = CabinetManager.getFileFromEntity(context, e)
+                        val hash = e.contentHash
+                        // 只对「确定是 MD5」的记录做字节级校验。
+                        // 判定规则（null 尚未计算 / fp: 前缀的感知指纹）由 [IntegritySweeper.isHashComparable]
+                        // 单独定义，这里直接复用：规则抄成两份迟早会漂移，漂移后「设置页手动检查」
+                        // 与「后台抽查」会给出互相矛盾的结论。
+                        // 视频**也在**比对范围内：按文件名排除视频会让补建出来的 MD5
+                        // 永远用不上，用户点多少次「补建指纹」都收敛不了。
+                        val md5Comparable = IntegritySweeper.isHashComparable(hash)
                         when {
-                            actual == null -> unchecked.add(e)
-                            actual != hash -> corrupted.add(e)
+                            !f.exists() -> missing.add(e)
+                            md5Comparable -> {
+                                val actual = calculateHash(f)
+                                // null 表示读取失败（瞬时 IO 错误或文件被占用），不代表内容变化；
+                                // 直接与已存哈希比较会把健康文件误报为已损坏。
+                                // 读失败的这一条同样没有完成比对，计入 unchecked 而不是「已校验」。
+                                when {
+                                    actual == null -> unchecked.add(e)
+                                    actual != hash -> corrupted.add(e)
+                                }
+                            }
+                            else -> unchecked.add(e)
                         }
                     }
-                    else -> unchecked.add(e)
+                    afterId = page.last().id
                 }
             }
             // "unchecked" 与另外两个桶同型（列表），调用方用 size 即得数量，
@@ -163,7 +183,6 @@ object CabinetScanner {
             // 只遍历库内行永远发现不了从未入索引的文件，而它们恰恰是
             // 「重建索引/找回文件」能真正修好的那一类。代价是每个分类一次 listFiles，
             // 与全量同步一个量级，用户主动点「检查完整性」时才付这个代价。
-            val knownPaths = all.mapTo(HashSet(all.size * 2)) { it.relativePath }
             val orphans = mutableListOf<FileEntity>()
             CabinetManager.CATEGORIES.forEach { cat ->
                 currentCoroutineContext().ensureActive()

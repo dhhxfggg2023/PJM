@@ -53,8 +53,8 @@ class AudioPlaybackService : MediaSessionService() {
     /** 按首数制已计到的首数 */
     private var playedSongCount = 0
 
-    /** 上次计首的时间戳：同一次「播完一首」会同时来切歌与回绕两个信号 */
-    private var lastSongCountAt = 0L
+    /** 同一「播完」事件的重复信号合并（见 [SongCountGate]） */
+    private val songCountGate = SongCountGate(SAME_TRANSITION_WINDOW_MS)
 
     /**
      * 上一次见过的曲目下标：只有下标真的变了才算「切歌」，防止与回绕重复计数。
@@ -102,7 +102,7 @@ class AudioPlaybackService : MediaSessionService() {
                 if (state.songs != lastSongs) {
                     lastSongs = state.songs
                     playedSongCount = 0
-                    lastSongCountAt = 0L
+                    songCountGate.reset()
                 }
             }
         }
@@ -209,7 +209,7 @@ class AudioPlaybackService : MediaSessionService() {
                 val index = player.currentMediaItemIndex
                 val autoAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && index != lastMediaIndex
                 val singleRepeat = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && index == lastMediaIndex
-                if (autoAdvance || singleRepeat) countPlayedSong()
+                if (autoAdvance || singleRepeat) countTransition(lastMediaIndex, index)
                 lastMediaIndex = index
             }
 
@@ -229,18 +229,34 @@ class AudioPlaybackService : MediaSessionService() {
                         oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
                         newPosition.positionMs <= REPEAT_WRAP_TOLERANCE_MS &&
                         oldPosition.positionMs >= newPosition.positionMs
-                if (repeatWrap) countPlayedSong()
+                // 同一次「播完」也会以 item transition 的形式再报一次，按事件身份去重
+                // （旧曲目下标 → 新曲目下标），而不是按固定时间窗。
+                if (repeatWrap) countTransition(oldPosition.mediaItemIndex, newPosition.mediaItemIndex)
             }
         }
+
+    /**
+     * 按「事件身份」计数一次播完：`from → to` 是同一次完成时，紧随其后的重复信号要合并。
+     *
+     * 为什么不用固定 2 秒去抖：两个短于 2 秒的音轨连续播完时，第二次会被当成
+     * 同一次完成的重复信号吞掉，「播完 N 首暂停」提前失效。
+     * 用「旧下标 → 新下标」作身份：
+     * - 自动切歌每次都不同（i→i+1、i+1→i+2），连续短音轨也各算一次；
+     * - 单曲循环是 i→i，两次完成之间至少隔一首的时长；同一事件的重复信号则在毫秒级到来，
+     *   用 [SAME_TRANSITION_WINDOW_MS] 合并。
+     */
+    private fun countTransition(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
+        if (!songCountGate.shouldCount(fromIndex, toIndex, SystemClock.elapsedRealtime())) return
+        countPlayedSong()
+    }
 
     /** 计数一次「播完一首」；到点就停播并清掉定时 */
     private fun countPlayedSong() {
         val target = SleepTimerController.state.value.songs
         if (target <= 0) return
-        val now = SystemClock.elapsedRealtime()
-        // 同一次「播完一首」可能同时来 onMediaItemTransition 和 onPositionDiscontinuity
-        if (now - lastSongCountAt < SONG_COUNT_DEBOUNCE_MS) return
-        lastSongCountAt = now
         playedSongCount += 1
         if (playedSongCount < target) return
         playedSongCount = 0
@@ -314,8 +330,8 @@ class AudioPlaybackService : MediaSessionService() {
         /** 单曲循环回绕判定：新位置在这以内、旧位置不小于它，才算「播完一遍」而不是 seek */
         private const val REPEAT_WRAP_TOLERANCE_MS = 1500L
 
-        /** 「播完一首」的去重窗口：同一次回绕/切歌最多只算一首 */
-        private const val SONG_COUNT_DEBOUNCE_MS = 2000L
+        /** 同一事件身份（from→to 相同）的重复信号合并窗口；跨事件的短音轨不受它影响 */
+        private const val SAME_TRANSITION_WINDOW_MS = 250L
 
         /** 按首数定时到点后，等下一首起播再暂停的延迟 */
         private const val AFTER_PLAY_DELAY_MS = 250L

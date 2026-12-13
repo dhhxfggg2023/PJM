@@ -21,6 +21,7 @@ import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
+import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
@@ -144,7 +145,12 @@ class ToolApprovalFlowTest {
             toolRegistry = toolRegistry,
             policyStore = policyStore,
             personaStore = AiPersonaStore(context),
-            searchStore = SearchSettingsStore(context),
+            searchAccess =
+                SearchAccessResolver(
+                    context = context,
+                    settingsStore = SearchSettingsStore(context),
+                    providerStore = AiProviderStore(context),
+                ),
             imageStore = ChatImageStore(context),
             attachmentStore = ChatAttachmentStore(context),
             cabinetFiles =

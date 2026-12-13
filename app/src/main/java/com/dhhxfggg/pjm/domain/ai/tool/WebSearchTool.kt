@@ -2,8 +2,8 @@ package com.dhhxfggg.pjm.domain.ai.tool
 
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.ToolOutputLimit
+import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
-import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.callAwait
 import kotlinx.coroutines.CancellationException
@@ -51,7 +51,7 @@ import javax.inject.Singleton
 class WebSearchTool
     @Inject
     constructor(
-        private val settingsStore: SearchSettingsStore,
+        private val searchAccess: SearchAccessResolver,
     ) : AiTool {
         // 两个超时各管一段：connectTimeout 管「连不上」，callTimeout 管「连上了但很久
         // 都没完整结束」。整体上限比只卡读超时更符合用户预期 —— 连接、写请求、读响应
@@ -132,16 +132,16 @@ class WebSearchTool
             query: String,
             maxResults: Int,
         ): ToolEnvelope {
-            val settings = settingsStore.load()
-            // 配置不全时不去请求，也不返回看似空的「结果」：那会被误读成「网上没有」
-            if (!settings.isUsable) return notConfigured()
-            val provider = settings.provider ?: return notConfigured()
-            val apiKey = settings.apiKey.orEmpty()
+            // 凭据由 Resolver 统一解析：DeepSeek 会复用当前对话服务的 Key，
+            // 用户不需要为同一个平台再填一份搜索 Key。
+            // 解析不到时不去请求，也不返回看似空的「结果」：那会被误读成「网上没有」。
+            val access = searchAccess.resolve() ?: return notConfigured()
+            val provider = access.provider
 
             val outcome =
                 when (provider) {
-                    SearchProvider.DEEPSEEK -> searchDeepSeek(apiKey, query, maxResults)
-                    SearchProvider.TAVILY -> searchTavily(apiKey, query, maxResults)
+                    SearchProvider.DEEPSEEK -> searchDeepSeek(access.searchUrl, access.apiKey, query, maxResults)
+                    SearchProvider.TAVILY -> searchTavily(access.searchUrl, access.apiKey, query, maxResults)
                 }
 
             return when (outcome) {
@@ -157,6 +157,7 @@ class WebSearchTool
 
         /** 按官方搜索接口取结果：`query` + `count` */
         private suspend fun searchDeepSeek(
+            endpoint: String,
             apiKey: String,
             query: String,
             maxResults: Int,
@@ -169,11 +170,12 @@ class WebSearchTool
                     // 这里带上正文会让一次搜索的返回体积不可控
                     put("need_content", JsonPrimitive(false))
                 }.toString()
-            return postSearch(ENDPOINT_DEEPSEEK_SEARCH, apiKey, body)
+            return postSearch(endpoint, apiKey, body)
         }
 
         /** 按搜索接口取结果：`query` + `max_results` */
         private suspend fun searchTavily(
+            endpoint: String,
             apiKey: String,
             query: String,
             maxResults: Int,
@@ -182,11 +184,10 @@ class WebSearchTool
                 buildJsonObject {
                     put("query", JsonPrimitive(query))
                     put("max_results", JsonPrimitive(maxResults))
-                    // 鉴权头是现行文档的写法；请求体里的 api_key 是旧字段，一并带上
-                    // 以兼容仍只认它的账户。两处是同一个值，不会互相冲突。
-                    put("api_key", JsonPrimitive(apiKey))
+                    // Key **只放鉴权头**。以前为了兼容旧账户还在 body 里塞了一份 api_key：
+                    // 同一次请求把凭据发两遍，服务端日志里就多一处明文 Key，收益为零。
                 }.toString()
-            return postSearch(ENDPOINT_TAVILY_SEARCH, apiKey, body)
+            return postSearch(endpoint, apiKey, body)
         }
 
         /**
@@ -320,7 +321,10 @@ class WebSearchTool
         private fun notConfigured(): ToolEnvelope.Error =
             ToolEnvelope.Error(
                 toolName = name,
-                message = "联网搜索未配置或未开启：请到「设置 → AI → 联网搜索」里选择服务、填入 Key 并打开开关。",
+                message =
+                    "联网搜索不可用：请到「设置 → AI → 联网搜索」里选择服务并打开开关。" +
+                        "选 DeepSeek 官方搜索时会复用当前对话服务的 Key（当前对话服务需要已配置 Key 且支持该接口）；" +
+                        "选 Tavily 时需要单独填写它的 Key。",
             )
 
         /** 一条搜索结果 */
@@ -345,12 +349,6 @@ class WebSearchTool
 
         companion object {
             private const val TAG = "WebSearchTool"
-
-            /** 官方搜索端点（参数是 count） */
-            private const val ENDPOINT_DEEPSEEK_SEARCH = "https://api.deepseek.com/v1/tools/search"
-
-            /** 搜索端点（参数是 max_results） */
-            private const val ENDPOINT_TAVILY_SEARCH = "https://api.tavily.com/search"
 
             private const val MIN_RESULTS = 1
             private const val MAX_RESULTS = 10

@@ -3,9 +3,7 @@ package com.dhhxfggg.pjm.ui.navigation
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -178,18 +176,19 @@ fun AppNavHost(
     val visibleTabs = remember(hiddenTabIds) { NavTabPolicy.visibleTabs(hiddenTabIds) }
     val visibleRoutes = remember(visibleTabs) { visibleTabs.map { it.route }.toSet() }
 
-    // 键盘弹起时底栏必须让位。
+    // 键盘弹起时**不再撤掉底栏**。
     //
-    // 边到边之后窗口不再被键盘顶小，底部那条页签栏就正好落在输入行与键盘之间 ——
-    // 用户看到的是「输入框和键盘中间隔着一整个底栏」，也就是那条报了很久的白带。
-    // 聊天时不需要页签栏（要换页先收起键盘），把它撤掉，输入行直接压在键盘上沿。
-    val imeVisible = WindowInsets.isImeVisible
-
+    // 以前这里用 `!imeVisible` 把底栏整个从组合里删掉：键盘收起后它再被重新创建，
+    // 用户看到的是「先空一块、然后胶囊突然浮现」——这正是要修的观感问题。
+    // 现在底栏一直留在窗口底部：键盘弹起时它被键盘盖住（本来就看不见），
+    // 键盘下降时被自然揭开，没有任何重新创建或跳变。
+    //
+    // 内容布局上也不会多出「白带」：ChatScreen 的底边留白取 `max(键盘高度, 底栏高度)`，
+    // 键盘在场时听键盘的，输入卡正好压在键盘上沿，底栏在它下面（键盘后面）。
     val showBottomBar =
-        remember(currentRoute, isDiscoveryFullScreen, visibleRoutes, imeVisible) {
+        remember(currentRoute, isDiscoveryFullScreen, visibleRoutes) {
             (currentRoute in visibleRoutes) &&
-                !(currentRoute == Screen.Discovery.route && isDiscoveryFullScreen) &&
-                !imeVisible
+                !(currentRoute == Screen.Discovery.route && isDiscoveryFullScreen)
         }
 
     // 当前页被收起时回落到主页：否则这一页会变成「没有入口的孤岛」，

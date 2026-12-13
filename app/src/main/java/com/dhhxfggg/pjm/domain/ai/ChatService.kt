@@ -6,7 +6,7 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.gate.PolicyGate
-import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
+import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -59,7 +59,7 @@ class ChatService
         private val toolRegistry: AiToolRegistry,
         private val policyStore: AgentPolicyStore,
         private val personaStore: AiPersonaStore,
-        private val searchStore: SearchSettingsStore,
+        private val searchAccess: SearchAccessResolver,
         private val imageStore: ChatImageStore,
         private val attachmentStore: ChatAttachmentStore,
         private val cabinetFiles: CabinetFileLocator,
@@ -803,7 +803,8 @@ class ChatService
             // 不过滤的后果很具体：模型会看到一个 web_search，然后兴致勃勃地调用它，
             // 拿到「未配置」的报错，再换个说法重试 —— 用户看到的是「AI 说它在搜，
             // 但什么都搜不到」。工具清单里**不该出现一个必然失败的工具**。
-            val searchUsable = searchStore.load().isUsable
+            // 能不能搜由 Resolver 统一判定（DeepSeek 复用当前对话 Key，Tavily 用自己的）
+            val searchUsable = searchAccess.resolve() != null
             val toolsJson =
                 toolRegistry.toolSpecsJson { tool ->
                     tool.actionClass != AiActionClass.SEARCH || searchUsable

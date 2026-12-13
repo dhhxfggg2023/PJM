@@ -2,11 +2,8 @@ package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
 import com.dhhxfggg.pjm.data.db.FileDao
-import com.dhhxfggg.pjm.data.model.FileEntity
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -155,29 +152,21 @@ object IntegritySweeper {
                     waited += BUSY_POLL_MS
                 }
 
-                // 逐分类取，不把全库读进内存（#66）：
-                // 一次 getAllFiles().first() 读全库实体，数万条时峰值数十 MB。
-                val all = mutableListOf<FileEntity>()
-                CabinetManager.CATEGORIES.forEach { cat ->
-                    currentCoroutineContext().ensureActive()
-                    all.addAll(fileDao.getFilesByCategoryOnce(cat))
-                }
-                if (all.isEmpty()) return@withContext Report(0, 0, 0, 0, false, emptyList())
-
+                // 游标 + 键集分页：只取「下一批 [BATCH_SIZE] 行」，不把全库读进内存。
+                //
+                // 原实现把整表读进来再 sortedBy 取窗口：库到几万行时一次抽查就分配几十 MB，
+                // 而抽查每 24 小时才跑一批 —— 代价与收益完全不成比例。
+                // relativePath 有唯一索引，`WHERE relativePath > ? ORDER BY relativePath`
+                // 正好沿索引取一页。
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                // 只排序一次，随后用 subList 取窗口：排序后接 drop/take 会把整表额外复制两遍，
-                // 数万行时内存峰值与 GC 停顿都会升高；subList 返回视图，不复制。
-                val sorted = all.sortedBy { it.relativePath }
-                val cursor = prefs.getString(KEY_CURSOR, null)
-                // 按 relativePath 排序后定位游标，不依赖列表的原始顺序
-                val start =
-                    if (cursor == null) {
-                        0
-                    } else {
-                        sorted.indexOfFirst { it.relativePath > cursor }.let { if (it < 0) 0 else it }
-                    }
-
-                val batch = sorted.subList(start, minOf(start + BATCH_SIZE, sorted.size))
+                var cursor = prefs.getString(KEY_CURSOR, null).orEmpty()
+                var batch = fileDao.getFilesByPathPage(cursor, BATCH_SIZE)
+                if (batch.isEmpty() && cursor.isNotEmpty()) {
+                    // 游标落在表尾（上一轮正好抽到最后一行，或后续文件被删）：从头上再来一批
+                    cursor = ""
+                    batch = fileDao.getFilesByPathPage("", BATCH_SIZE)
+                }
+                if (batch.isEmpty()) return@withContext Report(0, 0, 0, 0, false, emptyList())
                 var missing = 0
                 var corrupted = 0
                 var skipped = 0
@@ -217,7 +206,8 @@ object IntegritySweeper {
                 // 真正比对过的数量 = 本批 − 丢失 − 无指纹
                 val actuallyChecked = batch.size - missing - noFingerprint
 
-                val wrapped = start + batch.size >= sorted.size
+                // 是否已经抽到表尾：再取一行探一下（键集查询，代价 O(1) 级）
+                val wrapped = fileDao.getFilesByPathPage(batch.last().relativePath, 1).isEmpty()
                 val totalBad = prefs.getLong(KEY_TOTAL_BAD, 0L) + missing + corrupted
                 val summary =
                     "抽查 ${batch.size} 个（实际比对 $actuallyChecked），丢失 $missing，损坏 $corrupted" +

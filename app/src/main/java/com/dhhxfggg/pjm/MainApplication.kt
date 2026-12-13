@@ -207,8 +207,15 @@ class MainApplication :
         // 安装全局崩溃捕获：未捕获异常写入 error 日志，便于事后定位
         PjmLogger.installCrashHandler()
 
-        // 初始化 Shizuku 桥接（检测服务/授权状态，用于突破 Android/data 访问限制）
-        ShizukuBridge.init(this)
+        // 初始化 Shizuku 桥接（检测服务/授权状态，用于突破 Android/data 访问限制）。
+        //
+        // 它会查一次 PackageManager（getPackageInfo）并注册几个监听器 —— 都是同步 IO，
+        // 放在 onCreate 里会直接占用首帧。挪到后台：授权状态是 StateFlow，界面晚几毫秒
+        // 拿到「未就绪」不影响任何交互；而 binder 监听是 sticky 的，不会漏事件。
+        applicationScope.launch(Dispatchers.Default) {
+            runCatching { ShizukuBridge.init(this@MainApplication) }
+                .onFailure { e -> PjmLogger.w("MainApplication", "Shizuku 初始化失败: ${e.message}") }
+        }
 
         // 注册远端 AI 提供方：注册表是运行期选提供方的唯一入口，
         // 界面（走 AiEngine）与聊天编排（走注册表）看到的是同一份判断。
@@ -243,8 +250,12 @@ class MainApplication :
         // 放在能力包装配之后：它要往数据库写附件行，而那些行引用的库内文件
         // 只有在「填充过示例数据」时才存在 —— 不存在时模拟器自己会跳过那几条。
         if (!isUnitTest) {
-            runCatching { DebugChatSimEntry.seedIfNeeded(this) }
-                .onFailure { e -> PjmLogger.w("MainApplication", "模拟对话写入失败: ${e.message}") }
+            // 调试版模拟对话要写数据库（几十条消息 + 附件行），必须离开主线程。
+            // 它是演示脚手架：晚几毫秒写入不影响任何真实功能。
+            applicationScope.launch(Dispatchers.IO) {
+                runCatching { DebugChatSimEntry.seedIfNeeded(this@MainApplication) }
+                    .onFailure { e -> PjmLogger.w("MainApplication", "模拟对话写入失败: ${e.message}") }
+            }
         }
 
         // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）

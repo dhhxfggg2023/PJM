@@ -299,14 +299,19 @@ private fun PickerTile(
                 }
             }
         }
-        Text(
-            text = FileUtils.normalizedDisplayName(entity),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (checked) scheme.primary else scheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-        )
+        // 图片不显示文件名：相册导出的名字基本是日期/序号（IMG_20261213_…），
+        // 对「选哪张图」没有任何帮助，反而把缩略图挤小、让格子高低不齐。
+        // 文档/压缩包等仍然显示名字 —— 它们只能靠名字区分。
+        if (!entity.isImage) {
+            Text(
+                text = FileUtils.normalizedDisplayName(entity),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (checked) scheme.primary else scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+            )
+        }
     }
 }
 

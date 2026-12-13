@@ -375,6 +375,19 @@ interface FileDao {
     ): List<FileEntity>
 
     /**
+     * 按相对路径键集分页（全库，不分类）。
+     *
+     * 完整性抽查只需要「游标之后的下一批」，而原来的实现把整表读进来再排序取窗口 ——
+     * 库到几万行时，一次抽查就分配几十 MB 实体（用户明确要求按「无限大库」设计）。
+     * `relativePath` 有唯一索引，这条查询只回 [limit] 行。
+     */
+    @Query("SELECT * FROM files WHERE relativePath > :afterPath ORDER BY relativePath LIMIT :limit")
+    suspend fun getFilesByPathPage(
+        afterPath: String,
+        limit: Int,
+    ): List<FileEntity>
+
+    /**
      * 取「内容指纹缺失」的一页（键集分页），供
      * [com.dhhxfggg.pjm.domain.util.FingerprintBackfill] 用。
      *
@@ -400,6 +413,16 @@ interface FileDao {
         prefixLength: Int,
         limit: Int,
     ): List<FileEntity>
+
+    /** 与 [getFilesMissingContentHash] 同一判据的计数：只用于进度分母，不读行 */
+    @Query(
+        "SELECT COUNT(*) FROM files WHERE contentHash IS NULL " +
+            "OR substr(contentHash, 1, :prefixLength) = :perceptualPrefix",
+    )
+    suspend fun countFilesMissingContentHash(
+        perceptualPrefix: String,
+        prefixLength: Int,
+    ): Int
 
     /**
      * 键集分页 + 分类 + 名称子串过滤，供 AI 的 `list_cabinet` 用。

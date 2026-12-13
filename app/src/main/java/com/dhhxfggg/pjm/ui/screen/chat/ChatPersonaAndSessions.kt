@@ -133,14 +133,10 @@ internal fun PersonaPickerDialog(
                     PersonaOptionRow(
                         icon = iconPack.persona,
                         title = stringResource(R.string.chat_persona_follow_default),
-                        // 把「默认者是谁」写出来：否则选了「跟随默认」之后
-                        // 用户不知道实际生效的是哪一份。
-                        subtitle =
-                            book.resolve(null).let {
-                                it.name.ifBlank { it.prompt.trim().take(12) }.ifBlank {
-                                    stringResource(R.string.ai_personas_untitled)
-                                }
-                            },
+                        // 这里**不能**写默认人格的名字：下面列表里就有一行同名人格（带「默认」标记），
+                        // 两行一样的名字会让用户以为库里有两份一样的人格（实际只有一个）。
+                        // 要表达的是语义差异：跟随默认 = 以后改默认会跟着变；指定 = 固定不变。
+                        subtitle = stringResource(R.string.chat_persona_follow_default_desc),
                         selected = sessionPersonaId == null,
                         onClick = { onPick(null) },
                     )
