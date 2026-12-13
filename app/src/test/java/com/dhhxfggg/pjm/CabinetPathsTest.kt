@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.util.CabinetCategories
 import com.dhhxfggg.pjm.domain.util.CabinetPaths
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -11,6 +15,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CountDownLatch
 
 /**
  * getNextCabinetPath 并发安全回归测试。
@@ -69,4 +75,32 @@ class CabinetPathsTest {
         val file = CabinetPaths.getFileByRelativePath(context, "texts/a.txt")
         assertTrue("资源柜内的正常路径必须能拿到", file.absolutePath.contains("pjm_vault"))
     }
+
+    /**
+     * 并发第一次建分类目录时，每个调用方返回前目录必须已经存在。
+     *
+     * 旧实现先登记「已建」再 mkdirs：后到的线程看到登记就返回，
+     * 紧接着写文件会撞上还不存在的目录，表现为批量导入随机少一条。
+     */
+    @Test
+    fun concurrentFirstUseCreatesDirectoryBeforeReturning() =
+        runBlocking {
+            val category = "race_" + System.nanoTime()
+            val start = CountDownLatch(1)
+            val failures =
+                (1..64)
+                    .map { index ->
+                        async(Dispatchers.IO) {
+                            start.await()
+                            runCatching {
+                                val dir = CabinetPaths.getCategoryDir(context, category)
+                                File(dir, "file-$index.txt").writeText("x")
+                            }.exceptionOrNull()
+                        }
+                    }.also { start.countDown() }
+                    .awaitAll()
+                    .filterNotNull()
+
+            assertTrue("并发建目录时不能有写入失败", failures.isEmpty())
+        }
 }

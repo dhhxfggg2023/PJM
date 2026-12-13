@@ -30,13 +30,19 @@ object CabinetPaths {
         // 因此创建失败就不把它记进集合，下次调用会重试；
         // 且创建失败时明确抛异常 —— 写入一个不存在的目录必然失败，
         // 早点报错比事后「文件不见了」好排查。
-        if (ensuredDirs.add(dir.absolutePath) && !dir.exists()) {
-            if (!dir.mkdirs() && !dir.exists()) {
-                ensuredDirs.remove(dir.absolutePath)
-                throw java.io.IOException("无法创建目录: " + dir.absolutePath)
+        val path = dir.absolutePath
+        // 必须先创建、成功后才登记。旧写法先把路径放进集合、再 mkdirs：
+        // 并发的第二个调用看到「已在集合里」就直接返回，但第一个调用可能
+        // 还没把目录建出来 —— 它随即写文件，得到 FileNotFoundException。
+        // 这正是两个同名分类文件并发导入时「随机少一条」的来源。
+        synchronized(ensuredDirs) {
+            if (ensuredDirs.contains(path)) return dir
+            if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+                throw java.io.IOException("无法创建目录: " + path)
             }
+            ensuredDirs.add(path)
+            return dir
         }
-        return dir
     }
 
     /** cabinet 根目录（filesDir/pjm_vault），首次使用时创建 */
