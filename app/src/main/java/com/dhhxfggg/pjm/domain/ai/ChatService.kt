@@ -26,6 +26,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -108,6 +110,13 @@ class ChatService
         val pendingApproval: StateFlow<ApprovalRequest?> = _pendingApproval.asStateFlow()
 
         /**
+         * 审批串行化：同一时刻只向用户展示一个待批请求。
+         * 多个会话并发触发工具时，后来的请求等前一个处理完再展示；
+         * 否则单槽 [_pendingApproval] 会被后一个会话覆盖，前一个协程永远等不到应答。
+         */
+        private val approvalMutex = Mutex()
+
+        /**
          * 等待用户对某次工具调用做出决定。
          *
          * 用 [CompletableDeferred] 而不是回调：等待期间协程挂起，
@@ -119,18 +128,20 @@ class ChatService
             toolName: String,
             description: String,
             impact: String,
-        ): Boolean {
-            val id = UUID.randomUUID().toString()
-            val deferred = CompletableDeferred<Boolean>()
-            _pendingApproval.value = ApprovalRequest(id = id, toolName = toolName, description = description, impact = impact, sessionId = sessionId)
-            pendingResponder = deferred
-            try {
-                return deferred.await()
-            } finally {
-                pendingResponder = null
-                _pendingApproval.value = null
+        ): Boolean =
+            approvalMutex.withLock {
+                val id = UUID.randomUUID().toString()
+                val deferred = CompletableDeferred<Boolean>()
+                _pendingApproval.value =
+                    ApprovalRequest(id = id, toolName = toolName, description = description, impact = impact, sessionId = sessionId)
+                pendingResponder = deferred
+                try {
+                    deferred.await()
+                } finally {
+                    pendingResponder = null
+                    _pendingApproval.value = null
+                }
             }
-        }
 
         /**
          * 用户对当前待批准的请求做出决定。
@@ -141,8 +152,11 @@ class ChatService
         fun respondToApproval(
             approved: Boolean,
             rememberForSession: Boolean = false,
+            /** 当前界面所在会话；非空时必须与待批请求一致，防止 A 会话的批准落到 B 会话 */
+            sessionId: String? = null,
         ) {
             val request = _pendingApproval.value ?: return
+            if (sessionId != null && request.sessionId != sessionId) return
             if (rememberForSession && approved) {
                 sessionGrants.grant(request.sessionId, request.toolName)
             }
@@ -390,6 +404,12 @@ class ChatService
             contextWindow: Int? = null,
             /** AI 对用户当前语气的判断；null = 不注入 */
             mood: MoodState? = null,
+            /**
+             * 延迟到用户消息落库/显示之后再执行的语气判断。
+             * 界面用它把「显示自己刚发的话」与「最多 4 秒的心情请求」解耦。
+             * null = 直接用 [mood]。
+             */
+            moodProvider: (suspend () -> MoodState?)? = null,
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
             onUserMessageStored: suspend (String, Long) -> Unit = { _, _ -> },
@@ -427,6 +447,20 @@ class ChatService
             try {
                 // 落库之后、请求之前回读一次：此时界面上就有这句提问了。
                 onUserMessageStored(sessionId, storedId)
+                // 语气判断放在「消息已显示」之后；它失败/超时只影响本轮语气，不拖慢发送。
+                val effectiveMood =
+                    if (moodProvider == null) {
+                        mood
+                    } else {
+                        try {
+                            moodProvider.invoke() ?: mood
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            PjmLogger.w(TAG, "语气判断失败，本轮不注入", e)
+                            mood
+                        }
+                    }
                 // 文档直传：把 PDF 先传到服务端换 file_id（耗时在解析上，可能要一分多钟）。
                 // 失败不阻断发送 —— 请求里没有引用时，装配阶段会退回「渲染成图片」。
                 // 但**取消不是失败**：它必须原样抛出去，否则「停止」会被当成一次
@@ -445,7 +479,7 @@ class ChatService
                     // history 里同一句话（见 RemoteAiProvider 的 currentTurnDedupIndex）。
                     currentText = userContentWithAttachments(text, prepared),
                     contextWindow = contextWindow,
-                    mood = mood,
+                    mood = effectiveMood,
                     onDelta = onDelta,
                     onReset = onReset,
                 )
@@ -1023,7 +1057,10 @@ class ChatService
                             mood = mood,
                             beforeId = beforeId,
                             excludeIds = excludeIds,
-                        ),
+                            // 收尾请求也必须带上刚取回的工具图；否则模型只看到文字回执，
+                            // 会按「工具成功」继续回答，但实际看不到图。
+                            toolImages = pendingToolImages.toList(),
+                        ).also { pendingToolImages.clear() },
                     onDelta = onDelta,
                     toolsJson = null,
                 )
@@ -1198,7 +1235,7 @@ class ChatService
                             awaitApproval(
                                 sessionId = sessionId,
                                 toolName = tool.name,
-                                description = approvalDescription(tool),
+                                description = approvalDescription(tool, call),
                                 impact = approvalImpact(tool),
                             )
                         if (!approved) {
@@ -1228,18 +1265,37 @@ class ChatService
          * 必须说清**具体对象**：只写「AI 想修改设置」用户没法判断，
          * 写「把显示名改成 xxx」才行。
          */
-        private fun approvalDescription(tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool): String =
-            when (tool.actionClass) {
-                AiActionClass.READ_META, AiActionClass.READ_CONTENT ->
-                    "AI 想读取你的文件内容：" + tool.name
-                AiActionClass.SETTINGS -> "AI 想修改一项设置"
-                AiActionClass.WRITE_CONTENT -> "AI 想改动你的数据"
-                AiActionClass.DELETE -> "AI 想删除数据"
-                AiActionClass.SYSTEM -> "AI 想执行一项系统级操作"
-                AiActionClass.SEARCH -> "AI 想联网查询"
-                AiActionClass.DOWNLOAD -> "AI 想从网上下载一个文件存进资源柜"
-                AiActionClass.SEND_OUT -> "AI 想把内容发送到本机之外"
-            }
+        private fun approvalDescription(
+            tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
+            call: AiToolCall,
+        ): String {
+            val base =
+                when (tool.actionClass) {
+                    AiActionClass.READ_META, AiActionClass.READ_CONTENT -> "AI 想读取文件"
+                    AiActionClass.SETTINGS -> "AI 想修改一项设置"
+                    AiActionClass.WRITE_CONTENT -> "AI 想改动你的数据"
+                    AiActionClass.DELETE -> "AI 想删除文件"
+                    AiActionClass.SYSTEM -> "AI 想执行一项系统级操作"
+                    AiActionClass.SEARCH -> "AI 想联网查询"
+                    AiActionClass.DOWNLOAD -> "AI 想从网上下载文件"
+                    AiActionClass.SEND_OUT -> "AI 想把内容发送到本机之外"
+                }
+            val target = approvalTarget(call) ?: return "$base（${tool.name}）"
+            return "$base：$target"
+        }
+
+        /** 从工具参数里提取「具体对象」；路径/地址/关键词可以给用户看，正文不行。 */
+        private fun approvalTarget(call: AiToolCall): String? {
+            val args =
+                runCatching { Json.parseToJsonElement(call.arguments).jsonObject }
+                    .getOrNull() ?: return null
+            val key =
+                listOf("path", "relativePath", "name", "url", "query", "title", "key")
+                    .firstOrNull { candidate -> (args[candidate] as? JsonPrimitive)?.content?.isNotBlank() == true }
+                    ?: return null
+            val raw = (args[key] as? JsonPrimitive)?.content?.trim() ?: return null
+            return raw.take(120).ifBlank { null }
+        }
 
         /**
          * 提议卡上给用户看的「可不可逆」。

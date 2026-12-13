@@ -273,8 +273,10 @@ object PjmLogger {
 
     /** 清空待写队列并删除日志文件与滚动备份 */
     fun clear() {
-        pendingLines.clear()
         synchronized(diskLock) {
+            // 与 writer 的「poll 批次 → 落盘」共用一把锁：否则 writer 可能已经
+            // poll 出旧批次，等 clear 删完文件后又把这批旧日志写回来。
+            pendingLines.clear()
             businessLogFile?.delete()
             errorLogFile?.delete()
             businessLogFile?.parentFile?.listFiles()?.forEach { if (it.name.endsWith(".old")) it.delete() }

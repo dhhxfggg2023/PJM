@@ -49,6 +49,8 @@ class MoodAnalyzer
             if (current.length < MIN_TEXT_CHARS) return null
             val settings = runCatching { taskModels.load() }.getOrNull() ?: return null
             if (!settings.moodReady) return null
+            val providerId = settings.moodProviderId ?: return null
+            val modelId = settings.moodModelId ?: return null
 
             val recent =
                 runCatching {
@@ -65,8 +67,8 @@ class MoodAnalyzer
                 runCatching {
                     withTimeoutOrNull(TIMEOUT_MS + 500) {
                         completion.complete(
-                            providerId = settings.moodProviderId!!,
-                            modelId = settings.moodModelId!!,
+                            providerId = providerId,
+                            modelId = modelId,
                             system = SYSTEM_PROMPT,
                             user = prompt,
                             maxTokens = 120,

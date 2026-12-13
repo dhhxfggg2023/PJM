@@ -68,13 +68,15 @@ class MemoryConsolidator
         suspend fun maybeExtract(sessionId: String): ConsolidateOutcome {
             val settings = runCatching { taskModels.load() }.getOrNull() ?: return ConsolidateOutcome.SKIPPED_DISABLED
             if (!settings.consolidateReady) return ConsolidateOutcome.SKIPPED_DISABLED
+            val providerId = settings.consolidateProviderId ?: return ConsolidateOutcome.SKIPPED_DISABLED
+            val modelId = settings.consolidateModelId ?: return ConsolidateOutcome.SKIPPED_DISABLED
             val memorySettings = runCatching { memoryStore.loadSettings() }.getOrNull()
             // 总开关关着时，连「收集」都不该发生：用户关掉的是「它记得我」，
             // 不是「它暂时不用记忆」—— 偷偷攒候选同样违背这个开关。
             if (memorySettings?.masterEnabled != true) return ConsolidateOutcome.SKIPPED_DISABLED
             return mutex.withLock {
                 runCatching {
-                    run(sessionId, settings.consolidateProviderId!!, settings.consolidateModelId!!)
+                    run(sessionId, providerId, modelId)
                 }.getOrElse {
                     PjmLogger.w(TAG, "整理记忆失败", it as? Exception)
                     ConsolidateOutcome.FAILED

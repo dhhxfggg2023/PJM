@@ -38,6 +38,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -101,7 +102,7 @@ class ToolApprovalFlowTest {
                 AiResult.Success(
                     text = "",
                     providerId = id,
-                    toolCalls = listOf(AiToolCall(id = "c1", name = "write_cabinet_file", arguments = "{}")),
+                    toolCalls = listOf(AiToolCall(id = "c1", name = "write_cabinet_file", arguments = "{\"path\":\"docs/a.txt\"}")),
                 )
             } else {
                 onDelta("完成了")
@@ -190,6 +191,10 @@ class ToolApprovalFlowTest {
             val request = service.pendingApproval.value
             assertNotNull("闸门裁决成「要问一次」时必须出现审批请求", request)
             assertEquals("write_cabinet_file", request!!.toolName)
+            assertTrue(
+                "审批卡必须显示具体对象，实际：${request.description}",
+                request.description.contains("docs/a.txt"),
+            )
             assertTrue("审批请求要说明影响", request.impact.isNotBlank())
             assertTrue("批准之前工具不能执行", !tool.executed)
 
@@ -227,5 +232,31 @@ class ToolApprovalFlowTest {
                 "被拒绝的那次调用必须如实标成 denied",
                 toolMessages.any { it.toolStatus == "denied" },
             )
+        }
+
+    @Test
+    fun approvalFromAnotherSessionIsIgnored() =
+        runBlocking {
+            val tool = ApprovalTool()
+            val service = service(tool)
+            val session = service.createSession("写个文件")
+            val job = async { service.send(session.id, "写个文件") }
+
+            var waited = 0
+            while (service.pendingApproval.value == null && waited < 200) {
+                delay(10)
+                waited++
+            }
+            assertNotNull("必须先出现审批请求", service.pendingApproval.value)
+
+            // 另一个会话的界面不能批准这个不可逆操作
+            service.respondToApproval(approved = true, sessionId = "another-session")
+            delay(50)
+            assertNotNull("跨会话的批准必须被忽略，待批请求仍在", service.pendingApproval.value)
+            assertFalse("跨会话的批准不能让工具执行", tool.executed)
+
+            service.respondToApproval(approved = true, sessionId = session.id)
+            job.await()
+            assertTrue("本会话批准后工具才执行", tool.executed)
         }
 }

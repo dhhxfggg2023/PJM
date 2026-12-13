@@ -92,7 +92,11 @@ class ChatViewModel
             approved: Boolean,
             rememberForSession: Boolean = false,
         ) {
-            chatService.respondToApproval(approved, rememberForSession)
+            chatService.respondToApproval(
+                approved = approved,
+                rememberForSession = rememberForSession,
+                sessionId = _state.value.sessionId,
+            )
         }
 
         /** 流式缓冲：攒够了再发布 */
@@ -338,11 +342,6 @@ class ChatViewModel
                         }
                     }
                     currentRoundSessionId = sessionId
-                    // 语气判断要影响**这一条**回答，所以必须排在发送之前。
-                    // 失败/超时/没开都返回 null，沿用上一条仍在有效期内的判断。
-                    runCatching { moodAnalyzer.analyze(sessionId, trimmed) }
-                        .getOrNull()
-                        ?.let { detected -> _state.update { it.copy(detectedMood = detected) } }
                     val result =
                         chatService.send(
                             sessionId = sessionId,
@@ -351,7 +350,18 @@ class ChatViewModel
                             // 窗口随模型走：涨了能多带几轮，降了要提前压掉旧轮，
                             // 否则会撞服务端的 400（用户只看到「请求被拒绝」）。
                             contextWindow = _state.value.contextWindow,
-                            mood = freshMood(),
+                            // 不在这里同步等心情：先把提问落库并显示，ChatService
+                            // 在 onUserMessageStored 之后再执行这个挂起块。
+                            mood = null,
+                            moodProvider = {
+                                try {
+                                    moodAnalyzer.analyze(sessionId, trimmed)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    null
+                                }?.also { detected -> _state.update { it.copy(detectedMood = detected) } }
+                            },
                             onDelta = { delta ->
                                 buffer.append(delta)
                                 publishIfDue()

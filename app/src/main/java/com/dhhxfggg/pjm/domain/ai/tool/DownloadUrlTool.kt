@@ -72,6 +72,9 @@ class DownloadUrlTool
                 required = listOf("url"),
             )
 
+        /** URL 本身会离开本机；把用户文件正文拼进 query 也必须被出站审查看见。 */
+        override fun outboundPayload(args: Map<String, JsonElement>): String? = args.string("url")
+
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val url = args.string("url") ?: return ToolEnvelope.Error(toolName = name, message = "缺少 url")
             val wanted = args.string("name")

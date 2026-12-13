@@ -170,6 +170,8 @@ class F8ViewModelTest {
 
         override suspend fun getFileByPath(relativePath: String): FileEntity? = null
 
+        override suspend fun getFileByName(name: String): FileEntity? = null
+
         override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = emptyMap()
     }
 

@@ -191,7 +191,7 @@ class RemoteAiProviderHttpTest {
                 .setHeader("Content-Type", "text/event-stream")
                 .setBody(
                     "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\n" +
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"，世界\"}}]}\n\n" +
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"，世界\"},\"finish_reason\":\"stop\"}]}\n\n" +
                         "data: [DONE]\n\n",
                 ),
         )
@@ -229,6 +229,28 @@ class RemoteAiProviderHttpTest {
             result.truncated,
         )
         assertEquals("只说了半句", result.text)
+    }
+
+    /** 网关先吐正文再发 [DONE]，但从未给 finish_reason：仍必须标成截断 */
+    @Test
+    fun doneWithoutFinishReasonIsTruncated() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"只说了半句\"}}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+        )
+        runBlocking { pointProviderAtServer() }
+
+        val result = ask()
+
+        assertTrue("必须成功，实际：$result", result is AiResult.Success)
+        result as AiResult.Success
+        assertEquals("只说了半句", result.text)
+        assertTrue("没有 finish_reason 就 [DONE]，必须标成截断", result.truncated)
     }
 
     /** 干净关闭，但服务端给过 finish_reason：这是完整回答，不能误标截断 */
@@ -283,6 +305,35 @@ class RemoteAiProviderHttpTest {
             assertTrue("没收到任何内容时只能是失败，实际：$result", result is AiResult.Failed)
         }
     }
+
+    /** 用户按停止时，挂着的 SSE 请求必须被真正 cancel 掉，不能等满 readTimeout */
+    @Test
+    fun streamingCancellationReturnsPromptly() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"慢\"}}]}\n\n")
+                    .setBodyDelay(10, TimeUnit.SECONDS),
+            )
+            pointProviderAtServer()
+
+            val job =
+                launch {
+                    provider().generateStreaming(
+                        request = AiRequest(task = AiTask.QA, prompt = "你好"),
+                        onDelta = {},
+                        toolsJson = null,
+                    )
+                }
+            delay(300)
+            val started = System.currentTimeMillis()
+            job.cancelAndJoin()
+            val elapsed = System.currentTimeMillis() - started
+
+            assertTrue("取消后必须立刻返回，实际等了 ${elapsed}ms", elapsed < 3_000)
+        }
 
     /**
      * 上传必须**可取消**。

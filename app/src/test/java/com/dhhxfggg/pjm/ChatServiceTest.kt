@@ -26,6 +26,7 @@ import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.TRUNCATED_STREAM_MARK
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.ai.ToolImage
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigest
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
@@ -341,6 +342,60 @@ class ChatServiceTest {
         }
     }
 
+    /** 连续 4 轮取图，最后收尾：最后一次请求必须仍带着工具刚取回的图 */
+    private class ImageToolLoopProvider : AiProvider {
+        override val id: String = "image-tool-loop"
+        val requests = mutableListOf<AiRequest>()
+        private var round = 0
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = generateStreaming(request, {}, toolsJson)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            requests.add(request)
+            round++
+            return if (round <= ChatService.MAX_TOOL_ROUNDS) {
+                AiResult.Success(
+                    text = "",
+                    providerId = id,
+                    toolCalls =
+                        listOf(
+                            AiToolCall(
+                                id = "image-$round",
+                                name = "view_cabinet_image",
+                                arguments = "{\"round\":$round}",
+                            ),
+                        ),
+                )
+            } else {
+                onDelta("看到了")
+                AiResult.Success("看到了", id)
+            }
+        }
+    }
+
+    private class ImageTool : AiTool {
+        override val name: String = "view_cabinet_image"
+        override val description: String = "看图"
+        override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
+        override val parameters: String = """{"type":"object","properties":{}}"""
+
+        override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope =
+            ToolEnvelope.Ok(
+                toolName = name,
+                payload = textPayload("图片"),
+                images = listOf(ToolImage(byteArrayOf(1, 2, 3), "image/png")),
+            )
+    }
+
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
@@ -426,6 +481,42 @@ class ChatServiceTest {
             assertEquals(2, messages.size)
             assertEquals("user", messages[0].role)
             assertEquals("assistant", messages[1].role)
+        }
+
+    @Test
+    fun moodProviderRunsAfterUserMessageIsShown() =
+        runBlocking {
+            val (service, _) = service()
+            val session = service.createSession("先显示再判断语气")
+            var stored = false
+
+            service.send(
+                sessionId = session.id,
+                text = "先显示再判断语气",
+                moodProvider = {
+                    assertTrue("心情判断必须排在用户消息落库之后，否则用户要等它才看到自己发的话", stored)
+                    null
+                },
+                onUserMessageStored = { _, _ -> stored = true },
+            )
+
+            assertTrue(stored)
+        }
+
+    @Test
+    fun finalAnswerRequestStillCarriesToolImages() =
+        runBlocking {
+            val provider = ImageToolLoopProvider()
+            val (service, _) = service(provider = provider, tools = listOf(ImageTool()))
+            val session = service.createSession("看图")
+
+            service.send(session.id, "看图")
+
+            val final = provider.requests.last()
+            assertTrue(
+                "MAX_STEPS 收尾请求必须仍带工具图片，否则模型看不到刚取回的图",
+                final.history.any { message -> message.images.isNotEmpty() },
+            )
         }
 
     /**

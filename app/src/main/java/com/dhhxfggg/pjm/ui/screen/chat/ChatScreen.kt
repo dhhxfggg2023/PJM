@@ -477,7 +477,7 @@ fun ChatScreen(
                             }
                             // 待批准的提议卡：闸门裁决成「要问一次」时出现在这里。
                             // 工具执行在等用户的决定，所以这张卡必须显眼。
-                            pendingApproval?.let { request ->
+                            pendingApproval?.takeIf { request -> request.sessionId == state.sessionId }?.let { request ->
                                 item(key = "approval", contentType = "approval") {
                                     ApprovalCard(
                                         request = request,

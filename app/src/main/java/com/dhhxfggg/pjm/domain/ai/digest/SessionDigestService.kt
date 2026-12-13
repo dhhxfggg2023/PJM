@@ -73,9 +73,11 @@ class SessionDigestService
         suspend fun maybeDigest(sessionId: String): DigestOutcome {
             val settings = runCatching { taskModels.load() }.getOrNull() ?: return DigestOutcome.SKIPPED_DISABLED
             if (!settings.digestReady) return DigestOutcome.SKIPPED_DISABLED
+            val providerId = settings.digestProviderId ?: return DigestOutcome.SKIPPED_DISABLED
+            val modelId = settings.digestModelId ?: return DigestOutcome.SKIPPED_DISABLED
             return mutex.withLock {
                 runCatching {
-                    run(sessionId, settings.digestProviderId!!, settings.digestModelId!!)
+                    run(sessionId, providerId, modelId)
                 }.getOrElse {
                     PjmLogger.w(TAG, "摘要失败", it as? Exception)
                     DigestOutcome.FAILED

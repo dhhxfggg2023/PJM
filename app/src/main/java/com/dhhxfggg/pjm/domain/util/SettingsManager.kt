@@ -12,6 +12,10 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** 凭据类 SharedPreferences：恢复出厂设置不能清，否则无法恢复 */
+private const val CREDENTIAL_PREFS = "ai_credential_store"
+private const val ARCHIVE_PASSWORD_PREFS = "archive_password_store"
+
 /**
  * 设置库。
  *
@@ -288,12 +292,17 @@ class SettingsManager
             }
             // 其余 SharedPreferences 不能只删 shared_prefs 下的 xml：实例在进程内缓存了内存态，
             // 删文件不会让已持有的实例重载，用户会一直读到旧值直到进程被杀。
-            // 因此按文件名逐个 edit().clear().commit()，同时清掉内存与磁盘，也无需硬编码名单。
+            // 因此按文件名逐个 edit().clear().commit()，同时清掉内存与磁盘。
+            //
+            // **凭据文件不能随个性化设置一起清**：API Key 与解压密码没有导出入口，
+            // 清掉后无法恢复；而「恢复出厂设置」的文案只承诺重置个性化设置。
+            // 需要删除凭据时，用户应到对应服务档案/密码记忆里单独清除。
+            val preserved = setOf(CREDENTIAL_PREFS, ARCHIVE_PASSWORD_PREFS)
             runCatching {
                 val spDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
                 spDir
                     .listFiles()
-                    ?.filter { it.isFile && it.name.endsWith(".xml") }
+                    ?.filter { it.isFile && it.name.endsWith(".xml") && it.name.removeSuffix(".xml") !in preserved }
                     ?.forEach { file ->
                         val name = file.name.removeSuffix(".xml")
                         context

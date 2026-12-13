@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -61,6 +63,10 @@ class SettingsResetTest {
         settingsManager.useDataStoreForTest(independent)
         val prefs = context.getSharedPreferences("pjm_audio", Context.MODE_PRIVATE)
         prefs.edit().putString("stale_key", "stale_value").commit()
+        val credentials = context.getSharedPreferences("ai_credential_store", Context.MODE_PRIVATE)
+        credentials.edit().putString("api_key.test", "sealed-key").commit()
+        val archivePasswords = context.getSharedPreferences("archive_password_store", Context.MODE_PRIVATE)
+        archivePasswords.edit().putString("payloads", "sealed-passwords").commit()
 
         // 「恢复出厂设置」会写 DataStore（preferences.clear()），这一步必须放后台线程。
         //
@@ -90,6 +96,15 @@ class SettingsResetTest {
         assertNull(
             "恢复出厂后，已持有的 SP 实例必须立刻读到清空后的值",
             prefs.getString("stale_key", null),
+        )
+        assertEquals(
+            "API Key 没有导出入口，恢复出厂设置绝不能顺手删掉",
+            "sealed-key",
+            credentials.getString("api_key.test", null),
+        )
+        assertNotNull(
+            "解压密码同样不可恢复，必须保留",
+            archivePasswords.getString("payloads", null),
         )
     }
 }

@@ -171,7 +171,7 @@
     <string name="settings_desc_select_bg">建议使用高分辨率图片</string>
     <string name="toast_bg_set">背景已设置</string>
     <string name="dialog_title_factory_reset_confirm">恢复出厂设置</string>
-    <string name="dialog_msg_factory_reset_confirm">将重置所有个性化设置（主题、背景、自动删除等），不影响已存文件。确定继续？</string>
+    <string name="dialog_msg_factory_reset_confirm">将重置所有个性化设置（主题、背景、自动删除等），不影响已存文件，也不会删除已保存的 API Key 或解压密码。确定继续？</string>
     <string name="action_confirm_reset">确认重置</string>
     <string name="settings_title_bg_opacity">背景亮度</string>
     <string name="settings_title_ui_scale">全局 UI 缩放</string>

@@ -155,6 +155,8 @@ class CabinetToolChainTest {
 
         override suspend fun getFileByPath(relativePath: String): FileEntity? = all.firstOrNull { it.relativePath == relativePath }
 
+        override suspend fun getFileByName(name: String): FileEntity? = all.firstOrNull { it.name == name }
+
         override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = emptyMap()
     }
 

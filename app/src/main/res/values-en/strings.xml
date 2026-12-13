@@ -151,7 +151,7 @@
     <string name="settings_desc_select_bg">High-res images recommended</string>
     <string name="toast_bg_set">Background set</string>
     <string name="dialog_title_factory_reset_confirm">Factory reset</string>
-    <string name="dialog_msg_factory_reset_confirm">This resets all personalization settings (theme, background, auto-delete, etc.). Your stored files are not affected. Continue?</string>
+    <string name="dialog_msg_factory_reset_confirm">This resets all personalization settings (theme, background, auto-delete, etc.). Stored files, saved API keys and remembered archive passwords are not deleted. Continue?</string>
     <string name="action_confirm_reset">Reset</string>
     <string name="settings_title_bg_opacity">Background opacity</string>
     <string name="settings_title_ui_scale">Global UI Scale</string>

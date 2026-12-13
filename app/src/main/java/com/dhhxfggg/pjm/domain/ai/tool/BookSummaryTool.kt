@@ -8,7 +8,6 @@ import com.dhhxfggg.pjm.domain.reader.BookLoader
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -56,7 +55,8 @@ class BookSummaryTool
                     ?: 15
 
             val entity =
-                repository.allFiles.first().firstOrNull { it.relativePath == path || it.name == path }
+                repository.getFileByPath(path)
+                    ?: repository.getFileByName(path)
                     ?: return ToolEnvelope.Error(toolName = name, message = "资源柜中没有找到该文件：$path")
 
             val file = CabinetManager.getFileFromEntity(context, entity)

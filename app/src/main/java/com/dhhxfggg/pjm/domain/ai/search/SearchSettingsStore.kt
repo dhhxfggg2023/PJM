@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -89,8 +90,8 @@ private val Context.aiSearchDataStore by contextScopedDataStore(
  * ### 加密
  * 与对话 Key 一样走 AndroidKeyStore AES-GCM（见 [SearchCredentialCipher]）。
  * 旧版本写下的**明文**没有 `v1:` 前缀：读出时原样使用，下一次保存或
- * [load] 时自动升级成密文。密钥库不可用的极老设备上退回明文，并记一次日志 ——
- * 那类设备上对话 Key 也同样无法加密，不是搜索单独的问题。
+ * [load] 时自动升级成密文。密钥库不可用时**不落明文**，与对话 Key / 解压密码的
+ * 「不可用就停用」口径一致。
  */
 @Singleton
 class SearchSettingsStore
@@ -133,7 +134,13 @@ class SearchSettingsStore
             dataStore.edit { prefs ->
                 val raw = prefs[KEY_API_KEY] ?: return@edit
                 if (SearchCredentialCipher.looksSealed(raw)) return@edit
-                SearchCredentialCipher.seal(raw)?.let { prefs[KEY_API_KEY] = it }
+                val sealed = SearchCredentialCipher.seal(raw)
+                if (sealed == null) {
+                    PjmLogger.w(TAG, "密钥库不可用，拒绝保留明文搜索 Key")
+                    prefs.remove(KEY_API_KEY)
+                } else {
+                    prefs[KEY_API_KEY] = sealed
+                }
             }
         }
 
@@ -149,14 +156,20 @@ class SearchSettingsStore
                 if (next.apiKey.isNullOrBlank()) {
                     prefs.remove(KEY_API_KEY)
                 } else {
-                    // 密钥库不可用时 seal 返回 null：那台设备只能明文存，
-                    // 与对话 Key 的降级口径一致，不让搜索功能直接不可用。
-                    prefs[KEY_API_KEY] = SearchCredentialCipher.seal(next.apiKey) ?: next.apiKey
+                    val sealed = SearchCredentialCipher.seal(next.apiKey)
+                    if (sealed == null) {
+                        // 密钥库不可用：宁可不存，也不能把第三方账号凭据明文落盘。
+                        PjmLogger.w(TAG, "密钥库不可用，拒绝明文保存搜索 Key")
+                        prefs.remove(KEY_API_KEY)
+                    } else {
+                        prefs[KEY_API_KEY] = sealed
+                    }
                 }
             }
         }
 
         companion object {
+            private const val TAG = "SearchSettingsStore"
             private val KEY_ENABLED = booleanPreferencesKey("enabled")
             private val KEY_PROVIDER_ID = stringPreferencesKey("provider_id")
             private val KEY_API_KEY = stringPreferencesKey("api_key")

@@ -9,7 +9,6 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -78,7 +77,7 @@ class CabinetReadFileTool
 
             val entity =
                 repository.getFileByPath(path)
-                    ?: repository.allFiles.first().firstOrNull { it.relativePath == path }
+                    ?: repository.getFileByName(path)
                     ?: return ToolEnvelope.Error(
                         toolName = name,
                         message = "资源柜里没有这个文件：$path",

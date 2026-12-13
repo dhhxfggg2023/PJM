@@ -411,14 +411,16 @@ class RemoteAiProvider(
                 code == 400 && detail.contains("tool", ignoreCase = true) ->
                     "这个模型可能不支持工具调用（已自动改用不带工具的请求再试）"
                 code == 400 && detail.contains("max_completion_tokens", ignoreCase = true) ->
-                    "服务要求用 max_completion_tokens 而不是 max_tokens"
+                    "服务不接受 max_tokens；已自动改用不带 max_tokens 的请求再试"
                 code == 400 && detail.contains("reasoning_content", ignoreCase = true) ->
                     "网关要求把上一轮的推理过程（reasoning_content）原样回传；" +
                         "本轮已补齐，仍失败的话换一个非思考模型试"
                 code == 400 && detail.contains("reasoning", ignoreCase = true) ->
                     "这个模型不支持所选思考强度，请在模型列表里改成「不指定」"
                 code == 401 || code == 403 -> "API Key 无效或没有权限，请到设置里重新填写"
-                code == 404 -> "接口地址不对：需要填到 /v1 这一层，程序会自动接 /chat/completions"
+                code == 404 ->
+                    "接口地址不对：填服务商给的 base_url（例如 https://api.deepseek.com），" +
+                        "程序会接 /chat/completions；不要自行补 /v1，除非服务商明确要求"
                 code == 413 -> "上下文太长，试试新建一个会话"
                 code == 429 -> "请求太频繁或额度用完了"
                 code in 500..599 -> "服务端出错了，稍后重试"
@@ -565,7 +567,16 @@ class RemoteAiProvider(
                         ) {
                             // [DONE] 表示流结束
                             if (data.trim() == DONE_MARKER) {
-                                resumeOnce(finishResult())
+                                // [DONE] 只是传输结束，不等于模型给出了 finish_reason。
+                                // 中转网关先吐正文再发 [DONE] 时，已收到的内容可能是半截；
+                                // 与 onClosed/onFailure 使用同一条截断判定。
+                                val result =
+                                    if (hasContent() && !sawFinishReason.get()) {
+                                        success().copy(truncated = true)
+                                    } else {
+                                        finishResult()
+                                    }
+                                resumeOnce(result)
                                 // 恢复之后再主动关连接：服务端发完 [DONE] 未必立刻断开，
                                 // 不关就一直挂到 readTimeout，之后推的事件还会落到已结束的会话上。
                                 // cancel() 会回调 onFailure，但 resumeOnce 的 CAS 已经占住恢复权，

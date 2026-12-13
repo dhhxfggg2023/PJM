@@ -50,6 +50,12 @@ class WebUrlGuardTest {
             // 云元数据地址
             "http://169.254.169.254/latest/meta-data/",
             "http://[::1]/",
+            // 数值简写：inet_aton 风格，不能只认点分四段
+            "http://127.1/",
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://[::ffff:127.0.0.1]/",
         ).forEach { raw ->
             val verdict = WebUrlGuard.check(raw)
             assertTrue(raw, verdict is WebUrlGuard.Verdict.Rejected)

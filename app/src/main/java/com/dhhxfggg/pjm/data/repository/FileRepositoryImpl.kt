@@ -275,5 +275,7 @@ class FileRepositoryImpl
 
         override suspend fun getFileByPath(relativePath: String): FileEntity? = fileDao.findByRelativePath(relativePath)
 
+        override suspend fun getFileByName(name: String): FileEntity? = fileDao.findFirstByName(name)
+
         override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = CabinetManager.checkIntegrity(context, fileDao, onProgress)
     }

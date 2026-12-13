@@ -142,6 +142,9 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE relativePath = :relativePath LIMIT 1")
     suspend fun findByRelativePath(relativePath: String): FileEntity?
 
+    @Query("SELECT * FROM files WHERE name = :name ORDER BY id LIMIT 1")
+    suspend fun findFirstByName(name: String): FileEntity?
+
     /**
      * 某个文件名在库里是否已经存在（只看名字）。
      *

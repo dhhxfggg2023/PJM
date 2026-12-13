@@ -2,6 +2,9 @@ package com.dhhxfggg.pjm.domain.ai.search
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 
 /**
  * 「这个地址能不能去访问」的唯一判定。
@@ -78,29 +81,116 @@ object WebUrlGuard {
      * 域名解析到私网的情形拦不住。能拦住的这一部分已经堵上了最常见的探测写法。
      */
     private fun isPrivateHost(host: String): Boolean {
-        val h = host.lowercase().removePrefix("[").removeSuffix("]")
+        val h =
+            host
+                .lowercase()
+                .removePrefix("[")
+                .removeSuffix("]")
+                .removeSuffix(".")
         if (h == "localhost" || h.endsWith(".localhost")) return true
-        // IPv6 的本地地址
-        if (h == "::1" || h == "::") return true
-        if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80")) return true
-        val parts = h.split('.')
-        if (parts.size != 4) return false
-        val octets = parts.map { it.toIntOrNull() ?: return false }
-        if (octets.any { it !in 0..255 }) return false
+        if (h.contains(':')) {
+            val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return false
+            return isPrivateAddress(address)
+        }
+        val ipv4 = parseIpv4(h) ?: return false
+        return isPrivateIpv4(ipv4)
+    }
+
+    private fun isPrivateAddress(address: InetAddress): Boolean {
+        if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress) {
+            return true
+        }
+        if (address is Inet4Address) {
+            return isPrivateIpv4(address.address.toLongIpv4())
+        }
+        if (address !is Inet6Address) return false
+        val bytes = address.address
+        // fc00::/7（Unique Local Address）；Java 的 isSiteLocal 只覆盖已废弃的 fec0::/10
+        if ((bytes[0].toInt() and 0xFE) == 0xFC) return true
+        // IPv4-mapped IPv6（::ffff:127.0.0.1），部分 JDK 会返回 Inet4Address，这里兜底 Inet6 形态
+        val mapped =
+            bytes.size == 16 &&
+                (0 until 10).all { bytes[it].toInt() == 0 } &&
+                bytes[10].toInt() == 0xFF &&
+                bytes[11].toInt() == 0xFF
+        if (mapped) {
+            val v4 =
+                ((bytes[12].toLong() and 0xFF) shl 24) or
+                    ((bytes[13].toLong() and 0xFF) shl 16) or
+                    ((bytes[14].toLong() and 0xFF) shl 8) or
+                    (bytes[15].toLong() and 0xFF)
+            return isPrivateIpv4(v4)
+        }
+        return false
+    }
+
+    /**
+     * 把 inet_aton 风格的 IPv4 写法归一成一个 32 位无符号数。
+     *
+     * 支持 1~4 段、十进制/八进制/十六进制；`127.1`、`2130706433`、
+     * `0x7f000001`、`0177.0.0.1` 都会归一到 127.0.0.1。
+     */
+    private fun parseIpv4(host: String): Long? {
+        if (host.isBlank()) return null
+        val parts = host.split('.')
+        if (parts.size !in 1..4) return null
+        val values = parts.map { parseIpv4Part(it) ?: return null }
+        if (values.any { it < 0L || it > 0xFFFFFFFFL }) return null
+        return when (values.size) {
+            1 -> values[0]
+            2 ->
+                if (values[0] <= 0xFFL && values[1] <= 0xFFFFFFL) {
+                    (values[0] shl 24) or values[1]
+                } else {
+                    null
+                }
+            3 ->
+                if (values[0] <= 0xFFL && values[1] <= 0xFFL && values[2] <= 0xFFFFL) {
+                    (values[0] shl 24) or (values[1] shl 16) or values[2]
+                } else {
+                    null
+                }
+            else ->
+                if (values.all { it <= 0xFFL }) {
+                    (values[0] shl 24) or (values[1] shl 16) or (values[2] shl 8) or values[3]
+                } else {
+                    null
+                }
+        }
+    }
+
+    private fun parseIpv4Part(raw: String): Long? {
+        if (raw.isBlank() || raw.startsWith("+") || raw.startsWith("-")) return null
+        val lower = raw.lowercase()
+        val (radix, digits) =
+            when {
+                lower.startsWith("0x") -> 16 to lower.removePrefix("0x")
+                lower.length > 1 && lower.startsWith("0") -> 8 to lower
+                else -> 10 to lower
+            }
+        if (digits.isBlank()) return 0L
+        return digits.toLongOrNull(radix)
+    }
+
+    private fun isPrivateIpv4(value: Long): Boolean {
+        val a = ((value ushr 24) and 0xFF).toInt()
+        val b = ((value ushr 16) and 0xFF).toInt()
         return when {
-            // 127.0.0.0/8 回环
-            octets[0] == 127 -> true
-            // 10.0.0.0/8
-            octets[0] == 10 -> true
-            // 172.16.0.0/12
-            octets[0] == 172 && octets[1] in 16..31 -> true
-            // 192.168.0.0/16
-            octets[0] == 192 && octets[1] == 168 -> true
-            // 169.254.0.0/16 含云元数据地址 169.254.169.254
-            octets[0] == 169 && octets[1] == 254 -> true
-            // 0.0.0.0
-            octets[0] == 0 -> true
+            a == 127 -> true // 127.0.0.0/8
+            a == 10 -> true // 10.0.0.0/8
+            a == 172 && b in 16..31 -> true // 172.16.0.0/12
+            a == 192 && b == 168 -> true // 192.168.0.0/16
+            a == 169 && b == 254 -> true // 169.254.0.0/16
+            a == 0 -> true // 0.0.0.0/8
+            a == 100 && b in 64..127 -> true // 100.64.0.0/10 CGNAT
+            a == 198 && b in 18..19 -> true // 198.18.0.0/15 benchmark
             else -> false
         }
     }
+
+    private fun ByteArray.toLongIpv4(): Long =
+        ((this[0].toLong() and 0xFF) shl 24) or
+            ((this[1].toLong() and 0xFF) shl 16) or
+            ((this[2].toLong() and 0xFF) shl 8) or
+            (this[3].toLong() and 0xFF)
 }
