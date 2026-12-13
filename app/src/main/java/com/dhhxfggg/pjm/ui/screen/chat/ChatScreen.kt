@@ -52,16 +52,68 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatAttachment
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.PjmTextField
+import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AttachmentUi
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 import kotlinx.coroutines.launch
+
+/**
+ * 「记住这条」的编辑弹窗。
+ *
+ * 草稿**预填**这条回答的开头，但用户可以改：记忆是索引不是原文，
+ * 存的应该是「他认可的那一句」而不是「模型说的前 160 个字」。
+ */
+@Composable
+private fun RememberDialog(
+    initial: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.chat_remember_title),
+        confirmButton = {
+            PrimaryActionButton(
+                text = stringResource(R.string.chat_remember_save),
+                enabled = text.isNotBlank(),
+                onClick = { onSave(text) },
+            )
+        },
+        dismissButton = {
+            TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
+        },
+    ) {
+        Column {
+            Text(
+                text = stringResource(R.string.chat_remember_desc, MemoryEntry.MAX_TEXT_CHARS),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            PjmTextField(
+                value = text,
+                onValueChange = { text = it.take(MemoryEntry.MAX_TEXT_CHARS) },
+                label = stringResource(R.string.chat_remember_label),
+                placeholder = null,
+                singleLine = false,
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
 
 /**
  * 聊天页。
@@ -373,6 +425,8 @@ fun ChatScreen(
                                             iconPack = iconPack,
                                             hideReasoning = item.hideReasoning,
                                             onRegenerate = if (item.message.id == lastAssistantId) viewModel::regenerate else null,
+                                            // 记忆关着时传 null：按钮根本不该出现
+                                            onRemember = if (state.memoryEnabled) ({ text -> viewModel.offerRemember(text) }) else null,
                                             onCopyCode = copyCode,
                                             onLoadImage = viewModel::imageOf,
                                             attachments = state.attachments[item.message.id].orEmpty(),
@@ -443,6 +497,16 @@ fun ChatScreen(
                         }
                     }
             }
+        }
+
+        // 「记住这条」：先给一份可编辑的草稿，用户确认后写进长期记忆。
+        // 不做成「点一下直接存」：一条记忆上限 160 字，直接截断多半会存成半句话。
+        state.memoryDraft?.let { draft ->
+            RememberDialog(
+                initial = draft,
+                onSave = viewModel::saveRemember,
+                onDismiss = viewModel::cancelRemember,
+            )
         }
 
         // 未配置服务时不摆输入框。

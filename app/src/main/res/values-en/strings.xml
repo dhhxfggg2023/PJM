@@ -355,6 +355,11 @@
     <string name="ai_perm_reset_confirm">Reset</string>
     <string name="ai_perm_reset_confirm_desc">All four scopes go back to Deny: the AI will no longer list, read, change or delete anything in the vault. Conversations already under way are unaffected.</string>
 
+    <string name="ai_action_remember">Remember this</string>
+    <string name="chat_remember_title">Remember this</string>
+    <string name="chat_remember_desc">It becomes one long-term memory (up to %1$d characters) and may be recalled in later chats. This icon only appears while the memory switch is on.</string>
+    <string name="chat_remember_label">What to remember</string>
+    <string name="chat_remember_save">Remember</string>
     <string name="ai_backup_title">Backup and restore</string>
     <string name="ai_backup_row_desc">%1$d memories · %2$d archived · export to a file or restore from one</string>
     <string name="ai_backup_memory_group">Memory</string>

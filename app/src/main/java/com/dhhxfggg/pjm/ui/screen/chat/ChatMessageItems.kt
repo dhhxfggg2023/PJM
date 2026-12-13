@@ -114,6 +114,8 @@ internal fun MessageBubble(
     audio: ChatAudioController? = null,
     /** 点开一个附件（全屏查看/播放） */
     onOpenAttachment: (AttachmentUi) -> Unit = {},
+    /** 「记住这条」；null = 不显示（记忆总开关关着时） */
+    onRemember: ((String) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     when (message.role) {
@@ -309,6 +311,7 @@ internal fun MessageBubble(
                             content = parsed.body,
                             iconPack = iconPack,
                             onRegenerate = onRegenerate?.let { regenerate -> { regenerate(message.id) } },
+                            onRemember = onRemember,
                         )
                     }
                 }
@@ -396,6 +399,13 @@ internal fun MessageActions(
     content: String,
     iconPack: IconPack,
     onRegenerate: (() -> Unit)? = null,
+    /**
+     * 「记住这条」：把这段内容记进长期记忆。null = 不显示（例如记忆总开关关着）。
+     *
+     * 传的是**内容**而不是消息 id：这一行本来就拿着正文（复制按钮在用），
+     * 再让上层按 id 回查一次库里那张表是多余的往返。
+     */
+    onRemember: ((String) -> Unit)? = null,
 ) {
     val copy = rememberCopyAction()
     Row(
@@ -408,6 +418,13 @@ internal fun MessageActions(
             contentDescription = stringResource(R.string.ai_action_copy),
             onClick = { copy(content) },
         )
+        if (onRemember != null) {
+            PjmIconButton(
+                icon = iconPack.actionBookmark,
+                contentDescription = stringResource(R.string.ai_action_remember),
+                onClick = { onRemember(content) },
+            )
+        }
         if (onRegenerate != null) {
             PjmIconButton(
                 icon = iconPack.actionRotate,

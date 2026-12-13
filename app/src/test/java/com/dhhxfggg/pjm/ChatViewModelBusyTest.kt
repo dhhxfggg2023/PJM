@@ -26,6 +26,8 @@ import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
+import com.dhhxfggg.pjm.domain.ai.memory.AiMemorySettings
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
@@ -39,6 +41,7 @@ import kotlinx.serialization.json.JsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -157,6 +160,7 @@ class ChatViewModelBusyTest {
                     AiTaskModelStore(context),
                     OneShotCompletion(context, AiProviderStore(context)),
                 ),
+                MemoryStore(context),
             )
     }
 
@@ -195,6 +199,27 @@ class ChatViewModelBusyTest {
             waitUntil { viewModel.state.value.messages.size == 2 && !viewModel.state.value.isBusy },
         )
         assertFalse("结束后不应残留生成中标记", viewModel.state.value.isBusy)
+    }
+
+    @Test
+    fun rememberStaysOffUntilTheMasterSwitchIsOn() {
+        // 默认关着：不产生草稿。按钮在界面上也不会出现（同一个开关）。
+        assertFalse("记忆没开时不该接受「记住这条」", viewModel.offerRemember("这句话"))
+        assertNull(viewModel.state.value.memoryDraft)
+
+        runBlocking { MemoryStore(context).saveSettings(AiMemorySettings(masterEnabled = true)) }
+        assertTrue(
+            "打开总开关后应当立刻可用（设置是热流，不必退出重进）",
+            waitUntil { viewModel.state.value.memoryEnabled },
+        )
+        assertTrue(viewModel.offerRemember("这句话"))
+        assertEquals("这句话", viewModel.state.value.memoryDraft)
+
+        // 超长内容按记忆上限截断：一条记忆是索引，不是原文
+        viewModel.cancelRemember()
+        assertTrue(viewModel.offerRemember("长".repeat(500)))
+        val truncated = viewModel.state.value.memoryDraft
+        assertEquals(MemoryEntry.MAX_TEXT_CHARS, truncated?.length)
     }
 
     @Test

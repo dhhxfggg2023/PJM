@@ -38,6 +38,9 @@ interface IconPack {
     val actionClose: ImageVector
     val actionMore: ImageVector
     val actionCopy: ImageVector
+
+    /** 记住（把一条内容存进长期记忆） */
+    val actionBookmark: ImageVector
     val actionRotate: ImageVector
     val actionOpen: ImageVector
     val actionChevron: ImageVector
@@ -158,6 +161,7 @@ object LucideIconPack : IconPack {
     override val actionClose = Lucide.X
     override val actionMore = Lucide.EllipsisVertical
     override val actionCopy = Lucide.Copy
+    override val actionBookmark = Lucide.Bookmark
     override val actionRotate = Lucide.RotateCw
     override val actionOpen = Lucide.FolderOpen
     override val actionChevron = Lucide.ChevronRight

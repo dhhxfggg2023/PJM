@@ -376,6 +376,11 @@
     <string name="ai_perm_reset_confirm_desc">四个能力域都会回到「拒绝」：AI 将不能再列出、读取、修改或删除资源柜里的任何东西。已经开始的对话不受影响。</string>
 
     <!-- 联网搜索配置 -->
+    <string name="ai_action_remember">记住这条</string>
+    <string name="chat_remember_title">记住这条</string>
+    <string name="chat_remember_desc">它会成为一条长期记忆（最多 %1$d 字），之后对话里可能被想起来。记忆总开关关着时不会出现在这里。</string>
+    <string name="chat_remember_label">要记住的内容</string>
+    <string name="chat_remember_save">记住</string>
     <string name="ai_backup_title">备份与恢复</string>
     <string name="ai_backup_row_desc">记忆 %1$d 条 · 冷库 %2$d 条 · 可导出成文件或从文件恢复</string>
     <string name="ai_backup_memory_group">记忆</string>

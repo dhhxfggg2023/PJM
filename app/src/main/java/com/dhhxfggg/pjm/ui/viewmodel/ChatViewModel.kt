@@ -14,6 +14,8 @@ import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestService
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,7 @@ class ChatViewModel
         private val personaStore: AiPersonaStore,
         private val fileDao: FileDao,
         private val digestService: SessionDigestService,
+        private val memoryStore: MemoryStore,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
@@ -115,6 +118,13 @@ class ChatViewModel
 
         init {
             refresh()
+            // 记忆总开关是热流：用户在设置里打开它之后，聊天页的「记住这条」
+            // 应当立刻出现，不用退出重进。
+            viewModelScope.launch {
+                memoryStore.settings.collect { settings ->
+                    _state.update { it.copy(memoryEnabled = settings.masterEnabled) }
+                }
+            }
         }
 
         /** 重新读会话列表与配置状态 */
@@ -504,10 +514,35 @@ class ChatViewModel
         }
 
         /**
-         * 重新生成某条助手消息的回答。
+         * 把这条回答记进长期记忆：先给一份可编辑的草稿。
          *
-         * 忙判断与 [send] 同理，必须在协程外同步做掉。
+         * ### 为什么要编辑一步，而不是点了就存
+         * 回答动辄几百字，而一条记忆的上限是 [MemoryEntry.MAX_TEXT_CHARS] 字。
+         * 直接截前 160 字存进去，多半会存成半句话；而让用户改一眼的成本很低，
+         * 存下来的却是他自己认可的那一句。
+         *
+         * @return false 表示记忆没开（按钮本来也不该出现）
          */
+        fun offerRemember(text: String): Boolean {
+            if (!_state.value.memoryEnabled) return false
+            val draft = text.trim().take(MemoryEntry.MAX_TEXT_CHARS)
+            if (draft.isEmpty()) return false
+            _state.update { it.copy(memoryDraft = draft) }
+            return true
+        }
+
+        fun cancelRemember() {
+            _state.update { it.copy(memoryDraft = null) }
+        }
+
+        /** 确认存入；空内容不写（记忆库里没有「空条目」这种东西） */
+        fun saveRemember(text: String) {
+            val trimmed = text.trim().take(MemoryEntry.MAX_TEXT_CHARS)
+            _state.update { it.copy(memoryDraft = null) }
+            if (trimmed.isEmpty()) return
+            viewModelScope.launch { runCatching { memoryStore.addEntry(trimmed) } }
+        }
+
         fun regenerate(messageId: Long) {
             val sessionId = _state.value.sessionId ?: return
             if (sendJob?.isActive == true || _state.value.isBusy) return
@@ -661,6 +696,15 @@ class ChatViewModel
              * 合成一个类型会让「没有附件的消息」也背上一次解析开销。
              */
             val attachments: Map<Long, List<AttachmentUi>> = emptyMap(),
+            /**
+             * 长期记忆总开关。
+             *
+             * 关着时「记住这条」**不显示** —— 不是点了没反应。
+             * 一个关掉了的功能还留着一个按钮，用户只会以为它坏了。
+             */
+            val memoryEnabled: Boolean = false,
+            /** 「记住这条」正在编辑的草稿；null = 没有弹窗 */
+            val memoryDraft: String? = null,
             /** 是否在等待模型 */
             val isBusy: Boolean = false,
             /** 错误信息（面向用户） */
