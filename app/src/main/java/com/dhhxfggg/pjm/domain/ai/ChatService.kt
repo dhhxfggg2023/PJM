@@ -1466,13 +1466,25 @@ class ChatService
                 }
             val persona = personaStore.resolve(chatDao.session(sessionId)?.personaId)
 
+            val promptText = PersonaComposer.compose(base, persona)
+            // 本轮提问：**有图时必须随图一起走**，见下方 inputImages 的说明。
+            // 无图时留空 —— 这条消息已经在 history 里了，再设一次会重复。
+            val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
+            // 最后一道硬闸：无论上游装配出什么，都不允许把请求撑到硬上限以外
+            // （见 [RequestBudget]）。裁的是整轮，不改消息内容。
+            val history =
+                RequestBudget.trim(
+                    prompt = promptText,
+                    inputText = inputText,
+                    history = messages,
+                    maxTokens = RequestBudget.hardLimit(contextWindow),
+                )
+
             return AiRequest(
                 task = AiTask.QA,
-                prompt = PersonaComposer.compose(base, persona),
-                history = messages,
-                // 本轮提问：**有图时必须随图一起走**，见下方 inputImages 的说明。
-                // 无图时留空 —— 这条消息已经在 history 里了，再设一次会重复。
-                inputText = currentText?.takeIf { inputImages.isNotEmpty() },
+                prompt = promptText,
+                history = history,
+                inputText = inputText,
                 // 图片走**单独的字段**，不塞进 history：
                 // 它是「这一轮的输入」，回喂历史时不需要重复带上那张图
                 // （多模态图片很贵，而且模型已经看过并写进了回答）。
