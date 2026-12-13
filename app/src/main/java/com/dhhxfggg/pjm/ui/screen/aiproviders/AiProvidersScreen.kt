@@ -149,7 +149,7 @@ internal fun AiProvidersScreen(
             presets = AiProvidersViewModel.presets,
             onPick = { preset ->
                 showPresetPicker = false
-                viewModel.addFromPreset(preset)
+                viewModel.addFromPreset(preset) { id -> navState.detailId = id }
             },
             onDismiss = { showPresetPicker = false },
         )

@@ -62,20 +62,23 @@ class AiProvidersViewModel
 
         /** 重新读档案列表与当前选中项 */
         fun refresh() {
-            viewModelScope.launch {
-                val profiles = providerStore.load()
-                val activeId = providerStore.loadActiveId()
-                _state.update {
-                    it.copy(
-                        profiles = profiles,
-                        activeId = activeId,
-                        hasKeyOf =
-                            profiles.associate { profile ->
-                                profile.id to AiCredentialStore.hasKeyForProfile(context.applicationContext, profile.id)
-                            },
-                        loaded = true,
-                    )
-                }
+            viewModelScope.launch { refreshNow() }
+        }
+
+        /** [refresh] 的挂起版本：新建档案后要先等列表里出现它，再打开详情 */
+        private suspend fun refreshNow() {
+            val profiles = providerStore.load()
+            val activeId = providerStore.loadActiveId()
+            _state.update {
+                it.copy(
+                    profiles = profiles,
+                    activeId = activeId,
+                    hasKeyOf =
+                        profiles.associate { profile ->
+                            profile.id to AiCredentialStore.hasKeyForProfile(context.applicationContext, profile.id)
+                        },
+                    loaded = true,
+                )
             }
         }
 
@@ -122,15 +125,24 @@ class AiProvidersViewModel
          * 让用户再点一次「拉取模型列表」才知道自己装了什么，是多余的步骤。
          *
          * 第一份档案自动设为当前 —— 用户刚配好就希望它生效。
+         *
+         * @param onCreated 新档案写进 state 后回调其 id；界面用它直接打开详情，
+         *   而不是把用户丢回列表再让他点一次。
          */
-        fun addFromPreset(preset: AiProviderPreset) {
+        fun addFromPreset(
+            preset: AiProviderPreset,
+            onCreated: (String) -> Unit = {},
+        ) {
             viewModelScope.launch {
                 val profile = preset.toProfile(UUID.randomUUID().toString())
                 providerStore.add(profile)
                 if (providerStore.loadActiveId() == null) {
                     providerStore.setActive(profile.id)
                 }
-                refresh()
+                // 先把新档案放进 state，再让界面切到详情页；否则详情页会先看到 null，
+                // 闪一下列表，用户会以为「选完就退回去了」。
+                refreshNow()
+                onCreated(profile.id)
                 if (profile.baseUrl.isNotBlank()) {
                     detectModels(profile, applyToStore = true)
                 }
