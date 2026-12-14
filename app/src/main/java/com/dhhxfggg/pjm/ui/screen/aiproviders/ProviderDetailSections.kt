@@ -45,6 +45,7 @@ import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
 import com.dhhxfggg.pjm.ui.screen.SettingsCategory
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
@@ -495,7 +496,7 @@ private fun CredentialSection(
                 imageVector = iconPack.setKey,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(PjmIconSize.Row),
             )
             Spacer(Modifier.width(PjmSpacing.Normal))
             Column(modifier = Modifier.weight(1f)) {
@@ -541,7 +542,7 @@ private fun CredentialSection(
                     imageVector = iconPack.setStorage,
                     contentDescription = null,
                     tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(PjmIconSize.Row),
                 )
                 Spacer(Modifier.width(PjmSpacing.Normal))
                 Column(modifier = Modifier.weight(1f)) {

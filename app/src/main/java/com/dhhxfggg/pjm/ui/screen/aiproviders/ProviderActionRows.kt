@@ -27,6 +27,7 @@ import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsCategory
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
@@ -115,7 +116,7 @@ private fun ActionRow(
             imageVector = icon,
             contentDescription = null,
             tint = if (enabled) tint else tint.copy(alpha = 0.4f),
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(PjmIconSize.Row),
         )
         Spacer(Modifier.width(13.dp))
         Text(

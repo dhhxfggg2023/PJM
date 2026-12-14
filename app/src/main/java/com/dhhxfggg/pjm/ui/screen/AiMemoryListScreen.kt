@@ -45,6 +45,7 @@ import com.dhhxfggg.pjm.ui.component.PjmSegmented
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
@@ -349,7 +350,7 @@ private fun MemoryCard(
                     onClick = onTogglePin,
                     tint = if (entry.pinned) scheme.primary else null,
                     containerSize = 44.dp,
-                    iconSize = 19.dp,
+                    iconSize = PjmIconSize.Row,
                 )
                 PjmIconButton(
                     icon = iconPack.actionDelete,
@@ -357,7 +358,7 @@ private fun MemoryCard(
                     onClick = onDelete,
                     danger = true,
                     containerSize = 44.dp,
-                    iconSize = 19.dp,
+                    iconSize = PjmIconSize.Row,
                 )
             }
         }

@@ -38,6 +38,7 @@ import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
@@ -346,7 +347,7 @@ internal fun ModelRow(
             imageVector = if (selected) iconPack.actionRadioChecked else iconPack.actionTag,
             contentDescription = null,
             tint = if (selected) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(PjmIconSize.Row),
         )
         Spacer(Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
