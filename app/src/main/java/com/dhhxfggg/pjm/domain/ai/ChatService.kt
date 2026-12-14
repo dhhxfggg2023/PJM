@@ -15,6 +15,7 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
+import com.dhhxfggg.pjm.domain.ai.tool.isSessionGrantable
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -91,10 +92,19 @@ class ChatService
              * 这一轮属于哪个会话。
              *
              * 「本次会话内不再询问」的授权**只在这个会话里生效**：没有它时
-             * [sessionGrants] 只能按工具名记账，用户在 A 会话点的「本次允许」
+             * [sessionGrants] 只能全局记账，用户在 A 会话点的「本次允许」
              * 会让 B 会话的同类操作也静默执行 —— 授权边界比文案承诺的宽。
              */
             val sessionId: String,
+            /**
+             * 这张卡上的「本会话内不再询问」是否可用。
+             *
+             * 只读与联网检索可用；写入/设置/下载/删除/系统操作不可用 ——
+             * 它们永远逐次确认（见 [AiActionClass.isSessionGrantable]）。
+             */
+            val canRemember: Boolean,
+            /** 授权表键：只读正文按具体文件分开，其余按工具名 */
+            val grantKey: String,
         )
 
         /** 当前待批请求（审批生命周期在 [ChatApprovalCoordinator]） */
@@ -117,6 +127,12 @@ class ChatService
          * 记账与清理都收在 [SessionGrants] 里，别在这里再放一份平行状态。
          */
         private val sessionGrants = SessionGrants()
+
+        /**
+         * 跨轮的外发片段。单轮列表不够：模型可以在上一问读文件、这一问搜索。
+         * 生命周期跟会话走，删会话/清历史时同步清理。
+         */
+        private val outboundGuard = SessionOutboundGuard()
 
         private val approvals = ChatApprovalCoordinator(sessionGrants)
 
@@ -197,6 +213,7 @@ class ChatService
             digestStore.remove(sessionId)
             // 会话没了，它的「本次允许」也就没有意义了；留着只是让 Map 长大
             sessionGrants.forget(sessionId)
+            outboundGuard.forget(sessionId)
         }
 
         /** 清空全部聊天记录 */
@@ -207,6 +224,7 @@ class ChatService
             chatDao.clearAllChat()
             digestStore.clearAll()
             sessionGrants.clear()
+            outboundGuard.clear()
         }
 
         /**
@@ -812,6 +830,13 @@ class ChatService
             // 名单在**这一轮开始时**读一次并整轮沿用 —— 与策略快照同一个口径：
             // 同一轮里前后两次裁决必须一致，否则模型会看到「刚才还能用，现在不能」。
             val disabled = toolPreferences.loadDisabled()
+            // 被停用的能力，既有授权一并撤销。
+            //
+            // 否则「停用 → 重新启用」会变成一次**隐形的放行恢复**：
+            // 用户以为重新启用等于回到默认（会问），实际恢复了上次点的「本会话不再询问」，
+            // 重新启用的第一次执行直接静默跑掉。
+            // 放在这里而不是设置页：任何停用路径都要生效，不依赖调用方记得调。
+            disabled.forEach { sessionGrants.revokeTool(it) }
             val gate = PolicyGate(policyStore.load(), disabled)
             // 联网工具只在**真的配好了**的时候才出现在清单里。
             //
@@ -858,15 +883,6 @@ class ChatService
             // AI 本轮要发给用户的文件（`send_file_to_user`）：挂到最终回答下面。
             // 放在这一层而不是工具里：工具不碰聊天记录，写入只由 finish 做。
             val sentFiles = mutableListOf<ChatAttachmentEntity>()
-            // 本轮从**用户文件**里读到的内容片段。
-            //
-            // 用途：联网工具（搜索 / 读网页）要把参数发到第三方，
-            // 而模型可以把这里读到的内容**编进**检索词或地址 ——
-            // 那样文件内容就出了本机，而闸门只看得到「这是个搜索」。
-            //
-            // 有了这份片段，出站前就能检查载荷里有没有它。
-            val readFileFragments = mutableListOf<String>()
-
             // 本轮全部调用的 token 累加器。
             //
             // ### 为什么必须在这里累加，而不是每次调用各自报
@@ -960,7 +976,7 @@ class ChatService
                             break
                         }
                         for (call in fresh) {
-                            val envelope = runTool(sessionId, call, gate, readFileFragments)
+                            val envelope = runTool(sessionId, call, gate)
                             // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
                             // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
                             pendingToolImages.addAll(envelope.images)
@@ -1143,15 +1159,12 @@ class ChatService
          * 让它知道自己没有这个权限、可以改用别的方式回答。
          *
          * 开关即授权：设置页允许了这类操作就静默执行，没有二次确认弹卡。
-         *
-         * @param readFileFragments 本轮从用户文件里读到的内容片段，
-         *   用于检查联网工具的外发载荷里有没有它们。
+         * 出站审查用的文件片段由 [outboundGuard] 按会话保存，跨轮有效。
          */
         private suspend fun runTool(
             sessionId: String,
             call: AiToolCall,
             gate: PolicyGate,
-            readFileFragments: MutableList<String>,
         ): ToolEnvelope {
             val tool = toolRegistry.byName(call.name)
             if (tool == null) {
@@ -1160,27 +1173,34 @@ class ChatService
                     message = "工具不存在",
                 )
             }
-            return when (val decision = gate.decide(tool)) {
-                is PolicyGate.Decision.Allowed -> {
-                    // 出站审查：联网工具的参数里不能含有本轮读到的文件内容。
-                    val outboundLeak = outboundLeakReason(call, tool, readFileFragments)
-                    if (outboundLeak != null) {
-                        ToolEnvelope.Denied(toolName = call.name, reason = outboundLeak)
-                    } else {
-                        val envelope = executeTool(call, tool)
-                        // 记下从用户文件读到的内容，供后续出站检查用。
-                        collectReadFragments(call, tool, envelope, readFileFragments)
-                        envelope
-                    }
-                }
+            val decision = gate.decide(tool)
+
+            // 出站审查必须在**所有执行路径之前**，而不是只在 Allowed 分支里。
+            // 用户批准一张被截断到 120 字的审批卡，不等于同意把文件正文发出去；
+            // 本会话已授权也不能跳过这一道。检查放在批准之前：已经注定被拦的操作
+            // 不该再打扰用户点一次「允许」。
+            val outboundLeak = outboundLeakReason(call, tool, outboundGuard.fragments(sessionId))
+            if (outboundLeak != null) {
+                return ToolEnvelope.Denied(toolName = call.name, reason = outboundLeak)
+            }
+
+            // 只有这一个执行入口：每个分支都必须经过它，未来新增分支也不会
+            // 忘记带上「读到的正文」或漏掉片段采集。
+            suspend fun executeAndCollect(): ToolEnvelope {
+                val envelope = executeTool(call, tool)
+                collectReadFragments(tool, envelope).forEach { outboundGuard.remember(sessionId, it) }
+                return envelope
+            }
+
+            return when (decision) {
+                is PolicyGate.Decision.Allowed -> executeAndCollect()
 
                 is PolicyGate.Decision.NeedsApproval -> {
                     // 本会话内已授权过同类操作就直接做，不再问。
-                    // 删除类不参与这一档 —— 不可逆的操作永远逐次确认。
-                    if (sessionGrants.isGranted(sessionId, tool.name) && tool.actionClass != AiActionClass.DELETE) {
-                        val envelope = executeTool(call, tool)
-                        collectReadFragments(call, tool, envelope, readFileFragments)
-                        envelope
+                    // 只有 [AiActionClass.isSessionGrantable] 的类别参与这一档：
+                    // 删除/系统操作不可逆，写入/设置/下载也会改数据，必须逐次确认。
+                    if (tool.actionClass.isSessionGrantable && sessionGrants.isGranted(sessionId, sessionGrantKey(tool, call))) {
+                        executeAndCollect()
                     } else {
                         val approved = approvals.await(sessionId, tool, call)
                         if (!approved) {
@@ -1189,9 +1209,7 @@ class ChatService
                                 reason = "用户没有批准这个操作。",
                             )
                         } else {
-                            val envelope = executeTool(call, tool)
-                            collectReadFragments(call, tool, envelope, readFileFragments)
-                            envelope
+                            executeAndCollect()
                         }
                     }
                 }
@@ -1245,18 +1263,22 @@ class ChatService
          * 其它工具的输出（文件清单、日志行、搜索结果）不是用户文件正文，
          * 收进来会误伤正常的检索词。
          *
-         * 片段取正文的若干片段而不是整段：整段太严（检索词里偶然出现一个词
-         * 就被拦），整段也不现实（正文可能很长）。取**较长的连续片段**，
-         * 让「把整段内容拼进检索词」这种行为被抓住，而「碰巧提到一个词」不被误伤。
+         * 片段按行分块、**覆盖整篇正文**，而不是只取开头：只取开头的话，
+         * 模型抄正文中段就漏过比对了 —— 那正是「读了一整份合同，只发中间那段」
+         * 这种最容易发生也最该拦的情况。
+         *
+         * 每块都取较长连续片段（≥[MIN_FRAGMENT_LENGTH]），所以「碰巧提到一个词」
+         * 不会误伤，而「连着抄一段」会被抓住。分块数有上限，避免长正文把
+         * 会话的片段预算吃光。
+         *
+         * @return 新片段列表；不是正文读取、载荷没有正文、或正文太短时返回空
          */
         private fun collectReadFragments(
-            call: AiToolCall,
             tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
             envelope: ToolEnvelope,
-            into: MutableList<String>,
-        ) {
-            if (tool.actionClass != com.dhhxfggg.pjm.domain.ai.tool.AiActionClass.READ_CONTENT) return
-            if (envelope !is ToolEnvelope.Ok) return
+        ): List<String> {
+            if (tool.actionClass != com.dhhxfggg.pjm.domain.ai.tool.AiActionClass.READ_CONTENT) return emptyList()
+            if (envelope !is ToolEnvelope.Ok) return emptyList()
             // 从**载荷**里取正文，不是从信封文本。
             //
             // 信封文本是「边界标记 + 工具名 + JSON 载荷」，
@@ -1265,15 +1287,20 @@ class ChatService
             // 与检索词比对毫无意义。
             val payload = envelope.payload
             val contentField = (payload as? JsonObject)?.get("content")
-            val body = contentField?.let { (it as? JsonPrimitive)?.content } ?: return
-            if (body.length < MIN_FRAGMENT_LENGTH) return
-            // 取正文开头的一整段：模型若要外发文件内容，多半会连着抄
-            var end = body.indexOf('\n', MIN_FRAGMENT_LENGTH)
-            if (end <= 0) end = body.length
-            val fragment = body.substring(0, minOf(end, MAX_FRAGMENT_LENGTH))
-            if (fragment.length >= MIN_FRAGMENT_LENGTH && fragment !in into) {
-                into.add(fragment)
-            }
+            val body = contentField?.let { (it as? JsonPrimitive)?.content } ?: return emptyList()
+            if (body.length < MIN_FRAGMENT_LENGTH) return emptyList()
+            // 按「行」切块：行的边界是内容里天然的语义边界，
+            // 比按固定字数硬切更不容易把一句话劈成两半（那样比对会漏）。
+            return body
+                .lineSequence()
+                // 去掉行尾标点再比：模型抄正文时常把句号/逗号丢掉，
+                // 保留标点会让「内容一字不差、只少个句号」判成没抄。
+                .map { it.trim().trimEnd(*TRAILING_PUNCTUATION) }
+                .filter { it.length >= MIN_FRAGMENT_LENGTH }
+                .map { it.take(MAX_FRAGMENT_LENGTH) }
+                .distinct()
+                .take(MAX_FRAGMENTS_PER_READ)
+                .toList()
         }
 
         /** 真正执行一个已获准的工具调用 */
@@ -1438,6 +1465,42 @@ class ChatService
 
             /** 出站审查用的片段长度上限：片段太长会误伤，只是为了「连着抄」这个行为被抓住 */
             private const val MAX_FRAGMENT_LENGTH = 120
+
+            /**
+             * 单次读文件最多记多少条片段。
+             *
+             * 有上限的理由：一份长文档可能有上千行，全记会把这个会话的
+             * 片段预算（[SessionOutboundGuard.MAX_FRAGMENTS]）瞬间吃光，
+             * 反而让后面读的文件完全没有保护。取前若干条覆盖开头与主体，
+             * 已足以抓住「连着抄一段」这类外发。
+             */
+            private const val MAX_FRAGMENTS_PER_READ = 8
+
+            /** 比较前从片段尾部去掉的标点：复制正文时这些字符最容易被顺手丢掉 */
+            private val TRAILING_PUNCTUATION =
+                charArrayOf(
+                    '。',
+                    '，',
+                    '、',
+                    '；',
+                    '：',
+                    '！',
+                    '？',
+                    '…',
+                    '·',
+                    '.',
+                    ',',
+                    ';',
+                    ':',
+                    '!',
+                    '?',
+                    '”',
+                    '’',
+                    '"',
+                    '\'',
+                    ')',
+                    '）',
+                )
 
             private const val TITLE_MAX = 20
 

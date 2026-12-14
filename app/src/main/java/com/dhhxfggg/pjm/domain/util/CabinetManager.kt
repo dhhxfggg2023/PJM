@@ -969,7 +969,7 @@ object CabinetManager {
         context: Context,
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
-    ): Map<String, List<FileEntity>> = CabinetScanner.checkIntegrity(context, fileDao, onProgress)
+    ): IntegrityReport = CabinetScanner.checkIntegrity(context, fileDao, onProgress)
 
     suspend fun findDuplicateFiles(
         context: Context,

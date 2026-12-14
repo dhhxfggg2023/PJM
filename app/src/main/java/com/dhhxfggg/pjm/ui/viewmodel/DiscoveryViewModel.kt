@@ -491,6 +491,9 @@ class DiscoveryViewModel
                     }
 
                     _window.update { it.copy(items = it.items + newBatch) }
+                } catch (e: CancellationException) {
+                    // 划走页面/离开发现页时不能把它记成「加载失败」继续写幽灵状态
+                    throw e
                 } catch (e: Exception) {
                     PjmLogger.e("DiscoveryViewModel", "Load items failed", e)
                 } finally {

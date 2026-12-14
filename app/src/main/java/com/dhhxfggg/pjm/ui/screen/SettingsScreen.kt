@@ -28,11 +28,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
@@ -385,7 +385,7 @@ fun SettingsScreen(
     }
 
     // 对话框状态
-    var integrityResults by remember { mutableStateOf<Map<String, List<FileEntity>>?>(null) }
+    var integrityResults by remember { mutableStateOf<IntegrityReport?>(null) }
     // 检查未完成时的具体原因（任务被占用 / 重建失败）。
     //
     // 存**资源 id** 而不是取好的字符串：这些值在 IO 回调里产生，
@@ -435,6 +435,7 @@ fun SettingsScreen(
                                 SettingsPage.AiTasks -> stringResource(R.string.settings_title_ai_tasks)
                                 SettingsPage.AiSearch -> stringResource(R.string.settings_title_ai_search)
                                 SettingsPage.AiPermissions -> stringResource(R.string.settings_title_ai_permissions)
+                                SettingsPage.Plugins -> stringResource(R.string.settings_title_plugins)
                                 SettingsPage.AiMemoryList -> stringResource(R.string.ai_memory_manage)
                                 SettingsPage.AiKnowledgeList -> stringResource(R.string.ai_knowledge_manage)
                                 SettingsPage.Maintenance -> stringResource(R.string.settings_cat_maintenance)
@@ -562,6 +563,7 @@ fun SettingsScreen(
                             onOpenTasks = { currentPage = SettingsPage.AiTasks },
                             onOpenSearch = { currentPage = SettingsPage.AiSearch },
                             onOpenPermissions = { currentPage = SettingsPage.AiPermissions },
+                            onOpenPlugins = { currentPage = SettingsPage.Plugins },
                         )
                     SettingsPage.AiProviders ->
                         AiProvidersScreen(navState = aiProvidersNav)
@@ -576,6 +578,7 @@ fun SettingsScreen(
                     SettingsPage.AiTasks -> AiTaskSettings()
                     SettingsPage.AiSearch -> AiSearchSettings()
                     SettingsPage.AiPermissions -> AiPermissionSettings()
+                    SettingsPage.Plugins -> PluginsSettings()
                     SettingsPage.AiMemoryList -> AiMemoryListScreen()
                     SettingsPage.AiKnowledgeList -> AiKnowledgeListScreen()
                     SettingsPage.Maintenance ->

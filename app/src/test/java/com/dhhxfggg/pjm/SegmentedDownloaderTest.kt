@@ -205,6 +205,58 @@ class SegmentedDownloaderTest {
             assertEquals(DownloadFailure.INVALID_URL, (fileResult as DownloadResult.Failure).reason)
         }
 
+    /**
+     * 公网地址 302 到回环地址不能放行。
+     *
+     * 入口地址通过 WebUrlGuard 不代表跳转目标也通过；OkHttp 默认自动跟随跳转，
+     * 旧实现只检查入口，第二次请求就打到 127.0.0.1 的本地服务上了。
+     */
+    @Test
+    fun redirectToLoopbackIsRejectedBeforeSecondRequest() =
+        runBlocking {
+            val local = MockWebServer()
+            local.start()
+            local.enqueue(MockResponse().setResponseCode(200).setBody("secret"))
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", "http://127.0.0.1:" + local.port + "/secret"),
+            )
+            server.start()
+
+            val result = downloader.download(DownloadRequest(url = server.url("/r").toString(), target = target()))
+
+            assertEquals(DownloadFailure.INVALID_URL, (result as DownloadResult.Failure).reason)
+            assertEquals("跳转目标被拦下后不能真的发出第二次请求", 0, local.requestCount)
+            local.shutdown()
+        }
+
+    /** 普通公网跳转仍要能跟：安全闸门拦的是回环/内网，不是所有 3xx */
+    @Test
+    fun redirectWithinPublicHostsIsFollowed() =
+        runBlocking {
+            val destination = MockWebServer()
+            destination.start()
+            val bytes = byteArrayOf(1, 2, 3, 4, 5)
+            destination.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(bytes)))
+            destination.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(bytes)))
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", destination.url("/file.bin").toString()),
+            )
+            server.start()
+
+            val result = downloader.download(DownloadRequest(url = server.url("/r").toString(), target = target()))
+
+            assertTrue("result=" + result, result is DownloadResult.Success)
+            assertEquals(1, server.requestCount)
+            assertEquals("探测 + 下载都应落在最终地址", 2, destination.requestCount)
+            destination.shutdown()
+        }
+
     @Test
     fun resumeContinuesFromRecordedOffsets() =
         runBlocking {

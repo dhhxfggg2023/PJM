@@ -8,6 +8,7 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetScanner
+import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.IntegritySweeper
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -258,8 +259,8 @@ class IntegritySweeperTest {
 
             val result = CabinetScanner.checkIntegrity(context, fileDao) {}
 
-            assertTrue("手动检查不得把读失败判为损坏", result["corrupted"].isNullOrEmpty())
-            assertTrue("文件存在，不应判为丢失", result["missing"].isNullOrEmpty())
+            assertTrue("手动检查不得把读失败判为损坏", result.corrupted.isEmpty())
+            assertTrue("文件存在，不应判为丢失", result.missing.isEmpty())
         }
 
     /**
@@ -279,15 +280,16 @@ class IntegritySweeperTest {
 
             val result = CabinetScanner.checkIntegrity(context, fileDao) {}
 
-            val orphans = result["orphans"].orEmpty()
+            val orphans = result.orphans
             assertEquals("磁盘上有、库里没有的文件必须被单独报出", 1, orphans.size)
+            assertEquals("孤儿总数必须与样本一致", 1, result.orphanCount)
             assertTrue(
                 "报出的应是那个孤儿文件",
                 orphans.first().relativePath.endsWith("ghost.jpg"),
             )
             // 它不该被误算成「丢失」（文件明明在）或「损坏」
-            assertTrue("孤儿文件不是丢失", result["missing"].isNullOrEmpty())
-            assertTrue("孤儿文件不是损坏", result["corrupted"].isNullOrEmpty())
+            assertTrue("孤儿文件不是丢失", result.missing.isEmpty())
+            assertTrue("孤儿文件不是损坏", result.corrupted.isEmpty())
         }
 
     /**
@@ -303,8 +305,24 @@ class IntegritySweeperTest {
 
             assertTrue(
                 "已入库的文件不是孤儿",
-                result["orphans"].orEmpty().none { it.relativePath == good.relativePath },
+                result.orphans.none { it.relativePath == good.relativePath },
             )
+        }
+
+    /** 孤儿样本必须有上限，但总数不能被截断成样本数 */
+    @Test
+    fun orphanSamplesAreCappedButCountStaysExact() =
+        runBlocking {
+            val dir = CabinetManager.getCategoryDir(context, "images").apply { mkdirs() }
+            val total = IntegrityReport.MAX_ORPHAN_SAMPLES + 3
+            repeat(total) { index ->
+                File(dir, "ghost-$index.jpg").writeBytes(byteArrayOf(1, 2, 3))
+            }
+
+            val result = CabinetScanner.checkIntegrity(context, fileDao) {}
+
+            assertEquals("总数必须精确", total, result.orphanCount)
+            assertEquals("样本必须封顶", IntegrityReport.MAX_ORPHAN_SAMPLES, result.orphans.size)
         }
 
     /**
@@ -323,9 +341,9 @@ class IntegritySweeperTest {
 
             assertTrue(
                 "有 MD5 的视频不能被算成「未参与校验」",
-                result["unchecked"].orEmpty().none { it.relativePath == video.relativePath },
+                result.unchecked.none { it.relativePath == video.relativePath },
             )
-            assertTrue("内容没变，不应判为损坏", result["corrupted"].isNullOrEmpty())
+            assertTrue("内容没变，不应判为损坏", result.corrupted.isEmpty())
 
             // 把内容改坏，视频也该被查出来
             CabinetManager.getFileFromEntity(context, video).writeBytes(ByteArray(1024) { 0x5A })
@@ -333,7 +351,7 @@ class IntegritySweeperTest {
             assertEquals(
                 "视频内容变了必须判为损坏",
                 1,
-                after["corrupted"].orEmpty().count { it.relativePath == video.relativePath },
+                after.corrupted.count { it.relativePath == video.relativePath },
             )
         }
 }

@@ -11,6 +11,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetNaming
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.IngestionSummary
+import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -277,5 +278,5 @@ class FileRepositoryImpl
 
         override suspend fun getFileByName(name: String): FileEntity? = fileDao.findFirstByName(name)
 
-        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = CabinetManager.checkIntegrity(context, fileDao, onProgress)
+        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): IntegrityReport = CabinetManager.checkIntegrity(context, fileDao, onProgress)
     }

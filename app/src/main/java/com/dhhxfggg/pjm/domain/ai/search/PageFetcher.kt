@@ -272,60 +272,82 @@ internal object DirectPageFetch {
     private const val ACCEPT =
         "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5"
 
+    private const val MAX_REDIRECTS = 5
+
+    private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+
     suspend fun get(
         client: OkHttpClient,
         url: HttpUrl,
     ): PageFetch =
         runCatching {
-            val request =
-                Request
-                    .Builder()
-                    .url(url)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Accept", ACCEPT)
-                    .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-                    .build()
-            client.callAwait(request).use { response ->
-                if (!response.isSuccessful) {
-                    PageFetch.Failure(PageFetch.Failure.Reason.HTTP, "HTTP " + response.code)
-                } else {
-                    val body = response.body
-                    if (body == null) {
-                        PageFetch.Failure(PageFetch.Failure.Reason.EMPTY)
-                    } else {
-                        val bytes = readCapped(body.byteStream(), MAX_BYTES)
-                        if (bytes == null) {
-                            PageFetch.Failure(PageFetch.Failure.Reason.TOO_LARGE)
-                        } else {
-                            val raw = TextDecoding.decode(bytes)
-                            val mime = body.contentType()?.toString().orEmpty()
-                            val looksHtml =
-                                mime.contains("html") || mime.contains("xml") || raw.trimStart().startsWith("<")
-                            val extracted =
-                                if (looksHtml) {
-                                    ArticleText.extract(raw)
-                                } else {
-                                    // 纯文本 / Markdown：不用抽，本来就是正文
-                                    ArticleText.Extracted(title = null, text = raw.trim())
-                                }
-                            if (extracted.text.isBlank()) {
-                                PageFetch.Failure(PageFetch.Failure.Reason.EMPTY)
-                            } else {
-                                PageFetch.Success(
-                                    title = extracted.title.orEmpty(),
-                                    content = extracted.text,
-                                    provider = null,
+            // 直连是应用自己发请求：必须手动跟随跳转，每一跳都重新过 WebUrlGuard。
+            // 交给 OkHttp 自动跳转的话，公网地址 302 到 127.0.0.1 就绕过了入口检查。
+            val noRedirect = client.newBuilder().followRedirects(false).build()
+            var current = url
+            var redirects = 0
+            var result: PageFetch? = null
+            while (result == null) {
+                val request =
+                    Request
+                        .Builder()
+                        .url(current)
+                        .header("User-Agent", USER_AGENT)
+                        .header("Accept", ACCEPT)
+                        .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+                        .build()
+                noRedirect.callAwait(request).use { response ->
+                    if (response.code in REDIRECT_CODES) {
+                        if (++redirects > MAX_REDIRECTS) throw java.io.IOException("重定向次数过多")
+                        val location = response.header("Location") ?: throw java.io.IOException("重定向缺少 Location")
+                        val next = current.resolve(location) ?: throw java.io.IOException("重定向目标无法解析")
+                        when (val verdict = WebUrlGuard.check(next.toString())) {
+                            is WebUrlGuard.Verdict.Ok -> current = verdict.url
+                            is WebUrlGuard.Verdict.Rejected ->
+                                return@runCatching PageFetch.Failure(
+                                    PageFetch.Failure.Reason.NETWORK,
+                                    "重定向到不安全的地址：" + verdict.host.orEmpty(),
                                 )
-                            }
                         }
+                    } else {
+                        result = readResponse(response)
                     }
                 }
             }
+            result
         }.getOrElse { e ->
             if (e is CancellationException) throw e
             PjmLogger.w("DirectPageFetch", "直连抓取失败", e)
             PageFetch.Failure(PageFetch.Failure.Reason.NETWORK, e.message ?: e.javaClass.simpleName)
         }
+
+    /** 读一次已经落地的响应（非 3xx）；跳转由 [get] 的循环处理 */
+    private fun readResponse(response: okhttp3.Response): PageFetch {
+        if (!response.isSuccessful) {
+            return PageFetch.Failure(PageFetch.Failure.Reason.HTTP, "HTTP " + response.code)
+        }
+        val body = response.body ?: return PageFetch.Failure(PageFetch.Failure.Reason.EMPTY)
+        val bytes = readCapped(body.byteStream(), MAX_BYTES) ?: return PageFetch.Failure(PageFetch.Failure.Reason.TOO_LARGE)
+        val raw = TextDecoding.decode(bytes)
+        val mime = body.contentType()?.toString().orEmpty()
+        val looksHtml = mime.contains("html") || mime.contains("xml") || raw.trimStart().startsWith("<")
+        val extracted =
+            if (looksHtml) {
+                ArticleText.extract(raw)
+            } else {
+                // 纯文本 / Markdown：不用抽，本来就是正文
+                ArticleText.Extracted(title = null, text = raw.trim())
+            }
+        return if (extracted.text.isBlank()) {
+            PageFetch.Failure(PageFetch.Failure.Reason.EMPTY)
+        } else {
+            PageFetch.Success(
+                title = extracted.title.orEmpty(),
+                content = extracted.text,
+                provider = null,
+            )
+        }
+    }
 
     /**
      * 限长读取。

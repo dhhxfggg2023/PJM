@@ -6,6 +6,12 @@ add_library(
     pjm
     SHARED
     native-lib.cpp
+    quickjs_bridge.cpp
+    quickjs/quickjs.c
+    quickjs/cutils.c
+    quickjs/libbf.c
+    quickjs/libregexp.c
+    quickjs/libunicode.c
 )
 
 find_library(
@@ -30,4 +36,25 @@ target_compile_options(
     -Wall
     -Wextra
     -fvisibility=hidden
+)
+
+# QuickJS 是第三方源码：它自带大量未使用参数/宏分支，
+# 全仓 -Wall -Wextra 会被它的告警洪水淹没，反而看不清我们自己的问题。
+# 单独给它关掉告警，PJM 自身代码仍保持严格。
+set_source_files_properties(
+    quickjs/quickjs.c
+    quickjs/cutils.c
+    quickjs/libbf.c
+    quickjs/libregexp.c
+    quickjs/libunicode.c
+    PROPERTIES COMPILE_FLAGS "-Wno-everything"
+)
+
+# quickjs.h 推断 double 等能力需要这个宏；
+# 不定义时 libbf 的浮点分支行为与常规构建不一致。
+target_compile_definitions(
+    pjm
+    PRIVATE
+    CONFIG_VERSION="2024-01-13"
+    CONFIG_BIGNUM
 )

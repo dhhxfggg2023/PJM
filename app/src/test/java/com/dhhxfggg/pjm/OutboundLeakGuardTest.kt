@@ -34,12 +34,15 @@ import com.dhhxfggg.pjm.domain.ai.tool.CapabilityPack
 import com.dhhxfggg.pjm.domain.ai.tool.DownloadUrlTool
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -167,6 +170,42 @@ class OutboundLeakGuardTest {
         }
     }
 
+    /**
+     * 按「一次 send」分组给工具提议。
+     *
+     * 用于跨轮场景：第一问只读文件，第二问才搜索。不能用 [ScriptedProvider] ——
+     * 它的队列在一次 send 内就会把后续提议全部消费掉。
+     */
+    private class PerSendProvider(
+        private val scripts: List<List<AiToolCall>>,
+    ) : AiProvider {
+        override val id: String = "per-send"
+        private var send = 0
+        private var step = 0
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = generateStreaming(request, {}, toolsJson)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            val current = scripts.getOrNull(send)
+            if (current != null && step < current.size) {
+                return AiResult.Success(text = "", providerId = id, toolCalls = listOf(current[step++]))
+            }
+            send++
+            step = 0
+            onDelta("完成")
+            return AiResult.Success("完成", id)
+        }
+    }
+
     private fun registryWith(vararg tools: AiTool): AiToolRegistry {
         val registry = AiToolRegistry()
         registry.register(
@@ -181,22 +220,20 @@ class OutboundLeakGuardTest {
     private fun service(
         provider: AiProvider,
         tools: List<AiTool>,
+        policy: AgentPolicy =
+            AgentPolicy(
+                read = AgentPolicy.Access.Allow,
+                modify = AgentPolicy.Access.Allow,
+                search = AgentPolicy.Access.Allow,
+                delete = AgentPolicy.Access.Deny,
+            ),
     ): ChatService {
         val providerRegistry = AiProviderRegistry()
         providerRegistry.register(provider)
-        // 策略用「全部静默放行」：这些测试测的是出站审查，不是审批流程。
-        // 若用默认策略，联网工具会挂起等用户批准，测试就等下去了。
+        // 默认全部静默放行：大部分用例测的是出站审查本身，不是审批流程。
+        // 需要覆盖「批准之后仍然要拦」的用例会显式传 search = Ask。
         val policyStore = AgentPolicyStore(context)
-        runBlocking {
-            policyStore.save(
-                AgentPolicy(
-                    read = AgentPolicy.Access.Allow,
-                    modify = AgentPolicy.Access.Allow,
-                    search = AgentPolicy.Access.Allow,
-                    delete = AgentPolicy.Access.Deny,
-                ),
-            )
-        }
+        runBlocking { policyStore.save(policy) }
         return ChatService(
             chatDao = db.chatDao(),
             providerRegistry = providerRegistry,
@@ -283,6 +320,120 @@ class OutboundLeakGuardTest {
             assertEquals("普通检索词必须放行", "今日天气怎么样", search.sent)
         }
 
+    /**
+     * 跨轮也要拦：第一问读文件，第二问再搜索。
+     *
+     * 旧实现的片段列表是 ask() 的局部变量，第二问开始时已经清空 ——
+     * 文件正文照样能被拼进检索词发出去，而单轮测试完全看不出来。
+     */
+    @Test
+    fun fileReadInEarlierTurnCannotLeakInLaterSearch() =
+        runBlocking {
+            val search = SearchTool()
+            val provider =
+                PerSendProvider(
+                    listOf(
+                        listOf(AiToolCall(id = "c1", name = "read_cabinet_file", arguments = "{}")),
+                        listOf(
+                            AiToolCall(
+                                id = "c2",
+                                name = "web_search",
+                                arguments =
+                                    buildJsonObject {
+                                        put("query", JsonPrimitive("合同 " + SECRET_BODY))
+                                    }.toString(),
+                            ),
+                        ),
+                    ),
+                )
+            val service =
+                service(
+                    provider = provider,
+                    tools = listOf(ReadFileTool(), search),
+                    policy =
+                        AgentPolicy(
+                            read = AgentPolicy.Access.Allow,
+                            modify = AgentPolicy.Access.Allow,
+                            search = AgentPolicy.Access.Allow,
+                            delete = AgentPolicy.Access.Deny,
+                        ),
+                )
+            val session = service.createSession("跨轮")
+
+            service.send(session.id, "先看看合同")
+            assertNull("第一问不该搜索", search.sent)
+
+            service.send(session.id, "把刚才的内容搜一下")
+            assertNull("第二问也不能把上一轮读到的正文发出去", search.sent)
+            val toolMessages = service.messages(session.id).filter { it.role == "tool" }
+            assertTrue(
+                "跨轮被拦下的搜索必须标成 denied",
+                toolMessages.any { it.toolName == "web_search" && it.toolStatus == "denied" },
+            )
+        }
+
+    /**
+     * 审批不是出站审查的替代品。
+     *
+     * 用户批准一张卡，批准的是「这次联网」；卡片上的目标被截断到 120 字，
+     * 用户看不到检索词里的整段文件正文。旧实现只在 Allowed 分支检查泄漏，
+     * 走 NeedsApproval 的搜索批准后就直接执行 —— 文件正文照样发出去。
+     */
+    @Test
+    fun approvedSearchStillCannotCarryFileContent() =
+        runBlocking {
+            val search = SearchTool()
+            val provider =
+                ScriptedProvider(
+                    listOf(
+                        AiToolCall(id = "c1", name = "read_cabinet_file", arguments = "{}"),
+                        AiToolCall(
+                            id = "c2",
+                            name = "web_search",
+                            arguments =
+                                buildJsonObject {
+                                    put("query", JsonPrimitive("合同 " + SECRET_BODY))
+                                }.toString(),
+                        ),
+                    ),
+                )
+            val service =
+                service(
+                    provider = provider,
+                    tools = listOf(ReadFileTool(), search),
+                    policy =
+                        AgentPolicy(
+                            read = AgentPolicy.Access.Allow,
+                            modify = AgentPolicy.Access.Allow,
+                            search = AgentPolicy.Access.Ask,
+                            delete = AgentPolicy.Access.Deny,
+                        ),
+                )
+            val session = service.createSession("看看合同")
+            val job = async { service.send(session.id, "看看合同") }
+
+            var waited = 0
+            while (service.pendingApproval.value == null && waited < 200) {
+                delay(10)
+                waited++
+            }
+            // 修复后出站审查在批准之前就拦下，根本不该出卡；
+            // 若实现退回「先问、批准后执行」，这里模拟用户点允许，旧路径就会把正文发出去。
+            service.pendingApproval.value?.let { request ->
+                assertEquals("web_search", request.toolName)
+                service.respondToApproval(approved = true, sessionId = session.id)
+            }
+            job.await()
+
+            assertNull("用户批准的是联网，不是把文件正文发出去", search.sent)
+            assertNull("泄漏载荷不该再打扰用户点允许", service.pendingApproval.value)
+            val toolMessages = service.messages(session.id).filter { it.role == "tool" }
+            assertTrue(
+                "被出站审查拦下的调用必须标成 denied",
+                toolMessages.any { it.toolStatus == "denied" },
+            )
+        }
+
     @Test
     fun downloadUrlCarryingFileContentIsBlocked() =
         runBlocking {
@@ -326,4 +477,62 @@ class OutboundLeakGuardTest {
         private const val SECRET_BODY =
             "这是资源柜里那份合同的内容，包含身份证号 110101199001011234 与住址信息"
     }
+
+    /**
+     * 多行正文：外发**中间那一行**也必须被拦住。
+     *
+     * 旧实现只把正文开头一段记进片段表，模型抄中段就漏过比对。
+     * 「读了一整份合同、只发中间那段」正是最容易发生也最该拦的情况，
+     * 所以片段采集必须覆盖整篇，而不是只看开头。
+     */
+    @Test
+    fun midDocumentContentIsAlsoBlocked() =
+        runBlocking {
+            val search = SearchTool()
+            // 三行正文，中间那行才是敏感内容
+            // 第一行必须足够长（≥24 字符）才会被收成片段，
+            // 否则「只取开头」和「全篇覆盖」没有区别，测不出回归。
+            val body =
+                "第一行是一段足够长的、完全不敏感的日常说明文字，用来占住正文开头那一段。\n" +
+                    "中间这一行才是真正的敏感内容，包含身份证号 110101199001011234。\n" +
+                    "最后一行是同样足够长的、不敏感的收尾说明文字，用来占住正文末尾那一段。"
+            val reader =
+                object : AiTool {
+                    override val name: String = "read_cabinet_file"
+                    override val description: String = "读文件"
+                    override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
+                    override val parameters: String = """{"type":"object","properties":{}}"""
+
+                    override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope =
+                        ToolEnvelope.Ok(
+                            toolName = name,
+                            payload =
+                                buildJsonObject {
+                                    put("name", JsonPrimitive("contract.txt"))
+                                    put("content", JsonPrimitive(body))
+                                },
+                        )
+                }
+            val provider =
+                ScriptedProvider(
+                    listOf(
+                        AiToolCall(id = "c1", name = "read_cabinet_file", arguments = "{}"),
+                        AiToolCall(
+                            id = "c2",
+                            name = "web_search",
+                            // 只抄中间那一行
+                            arguments =
+                                buildJsonObject {
+                                    put("query", JsonPrimitive("中间这一行才是真正的敏感内容，包含身份证号 110101199001011234"))
+                                }.toString(),
+                        ),
+                    ),
+                )
+            val service = service(provider, listOf(reader, search))
+            val session = service.createSession("看看合同")
+
+            service.send(session.id, "看看合同")
+
+            assertEquals("抄正文中段也必须被拦住", null, search.sent)
+        }
 }

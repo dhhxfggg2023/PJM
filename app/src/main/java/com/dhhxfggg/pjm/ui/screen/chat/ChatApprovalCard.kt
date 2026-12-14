@@ -35,9 +35,9 @@ import com.dhhxfggg.pjm.ui.theme.AppShapes
  *
  * ### 为什么「本会话内都允许」不是给所有操作
  *
- * 不可逆的操作（删除）永远逐次确认：用户批一次「本会话内都允许」
- * 就等于把这一整轮的删除权一次性交出去了。
- * 可逆的、写操作才给这个选项。
+ * 只有只读与联网检索给这个选项。删除、系统操作不可逆；写入、设置、下载
+ * 也会改数据，批一次「本会话内都允许」等于把一整个类别的执行权交出去。
+ * 是否可用由 [ChatService.ApprovalRequest.canRemember] 决定，不在这里另判一套。
  *
  * @property onApprove 允许这一次
  * @property onApproveForSession 本会话内同类操作不再询问
@@ -85,11 +85,13 @@ internal fun ApprovalCard(
                     text = stringResource(R.string.chat_approval_allow),
                     onClick = onApprove,
                 )
-                Spacer(Modifier.width(4.dp))
-                TextActionButton(
-                    text = stringResource(R.string.chat_approval_allow_session),
-                    onClick = onApproveForSession,
-                )
+                if (request.canRemember) {
+                    Spacer(Modifier.width(4.dp))
+                    TextActionButton(
+                        text = stringResource(R.string.chat_approval_allow_session),
+                        onClick = onApproveForSession,
+                    )
+                }
                 Spacer(Modifier.width(4.dp))
                 TextActionButton(
                     text = stringResource(R.string.chat_approval_reject),

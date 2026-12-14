@@ -145,8 +145,12 @@ fun DownloadFailure.describe(): String =
  * 但单次读有 60 秒超时兜底，实际表现是「点了停止很快就停」。
  */
 class SegmentedDownloader(
-    private val client: OkHttpClient = defaultClient(),
+    client: OkHttpClient = defaultClient(),
 ) {
+    // 跳转必须由 [probe] 手动跟：OkHttp 的自动跳转不会再过 WebUrlGuard，
+    // 一个公网地址 302 到 127.0.0.1 就能绕过入口检查。
+    private val client = client.newBuilder().followRedirects(false).build()
+
     /**
      * 开始下载。
      *
@@ -176,6 +180,7 @@ class SegmentedDownloader(
                 } catch (e: IOException) {
                     return@withContext DownloadResult.Failure(e.failureKind(), e.message)
                 }
+            val resolvedUrl = probe.url
             val total = probe.total
             if (total != null && total > request.maxBytes) {
                 return@withContext DownloadResult.Failure(
@@ -188,9 +193,9 @@ class SegmentedDownloader(
             try {
                 // 总长未知（分块传输）或不支持 Range：只能一条连接顺序拉，续传也无从谈起。
                 if (total == null || !probe.ranged) {
-                    return@withContext streamSingle(url, request, probe, onProgress)
+                    return@withContext streamSingle(resolvedUrl, request, probe, onProgress)
                 }
-                return@withContext streamSegmented(url, request, total, probe, onProgress)
+                return@withContext streamSegmented(resolvedUrl, request, total, probe, onProgress)
             } catch (e: IOException) {
                 PjmLogger.w(TAG, "下载失败：" + url, e)
                 DownloadResult.Failure(e.failureKind(), e.message)
@@ -201,6 +206,8 @@ class SegmentedDownloader(
 
     /** 探测结果 */
     private class Probe(
+        /** 跟随重定向之后的最终地址；后续探测与分段都用它，不能再用入口地址 */
+        val url: HttpUrl,
         /** 支持 Range 且拿得到总长 */
         val ranged: Boolean,
         val total: Long?,
@@ -215,27 +222,42 @@ class SegmentedDownloader(
      * 拿到 200 说明它忽略了 Range —— 那这一次响应就是**整个文件**，
      * 直接关掉、改走单连接，不必再发一次请求去确认。
      */
-    private fun probe(url: HttpUrl): Probe {
-        val request =
-            Request
-                .Builder()
-                .url(url)
-                // 只要 1 字节：这是一次能力探测，不是为了取内容
-                .header("Range", "bytes=0-0")
-                .header("Accept-Encoding", "identity")
-                .get()
-                .build()
-        client.newCall(request).execute().use { response ->
-            val disposition = response.header("Content-Disposition")
-            val etag = response.header("ETag") ?: response.header("Last-Modified")
-            if (response.code == HTTP_PARTIAL) {
-                val total = parseContentRangeTotal(response.header("Content-Range"))
-                return Probe(ranged = total != null, total = total, etag = etag, disposition = disposition)
+    private fun probe(startUrl: HttpUrl): Probe {
+        var url = startUrl
+        var redirects = 0
+        while (true) {
+            val request =
+                Request
+                    .Builder()
+                    .url(url)
+                    // 只要 1 字节：这是一次能力探测，不是为了取内容
+                    .header("Range", "bytes=0-0")
+                    .header("Accept-Encoding", "identity")
+                    .get()
+                    .build()
+            client.newCall(request).execute().use { response ->
+                if (response.code in REDIRECT_CODES) {
+                    if (++redirects > MAX_REDIRECTS) throw IOException("重定向次数过多")
+                    val location = response.header("Location") ?: throw IOException("重定向缺少 Location")
+                    val next = url.resolve(location) ?: throw IOException("重定向目标无法解析")
+                    // 每一跳都重新过闸门：入口地址合法不代表跳转目标合法。
+                    when (val verdict = WebUrlGuard.check(next.toString())) {
+                        is WebUrlGuard.Verdict.Ok -> url = verdict.url
+                        is WebUrlGuard.Verdict.Rejected -> throw UnsafeRedirectException(verdict)
+                    }
+                    return@use
+                }
+                val disposition = response.header("Content-Disposition")
+                val etag = response.header("ETag") ?: response.header("Last-Modified")
+                if (response.code == HTTP_PARTIAL) {
+                    val total = parseContentRangeTotal(response.header("Content-Range"))
+                    return Probe(url = url, ranged = total != null, total = total, etag = etag, disposition = disposition)
+                }
+                if (!response.isSuccessful) throw HttpStatusException(response.code)
+                // 200：服务端忽略了 Range。contentLength 可能为 -1（分块传输）。
+                val length = response.body?.contentLength()?.takeIf { it >= 0 }
+                return Probe(url = url, ranged = false, total = length, etag = etag, disposition = disposition)
             }
-            if (!response.isSuccessful) throw HttpStatusException(response.code)
-            // 200：服务端忽略了 Range。contentLength 可能为 -1（分块传输）。
-            val length = response.body?.contentLength()?.takeIf { it >= 0 }
-            return Probe(ranged = false, total = length, etag = etag, disposition = disposition)
         }
     }
 
@@ -514,6 +536,9 @@ class SegmentedDownloader(
 
         private const val HTTP_OK = 200
         private const val HTTP_PARTIAL = 206
+        private const val MAX_REDIRECTS = 5
+
+        private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
 
         private const val BUFFER_SIZE = 64 * 1024
         private const val MAX_RETRIES = 2
@@ -531,6 +556,8 @@ class SegmentedDownloader(
                 .Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
+                // 跳转由 probe 手动跟，见类声明的说明
+                .followRedirects(false)
                 .build()
 
         /**
@@ -617,8 +644,18 @@ private class HttpStatusException(
     val code: Int,
 ) : IOException("HTTP " + code)
 
+/** 跳转目标被 [WebUrlGuard] 拒绝；与普通网络中断分开报 */
+private class UnsafeRedirectException(
+    verdict: WebUrlGuard.Verdict.Rejected,
+) : IOException("重定向到不安全的地址：" + verdict.describe())
+
 /** 异常 → 失败原因 */
-private fun IOException.failureKind(): DownloadFailure = if (this is HttpStatusException) DownloadFailure.HTTP_ERROR else DownloadFailure.NETWORK
+private fun IOException.failureKind(): DownloadFailure =
+    when (this) {
+        is HttpStatusException -> DownloadFailure.HTTP_ERROR
+        is UnsafeRedirectException -> DownloadFailure.INVALID_URL
+        else -> DownloadFailure.NETWORK
+    }
 
 /** 拒绝原因的一句话说明（给用户看） */
 internal fun WebUrlGuard.Verdict.describe(): String =

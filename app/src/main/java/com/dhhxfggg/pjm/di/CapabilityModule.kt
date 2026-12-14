@@ -1,8 +1,11 @@
 package com.dhhxfggg.pjm.di
 
+import com.dhhxfggg.pjm.domain.ai.tool.AppControlPack
 import com.dhhxfggg.pjm.domain.ai.tool.CabinetPack
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityPack
 import com.dhhxfggg.pjm.domain.ai.tool.DiagnosticsPack
+import com.dhhxfggg.pjm.domain.ai.tool.PluginAuthoringPack
+import com.dhhxfggg.pjm.domain.ai.tool.PluginRunPack
 import com.dhhxfggg.pjm.domain.ai.tool.SettingsPack
 import com.dhhxfggg.pjm.domain.ai.tool.WebPack
 import dagger.Binds
@@ -29,12 +32,27 @@ abstract class CapabilityModule {
     @Binds
     @IntoSet
     @Singleton
+    abstract fun bindAppControlPack(pack: AppControlPack): CapabilityPack
+
+    @Binds
+    @IntoSet
+    @Singleton
     abstract fun bindCabinetPack(pack: CabinetPack): CapabilityPack
 
     @Binds
     @IntoSet
     @Singleton
     abstract fun bindDiagnosticsPack(pack: DiagnosticsPack): CapabilityPack
+
+    @Binds
+    @IntoSet
+    @Singleton
+    abstract fun bindPluginAuthoringPack(pack: PluginAuthoringPack): CapabilityPack
+
+    @Binds
+    @IntoSet
+    @Singleton
+    abstract fun bindPluginRunPack(pack: PluginRunPack): CapabilityPack
 
     @Binds
     @IntoSet

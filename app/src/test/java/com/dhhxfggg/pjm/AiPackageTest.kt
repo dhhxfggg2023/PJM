@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,7 +122,7 @@ class AiPackageTest {
         }
 
     @Test
-    fun archiveDrainsAndKeepsOnlyReadableLines() =
+    fun archiveIgnoresUnreadableLinesAndClearEmptiesIt() =
         runBlocking {
             MemoryArchive.append(context, listOf(entry("a", "甲"), entry("b", "乙")))
             assertEquals(2, MemoryArchive.count(context))
@@ -130,9 +131,8 @@ class AiPackageTest {
             MemoryArchive.file(context).appendText("{坏行" + "\n")
             assertEquals(2, MemoryArchive.read(context).size)
 
-            val drained = MemoryArchive.drain(context)
-            assertEquals(2, drained.size)
-            assertEquals("恢复后冷库应清空", 0, MemoryArchive.count(context))
+            MemoryArchive.clear(context)
+            assertEquals("清空后冷库应为 0", 0, MemoryArchive.count(context))
         }
 
     @Test
@@ -141,12 +141,51 @@ class AiPackageTest {
             val store = MemoryStore(context)
             MemoryArchive.append(context, listOf(entry("a", "甲"), entry("b", "乙")))
 
-            val drained = MemoryArchive.drain(context)
-            store.merge(MemoryBook(entries = drained))
+            val restored =
+                MemoryArchive.restore(context) { entries ->
+                    store.merge(MemoryBook(entries = entries), archiveOverflow = false)
+                }
 
-            val restored = store.load().entries
-            val texts = restored.map { it.text }.toSet()
+            assertEquals(2, restored)
+            val hot = store.load().entries
+            val texts = hot.map { it.text }.toSet()
             assertTrue("甲" in texts)
             assertTrue("乙" in texts)
+            assertEquals("成功恢复后旧冷库应被替换", 0, MemoryArchive.count(context))
+        }
+
+    /** merge 失败时冷库一行都不能少，更不能报「已恢复」 */
+    @Test
+    fun failedRestoreLeavesArchiveIntact() =
+        runBlocking {
+            MemoryArchive.append(context, listOf(entry("a", "甲")))
+
+            try {
+                MemoryArchive.restore(context) { throw IllegalStateException("模拟合并失败") }
+                fail("merge 抛异常时 restore 必须原样抛出，不能吞掉")
+            } catch (expected: IllegalStateException) {
+                assertEquals("模拟合并失败", expected.message)
+            }
+
+            assertEquals("失败后冷库条数不变", 1, MemoryArchive.count(context))
+            assertEquals("失败后冷库内容不变", "甲", MemoryArchive.read(context).single().text)
+        }
+
+    /** merge 放不下的条目要留在冷库，不能被 replace 覆盖掉 */
+    @Test
+    fun restoreKeepsEntriesThatDidNotFitIntoHotMemory() =
+        runBlocking {
+            MemoryArchive.append(context, listOf(entry("a", "甲"), entry("b", "乙")))
+
+            val restored =
+                MemoryArchive.restore(context) { entries ->
+                    // 模拟热记忆只收下第一条，第二条仍然放不下
+                    entries.drop(1)
+                }
+
+            assertEquals(2, restored)
+            val left = MemoryArchive.read(context)
+            assertEquals(1, left.size)
+            assertEquals("乙", left.single().text)
         }
 }

@@ -100,12 +100,15 @@ object CabinetScanner {
      *
      * `unchecked` 必须单独告知用户：只报告前两项会让「尚未建立指纹」被误读成「全部完整」。
      * `orphans` 同理 —— 它才是「数据库不存在」的那一类，只有重建索引能修。
+     *
+     * [IntegrityReport.orphans] 只保留前 [IntegrityReport.MAX_ORPHAN_SAMPLES] 条样本，
+     * 准确数量始终看 [IntegrityReport.orphanCount]。
      */
     suspend fun checkIntegrity(
         context: Context,
         fileDao: FileDao,
         onProgress: (Float) -> Unit,
-    ): Map<String, List<FileEntity>> =
+    ): IntegrityReport =
         withContext(CabinetManager.PjmDispatchers.IO) {
             // 按「无限大的库」设计：逐分类、按键集分页读，任何时刻只持有一页实体。
             //
@@ -187,6 +190,7 @@ object CabinetScanner {
             // 「重建索引/找回文件」能真正修好的那一类。代价是每个分类一次 listFiles，
             // 与全量同步一个量级，用户主动点「检查完整性」时才付这个代价。
             val orphans = mutableListOf<FileEntity>()
+            var orphanCount = 0
             CabinetManager.CATEGORIES.forEach { cat ->
                 currentCoroutineContext().ensureActive()
                 val dir = runCatching { CabinetManager.getCategoryDir(context, cat) }.getOrNull() ?: return@forEach
@@ -198,30 +202,36 @@ object CabinetScanner {
                         runCatching { CabinetManager.getRelativePath(context, f) }.getOrNull()
                             ?: return@forEach
                     if (rel !in knownPaths) {
+                        orphanCount++
                         // 用磁盘事实构造一个「占位实体」，只为了把它报给用户：
                         // 它还没有 id（未入库），relativePath 是唯一可靠字段。
-                        orphans.add(
-                            FileEntity(
-                                relativePath = rel,
-                                name = f.name,
-                                size = f.length(),
-                                category = cat,
-                                lastModified = f.lastModified(),
-                                isImage = FileUtils.isImageFile(f.name),
-                                extension = FileUtils.getFileExtension(f.name),
-                                contentHash = null,
-                                importedAt = f.lastModified(),
-                                importedDay = FileEntity.importedDayOf(0L, f.lastModified()),
-                            ),
-                        )
+                        // 样本有上限：完整数量由 orphanCount 单独记，
+                        // 不能让十万级目录把实体对象堆满内存。
+                        if (orphans.size < IntegrityReport.MAX_ORPHAN_SAMPLES) {
+                            orphans.add(
+                                FileEntity(
+                                    relativePath = rel,
+                                    name = f.name,
+                                    size = f.length(),
+                                    category = cat,
+                                    lastModified = f.lastModified(),
+                                    isImage = FileUtils.isImageFile(f.name),
+                                    extension = FileUtils.getFileExtension(f.name),
+                                    contentHash = null,
+                                    importedAt = f.lastModified(),
+                                    importedDay = FileEntity.importedDayOf(0L, f.lastModified()),
+                                ),
+                            )
+                        }
                     }
                 }
             }
-            mapOf(
-                "missing" to missing,
-                "corrupted" to corrupted,
-                "unchecked" to unchecked,
-                "orphans" to orphans,
+            IntegrityReport(
+                missing = missing,
+                corrupted = corrupted,
+                unchecked = unchecked,
+                orphans = orphans,
+                orphanCount = orphanCount,
             )
         }
 
@@ -723,6 +733,10 @@ object CabinetScanner {
             }
         }
         pending.clear()
+        // 回写的是 size / mtime / 指纹，列表缓存按 TTL 复用旧实体。
+        // 不 bump 版本号的话，查重结束后的 TTL 窗口里界面仍显示旧大小，
+        // 用户会以为回写没生效，下一次扫盘又按旧事实判断。
+        CabinetManager.triggerRefresh()
     }
 
     /**

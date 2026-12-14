@@ -443,6 +443,7 @@
     <string name="ai_backup_import_failed">Could not read it: %1$s</string>
     <string name="ai_backup_import_done">Imported %1$s item(s)</string>
     <string name="ai_backup_archive_restored">Restored %1$s entries</string>
+    <string name="ai_backup_archive_restore_failed">Restore failed: %1$s (archive entries were kept)</string>
     <string name="ai_backup_archive_cleared">Archive cleared</string>
     <string name="ai_digest_title">Long-chat digest</string>
     <string name="ai_digest_desc">Once a chat gets long, older turns are condensed into a digest so they are not re-sent every round. The digest is a separate model request that costs money, so it stays off by default and needs a model you pick yourself.</string>
@@ -978,6 +979,24 @@
     <string name="eq_band_hint">Drag right to boost, left to cut (±12 dB)</string>
     <string name="eq_adjust">Adjust</string>
     <string name="settings_title_transfer">Transfer to PC</string>
+    <!-- Plugins and credentials -->
+    <string name="settings_group_plugins">Plugins &amp; abilities</string>
+    <string name="settings_title_plugins">Plugins</string>
+    <string name="settings_desc_plugins">Abilities the AI has learned: available after install, no repeated confirmation</string>
+    <string name="sandbox_plugins_empty">No plugins installed</string>
+    <string name="sandbox_plugins_empty_hint">Plugins are scripts that teach the AI new abilities. Before install you will see which sites each may access.</string>
+    <string name="sandbox_plugin_hosts">May access</string>
+    <string name="sandbox_plugin_credential_hosts">May use credentials</string>
+    <string name="sandbox_plugin_no_hosts">No network access</string>
+    <string name="sandbox_plugin_uninstall">Uninstall</string>
+    <string name="sandbox_plugin_uninstall_confirm">Uninstall "%1$s"? Saved credentials are kept.</string>
+    <string name="sandbox_credential_title">Set credential</string>
+    <string name="sandbox_credential_hint">Stored encrypted on this device and attached only to requests to that host. Neither the AI nor scripts can see the plaintext.</string>
+    <string name="sandbox_credential_host_label">Host</string>
+    <string name="sandbox_credential_secret_label">Credential (Cookie or token)</string>
+    <string name="sandbox_credential_saved">Credential saved</string>
+    <string name="sandbox_credential_failed">Could not save credential: device keystore unavailable</string>
+    <string name="sandbox_credential_configured">Credential configured</string>
     <string name="settings_desc_transfer">Start the download service on the phone; the PC picks files by category and date range in a browser (resumable)</string>
     <string name="settings_title_discovery">Discover</string>
     <string name="settings_desc_discovery">Default category and random rules</string>

@@ -201,8 +201,19 @@ class MemoryStore
             }
         }
 
-        /** 合并导入：同 id 取新，其余按文本去重后追加 */
-        suspend fun merge(imported: MemoryBook) {
+        /**
+         * 合并导入：同 id 取新，其余按文本去重后追加。
+         *
+         * @param archiveOverflow 超过热记忆上限时是否自动把挤出的条目写进冷库。
+         *   冷库恢复时必须传 false：恢复的正是冷库里的条目，自动写回会把
+         *   「merge 成功后才删旧冷库」的原子性又破坏掉。返回值就是这些挤出的条目，
+         *   由调用方决定写到哪。
+         * @return 被挤出热记忆、没有写进冷库的条目
+         */
+        suspend fun merge(
+            imported: MemoryBook,
+            archiveOverflow: Boolean = true,
+        ): List<MemoryEntry> {
             var dropped: List<MemoryEntry> = emptyList()
             dataStore.edit { prefs ->
                 val local = MemoryCodec.decode(prefs[KEY_BOOK])
@@ -226,7 +237,8 @@ class MemoryStore
                 dropped = overflow
                 prefs[KEY_BOOK] = MemoryCodec.encode(MemoryBook(profile = profile, entries = kept))
             }
-            MemoryArchive.append(context, dropped)
+            if (archiveOverflow) MemoryArchive.append(context, dropped)
+            return dropped
         }
 
         /**

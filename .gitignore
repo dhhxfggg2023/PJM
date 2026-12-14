@@ -54,6 +54,12 @@ tools/pc-link/adb/
 tools/PJM-Link/
 tools/PJM-Link.zip
 
+# ===== 本机构建脚本的权威副本（含本机绝对路径，不入库）=====
+# app/build/ 被 Gradle clean 清空时会连脚本一起删掉，
+# 所以 tools/pjm-build/ 留一份可恢复的副本；它绑定本机 SDK/JBR 路径，
+# 对 clone 本仓库的人没有意义，也就没有入库的理由。
+tools/pjm-build/
+
 # ===== 截图（不入库，避免界面截图随代码公开）=====
 docs/preview/
 *.screenshot.png

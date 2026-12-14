@@ -3,11 +3,14 @@ package com.dhhxfggg.pjm.domain.ai.memory
 import android.content.Context
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
+import java.io.IOException
 
 /**
  * 记忆的冷库：热记忆满了之后被挤出来的条目，**不丢**。
@@ -32,6 +35,13 @@ object MemoryArchive {
 
     private const val TAG = "MemoryArchive"
     private const val FILE_NAME = "memory_archive.jsonl"
+    private const val TEMP_SUFFIX = ".tmp"
+
+    // 冷库的读、写、恢复共用一把锁：恢复要「读旧文件 → 合并 → 用剩余条目替换」，
+    // 中间若有 append 插进来，替换会把新追加的条目一起覆盖掉。
+    // 合并本身不会回调 append（MemoryStore.merge(archiveOverflow = false)），
+    // 所以持锁跨越 merge 不会死锁。
+    private val mutex = Mutex()
 
     fun file(context: Context): File = File(context.filesDir, FILE_NAME)
 
@@ -47,55 +57,120 @@ object MemoryArchive {
     ) {
         if (entries.isEmpty()) return
         withContext(Dispatchers.IO) {
-            runCatching {
-                val file = file(context)
-                val lines = entries.map { encodeLine(it) }
-                file.appendText(lines.joinToString("\n") + "\n", Charsets.UTF_8)
-                trimIfNeeded(file)
-            }.onFailure { PjmLogger.w(TAG, "写入冷库失败", it as? Exception) }
+            mutex.withLock {
+                runCatching { appendUnlocked(context, entries) }
+                    .onFailure { PjmLogger.w(TAG, "写入冷库失败", it as? Exception) }
+            }
         }
     }
 
     /** 读全部条目（按存入顺序）；读不懂的行跳过 */
     suspend fun read(context: Context): List<MemoryEntry> =
         withContext(Dispatchers.IO) {
-            val file = file(context)
-            if (!file.isFile) return@withContext emptyList()
-            runCatching {
-                file
-                    .readLines(Charsets.UTF_8)
-                    .mapNotNull { decodeLine(it) }
-            }.getOrElse {
-                PjmLogger.w(TAG, "读取冷库失败", it as? Exception)
-                emptyList()
-            }
+            mutex.withLock { readUnlocked(context) }
         }
 
     /** 条数（界面上显示「冷库 N 条」） */
     suspend fun count(context: Context): Int =
         withContext(Dispatchers.IO) {
-            val file = file(context)
-            if (!file.isFile) return@withContext 0
-            runCatching { file.readLines(Charsets.UTF_8).count { it.isNotBlank() } }.getOrDefault(0)
+            mutex.withLock {
+                val file = fileForRead(context)
+                if (!file.isFile) return@withLock 0
+                runCatching { file.readLines(Charsets.UTF_8).count { it.isNotBlank() } }.getOrDefault(0)
+            }
         }
 
     /**
-     * 取出全部并清空。
+     * 确认式恢复：合并成功后才替换冷库文件。
      *
-     * 恢复用：先读出来、再删文件。反过来（先删后读）在读取失败时会**双双丢失**。
+     * ### 为什么不能先删后合并
+     * 旧实现先读再删，然后调用方 merge；merge 失败时文件已经没了，
+     * 用户看到「已恢复 N 条」，实际整库冷记忆永久消失。
+     *
+     * 这里把「读 → 合并 → 写回剩余」放在同一个锁里：
+     *  - [merge] 抛异常 → 直接退出，旧文件一行不动；
+     *  - [merge] 成功 → leftover 是热记忆放不下、需要留在冷库的条目，
+     *    用它替换旧文件。merge 若把条目放进了热记忆，旧文件里的副本随之消失；
+     *  - 进程在替换前被杀 → 旧文件还在（最多下次重复合并，按文本去重）；
+     *  - 进程在替换中被杀 → 临时文件可被下一次读恢复（见 [fileForRead]）。
+     *
+     * @param merge 把条目并进热记忆，返回仍然放不下、应继续留在冷库的条目
+     * @return 实际从冷库取出的条数；冷库为空时返回 0，不会调用 [merge]
      */
-    suspend fun drain(context: Context): List<MemoryEntry> =
+    suspend fun restore(
+        context: Context,
+        merge: suspend (List<MemoryEntry>) -> List<MemoryEntry>,
+    ): Int =
         withContext(Dispatchers.IO) {
-            val entries = read(context)
-            if (entries.isNotEmpty()) runCatching { file(context).delete() }
-            entries
+            mutex.withLock {
+                val entries = readUnlocked(context)
+                if (entries.isEmpty()) return@withLock 0
+                val leftover = merge(entries)
+                replaceUnlocked(context, leftover)
+                entries.size
+            }
         }
 
     suspend fun clear(context: Context) {
         withContext(Dispatchers.IO) {
-            runCatching { file(context).delete() }
+            mutex.withLock {
+                runCatching { file(context).delete() }
+                runCatching { tempFile(context).delete() }
+            }
         }
     }
+
+    private fun appendUnlocked(
+        context: Context,
+        entries: List<MemoryEntry>,
+    ) {
+        val file = fileForRead(context)
+        val lines = entries.map { encodeLine(it) }
+        file.appendText(lines.joinToString("\n") + "\n", Charsets.UTF_8)
+        trimIfNeeded(file)
+    }
+
+    private fun readUnlocked(context: Context): List<MemoryEntry> {
+        val file = fileForRead(context)
+        if (!file.isFile) return emptyList()
+        return runCatching {
+            file
+                .readLines(Charsets.UTF_8)
+                .mapNotNull { decodeLine(it) }
+        }.getOrElse {
+            PjmLogger.w(TAG, "读取冷库失败", it as? Exception)
+            emptyList()
+        }
+    }
+
+    /**
+     * 用 [entries] 原子替换冷库内容。
+     *
+     * 先写临时文件再改名；改名失败时保留临时文件，下一次 [fileForRead] 会尝试恢复它。
+     * 失败必须抛出去：调用方不能把「没写成功」报成「已恢复」。
+     */
+    private fun replaceUnlocked(
+        context: Context,
+        entries: List<MemoryEntry>,
+    ) {
+        val text = if (entries.isEmpty()) "" else entries.joinToString("\n") { encodeLine(it) } + "\n"
+        val temp = tempFile(context)
+        temp.writeText(text, Charsets.UTF_8)
+        val target = file(context)
+        if (target.exists() && !target.delete()) throw IOException("无法替换冷库文件")
+        if (!temp.renameTo(target)) throw IOException("无法替换冷库文件")
+    }
+
+    /** 主文件不在而临时文件在（替换到一半被杀）时，先恢复临时文件 */
+    private fun fileForRead(context: Context): File {
+        val main = file(context)
+        if (main.isFile) return main
+        val temp = tempFile(context)
+        if (temp.isFile && temp.renameTo(main)) return main
+        return main
+    }
+
+    private fun tempFile(context: Context): File = File(context.filesDir, FILE_NAME + TEMP_SUFFIX)
 
     /**
      * 一行一个条目。

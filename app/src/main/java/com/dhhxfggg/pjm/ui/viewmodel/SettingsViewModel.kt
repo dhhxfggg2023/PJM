@@ -177,7 +177,7 @@ class SettingsViewModel
 
         fun performDeleteDuplicates(entities: List<FileEntity>) = maintenance.performDeleteDuplicates(entities)
 
-        fun checkIntegrity(onResult: (Map<String, List<FileEntity>>?) -> Unit) = maintenance.checkIntegrity(onResult)
+        fun checkIntegrity(onResult: (IntegrityReport?) -> Unit) = maintenance.checkIntegrity(onResult)
 
         /**
          * 完整性自检发现问题后的「修复」：重建索引 **并自动重新校验**。

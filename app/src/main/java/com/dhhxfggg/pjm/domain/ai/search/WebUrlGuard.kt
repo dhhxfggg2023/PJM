@@ -107,13 +107,23 @@ object WebUrlGuard {
         val bytes = address.address
         // fc00::/7（Unique Local Address）；Java 的 isSiteLocal 只覆盖已废弃的 fec0::/10
         if ((bytes[0].toInt() and 0xFE) == 0xFC) return true
-        // IPv4-mapped IPv6（::ffff:127.0.0.1），部分 JDK 会返回 Inet4Address，这里兜底 Inet6 形态
+        if (bytes.size != 16) return false
+        // IPv6 里可以内嵌一个 IPv4（末 4 字节）。两种常见前缀都必须查内嵌值：
+        //  - IPv4-mapped       ::ffff:a.b.c.d      → ffff 在字节 10-11（前 10 字节全 0）
+        //  - IPv4-translated   ::ffff:0:a.b.c.d    → ffff 在字节 8-9，字节 10-11 为 0
+        // 只查第一种时，::ffff:0:127.0.0.1 会被当成公网放行 —— 那是回环地址，
+        // 能让它去探测本机的传输服务。
+        // Byte.toInt() 对 0xFF 得到 -1，必须 and 0xFF 归一到 0..255 再比。
+        val u: (Int) -> Int = { bytes[it].toInt() and 0xFF }
         val mapped =
-            bytes.size == 16 &&
-                (0 until 10).all { bytes[it].toInt() == 0 } &&
-                bytes[10].toInt() == 0xFF &&
-                bytes[11].toInt() == 0xFF
-        if (mapped) {
+            (0 until 10).all { u(it) == 0 } && u(10) == 0xFF && u(11) == 0xFF
+        val translated =
+            (0 until 8).all { u(it) == 0 } &&
+                u(8) == 0xFF &&
+                u(9) == 0xFF &&
+                u(10) == 0 &&
+                u(11) == 0
+        if (mapped || translated) {
             val v4 =
                 ((bytes[12].toLong() and 0xFF) shl 24) or
                     ((bytes[13].toLong() and 0xFF) shl 16) or
@@ -184,6 +194,9 @@ object WebUrlGuard {
             a == 0 -> true // 0.0.0.0/8
             a == 100 && b in 64..127 -> true // 100.64.0.0/10 CGNAT
             a == 198 && b in 18..19 -> true // 198.18.0.0/15 benchmark
+            // 192.0.0.0/24：IETF 协议分配段，含 NAT64 与部分云的元数据代理，
+            // 公网不可路由。放行它等于给探测本机服务留了一条口子。
+            a == 192 && b == 0 -> true
             else -> false
         }
     }

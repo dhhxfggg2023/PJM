@@ -69,4 +69,30 @@ class WebUrlGuardTest {
         val verdict = WebUrlGuard.check("https://example.com/?data=" + payload)
         assertEquals(WebUrlGuard.Reason.QUERY_TOO_LONG, (verdict as WebUrlGuard.Verdict.Rejected).reason)
     }
+
+    /**
+     * SSRF 绕过向量。
+     *
+     * 这些都是把「看起来是公网」的地址偷偷指回本机/内网的经典写法。
+     * 任何一条被放行，用户文件里的正文就可能被送进本机传输服务或云元数据。
+     * 判据统一是「必须拒绝」—— 放行的那条会在这里直接红。
+     */
+    @Test
+    fun ssrfBypassVectorsAreRejected() {
+        listOf(
+            "http://0.0.0.0/", // 泛地址
+            "http://[::]/", // IPv6 未指定地址
+            "http://127.0.0.1./", // 结尾点号
+            "http://0x7f.1/", // 十六进制首段 + 简写
+            "http://0177.1/", // 八进制首段 + 简写
+            "http://2130706433./", // 纯十进制 + 尾点
+            "http://[0:0:0:0:0:0:0:1]/", // IPv6 回环展开
+            "http://[::ffff:0:127.0.0.1]/", // IPv4-mapped 变体
+            "http://100.64.1.1/", // CGNAT 共享地址段
+            "http://192.0.0.1/", // IETF 协议分配段
+        ).forEach { raw ->
+            val verdict = WebUrlGuard.check(raw)
+            assertTrue("必须拒绝 SSRF 向量：$raw（实际 $verdict）", verdict is WebUrlGuard.Verdict.Rejected)
+        }
+    }
 }

@@ -12,6 +12,7 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
@@ -172,7 +173,7 @@ class F8ViewModelTest {
 
         override suspend fun getFileByName(name: String): FileEntity? = null
 
-        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = emptyMap()
+        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): IntegrityReport = IntegrityReport(emptyList(), emptyList(), emptyList(), emptyList())
     }
 
     @Before

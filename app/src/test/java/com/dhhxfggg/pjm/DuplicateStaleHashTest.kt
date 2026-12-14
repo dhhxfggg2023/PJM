@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetCategories
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetScanner
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -134,7 +135,12 @@ class DuplicateStaleHashTest {
             val partner = putFile("partner.txt", "ZZZZZZZZZ".toByteArray())
             fileDao.upsertAll(listOf(a, partner))
 
+            val versionBefore = CabinetTasks.currentDataVersion()
             CabinetScanner.findDuplicateFiles(context, fileDao) {}
+            assertTrue(
+                "回写指纹/磁盘事实后必须 bump 数据版本，否则列表缓存 TTL 内仍显示旧 size",
+                CabinetTasks.currentDataVersion() > versionBefore,
+            )
 
             val after = fileDao.findByRelativePath(a.relativePath)!!
             val diskFile = File(CabinetManager.getCategoryDir(context, CabinetCategories.CAT_TEXTS), "keep.txt")

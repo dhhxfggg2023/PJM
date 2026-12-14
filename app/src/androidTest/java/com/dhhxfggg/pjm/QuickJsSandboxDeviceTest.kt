@@ -1,0 +1,123 @@
+package com.dhhxfggg.pjm
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.dhhxfggg.pjm.domain.sandbox.HostHttpBridge
+import com.dhhxfggg.pjm.domain.sandbox.QuickJsEngine
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpFetcher
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpPolicy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * QuickJS 沙箱的设备侧门禁：**先证明关得住**。
+ *
+ * 这里刻意只测「能做什么」和「不能做什么」，不测任何宿主 API ——
+ * 宿主 HTTP/凭据是后续版本的事，那些每一类都要单独证明。
+ * 本文件的价值在于：如果哪天有人为了「方便」把 Eval intrinsic 装回来、
+ * 或者删掉内存/中断限制，这里会红。
+ */
+@RunWith(AndroidJUnit4::class)
+class QuickJsSandboxDeviceTest {
+    @Test
+    fun evaluatesPureComputation() {
+        val result = QuickJsEngine.evaluate("1 + 2")
+        assertEquals(QuickJsEngine.Result.Ok("3"), result)
+    }
+
+    @Test
+    fun supportsStringsRegexAndJson() {
+        val source =
+            """
+            var m = 'a=1&b=2'.match(/b=(\d+)/);
+            JSON.stringify({v: m[1], u: '中'.length});
+            """.trimIndent()
+        val result = QuickJsEngine.evaluate(source)
+        assertTrue("result=$result", result is QuickJsEngine.Result.Ok)
+        assertEquals("{\"v\":\"2\",\"u\":1}", (result as QuickJsEngine.Result.Ok).value)
+    }
+
+    /** eval 与 Function 必须不存在：它们是任意代码执行的入口。 */
+    @Test
+    fun evalIsNotAvailable() {
+        val result = QuickJsEngine.evaluate("typeof eval")
+        assertEquals(QuickJsEngine.Result.Ok("undefined"), result)
+    }
+
+    @Test
+    fun functionConstructorIsNotAvailable() {
+        val result = QuickJsEngine.evaluate("typeof Function")
+        assertEquals(QuickJsEngine.Result.Ok("undefined"), result)
+    }
+
+    /** 没有宿主对象：任何文件/进程/网络入口都应是 undefined。 */
+    @Test
+    fun noHostObjectsLeak() {
+        val names = listOf("require", "process", "Deno", "os", "std", "fs", "fetch", "XMLHttpRequest", "WebSocket")
+        names.forEach { name ->
+            val result = QuickJsEngine.evaluate("typeof " + name)
+            assertEquals("宿主对象泄漏：" + name, QuickJsEngine.Result.Ok("undefined"), result)
+        }
+    }
+
+    /** 死循环必须被墙钟中断，而不是把应用卡死。 */
+    @Test
+    fun infiniteLoopIsInterrupted() {
+        val started = System.currentTimeMillis()
+        val result = QuickJsEngine.evaluate("while (true) {}", timeoutMs = 300)
+        val elapsed = System.currentTimeMillis() - started
+        assertTrue("result=$result", result is QuickJsEngine.Result.Failure)
+        assertEquals(QuickJsEngine.Result.Kind.TIMEOUT, (result as QuickJsEngine.Result.Failure).kind)
+        assertTrue("超时后必须很快返回，实际 " + elapsed + "ms", elapsed < 5000)
+    }
+
+    /** 内存上限必须生效：无限分配要报错而不是 OOM 杀掉进程。 */
+    @Test
+    fun memoryLimitIsEnforced() {
+        val source = "var a = []; while (true) { a.push(new Array(10000).join('x')); }"
+        val result = QuickJsEngine.evaluate(source, timeoutMs = 5000, memoryLimitMb = 2)
+        assertTrue("result=$result", result is QuickJsEngine.Result.Failure)
+    }
+
+    @Test
+    fun syntaxErrorIsReported() {
+        val result = QuickJsEngine.evaluate("function (")
+        assertTrue("result=$result", result is QuickJsEngine.Result.Failure)
+        assertEquals(QuickJsEngine.Result.Kind.ERROR, (result as QuickJsEngine.Result.Failure).kind)
+    }
+
+    /** 不传 bridge 时脚本里连 http 这个名字都不存在 —— 网络是构造期事实，不是运行期开关。 */
+    @Test
+    fun httpIsAbsentWithoutBridge() {
+        assertEquals(QuickJsEngine.Result.Ok("undefined"), QuickJsEngine.evaluate("typeof http"))
+    }
+
+    /** 传了 bridge 才有 http，且是一个带 request 方法的对象。 */
+    @Test
+    fun httpIsPresentWithBridge() {
+        val policy = SandboxHttpPolicy(allowlist = setOf("127.0.0.1"))
+        val bridge = HostHttpBridge(SandboxHttpFetcher(policy))
+        val result = QuickJsEngine.evaluate("typeof http.request", http = bridge)
+        assertEquals(QuickJsEngine.Result.Ok("function"), result)
+    }
+
+    /**
+     * 端到端：脚本发起一个未授权主机的请求，必须拿到 ok=false。
+     *
+     * 这条用例证明「判定确实发生在 Kotlin 侧且结果回到了脚本」，
+     * 而不是脚本自己以为发成功了。
+     */
+    @Test
+    fun requestToUnauthorizedHostReturnsNotOk() {
+        val policy = SandboxHttpPolicy(allowlist = setOf("127.0.0.1"))
+        val bridge = HostHttpBridge(SandboxHttpFetcher(policy))
+        val script =
+            """
+            var r = http.request('https://evil.example/x');
+            r.ok ? 'ok' : 'blocked';
+            """.trimIndent()
+        val result = QuickJsEngine.evaluate(script, http = bridge)
+        assertEquals(QuickJsEngine.Result.Ok("blocked"), result)
+    }
+}

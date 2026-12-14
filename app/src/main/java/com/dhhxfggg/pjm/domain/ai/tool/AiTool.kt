@@ -64,6 +64,33 @@ enum class AiActionClass {
 }
 
 /**
+ * 这个类别能不能被「本会话内不再询问」记住。
+ *
+ * 只读与联网检索可以：它们不改数据，而且联网外发还要再过一道
+ * 出站内容审查（见 ChatService.outboundLeakReason）。
+ *
+ * 写入、设置、下载、删除、系统操作**永远逐次确认**：
+ * 用户在一次改名之后勾了「本会话不再询问」，不该等于把同会话里
+ * 任意改名的权力都交出去（见 SessionGrants 的边界说明）。
+ */
+val AiActionClass.isSessionGrantable: Boolean
+    get() =
+        when (this) {
+            AiActionClass.READ_META,
+            AiActionClass.READ_CONTENT,
+            AiActionClass.SEARCH,
+            -> true
+
+            AiActionClass.SEND_OUT,
+            AiActionClass.WRITE_CONTENT,
+            AiActionClass.DOWNLOAD,
+            AiActionClass.DELETE,
+            AiActionClass.SETTINGS,
+            AiActionClass.SYSTEM,
+            -> false
+        }
+
+/**
  * 一个 AI 可调用的工具。
  *
  * 工具目录是**能力清单**，不是安全边界。安全边界在闸门

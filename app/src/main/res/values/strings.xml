@@ -467,6 +467,7 @@
     <string name="ai_backup_import_failed">读取失败：%1$s</string>
     <string name="ai_backup_import_done">已导入 %1$s 项</string>
     <string name="ai_backup_archive_restored">已恢复 %1$s 条</string>
+    <string name="ai_backup_archive_restore_failed">恢复失败：%1$s（冷库条目已保留）</string>
     <string name="ai_backup_archive_cleared">冷库已清空</string>
     <string name="ai_digest_title">长对话摘要</string>
     <string name="ai_digest_desc">聊得久了，较早的对话会被压成一段摘要，之后每轮不再整段重发。摘要是另外一次模型请求，会花钱，所以默认关着，而且要你先选好用哪个模型。</string>
@@ -986,6 +987,24 @@
     <string name="eq_band_hint">向右增强、向左减弱（±12 dB）</string>
     <string name="eq_adjust">调整</string>
     <string name="settings_title_transfer">传输到电脑</string>
+    <!-- 插件与凭据 -->
+    <string name="settings_group_plugins">插件与能力</string>
+    <string name="settings_title_plugins">插件</string>
+    <string name="settings_desc_plugins">AI 学会的能力：安装后可直接使用，不再逐次确认</string>
+    <string name="sandbox_plugins_empty">还没有安装插件</string>
+    <string name="sandbox_plugins_empty_hint">插件是让 AI 学会新能力的脚本。安装前会先给你看它能访问哪些网站。</string>
+    <string name="sandbox_plugin_hosts">可访问</string>
+    <string name="sandbox_plugin_credential_hosts">可使用凭据</string>
+    <string name="sandbox_plugin_no_hosts">不访问网络</string>
+    <string name="sandbox_plugin_uninstall">卸载</string>
+    <string name="sandbox_plugin_uninstall_confirm">卸载「%1$s」？已保存的凭据不会被删除。</string>
+    <string name="sandbox_credential_title">设置凭据</string>
+    <string name="sandbox_credential_hint">凭据会加密保存在本机，只有发往该网站的请求会自动带上。AI 和脚本都看不到明文。</string>
+    <string name="sandbox_credential_host_label">网站</string>
+    <string name="sandbox_credential_secret_label">凭据（Cookie 或 Token）</string>
+    <string name="sandbox_credential_saved">凭据已保存</string>
+    <string name="sandbox_credential_failed">凭据保存失败：本机密钥库不可用</string>
+    <string name="sandbox_credential_configured">已配置凭据</string>
     <string name="settings_desc_transfer">手机开下载服务，电脑用浏览器按分类/时间段取文件（支持断点续传）</string>
     <string name="settings_title_discovery">发现页</string>
     <string name="settings_desc_discovery">默认打开的分类、随机规则</string>

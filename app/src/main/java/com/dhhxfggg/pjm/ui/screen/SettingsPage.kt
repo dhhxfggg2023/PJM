@@ -45,6 +45,7 @@ internal enum class SettingsPage {
     AiTasks,
     AiSearch,
     AiPermissions,
+    Plugins,
     AiMemoryList,
     AiKnowledgeList,
     Maintenance,
@@ -75,6 +76,7 @@ internal fun settingsPageDepth(page: SettingsPage?): Int =
         SettingsPage.AiTasks,
         SettingsPage.AiSearch,
         SettingsPage.AiPermissions,
+        SettingsPage.Plugins,
         SettingsPage.Equalizer,
         -> 2
         // 第三层：记忆与知识 → 记忆列表 / 资料列表
@@ -97,6 +99,7 @@ internal fun settingsPageParent(page: SettingsPage): SettingsPage? =
         SettingsPage.AiTasks,
         SettingsPage.AiSearch,
         SettingsPage.AiPermissions,
+        SettingsPage.Plugins,
         -> SettingsPage.Ai
         SettingsPage.AiMemoryList, SettingsPage.AiKnowledgeList -> SettingsPage.AiMemory
         SettingsPage.Equalizer -> SettingsPage.Audio

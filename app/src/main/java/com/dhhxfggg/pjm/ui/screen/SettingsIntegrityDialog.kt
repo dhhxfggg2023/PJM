@@ -11,8 +11,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -57,27 +57,26 @@ internal fun IntegrityFailedDialog(
 /**
  * 完整性检查结果。
  *
- * @param results 以问题类别为键的文件列表；null 表示还没结果
+ * @param results 一次完整性检查的结果
  * @param onRepair 重建索引并自动重查
  * @param onComputeFingerprints 补建缺失指纹，完成后由调用方再查一次
  * @param onDismiss 关闭并清掉结果
  */
 @Composable
 internal fun IntegrityResultDialog(
-    results: Map<String, List<FileEntity>>,
+    results: IntegrityReport,
     onRepair: () -> Unit,
     onComputeFingerprints: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val missing = results["missing"] ?: emptyList()
-    val corrupted = results["corrupted"] ?: emptyList()
-    val unchecked = results["unchecked"] ?: emptyList()
-    val orphans = results["orphans"] ?: emptyList()
-    val fixableByRebuild = orphans.isNotEmpty()
+    val missing = results.missing
+    val corrupted = results.corrupted
+    val unchecked = results.unchecked
+    val fixableByRebuild = results.orphanCount > 0
     // 结论只有在「确实比过了」时才算没有问题：未覆盖项也要计入判断，
     // 否则库里一条指纹都没算时 missing/corrupted 为空，会误报「系统一切正常」。
-    val nothingWrong = missing.isEmpty() && corrupted.isEmpty() && unchecked.isEmpty() && orphans.isEmpty()
+    val nothingWrong = !results.hasProblems
     PjmAeroDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.dialog_title_integrity_results),
@@ -107,9 +106,9 @@ internal fun IntegrityResultDialog(
         Column {
             when {
                 !nothingWrong -> {
-                    if (orphans.isNotEmpty()) {
+                    if (results.orphanCount > 0) {
                         Text(
-                            stringResource(R.string.msg_integrity_orphans, orphans.size),
+                            stringResource(R.string.msg_integrity_orphans, results.orphanCount),
                             color = MaterialTheme.colorScheme.error,
                         )
                     }

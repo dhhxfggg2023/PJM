@@ -112,4 +112,48 @@ class KnowledgeWebImportTest {
             assertTrue(result is PageFetch.Success)
             assertEquals("第一行\n第二行", (result as PageFetch.Success).content)
         }
+
+    /**
+     * 用户粘的公网链接 302 到 127.0.0.1 时，不能在应用进程里真的去抓本机服务。
+     *
+     * 直连走的是应用自己的 OkHttp；旧实现只校验入口地址，跳转由 OkHttp 自动跟随，
+     * 于是 localhost:8787 这类传输服务会被当成网页内容读进知识库。
+     */
+    @Test
+    fun redirectToLoopbackIsRejectedBeforeSecondRequest() =
+        runBlocking {
+            val local = MockWebServer()
+            local.start()
+            local.enqueue(MockResponse().setResponseCode(200).setBody("secret"))
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", "http://127.0.0.1:" + local.port + "/secret"),
+            )
+
+            val result = DirectPageFetch.get(client, server.url("/r"))
+
+            assertEquals(PageFetch.Failure.Reason.NETWORK, (result as PageFetch.Failure).reason)
+            assertEquals("跳转目标被拦下后不能真的发出第二次请求", 0, local.requestCount)
+            local.shutdown()
+        }
+
+    /** 普通公网跳转仍要能跟：只拦回环/内网，不是把所有 3xx 都当失败 */
+    @Test
+    fun redirectWithinPublicHostsIsFollowed() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", server.url("/final").toString()),
+            )
+            enqueueHtml("<html><body><article><p>跳转之后的正文。</p></article></body></html>")
+
+            val result = DirectPageFetch.get(client, server.url("/r"))
+
+            assertTrue("result=" + result, result is PageFetch.Success)
+            assertTrue((result as PageFetch.Success).content.contains("跳转之后的正文"))
+            assertEquals("入口与最终地址各请求一次", 2, server.requestCount)
+        }
 }

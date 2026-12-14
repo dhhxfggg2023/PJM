@@ -421,6 +421,8 @@ private fun packageNoticeText(notice: PackageNotice): String =
         PackageNotice.Kind.IMPORT_DONE -> stringResource(R.string.ai_backup_import_done, notice.arg.orEmpty())
         PackageNotice.Kind.ARCHIVE_EMPTY -> stringResource(R.string.ai_backup_archive_empty)
         PackageNotice.Kind.ARCHIVE_RESTORED -> stringResource(R.string.ai_backup_archive_restored, notice.arg.orEmpty())
+        PackageNotice.Kind.ARCHIVE_RESTORE_FAILED ->
+            stringResource(R.string.ai_backup_archive_restore_failed, notice.arg.orEmpty())
         PackageNotice.Kind.ARCHIVE_CLEARED -> stringResource(R.string.ai_backup_archive_cleared)
     }
 

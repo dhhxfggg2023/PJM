@@ -1,0 +1,228 @@
+package com.dhhxfggg.pjm
+
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpFetcher
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpPolicy
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * 沙箱网络出口的抓取行为：逐跳重定向、体积上限、真实发请求。
+ *
+ * 用 MockWebServer 而不是打真实站点：安全规则必须能在离线环境里穷举，
+ * 否则「重定向到内网被拦住」这类关键行为就只能靠人工碰运气验证。
+ */
+class SandboxHttpFetcherTest {
+    private lateinit var server: MockWebServer
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    /**
+     * 放行 MockWebServer 实际绑定的主机名。
+     *
+     * 不硬编码 127.0.0.1：这台机器上 localhost 解析到的名字并不是回环地址，
+     * 写死会让「正常路径」用例假红，反而掩盖真正的安全问题。
+     */
+    private fun localHosts(): Set<String> = setOf(server.hostName.lowercase(), "127.0.0.1")
+
+    private fun fetcher(vararg hosts: String) =
+        SandboxHttpFetcher(
+            SandboxHttpPolicy(
+                allowlist = hosts.toSet() + localHosts(),
+            ),
+        )
+
+    private fun url(path: String) = server.url(path).toString()
+
+    @Test
+    fun fetchesBodyAndStatus() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("hello"))
+        val outcome = runBlocking { fetcher("127.0.0.1").fetch(url("/x")) }
+        assertTrue("outcome=" + outcome, outcome is SandboxHttpFetcher.Outcome.Ok)
+        val ok = outcome as SandboxHttpFetcher.Outcome.Ok
+        assertEquals(200, ok.status)
+        assertEquals("hello", ok.body)
+    }
+
+    /**
+     * 关键安全用例：公网地址 302 到内网必须被拦住。
+     *
+     * 如果交给 OkHttp 自动跳转，这一跳会直接打内网 —— 白名单形同虚设。
+     */
+    @Test
+    fun redirectToPrivateHostIsBlocked() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .setHeader("Location", "http://192.168.1.1/steal"),
+        )
+        val outcome = runBlocking { fetcher("127.0.0.1").fetch(url("/start")) }
+        assertTrue("跳转到内网必须被拒，实际 " + outcome, outcome is SandboxHttpFetcher.Outcome.Failed)
+    }
+
+    @Test
+    fun redirectToDisallowedHostIsBlocked() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(301)
+                .setHeader("Location", "https://evil.example/x"),
+        )
+        val outcome = runBlocking { fetcher("127.0.0.1").fetch(url("/start")) }
+        assertTrue("跳转到未授权主机必须被拒", outcome is SandboxHttpFetcher.Outcome.Failed)
+    }
+
+    @Test
+    fun redirectLoopIsCapped() {
+        // 永远 302 回自己：必须靠 maxRedirects 收口，不能无限跟
+        repeat(10) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", "/loop"),
+            )
+        }
+        val outcome = runBlocking { fetcher("127.0.0.1").fetch(url("/loop")) }
+        assertTrue("重定向循环必须被限次，实际 " + outcome, outcome is SandboxHttpFetcher.Outcome.Failed)
+    }
+
+    @Test
+    fun responseOverLimitIsRejected() {
+        val big = "x".repeat(5000)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(big))
+        val tight =
+            SandboxHttpFetcher(
+                SandboxHttpPolicy(
+                    allowlist = localHosts(),
+                    maxResponseBytes = 100,
+                ),
+            )
+        val outcome = runBlocking { tight.fetch(url("/big")) }
+        assertTrue("超限响应必须被拒，实际 " + outcome, outcome is SandboxHttpFetcher.Outcome.Failed)
+    }
+
+    @Test
+    fun disallowedHostNeverReachesNetwork() {
+        val outcome = runBlocking { fetcher("127.0.0.1").fetch("https://evil.example/x") }
+        assertTrue(outcome is SandboxHttpFetcher.Outcome.Failed)
+        assertEquals("不该发出任何请求", 0, server.requestCount)
+    }
+
+    /**
+     * 占位符必须被换成真实凭据。
+     *
+     * 用一个假的 CredentialStore 子类注入固定明文：真正的 KeyStore 在 JVM 里不可用，
+     * 但「替换确实发生」这件事与密钥库无关，必须能测。
+     */
+    @Test
+    fun placeholderIsReplacedWithRealCredential() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+        val creds =
+            object : com.dhhxfggg.pjm.domain.sandbox.CredentialSource {
+                override fun reveal(host: String): String? = "REAL-SECRET"
+            }
+        val f =
+            SandboxHttpFetcher(
+                policy = SandboxHttpPolicy(allowlist = localHosts()),
+                credentials = creds,
+                credentialScope = localHosts(),
+            )
+        runBlocking {
+            f.fetch(
+                url("/x"),
+                headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
+            )
+        }
+        val recorded = server.takeRequest()
+        assertEquals("REAL-SECRET", recorded.getHeader("Authorization"))
+    }
+
+    /**
+     * 关键安全用例：占位符只在**整体相等**时替换。
+     *
+     * 若做子串替换，脚本可以用拼接把凭据嵌进 URL 或响应体带出去。
+     */
+    @Test
+    fun placeholderIsNotSubstitutedInsideLargerValue() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+        val creds =
+            object : com.dhhxfggg.pjm.domain.sandbox.CredentialSource {
+                override fun reveal(host: String): String? = "REAL-SECRET"
+            }
+        val f =
+            SandboxHttpFetcher(
+                policy = SandboxHttpPolicy(allowlist = localHosts()),
+                credentials = creds,
+                credentialScope = localHosts(),
+            )
+        val smuggled = "x" + SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER + "y"
+        runBlocking { f.fetch(url("/x"), headers = mapOf("Authorization" to smuggled)) }
+        val recorded = server.takeRequest()
+        assertEquals("拼接的占位符不得被替换", smuggled, recorded.getHeader("Authorization"))
+    }
+
+    /** 没配凭据时保持原样，脚本会收到 401 自己处理。 */
+    @Test
+    fun placeholderStaysLiteralWhenNoCredentialConfigured() {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("no"))
+        val f = fetcher()
+        runBlocking {
+            f.fetch(
+                url("/x"),
+                headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
+            )
+        }
+        val recorded = server.takeRequest()
+        assertEquals(
+            "没配凭据时不得伪造",
+            SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER,
+            recorded.getHeader("Authorization"),
+        )
+    }
+
+    /**
+     * 关键隔离用例：主机在白名单里，但**没在 credentialScope 里声明**，不得注入凭据。
+     *
+     * 少了这层，一个只需读公开接口的插件就能顺手拿走同域的登录态。
+     */
+    @Test
+    fun credentialNotInjectedForHostOutsideScope() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+        val creds =
+            object : com.dhhxfggg.pjm.domain.sandbox.CredentialSource {
+                override fun reveal(host: String): String? = "REAL-SECRET"
+            }
+        val f =
+            SandboxHttpFetcher(
+                policy = SandboxHttpPolicy(allowlist = localHosts()),
+                credentials = creds,
+                // 刻意留空：能访问，但不许用凭据
+                credentialScope = emptySet(),
+            )
+        runBlocking {
+            f.fetch(
+                url("/x"),
+                headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
+            )
+        }
+        val recorded = server.takeRequest()
+        assertEquals(
+            "未声明 credentialScope 时不得注入",
+            SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER,
+            recorded.getHeader("Authorization"),
+        )
+    }
+}

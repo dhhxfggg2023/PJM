@@ -1,0 +1,352 @@
+#include <jni.h>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+#include "quickjs/quickjs.h"
+
+/**
+ * QuickJS 沙箱的 JNI 桥。
+ *
+ * 这是「铁盒子」的地基：脚本只有纯计算能力，拿不到文件、网络、进程、
+ * eval/Function（用 JS_NewContextRaw 按需装配 intrinsic，再把这两个全局删掉）。
+ * 内存上限、栈上限、墙钟中断三重硬限；任何一项触发都会终止求值。
+ *
+ * 不链接 quickjs-libc.c —— 那会带进文件系统/进程/标准 IO。
+ *
+ * 唯一的出口是 http.request，且只在调用方显式创建 bridge 时才装。
+ * 它的安全判定（白名单/逐跳重定向/体积预算）全部在 Kotlin 侧，
+ * 这里只做参数转交 —— 见 SandboxHttpPolicy 与 SandboxHttpFetcher。
+ */
+
+namespace {
+
+struct EvalLimits {
+    int64_t deadlineNs = 0;
+    int interrupted = 0;
+};
+
+int interruptCallback(JSRuntime*, void* opaque) {
+    auto* limits = static_cast<EvalLimits*>(opaque);
+    if (!limits) return 0;
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+    if (ns >= limits->deadlineNs) {
+        limits->interrupted = 1;
+        return 1;
+    }
+    return 0;
+}
+
+// GetStringUTFChars 产生 modified UTF-8（增补字符用 6 字节代理对），
+// QuickJS 要标准 UTF-8。这里显式从 UTF-16 转换，避免 emoji 让脚本变味。
+std::string utf16ToUtf8(const jchar* chars, jsize length) {
+    std::string out;
+    out.reserve(static_cast<size_t>(length) * 2);
+    for (jsize i = 0; i < length; ++i) {
+        uint32_t cp = chars[i];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < length) {
+            const uint32_t lo = chars[i + 1];
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                ++i;
+            }
+        }
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    return out;
+}
+
+std::string jsonEscape(const char* data, size_t len, size_t cap) {
+    std::string out;
+    const size_t limit = len < cap ? len : cap;
+    out.reserve(limit + 16);
+    for (size_t i = 0; i < limit; ++i) {
+        const unsigned char c = static_cast<unsigned char>(data[i]);
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    static const char hex[] = "0123456789abcdef";
+                    out += "\\u00";
+                    out.push_back(hex[c >> 4]);
+                    out.push_back(hex[c & 0xF]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+        }
+    }
+    if (limit < len) out += "...";
+    return out;
+}
+
+constexpr size_t MAX_OUTPUT_BYTES = 64 * 1024;
+
+/** 一次求值里跨 native/Kotlin 边界的调用上下文 */
+struct HostBridge {
+    JavaVM* vm = nullptr;
+    jobject bridge = nullptr;  // GlobalRef -> Kotlin 侧回调对象
+    jmethodID requestMethod = nullptr;
+};
+
+/** 把 JS 值转成 UTF-8 字符串；失败时返回空串 */
+std::string jsToString(JSContext* ctx, JSValueConst value) {
+    size_t len = 0;
+    const char* text = JS_ToCStringLen(ctx, &len, value);
+    if (!text) return std::string();
+    std::string out(text, len);
+    JS_FreeCString(ctx, text);
+    return out;
+}
+
+/** http.request(url, {method, headers, body}) -> 宿主返回的 JSON 对象 */
+JSValue jsHttpRequest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* bridge = static_cast<HostBridge*>(JS_GetContextOpaque(ctx));
+    if (!bridge || !bridge->bridge) {
+        return JS_ThrowTypeError(ctx, "host bridge unavailable");
+    }
+    if (argc < 1) return JS_ThrowTypeError(ctx, "http.request(url) needs a url");
+
+    const std::string url = jsToString(ctx, argv[0]);
+    std::string method = "GET";
+    std::string body;
+    bool hasBody = false;
+    std::string headersJson = "{}";
+
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        JSValue m = JS_GetPropertyStr(ctx, argv[1], "method");
+        if (!JS_IsUndefined(m) && !JS_IsNull(m)) method = jsToString(ctx, m);
+        JS_FreeValue(ctx, m);
+
+        JSValue b = JS_GetPropertyStr(ctx, argv[1], "body");
+        if (!JS_IsUndefined(b) && !JS_IsNull(b)) {
+            body = jsToString(ctx, b);
+            hasBody = true;
+        }
+        JS_FreeValue(ctx, b);
+
+        JSValue h = JS_GetPropertyStr(ctx, argv[1], "headers");
+        if (JS_IsObject(h)) {
+            JSValue stringified = JS_JSONStringify(ctx, h, JS_UNDEFINED, JS_UNDEFINED);
+            if (!JS_IsException(stringified) && !JS_IsUndefined(stringified)) {
+                headersJson = jsToString(ctx, stringified);
+            }
+            JS_FreeValue(ctx, stringified);
+        }
+        JS_FreeValue(ctx, h);
+    }
+
+    JNIEnv* env = nullptr;
+    if (bridge->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) {
+        return JS_ThrowTypeError(ctx, "no JNI env");
+    }
+
+    jstring jUrl = env->NewStringUTF(url.c_str());
+    jstring jMethod = env->NewStringUTF(method.c_str());
+    jstring jHeaders = env->NewStringUTF(headersJson.c_str());
+    jstring jBody = hasBody ? env->NewStringUTF(body.c_str()) : nullptr;
+
+    auto result = static_cast<jstring>(
+        env->CallObjectMethod(bridge->bridge, bridge->requestMethod, jUrl, jMethod, jHeaders, jBody));
+
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(jUrl);
+        env->DeleteLocalRef(jMethod);
+        env->DeleteLocalRef(jHeaders);
+        if (jBody) env->DeleteLocalRef(jBody);
+        return JS_ThrowTypeError(ctx, "host request failed");
+    }
+
+    std::string payload = "{}";
+    if (result) {
+        const jchar* chars = env->GetStringChars(result, nullptr);
+        if (chars) {
+            payload = utf16ToUtf8(chars, env->GetStringLength(result));
+            env->ReleaseStringChars(result, chars);
+        }
+        env->DeleteLocalRef(result);
+    }
+
+    env->DeleteLocalRef(jUrl);
+    env->DeleteLocalRef(jMethod);
+    env->DeleteLocalRef(jHeaders);
+    if (jBody) env->DeleteLocalRef(jBody);
+
+    // 把宿主返回的 JSON 解析成真正的对象，脚本才能直接取字段
+    JSValue parsed = JS_ParseJSON(ctx, payload.c_str(), payload.size(), "<http>");
+    if (JS_IsException(parsed)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return JS_NewStringLen(ctx, payload.c_str(), payload.size());
+    }
+    return parsed;
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeCreateBridge(
+        JNIEnv* env,
+        jclass,
+        jobject bridge) {
+    if (!env || !bridge) return 0;
+    auto* host = new HostBridge();
+    env->GetJavaVM(&host->vm);
+    host->bridge = env->NewGlobalRef(bridge);
+
+    jclass cls = env->GetObjectClass(bridge);
+    // Kotlin 签名：fun request(url: String, method: String, headersJson: String, body: String?): String
+    host->requestMethod = env->GetMethodID(
+        cls,
+        "request",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+    );
+    env->DeleteLocalRef(cls);
+
+    if (!host->requestMethod) {
+        env->DeleteGlobalRef(host->bridge);
+        delete host;
+        return 0;
+    }
+    return reinterpret_cast<jlong>(host);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeDestroyBridge(
+        JNIEnv* env,
+        jclass,
+        jlong handle) {
+    auto* host = reinterpret_cast<HostBridge*>(handle);
+    if (!host) return;
+    if (env && host->bridge) env->DeleteGlobalRef(host->bridge);
+    delete host;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
+        JNIEnv* env,
+        jclass,
+        jstring jsource,
+        jint timeoutMs,
+        jint memoryLimitMb,
+        jlong bridgeHandle) {
+    if (!env || !jsource) {
+        return env ? env->NewStringUTF("{\"ok\":false,\"kind\":\"error\",\"error\":\"missing source\"}") : nullptr;
+    }
+
+    const jchar* chars = env->GetStringChars(jsource, nullptr);
+    if (!chars) return nullptr;
+    const std::string source = utf16ToUtf8(chars, env->GetStringLength(jsource));
+    env->ReleaseStringChars(jsource, chars);
+
+    const int32_t safeTimeout = timeoutMs > 0 && timeoutMs <= 60000 ? timeoutMs : 5000;
+    const int32_t safeMemoryMb = memoryLimitMb > 0 && memoryLimitMb <= 128 ? memoryLimitMb : 8;
+
+    EvalLimits limits;
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    limits.deadlineNs =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now).count() +
+        static_cast<int64_t>(safeTimeout) * 1000000LL;
+
+    JSRuntime* runtime = JS_NewRuntime();
+    if (!runtime) {
+        return env->NewStringUTF("{\"ok\":false,\"kind\":\"oom\",\"error\":\"runtime\"}");
+    }
+
+    JS_SetMemoryLimit(runtime, static_cast<size_t>(safeMemoryMb) * 1024 * 1024);
+    JS_SetMaxStackSize(runtime, 256 * 1024);
+    JS_SetInterruptHandler(runtime, interruptCallback, &limits);
+
+    // 按需装配 intrinsic：不装 Promise/TypedArrays/BigFloat/BigDecimal —— 缩小攻击面。
+    JSContext* context = JS_NewContextRaw(runtime);
+    if (!context) {
+        JS_FreeRuntime(runtime);
+        return env->NewStringUTF("{\"ok\":false,\"kind\":\"oom\",\"error\":\"context\"}");
+    }
+    JS_AddIntrinsicBaseObjects(context);
+    // BaseObjects 会装上 JS 层的 eval / Function（它们都能执行任意代码）。
+    // C API 的 JS_Eval 又依赖 eval_internal 被赋值，所以先装上内部实现，
+    // 再把脚本能看见的这两个全局删掉 —— 内部能用，脚本够不着。
+    JS_AddIntrinsicEval(context);
+    JSValue global = JS_GetGlobalObject(context);
+    JS_SetPropertyStr(context, global, "eval", JS_UNDEFINED);
+    // Function 是第二条逃逸路径：(function(){}).constructor("...")() 等价 eval。
+    // 它只有这一处全局安装（见 quickjs.c 的 JS_NewGlobalCConstructor2），删掉即封死。
+    JS_SetPropertyStr(context, global, "Function", JS_UNDEFINED);
+    JS_FreeValue(context, global);
+    JS_AddIntrinsicStringNormalize(context);
+    JS_AddIntrinsicRegExpCompiler(context);
+    JS_AddIntrinsicRegExp(context);
+    JS_AddIntrinsicJSON(context);
+    JS_AddIntrinsicMapSet(context);
+
+    // 宿主 HTTP 出口：只有调用方显式传入 bridge 时才装。
+    // 不传 = 纯计算沙箱，脚本里连 http 这个名字都不存在 ——
+    // 「有没有网络」是构造期决定的事实，不是运行期的一个开关。
+    auto* hostBridge = reinterpret_cast<HostBridge*>(bridgeHandle);
+    if (hostBridge) {
+        JS_SetContextOpaque(context, hostBridge);
+        JSValue httpObj = JS_NewObject(context);
+        JS_SetPropertyStr(
+            context,
+            httpObj,
+            "request",
+            JS_NewCFunction(context, jsHttpRequest, "request", 2)
+        );
+        JSValue globalForHttp = JS_GetGlobalObject(context);
+        JS_SetPropertyStr(context, globalForHttp, "http", httpObj);
+        JS_FreeValue(context, globalForHttp);
+    }
+
+    std::string resultJson;
+    JSValue value = JS_Eval(
+        context,
+        source.c_str(),
+        source.size(),
+        "<script>",
+        JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT
+    );
+
+    if (JS_IsException(value)) {
+        JSValue error = JS_GetException(context);
+        const char* message = JS_ToCString(context, error);
+        const std::string escaped =
+            message ? jsonEscape(message, std::strlen(message), MAX_OUTPUT_BYTES) : std::string("");
+        if (message) JS_FreeCString(context, message);
+        JS_FreeValue(context, error);
+        const char* kind = limits.interrupted ? "timeout" : "error";
+        resultJson = std::string("{\"ok\":false,\"kind\":\"") + kind +
+                     "\",\"error\":\"" + escaped + "\"}";
+    } else {
+        const char* text = JS_ToCString(context, value);
+        const std::string escaped =
+            text ? jsonEscape(text, std::strlen(text), MAX_OUTPUT_BYTES) : std::string("undefined");
+        if (text) JS_FreeCString(context, text);
+        resultJson = "{\"ok\":true,\"kind\":\"ok\",\"value\":\"" + escaped + "\"}";
+    }
+
+    JS_FreeValue(context, value);
+    JS_FreeContext(context);
+    JS_FreeRuntime(runtime);
+
+    return env->NewStringUTF(resultJson.c_str());
+}

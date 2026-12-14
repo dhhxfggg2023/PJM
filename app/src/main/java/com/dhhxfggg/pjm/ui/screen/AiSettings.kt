@@ -58,6 +58,7 @@ internal fun AiSettings(
     onOpenTasks: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenPermissions: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
     viewModel: AiSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -144,6 +145,12 @@ internal fun AiSettings(
                 title = stringResource(R.string.settings_title_ai_permissions),
                 description = stringResource(R.string.ai_hub_permissions_desc),
                 onClick = onOpenPermissions,
+            )
+            SettingsButton(
+                icon = iconPack.actionOpen,
+                title = stringResource(R.string.settings_title_plugins),
+                description = stringResource(R.string.settings_desc_plugins),
+                onClick = onOpenPlugins,
             )
         }
 

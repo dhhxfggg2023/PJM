@@ -8,6 +8,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadFileTool
 import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadTool
 import com.dhhxfggg.pjm.domain.ai.tool.CabinetRenameTool
 import com.dhhxfggg.pjm.domain.ai.tool.ViewCabinetImageTool
+import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -157,7 +158,7 @@ class CabinetToolChainTest {
 
         override suspend fun getFileByName(name: String): FileEntity? = all.firstOrNull { it.name == name }
 
-        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>> = emptyMap()
+        override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): IntegrityReport = IntegrityReport(emptyList(), emptyList(), emptyList(), emptyList())
     }
 
     private fun payloadOf(envelope: ToolEnvelope): JsonObject {

@@ -222,7 +222,7 @@ class CabinetMaintenanceController(
      *   不能用空 Map 代替：空 Map 在界面上等于「一切正常」，
      *   而检查崩溃被呈现成「一切正常」是方向性错误（#155）。
      */
-    fun checkIntegrity(onResult: (Map<String, List<FileEntity>>?) -> Unit) {
+    fun checkIntegrity(onResult: (IntegrityReport?) -> Unit) {
         scope.launch {
             // 同一任务防连点，不同任务可并行
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_INTEGRITY)) {
@@ -435,7 +435,7 @@ class CabinetMaintenanceController(
 sealed interface RepairOutcome {
     /** 重建 + 重新校验都跑完了，这是最新一次校验的结果 */
     data class Done(
-        val results: Map<String, List<FileEntity>>,
+        val results: IntegrityReport,
     ) : RepairOutcome
 
     /** 重建索引失败 */

@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.ai
 
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
+import com.dhhxfggg.pjm.domain.ai.tool.isSessionGrantable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +13,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
+
+/** 单个参数值超过这个长度就不上审批卡（多半是正文） */
+private const val SHORT_VALUE_CHARS = 120
+
+/** 审批卡摘要总长上限 */
+private const val MAX_TARGET_CHARS = 200
 
 /**
  * 工具审批的单一所有者：待批状态、会话校验、串行化、提议卡文案。
@@ -45,6 +52,8 @@ internal class ChatApprovalCoordinator(
                     description = describe(tool, call),
                     impact = impact(tool),
                     sessionId = sessionId,
+                    canRemember = tool.actionClass.isSessionGrantable,
+                    grantKey = sessionGrantKey(tool, call),
                 )
             responder = deferred
             try {
@@ -62,8 +71,8 @@ internal class ChatApprovalCoordinator(
     ) {
         val request = _pendingApproval.value ?: return
         if (sessionId != null && request.sessionId != sessionId) return
-        if (rememberForSession && approved) {
-            grants.grant(request.sessionId, request.toolName)
+        if (rememberForSession && approved && request.canRemember) {
+            grants.grant(request.sessionId, request.grantKey)
         }
         responder?.complete(approved)
     }
@@ -99,16 +108,38 @@ internal class ChatApprovalCoordinator(
             AiActionClass.SEND_OUT -> "内容会离开本机"
         }
 
-    /** 路径/地址/关键词可以给用户看；正文不在审批卡上展示。 */
+    /**
+     * 审批卡上要展示的参数摘要。
+     *
+     * ### 为什么不再按参数名白名单取「第一个」
+     * 旧实现只认 path/name/url/query 等固定名字，取到第一个就停。于是：
+     * update_setting 只显示「主题」，看不到要改成什么；delete_duplicates
+     * 完全显示不出 scope（exact/similar/both）—— 用户批准的是删相似图片
+     * 还是删精确重复，差别巨大，却在卡上看不见。
+     *
+     * 现在展示**所有短参数**（键=值），把「改什么」和「改成什么」一起摊开。
+     * 长值（文件正文）仍然不上卡：审批卡只有一屏，正文既读不完也不该
+     * 留在通知/截图里。
+     */
     private fun target(call: AiToolCall): String? {
         val args =
             runCatching { Json.parseToJsonElement(call.arguments).jsonObject }
                 .getOrNull() ?: return null
-        val key =
-            listOf("path", "relativePath", "name", "url", "query", "title", "key")
-                .firstOrNull { candidate -> (args[candidate] as? JsonPrimitive)?.content?.isNotBlank() == true }
-                ?: return null
-        val raw = (args[key] as? JsonPrimitive)?.content?.trim() ?: return null
-        return raw.take(120).ifBlank { null }
+        // 正文类参数永远不上卡：它可能很长，也可能就是用户文件的全文。
+        val bodyKeys = setOf("content", "body", "text", "data")
+        val parts =
+            args.entries
+                .filter { (key, _) -> key !in bodyKeys }
+                .mapNotNull { (key, value) ->
+                    (value as? JsonPrimitive)
+                        ?.content
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { key to it }
+                }.filter { (_, value) -> value.length <= SHORT_VALUE_CHARS }
+                .map { (key, value) -> key + "=" + value }
+        if (parts.isEmpty()) return null
+        // 多个参数按声明顺序展示；超长时截断，不把整串塞进卡片。
+        return parts.joinToString("、").take(MAX_TARGET_CHARS).ifBlank { null }
     }
 }

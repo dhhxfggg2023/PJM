@@ -87,6 +87,7 @@ data class PackageNotice(
         IMPORT_DONE,
         ARCHIVE_EMPTY,
         ARCHIVE_RESTORED,
+        ARCHIVE_RESTORE_FAILED,
         ARCHIVE_CLEARED,
     }
 }
@@ -440,7 +441,9 @@ class AiSettingsViewModel
             val content = _state.value.pendingMemoryImport ?: return
             _state.update { it.copy(pendingMemoryImport = null) }
             runPackageTask {
-                runCatching { memoryStore.merge(content.book) }
+                // 合并失败必须让 runPackageTask 接住并显示「导入失败」；
+                // 吞掉异常再报「已导入」会让用户以为记忆已经在了。
+                memoryStore.merge(content.book)
                 if (content.archive.isNotEmpty()) MemoryArchive.append(appContext, content.archive)
                 PackageNotice(PackageNotice.Kind.IMPORT_DONE, content.total.toString())
             }
@@ -449,10 +452,22 @@ class AiSettingsViewModel
         /** 冷库里的条目全部回到热记忆（回不去的会被再次挤回冷库，不丢） */
         fun restoreArchive() {
             runPackageTask {
-                val entries = MemoryArchive.drain(appContext)
-                if (entries.isEmpty()) return@runPackageTask PackageNotice(PackageNotice.Kind.ARCHIVE_EMPTY)
-                runCatching { memoryStore.merge(MemoryBook(entries = entries)) }
-                PackageNotice(PackageNotice.Kind.ARCHIVE_RESTORED, entries.size.toString())
+                val restored =
+                    try {
+                        // merge 成功才替换/清掉冷库；失败时旧文件原样保留。
+                        MemoryArchive.restore(appContext) { entries ->
+                            memoryStore.merge(MemoryBook(entries = entries), archiveOverflow = false)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        return@runPackageTask PackageNotice(
+                            PackageNotice.Kind.ARCHIVE_RESTORE_FAILED,
+                            e.message,
+                        )
+                    }
+                if (restored == 0) return@runPackageTask PackageNotice(PackageNotice.Kind.ARCHIVE_EMPTY)
+                PackageNotice(PackageNotice.Kind.ARCHIVE_RESTORED, restored.toString())
             }
         }
 
@@ -672,11 +687,16 @@ class AiSettingsViewModel
                     )
                 }
                 val result =
-                    runCatching {
+                    try {
                         semanticRetrieval.build { done, total ->
                             _state.update { current -> current.copy(semanticProgress = done to total) }
                         }
-                    }.getOrElse { SemanticBuildResult.Failure(it.message ?: "未知错误") }
+                    } catch (e: CancellationException) {
+                        // 取消不是失败：原样抛出，别在已取消的作用域里写「构建失败」
+                        throw e
+                    } catch (e: Throwable) {
+                        SemanticBuildResult.Failure(e.message ?: "未知错误")
+                    }
                 _state.update {
                     it.copy(
                         semanticBusy = false,
@@ -691,7 +711,14 @@ class AiSettingsViewModel
 
         /** 进度变了、开关换了都重读一次；读失败不显示旧数字 */
         private suspend fun refreshSemanticStatus() {
-            val status = runCatching { semanticRetrieval.status() }.getOrNull()
+            val status =
+                try {
+                    semanticRetrieval.status()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
             _state.update { it.copy(semanticStatus = status) }
         }
 

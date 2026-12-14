@@ -36,7 +36,6 @@ import com.dhhxfggg.pjm.ui.screen.viewer.isBrowsableArchive
 import com.dhhxfggg.pjm.ui.theme.PjmMotion
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
-import kotlinx.coroutines.delay
 import java.io.File
 
 /** 查看器日志 tag */
@@ -340,19 +339,10 @@ private fun ImageListLoading() {
 
 @Composable
 private fun LoadingHint() {
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(2500)
-        failed = true
-    }
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (failed) {
-            Text(
-                text = stringResource(R.string.error_media_load_failed),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        } else {
-            PjmCircularProgress(color = MaterialTheme.colorScheme.primary)
-        }
+        // 失败态只由 ViewModel 的 loadError 驱动（见上面的 Loading 分支）。
+        // 不能用一个和真实加载无关的计时器来「猜」失败：慢设备解码大文件
+        // 超过 2.5 秒就会误报「加载失败」，而文件其实马上就绪。
+        PjmCircularProgress(color = MaterialTheme.colorScheme.primary)
     }
 }

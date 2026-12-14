@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.data.repository
 import android.net.Uri
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.IngestionSummary
+import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 
@@ -132,5 +133,5 @@ interface FileRepository {
     /** 按显示名精确查一条；同名时取最早入库的一条。 */
     suspend fun getFileByName(name: String): FileEntity?
 
-    suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): Map<String, List<FileEntity>>
+    suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): IntegrityReport
 }

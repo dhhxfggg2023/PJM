@@ -1,0 +1,149 @@
+package com.dhhxfggg.pjm.domain.sandbox
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+/**
+ * QuickJS 沙箱求值器。
+ *
+ * ### 铁盒子的地基
+ * 脚本在这里只有纯计算能力：JNI 侧用 JS_NewContextRaw 按需装配 intrinsic，
+ * 故意不装 Promise/TypedArrays；不链接 quickjs-libc，因此没有文件系统、
+ * 进程、标准 IO、网络。eval 与 Function 两个全局被显式删除。
+ * 内存/栈/墙钟三重硬限由 native 强制。
+ *
+ * ### 唯一的出口
+ * 只有显式传入 [HostHttpBridge] 时才会装上 http.request。不传就是纯计算沙箱，
+ * 脚本里连 http 这个名字都不存在 —— 「有没有网络」是构造期决定的事实，
+ * 不是运行期的一个开关。
+ */
+internal object QuickJsEngine {
+    init {
+        // 与 CryptoUtils 共用一个 libpjm.so；native 里两组 JNI 入口并存。
+        System.loadLibrary("pjm")
+    }
+
+    /** 求值结果。value/error 都是脚本返回值的字符串形式（JSON 友好）。 */
+    sealed interface Result {
+        data class Ok(
+            val value: String,
+        ) : Result
+
+        data class Failure(
+            val kind: Kind,
+            val message: String,
+        ) : Result
+
+        enum class Kind { ERROR, TIMEOUT, OOM }
+    }
+
+    /**
+     * 求值一段脚本。
+     *
+     * @param source JS 源码
+     * @param timeoutMs 墙钟上限（1..60000），超时 native 会中断求值
+     * @param memoryLimitMb 内存上限（1..128）
+     * @param http 传入则装上 http.request；null 表示这个脚本没有任何网络能力
+     */
+    fun evaluate(
+        source: String,
+        timeoutMs: Int = 5000,
+        memoryLimitMb: Int = 8,
+        http: HostHttpBridge? = null,
+    ): Result {
+        val handle = http?.let { nativeCreateBridge(it) } ?: 0L
+        try {
+            val raw = nativeEvaluate(source, timeoutMs, memoryLimitMb, handle)
+            return parseResult(raw)
+        } finally {
+            if (handle != 0L) nativeDestroyBridge(handle)
+        }
+    }
+
+    private fun parseResult(raw: String): Result {
+        val root =
+            runCatching { Json.parseToJsonElement(raw).jsonObject }
+                .getOrElse { return Result.Failure(Result.Kind.ERROR, "无法解析求值结果") }
+        val ok = root["ok"]?.jsonPrimitive?.content == "true"
+        if (ok) {
+            return Result.Ok(root["value"]?.jsonPrimitive?.content.orEmpty())
+        }
+        val kind =
+            when (root["kind"]?.jsonPrimitive?.content) {
+                "timeout" -> Result.Kind.TIMEOUT
+                "oom" -> Result.Kind.OOM
+                else -> Result.Kind.ERROR
+            }
+        return Result.Failure(kind, root["error"]?.jsonPrimitive?.content.orEmpty())
+    }
+
+    @JvmStatic
+    private external fun nativeEvaluate(
+        source: String,
+        timeoutMs: Int,
+        memoryLimitMb: Int,
+        bridgeHandle: Long,
+    ): String
+
+    @JvmStatic
+    private external fun nativeCreateBridge(bridge: HostHttpBridge): Long
+
+    @JvmStatic
+    private external fun nativeDestroyBridge(handle: Long)
+}
+
+/**
+ * 脚本的 HTTP 出口在 Kotlin 侧的实现。
+ *
+ * native 通过 JNI 调 [request]，这里再走 [SandboxHttpFetcher]。
+ * **所有安全判定都在 [SandboxHttpFetcher] / [SandboxHttpPolicy] 里**，
+ * 它们都是纯 Kotlin，能用 JVM 单测穷举，不需要设备。
+ *
+ * 方法名与签名被 native 的 GetMethodID 硬编码，改名必须同步改 C++。
+ */
+internal class HostHttpBridge(
+    private val fetcher: SandboxHttpFetcher,
+) {
+    /**
+     * 由 native 在脚本线程上同步调用。
+     *
+     * 用 runBlocking 是刻意的：QuickJS 的求值是单线程的，脚本在 http.request
+     * 返回前本来就做不了别的事。异步返回需要 Promise 支持，而第一阶段
+     * 故意没装 Promise intrinsic。
+     */
+    @Suppress("unused") // 由 native 反射式调用
+    fun request(
+        url: String,
+        method: String,
+        headersJson: String,
+        body: String?,
+    ): String =
+        runBlocking {
+            val headers =
+                runCatching {
+                    Json
+                        .parseToJsonElement(headersJson)
+                        .jsonObject
+                        .mapValues { (_, v) -> v.jsonPrimitive.content }
+                }.getOrDefault(emptyMap())
+
+            when (val outcome = fetcher.fetch(url, method, headers, body)) {
+                is SandboxHttpFetcher.Outcome.Ok ->
+                    buildJsonObject {
+                        put("ok", true)
+                        put("status", outcome.status)
+                        put("url", outcome.finalUrl)
+                        put("body", outcome.body)
+                    }.toString()
+                is SandboxHttpFetcher.Outcome.Failed ->
+                    buildJsonObject {
+                        put("ok", false)
+                        put("error", outcome.reason)
+                    }.toString()
+            }
+        }
+}
