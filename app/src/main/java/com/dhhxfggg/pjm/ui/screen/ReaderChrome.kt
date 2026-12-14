@@ -69,6 +69,8 @@ import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PjmTopBar
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -142,7 +144,7 @@ internal fun ReaderBottomBar(
         if (dragging) {
             Surface(
                 color = CHROME_BG,
-                shape = RoundedCornerShape(12.dp),
+                shape = AppShapes.item,
                 modifier = Modifier.padding(horizontal = PjmSpacing.Panel, vertical = PjmSpacing.Small),
             ) {
                 Text(
@@ -240,7 +242,7 @@ private fun ChromeActionItem(
     Column(
         modifier =
             Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(AppShapes.chip)
                 .clickable(onClick = onClick)
                 .padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -417,7 +419,7 @@ private fun TocPageBody(
                                         contentDescription = stringResource(R.string.action_clear),
                                         onClick = { filterQuery = "" },
                                         containerSize = 36.dp,
-                                        iconSize = 16.dp,
+                                        iconSize = PjmIconSize.Text,
                                     )
                                 }
                             } else {
@@ -620,7 +622,7 @@ internal fun ReaderSearchPage(
                                 contentDescription = stringResource(R.string.action_clear),
                                 onClick = { query = "" },
                                 containerSize = 36.dp,
-                                iconSize = 16.dp,
+                                iconSize = PjmIconSize.Text,
                             )
                         }
                     } else {

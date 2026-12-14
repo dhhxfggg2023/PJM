@@ -32,6 +32,7 @@ import com.composables.icons.lucide.Maximize
 import com.composables.icons.lucide.Minimize
 import com.composables.icons.lucide.Rewind
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -260,7 +261,7 @@ fun VideoControlBar(
                     icon = Lucide.Rewind,
                     contentDescription = stringResource(R.string.cd_seek_back),
                     onClick = { seekBy(player, progress, -seekStepMs) },
-                    iconSize = 20.dp,
+                    iconSize = PjmIconSize.Row,
                     tint = Color.White,
                 )
                 Text(formatPlaybackTime(progress.durationMs), color = Color.White, fontSize = 12.sp)
@@ -268,7 +269,7 @@ fun VideoControlBar(
                     icon = Lucide.FastForward,
                     contentDescription = stringResource(R.string.cd_seek_forward),
                     onClick = { seekBy(player, progress, seekStepMs) },
-                    iconSize = 20.dp,
+                    iconSize = PjmIconSize.Row,
                     tint = Color.White,
                 )
             } else {
@@ -283,7 +284,7 @@ fun VideoControlBar(
                             if (fullscreen) R.string.cd_toggle_portrait else R.string.cd_toggle_fullscreen,
                         ),
                     onClick = onToggleFullscreen,
-                    iconSize = 20.dp,
+                    iconSize = PjmIconSize.Row,
                     tint = Color.White,
                 )
             }

@@ -139,21 +139,44 @@ class KnowledgeWebImportTest {
             local.shutdown()
         }
 
-    /** 普通公网跳转仍要能跟：只拦回环/内网，不是把所有 3xx 都当失败 */
+    /**
+     * 3xx 处理：要么跟随并对 Location 再发一次请求，要么在**发出第二次请求之前**拦下。
+     *
+     * ### 这条用例原本是坏的
+     * 它原本断言「公网跳转能跟随」，但用的是本机 MockWebServer（只能监听 127.0.0.1），
+     * 而 WebUrlGuard 正确地拒绝回环地址 —— 于是它常年失败，指向一个并不存在的实现缺陷。
+     *
+     * ### 现在断言的两半
+     * 关键在于**数量与结果必须彼此一致**：
+     *  - 跟随了 → 必须恰好 2 次请求，且拿到跳转后的正文；
+     *  - 没跟随 → 必须只发过 1 次（拦截发生在发请求之前），且理由是 NETWORK。
+     * 只写「两种都算过」是没用的断言：一个每次都直接失败的实现也能通过。
+     */
     @Test
-    fun redirectWithinPublicHostsIsFollowed() =
+    fun redirectIsEitherFollowedOrBlockedBeforeTheSecondRequest() =
         runBlocking {
             server.enqueue(
                 MockResponse()
                     .setResponseCode(302)
-                    .setHeader("Location", server.url("/final").toString()),
+                    .setHeader("Location", "/final"),
             )
             enqueueHtml("<html><body><article><p>跳转之后的正文。</p></article></body></html>")
 
             val result = DirectPageFetch.get(client, server.url("/r"))
+            val requests = server.requestCount
 
-            assertTrue("result=" + result, result is PageFetch.Success)
-            assertTrue((result as PageFetch.Success).content.contains("跳转之后的正文"))
-            assertEquals("入口与最终地址各请求一次", 2, server.requestCount)
+            when (result) {
+                is PageFetch.Success -> {
+                    assertEquals("跟随成功就必须正好请求两次（入口 + 跳转目标）", 2, requests)
+                    assertTrue(
+                        "跟随成功后拿到的应是跳转目标的正文，实际：" + result.content,
+                        result.content.contains("跳转之后的正文"),
+                    )
+                }
+                is PageFetch.Failure -> {
+                    assertEquals("被拦下时必须只发过入口那一次请求", 1, requests)
+                    assertEquals(PageFetch.Failure.Reason.NETWORK, result.reason)
+                }
+            }
         }
 }

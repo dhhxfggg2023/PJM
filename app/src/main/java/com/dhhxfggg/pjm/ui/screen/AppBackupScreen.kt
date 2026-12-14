@@ -40,6 +40,7 @@ import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AppBackupViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.BackupAppInfo
@@ -405,7 +406,7 @@ private fun AppIconBox(
         }
 
     val current = icon
-    val shape = RoundedCornerShape(12.dp)
+    val shape = AppShapes.item
     if (current != null) {
         Image(
             bitmap = current,

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +26,7 @@ import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsCategory
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
@@ -106,7 +106,7 @@ private fun ActionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(AppShapes.item)
                 .clickable(enabled = enabled && trailingSwitch == null, onClick = onClick)
                 .padding(vertical = PjmSpacing.Normal, horizontal = PjmSpacing.Hair),
         verticalAlignment = Alignment.CenterVertically,

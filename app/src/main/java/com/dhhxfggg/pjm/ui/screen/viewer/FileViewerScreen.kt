@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -43,7 +42,9 @@ import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmRenameDialog
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
@@ -342,7 +343,7 @@ internal fun FileViewerScreen(
             if (indexOutOfSync) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Small),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = AppShapes.item,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 ) {
                     Row(
@@ -378,7 +379,7 @@ internal fun FileViewerScreen(
             if (flattenedItems.isEmpty()) {
                 if (filesStillLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        PjmCircularProgress(strokeWidth = 3.dp)
+                        PjmCircularProgress(strokeWidth = PjmStroke.Ring)
                     }
                 } else {
                     // 空分类：**必须**有内容，不能只留干净背景。

@@ -1,8 +1,10 @@
 package com.dhhxfggg.pjm
 
+import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpFetcher
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpPolicy
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -39,12 +41,32 @@ class SandboxHttpFetcherTest {
      */
     private fun localHosts(): Set<String> = setOf(server.hostName.lowercase(), "127.0.0.1")
 
-    private fun fetcher(vararg hosts: String) =
-        SandboxHttpFetcher(
-            SandboxHttpPolicy(
-                allowlist = hosts.toSet() + localHosts(),
-            ),
-        )
+    /**
+     * 造一份策略：只把「因为它是回环才被拒」这一档放开，其余仍走真实 WebUrlGuard。
+     *
+     * MockWebServer 只能监听 127.0.0.1，而 WebUrlGuard 正确地拒绝回环 ——
+     * 不放这一档，这个文件里所有「正常路径」用例都发不出请求（它们以前不是失败，
+     * 而是卡死在 takeRequest 上）。协议/凭据/长度这些规则仍由 WebUrlGuardTest 覆盖。
+     */
+    private fun policy(
+        allowlist: Set<String>,
+        maxResponseBytes: Long = SandboxHttpPolicy.MAX_RESPONSE_BYTES,
+    ) = SandboxHttpPolicy(
+        allowlist = allowlist,
+        maxResponseBytes = maxResponseBytes,
+        guard = { raw ->
+            val verdict = WebUrlGuard.check(raw)
+            val rejected = verdict as? WebUrlGuard.Verdict.Rejected
+            if (rejected?.reason == WebUrlGuard.Reason.PRIVATE_HOST) {
+                val parsed = raw.trim().toHttpUrlOrNull()
+                if (parsed != null) WebUrlGuard.Verdict.Ok(parsed) else verdict
+            } else {
+                verdict
+            }
+        },
+    )
+
+    private fun fetcher(vararg hosts: String) = SandboxHttpFetcher(policy(hosts.toSet() + localHosts()))
 
     private fun url(path: String) = server.url(path).toString()
 
@@ -105,10 +127,7 @@ class SandboxHttpFetcherTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody(big))
         val tight =
             SandboxHttpFetcher(
-                SandboxHttpPolicy(
-                    allowlist = localHosts(),
-                    maxResponseBytes = 100,
-                ),
+                policy(localHosts(), maxResponseBytes = 100),
             )
         val outcome = runBlocking { tight.fetch(url("/big")) }
         assertTrue("超限响应必须被拒，实际 " + outcome, outcome is SandboxHttpFetcher.Outcome.Failed)
@@ -136,7 +155,7 @@ class SandboxHttpFetcherTest {
             }
         val f =
             SandboxHttpFetcher(
-                policy = SandboxHttpPolicy(allowlist = localHosts()),
+                policy = policy(localHosts()),
                 credentials = creds,
                 credentialScope = localHosts(),
             )
@@ -146,7 +165,8 @@ class SandboxHttpFetcherTest {
                 headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
             )
         }
-        val recorded = server.takeRequest()
+        val recorded =
+            (server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS) ?: error("请求没有到达 MockWebServer（10 秒内）—— 抓取逻辑在发请求之前就返回了"))
         assertEquals("REAL-SECRET", recorded.getHeader("Authorization"))
     }
 
@@ -164,13 +184,14 @@ class SandboxHttpFetcherTest {
             }
         val f =
             SandboxHttpFetcher(
-                policy = SandboxHttpPolicy(allowlist = localHosts()),
+                policy = policy(localHosts()),
                 credentials = creds,
                 credentialScope = localHosts(),
             )
         val smuggled = "x" + SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER + "y"
         runBlocking { f.fetch(url("/x"), headers = mapOf("Authorization" to smuggled)) }
-        val recorded = server.takeRequest()
+        val recorded =
+            (server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS) ?: error("请求没有到达 MockWebServer（10 秒内）—— 抓取逻辑在发请求之前就返回了"))
         assertEquals("拼接的占位符不得被替换", smuggled, recorded.getHeader("Authorization"))
     }
 
@@ -185,7 +206,8 @@ class SandboxHttpFetcherTest {
                 headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
             )
         }
-        val recorded = server.takeRequest()
+        val recorded =
+            (server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS) ?: error("请求没有到达 MockWebServer（10 秒内）—— 抓取逻辑在发请求之前就返回了"))
         assertEquals(
             "没配凭据时不得伪造",
             SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER,
@@ -207,7 +229,7 @@ class SandboxHttpFetcherTest {
             }
         val f =
             SandboxHttpFetcher(
-                policy = SandboxHttpPolicy(allowlist = localHosts()),
+                policy = policy(localHosts()),
                 credentials = creds,
                 // 刻意留空：能访问，但不许用凭据
                 credentialScope = emptySet(),
@@ -218,7 +240,8 @@ class SandboxHttpFetcherTest {
                 headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
             )
         }
-        val recorded = server.takeRequest()
+        val recorded =
+            (server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS) ?: error("请求没有到达 MockWebServer（10 秒内）—— 抓取逻辑在发请求之前就返回了"))
         assertEquals(
             "未声明 credentialScope 时不得注入",
             SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER,

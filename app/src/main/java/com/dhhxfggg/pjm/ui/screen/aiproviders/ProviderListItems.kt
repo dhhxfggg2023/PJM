@@ -37,6 +37,7 @@ import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
@@ -335,7 +336,7 @@ internal fun ModelRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(AppShapes.item)
                 .background(if (selected) scheme.primary.copy(alpha = 0.08f) else Color.Transparent)
                 .clickable(enabled = !selected, onClick = onClick)
                 .padding(horizontal = PjmSpacing.Small, vertical = 9.dp),

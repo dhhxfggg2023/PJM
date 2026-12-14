@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import com.dhhxfggg.pjm.ui.component.VideoControlBar
 import com.dhhxfggg.pjm.ui.component.VideoSurface
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.DiscoveryItem
 
@@ -237,7 +237,7 @@ internal fun DiscoveryVideoRenderer(
                         .align(Alignment.Center)
                         .padding(bottom = 60.dp),
                 color = Color.Black.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(8.dp),
+                shape = AppShapes.dot,
             ) {
                 Text(seekLabel, color = Color.White, modifier = Modifier.padding(PjmSpacing.ScreenGutter), fontWeight = FontWeight.Bold)
             }

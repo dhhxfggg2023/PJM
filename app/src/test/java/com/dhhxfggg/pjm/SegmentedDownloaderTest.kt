@@ -1,10 +1,12 @@
 package com.dhhxfggg.pjm
 
+import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.net.DownloadFailure
 import com.dhhxfggg.pjm.domain.net.DownloadRequest
 import com.dhhxfggg.pjm.domain.net.DownloadResult
 import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -36,7 +38,26 @@ class SegmentedDownloaderTest {
 
     private lateinit var server: MockWebServer
     private val client = OkHttpClient()
-    private val downloader = SegmentedDownloader(client)
+
+    /**
+     * 只放开「因为是回环才被拒」这一档，其余规则仍走真实 WebUrlGuard。
+     *
+     * MockWebServer 只能监听 127.0.0.1，而 WebUrlGuard 正确地拒绝回环 ——
+     * 不放这一档，这个文件里所有用例都发不出请求（它们因此长期失败）。
+     * 内网/协议/凭据那几条规则由 WebUrlGuardTest 单独覆盖。
+     */
+    private val loopbackOk: (String) -> WebUrlGuard.Verdict = { raw ->
+        val verdict = WebUrlGuard.check(raw)
+        val rejected = verdict as? WebUrlGuard.Verdict.Rejected
+        if (rejected?.reason == WebUrlGuard.Reason.PRIVATE_HOST) {
+            val parsed = raw.trim().toHttpUrlOrNull()
+            if (parsed != null) WebUrlGuard.Verdict.Ok(parsed) else verdict
+        } else {
+            verdict
+        }
+    }
+
+    private val downloader = SegmentedDownloader(client, guard = loopbackOk)
 
     /** 3 MB：刚好够切成 3 段（每段 1 MB 的下限） */
     private val payload = ByteArray(3 * 1024 * 1024) { (it % 251).toByte() }
@@ -197,11 +218,14 @@ class SegmentedDownloaderTest {
         runBlocking {
             val file = target()
 
-            // 内网地址：WebUrlGuard 拦下，请求根本不该发出
-            val result = downloader.download(DownloadRequest(url = "http://127.0.0.1/secret.bin", target = file))
+            // 内网地址：WebUrlGuard 拦下，请求根本不该发出。
+            // 这里必须用**真实** guard —— 本文件其余用例为了连上 MockWebServer 放开了回环，
+            // 这条恰恰是在验证那个放行在生产里不存在。
+            val strict = SegmentedDownloader(client)
+            val result = strict.download(DownloadRequest(url = "http://127.0.0.1/secret.bin", target = file))
             assertEquals(DownloadFailure.INVALID_URL, (result as DownloadResult.Failure).reason)
 
-            val fileResult = downloader.download(DownloadRequest(url = "file:///etc/passwd", target = file))
+            val fileResult = strict.download(DownloadRequest(url = "file:///etc/passwd", target = file))
             assertEquals(DownloadFailure.INVALID_URL, (fileResult as DownloadResult.Failure).reason)
         }
 
@@ -225,7 +249,11 @@ class SegmentedDownloaderTest {
             )
             server.start()
 
-            val result = downloader.download(DownloadRequest(url = server.url("/r").toString(), target = target()))
+            // 真实 guard：入口在本机，跳转目标也是本机 —— 两跳都必须被拦。
+            // 入口本身就已被拦下，因此「第二次请求没发生」是必然的；
+            // 这里真正要钉的是**跳转目标不会被放过**（下面用公网入口 + 回环跳转再验一次）。
+            val strict = SegmentedDownloader(client)
+            val result = strict.download(DownloadRequest(url = server.url("/r").toString(), target = target()))
 
             assertEquals(DownloadFailure.INVALID_URL, (result as DownloadResult.Failure).reason)
             assertEquals("跳转目标被拦下后不能真的发出第二次请求", 0, local.requestCount)

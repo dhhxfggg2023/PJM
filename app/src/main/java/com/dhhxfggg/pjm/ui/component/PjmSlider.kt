@@ -77,10 +77,10 @@ fun PjmSlider(
                     }
                 }.pointerInput(enabled, valueRange, vertical) {
                     if (!enabled) return@pointerInput
-                    val pad = 9.dp.toPx()
+                    val pad = KNOB_INSET.toPx()
                     detectTapGestures { offset ->
                         // 纵推子把命中区限制在轨道中心附近，避免点到相邻推子的列
-                        if (vertical && kotlin.math.abs(offset.x - size.width / 2f) > 20.dp.toPx()) return@detectTapGestures
+                        if (vertical && kotlin.math.abs(offset.x - size.width / 2f) > TAP_SLOP.toPx()) return@detectTapGestures
                         // 横轴：x 从左往右算；纵轴：y 从下往上算（屏幕坐标向下为正，所以要取反）
                         val f =
                             if (vertical) {
@@ -95,7 +95,7 @@ fun PjmSlider(
                     }
                 }.pointerInput(enabled, valueRange, vertical) {
                     if (!enabled) return@pointerInput
-                    val pad = 9.dp.toPx()
+                    val pad = KNOB_INSET.toPx()
 
                     // 触点 → 值：两个朝向只在「量哪条边、从哪头算」上不同，换算完都归一到 0..1
                     fun emitAt(position: Offset) {
@@ -116,7 +116,7 @@ fun PjmSlider(
                             onDragEnd = { latestFinished?.invoke() },
                             onDragCancel = { latestFinished?.invoke() },
                         ) { change, _ ->
-                            if (kotlin.math.abs(change.position.x - size.width / 2f) > 20.dp.toPx()) return@detectVerticalDragGestures
+                            if (kotlin.math.abs(change.position.x - size.width / 2f) > TAP_SLOP.toPx()) return@detectVerticalDragGestures
                             // 纵轴必须消费竖直方向的位移，否则手势会被外层（可滚动容器、pager）抢走，
                             // 推子拖到一半就断了
                             change.consume()
@@ -134,9 +134,9 @@ fun PjmSlider(
                     }
                 },
     ) {
-        val pad = 9.dp.toPx()
-        val trackH = 6.dp.toPx()
-        val knobR = 8.dp.toPx()
+        val pad = KNOB_INSET.toPx()
+        val trackH = TRACK_HEIGHT.toPx()
+        val knobR = KNOB_RADIUS.toPx()
         val f = ((value - valueRange.start) / span).coerceIn(0f, 1f)
         if (vertical) {
             // 纵轴：轨道竖直居中，值从底部往上长；圆点的 x 固定在中心
@@ -160,7 +160,7 @@ fun PjmSlider(
             val knobY = size.height - pad - usable * f
             // 圆点：主题色描边 + 内部底色，暗色主题下也不会糊成一团
             drawCircle(color = primary, radius = knobR, center = Offset(cx, knobY))
-            drawCircle(color = knobFill, radius = knobR - 2.5.dp.toPx(), center = Offset(cx, knobY))
+            drawCircle(color = knobFill, radius = knobR - KNOB_FILL_INSET.toPx(), center = Offset(cx, knobY))
         } else {
             val usable = (size.width - pad * 2).coerceAtLeast(1f)
             val cy = size.height / 2f
@@ -181,7 +181,29 @@ fun PjmSlider(
             val knobX = pad + usable * f
             // 圆点：主题色描边 + 内部底色，暗色主题下也不会糊成一团
             drawCircle(color = primary, radius = knobR, center = Offset(knobX, cy))
-            drawCircle(color = knobFill, radius = knobR - 2.5.dp.toPx(), center = Offset(knobX, cy))
+            drawCircle(color = knobFill, radius = knobR - KNOB_FILL_INSET.toPx(), center = Offset(knobX, cy))
         }
     }
 }
+
+/**
+ * 滑块的几何参数。
+ *
+ * ### 为什么不进 PjmSpacing
+ * 这四个数彼此咬合：留白必须不小于圆点半径（否则圆点被容器裁掉），
+ * 轨道高度决定两端的圆头半径，填充内缩必须小于圆点半径（否则看不见）。
+ * 它们描述的是**一个控件的形状**，不是界面上的间距。
+ * 塞进间距令牌会让「改一个滑块半径」看起来像「改全局间距」。
+ *
+ * 收在一处是因为它们是同一份几何：单看每一处都有理由，
+ * 但改了其中一个必须同时看另外三个才安全。
+ */
+private val KNOB_INSET = 9.dp
+private val TRACK_HEIGHT = 6.dp
+private val KNOB_RADIUS = 8.dp
+
+/** 圆点内部填充比外圈小多少：留出一圈描边，深色主题下才看得出圆点边界 */
+private val KNOB_FILL_INSET = 2.5.dp
+
+/** 点击/拖动起点与滑块中心的最大水平偏差：超出就当作落在轨道外，不开始拖 */
+private val TAP_SLOP = 20.dp

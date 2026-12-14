@@ -35,6 +35,7 @@ import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.DiscoveryItem
 import com.dhhxfggg.pjm.ui.viewmodel.DiscoveryMode
@@ -210,7 +211,7 @@ internal fun DiscoveryScreen(
         if (queueWindow.items.isEmpty() && uiState.isLoading) {
             // 还在加载：显示转圈
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                PjmCircularProgress(strokeWidth = 3.dp)
+                PjmCircularProgress(strokeWidth = PjmStroke.Ring)
             }
         } else if (queueWindow.items.isEmpty()) {
             // 加载完成但确实没有内容：只有上面那个分支时，空库会一直转圈，
@@ -242,7 +243,7 @@ internal fun DiscoveryScreen(
                         modifier = Modifier.fillMaxSize().background(Color.Black),
                         contentAlignment = Alignment.Center,
                     ) {
-                        PjmCircularProgress(strokeWidth = 3.dp)
+                        PjmCircularProgress(strokeWidth = PjmStroke.Ring)
                     }
                 } else {
                     Box(modifier = Modifier.fillMaxSize()) {

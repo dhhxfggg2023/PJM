@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.delay
 
@@ -155,7 +156,7 @@ private fun PjmNoticeCard(
                 modifier =
                     Modifier
                         .width(PjmSpacing.Hair)
-                        .background(accent, RoundedCornerShape(2.dp))
+                        .background(accent, AppShapes.hairline)
                         .padding(vertical = PjmSpacing.Roomy),
             )
             Spacer(Modifier.width(PjmSpacing.Normal))

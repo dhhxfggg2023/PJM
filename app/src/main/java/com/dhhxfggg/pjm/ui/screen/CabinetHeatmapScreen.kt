@@ -60,6 +60,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.CabinetHeatmapViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SizeBucket
@@ -267,7 +268,7 @@ private fun HeatmapGrid(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = PjmSpacing.Normal)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(AppShapes.panel)
                 // 格子这一块垫一层不透明底：色块由主色透明度叠出，直接铺在壁纸上会混色。
                 // 不能写死白色 —— 深色主题下白底配浅色文字会看不清，用不透明的主题 surface 才能
                 // 在明暗两套主题下都保持对比。
@@ -365,13 +366,13 @@ private fun HeatmapLegend() {
                     Modifier
                         .padding(end = 3.dp)
                         .size(14.dp)
-                        .background(color, RoundedCornerShape(2.dp)),
+                        .background(color, AppShapes.hairline),
             )
         }
         Spacer(Modifier.width(3.dp))
         Text(stringResource(R.string.heatmap_legend_more), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(PjmSpacing.Compact))
-        Box(modifier = Modifier.size(14.dp).background(empty, RoundedCornerShape(2.dp)))
+        Box(modifier = Modifier.size(14.dp).background(empty, AppShapes.hairline))
         Spacer(Modifier.width(PjmSpacing.Hair))
         Text(stringResource(R.string.heatmap_legend_none), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -559,9 +560,9 @@ private fun SizeBucketRow(
             Modifier
                 .fillMaxWidth()
                 // 点过的档位垫一层主题实色，返回后仍能看出刚才看的是哪一档
-                .background(rowColor, RoundedCornerShape(8.dp))
+                .background(rowColor, AppShapes.dot)
                 // 先 clip 再 clickable：否则 ripple 会溢出圆角、画到相邻两行上
-                .clip(RoundedCornerShape(8.dp))
+                .clip(AppShapes.dot)
                 .clickable(onClick = onClick)
                 .padding(vertical = 3.dp, horizontal = PjmSpacing.Micro),
     ) {

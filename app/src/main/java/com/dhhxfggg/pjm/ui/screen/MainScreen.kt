@@ -6,7 +6,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -353,7 +352,7 @@ fun CabinetCategoryCard(
                     modifier =
                         Modifier
                             .matchParentSize()
-                            .clip(RoundedCornerShape(24.dp)),
+                            .clip(AppShapes.card),
                 ) {
                     AsyncImage(
                         model = coverRequest,

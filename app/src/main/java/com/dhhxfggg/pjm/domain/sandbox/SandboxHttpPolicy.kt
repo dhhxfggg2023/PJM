@@ -18,6 +18,20 @@ import okhttp3.HttpUrl
 internal class SandboxHttpPolicy(
     /** 允许访问的主机名（小写、精确匹配）；空集合表示不允许任何网络 */
     allowlist: Set<String>,
+    /**
+     * 「这个地址能不能访问」的判定。
+     *
+     * 生产环境永远是 [WebUrlGuard.check]：它拦住回环、内网、带凭据的地址。
+     * 参数化出来只有一个用途 —— **测试**。MockWebServer 只能监听 127.0.0.1，
+     * 而 WebUrlGuard 正确地拒绝回环，于是「正常路径」的用例根本发不出请求。
+     *
+     * 不给这个口子的话，测试只有两条路：改成打真实站点（不可靠、要联网），
+     * 或者放宽 WebUrlGuard（那是在拆掉真正的安全边界）。两者都比一个
+     * 只影响测试的注入点更糟。
+     *
+     * 默认值就是生产行为，所以调用方不传时行为完全不变。
+     */
+    private val guard: (String) -> WebUrlGuard.Verdict = WebUrlGuard::check,
     private val maxRequests: Int = MAX_REQUESTS,
     private val maxResponseBytes: Long = MAX_RESPONSE_BYTES,
     private val maxTotalBytes: Long = MAX_TOTAL_BYTES,
@@ -47,7 +61,7 @@ internal class SandboxHttpPolicy(
     fun authorize(raw: String): Verdict {
         if (hosts.isEmpty()) return Verdict.Rejected("这个插件没有声明任何可访问的主机")
         if (requests >= maxRequests) return Verdict.Rejected("请求次数已用完（上限 " + maxRequests + " 次）")
-        return when (val verdict = WebUrlGuard.check(raw)) {
+        return when (val verdict = guard(raw)) {
             is WebUrlGuard.Verdict.Rejected -> Verdict.Rejected(verdict.reason.describeForScript())
             is WebUrlGuard.Verdict.Ok -> {
                 val host = verdict.url.host.lowercase()

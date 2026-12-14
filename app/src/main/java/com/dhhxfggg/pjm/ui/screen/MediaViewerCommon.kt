@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +24,7 @@ import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import java.io.File
 
@@ -64,7 +64,7 @@ internal fun VideoScrubHint(
     Box(
         modifier =
             modifier
-                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                .background(Color.Black.copy(alpha = 0.6f), AppShapes.dot)
                 .padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact),
     ) {
         Text(

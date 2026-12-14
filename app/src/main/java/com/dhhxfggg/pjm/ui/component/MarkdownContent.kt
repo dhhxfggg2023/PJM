@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.LucideIconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.chatSp
@@ -157,7 +157,7 @@ private fun MarkdownTable(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
+        shape = AppShapes.chip,
         color = scheme.surfaceVariant.copy(alpha = 0.35f),
         border = BorderStroke(0.5.dp, scheme.outlineVariant),
     ) {
@@ -310,9 +310,9 @@ private fun MarkdownCode(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(AppShapes.chip)
                 .background(scheme.surfaceVariant.copy(alpha = 0.45f))
-                .border(0.5.dp, scheme.outlineVariant, RoundedCornerShape(10.dp)),
+                .border(0.5.dp, scheme.outlineVariant, AppShapes.chip),
     ) {
         // 顶栏：语言标识 + 复制按钮
         Row(
@@ -411,7 +411,7 @@ private fun MarkdownQuote(
                 Modifier
                     .width(3.dp)
                     .heightIn(min = 18.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(AppShapes.hairline)
                     .background(scheme.primary.copy(alpha = 0.45f)),
         )
         Column(modifier = Modifier.weight(1f).padding(start = PjmSpacing.Compact)) {

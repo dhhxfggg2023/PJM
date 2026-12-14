@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +56,7 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
@@ -154,7 +154,7 @@ private fun ReasoningOption(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(AppShapes.chip)
                 .selectable(selected = selected, onClick = onClick)
                 .padding(vertical = 11.dp, horizontal = PjmSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
@@ -261,7 +261,7 @@ private fun PresetTile(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(AppShapes.panel)
                 .clickable(onClick = onClick)
                 .padding(vertical = PjmSpacing.Tight),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -270,7 +270,7 @@ private fun PresetTile(
             modifier =
                 Modifier
                     .size(64.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(AppShapes.panel)
                     .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.70f)))),
             contentAlignment = Alignment.Center,
         ) {
@@ -397,11 +397,11 @@ internal fun ApiKeyDialog(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(AppShapes.chip)
                             .border(
                                 width = 0.8.dp,
                                 color = scheme.outlineVariant,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = AppShapes.chip,
                             ).clickable {
                                 val intent =
                                     android.content.Intent(
@@ -462,7 +462,7 @@ internal fun TestResultDialog(
                     if (result.reply.isNotBlank()) {
                         Spacer(Modifier.height(PjmSpacing.Small))
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = AppShapes.chip,
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         ) {
                             Text(

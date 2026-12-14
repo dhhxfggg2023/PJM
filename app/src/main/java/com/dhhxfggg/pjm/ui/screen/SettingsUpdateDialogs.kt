@@ -24,6 +24,7 @@ import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 
 // 检查更新、应用内下载与安装引导三个对话框。
 //
@@ -59,7 +60,7 @@ internal fun UpdateCheckDialog(
             },
         icon =
             if (checking) {
-                { PjmCircularProgress(size = 24.dp, strokeWidth = 2.dp) }
+                { PjmCircularProgress(size = 24.dp, strokeWidth = PjmStroke.Emphasis) }
             } else {
                 null
             },

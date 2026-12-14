@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,7 +38,10 @@ import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
 import com.dhhxfggg.pjm.ui.viewmodel.InstalledApp
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
@@ -315,7 +317,7 @@ private fun ManagedAppRow(
     ) {
         AppIcon(
             packageName = app.packageName,
-            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)),
+            modifier = Modifier.size(40.dp).clip(AppShapes.item),
         )
         Spacer(Modifier.width(PjmSpacing.Roomy))
         Column(modifier = Modifier.weight(1f)) {
@@ -340,7 +342,7 @@ private fun ManagedAppRow(
             icon = Lucide.X,
             contentDescription = stringResource(R.string.takeover_remove_app),
             onClick = onRemove,
-            iconSize = 18.dp,
+            iconSize = PjmIconSize.Button,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -410,7 +412,7 @@ private fun TakeoverAppPickerDialog(
             when {
                 installed == null ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        PjmCircularProgress(size = 18.dp, strokeWidth = 2.dp)
+                        PjmCircularProgress(size = 18.dp, strokeWidth = PjmStroke.Emphasis)
                         Spacer(Modifier.width(PjmSpacing.Normal))
                         Text(stringResource(R.string.takeover_picker_loading), style = MaterialTheme.typography.bodySmall)
                     }
@@ -454,7 +456,7 @@ private fun TakeoverAppPickerDialog(
                                 Spacer(Modifier.width(PjmSpacing.Small))
                                 AppIcon(
                                     packageName = app.packageName,
-                                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)),
+                                    modifier = Modifier.size(32.dp).clip(AppShapes.chip),
                                 )
                                 Spacer(Modifier.width(PjmSpacing.Compact))
                                 Text(

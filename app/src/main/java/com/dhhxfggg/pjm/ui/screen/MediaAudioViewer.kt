@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,6 +68,7 @@ import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
 import com.dhhxfggg.pjm.ui.component.rememberAudioInfo
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmMotion
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
@@ -350,7 +350,7 @@ internal fun AudioViewer(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(AppShapes.card)
                         .background(scheme.surfaceVariant)
                         // 点封面 = 打开播放列表（不额外占按钮位）
                         .pointerInput(Unit) { detectTapGestures { showPlaylist = true } }
@@ -628,7 +628,7 @@ private fun AudioTransportRow(
             contentDescription = stringResource(R.string.cd_previous),
             onClick = { controller?.seekToPreviousMediaItem() },
             tint = contentColor,
-            iconSize = 32.dp,
+            iconSize = PjmIconSize.Display,
         )
         AudioPlayPauseButton(progress = progress, controller = controller)
         PjmIconButton(
@@ -636,7 +636,7 @@ private fun AudioTransportRow(
             contentDescription = stringResource(R.string.cd_next),
             onClick = { controller?.seekToNextMediaItem() },
             tint = contentColor,
-            iconSize = 32.dp,
+            iconSize = PjmIconSize.Display,
         )
         // 队列入口：音频播放器不再有倍速按钮，这里补回一个同样大小的占位，
         // 让上一首/播放/下一首保持居中；右侧按钮是定时关闭的入口对齐位
@@ -645,7 +645,7 @@ private fun AudioTransportRow(
             contentDescription = stringResource(R.string.playlist_title, queueSize),
             onClick = onOpenPlaylist,
             tint = subtleColor,
-            iconSize = 24.dp,
+            iconSize = PjmIconSize.Prominent,
         )
     }
 }
@@ -768,7 +768,7 @@ private fun SleepTimerPanel(
                     Modifier
                         .fillMaxWidth()
                         .height(SLEEP_WHEEL_ROW)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(AppShapes.item)
                         .background(scheme.primary.copy(alpha = 0.14f)),
             )
             LazyColumn(
@@ -833,7 +833,7 @@ internal fun AudioProgressLeaf(
         if (progress.scrubbing) {
             Surface(
                 modifier = Modifier.align(Alignment.TopCenter).offset(y = (-30).dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = AppShapes.chip,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
                 shadowElevation = 3.dp,
             ) {

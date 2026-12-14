@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -45,7 +44,9 @@ import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
 import com.dhhxfggg.pjm.ui.screen.SettingsCategory
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 // ---------------------------------------------------------------------------
@@ -485,7 +486,7 @@ private fun CredentialSection(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(AppShapes.item)
                     .clickable(onClick = onEditKey)
                     .padding(horizontal = PjmSpacing.Normal, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -531,7 +532,7 @@ private fun CredentialSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(AppShapes.item)
                         .clickable(enabled = hasKey && !balanceLoading, onClick = onRefreshBalance)
                         .padding(horizontal = PjmSpacing.Normal, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -567,7 +568,7 @@ private fun CredentialSection(
                     )
                 }
                 if (balanceLoading) {
-                    PjmCircularProgress(size = 16.dp, strokeWidth = 2.dp)
+                    PjmCircularProgress(size = 16.dp, strokeWidth = PjmStroke.Emphasis)
                 }
             }
         }

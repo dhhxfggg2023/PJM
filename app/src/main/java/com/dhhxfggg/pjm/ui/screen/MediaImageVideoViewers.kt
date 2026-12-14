@@ -42,6 +42,8 @@ import com.dhhxfggg.pjm.ui.component.VideoSurface
 import com.dhhxfggg.pjm.ui.component.ZoomableCabinetImage
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -441,7 +443,7 @@ internal fun VideoPage(
                 modifier =
                     Modifier
                         .align(Alignment.Center)
-                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.55f), AppShapes.dot)
                         .padding(horizontal = PjmSpacing.Roomy, vertical = PjmSpacing.Small),
             ) {
                 Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
@@ -455,7 +457,7 @@ internal fun VideoPage(
                     Modifier
                         .align(Alignment.Center)
                         .padding(horizontal = 32.dp)
-                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.72f), AppShapes.item)
                         .padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.ScreenGutter),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -515,7 +517,7 @@ internal fun VideoPage(
                                 Modifier
                                     .size(54.dp)
                                     .background(Color.White.copy(alpha = 0.92f), CircleShape),
-                            iconSize = 28.dp,
+                            iconSize = PjmIconSize.Hero,
                             tint = Color.Black.copy(alpha = 0.8f),
                         )
                     }

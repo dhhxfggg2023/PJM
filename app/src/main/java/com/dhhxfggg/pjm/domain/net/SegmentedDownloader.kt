@@ -146,6 +146,18 @@ fun DownloadFailure.describe(): String =
  */
 class SegmentedDownloader(
     client: OkHttpClient = defaultClient(),
+    /**
+     * 「这个地址能不能下载」的判定。
+     *
+     * 生产环境永远是 [WebUrlGuard.check]（拦回环、内网、带凭据的地址）。
+     * 参数化出来只为**测试**：MockWebServer 只能监听 127.0.0.1，
+     * 而 WebUrlGuard 正确地拒绝回环，于是「分段下载正常路径」的用例
+     * 根本发不出请求 —— 那 9 条用例因此长期失败。
+     *
+     * 不给这个口子，测试只能改为打真实站点或放宽 WebUrlGuard；
+     * 后者等于拆掉真正的安全边界。默认值即生产行为，调用方不传时完全不变。
+     */
+    private val guard: (String) -> WebUrlGuard.Verdict = WebUrlGuard::check,
 ) {
     // 跳转必须由 [probe] 手动跟：OkHttp 的自动跳转不会再过 WebUrlGuard，
     // 一个公网地址 302 到 127.0.0.1 就能绕过入口检查。
@@ -164,7 +176,7 @@ class SegmentedDownloader(
         onProgress: (DownloadProgress) -> Unit = {},
     ): DownloadResult =
         withContext(Dispatchers.IO) {
-            val verdict = WebUrlGuard.check(request.url)
+            val verdict = guard(request.url)
             if (verdict !is WebUrlGuard.Verdict.Ok) {
                 return@withContext DownloadResult.Failure(
                     reason = DownloadFailure.INVALID_URL,
@@ -241,7 +253,7 @@ class SegmentedDownloader(
                     val location = response.header("Location") ?: throw IOException("重定向缺少 Location")
                     val next = url.resolve(location) ?: throw IOException("重定向目标无法解析")
                     // 每一跳都重新过闸门：入口地址合法不代表跳转目标合法。
-                    when (val verdict = WebUrlGuard.check(next.toString())) {
+                    when (val verdict = guard(next.toString())) {
                         is WebUrlGuard.Verdict.Ok -> url = verdict.url
                         is WebUrlGuard.Verdict.Rejected -> throw UnsafeRedirectException(verdict)
                     }

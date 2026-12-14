@@ -62,7 +62,9 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.OperationTask
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
@@ -260,9 +262,9 @@ internal fun GlobalProgressOverlay(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isIndeterminate) {
                     // 不确定进度：无限循环圆环，不显示百分比
-                    PjmCircularProgress(size = 22.dp, strokeWidth = 3.dp)
+                    PjmCircularProgress(size = 22.dp, strokeWidth = PjmStroke.Ring)
                 } else {
-                    PjmCircularProgress(progress = animatedProgress, size = 22.dp, strokeWidth = 3.dp)
+                    PjmCircularProgress(progress = animatedProgress, size = 22.dp, strokeWidth = PjmStroke.Ring)
                 }
                 Spacer(Modifier.width(PjmSpacing.Normal))
                 Text(
@@ -284,7 +286,7 @@ internal fun GlobalProgressOverlay(
                         icon = Lucide.X,
                         contentDescription = stringResource(R.string.content_desc_cancel_task),
                         onClick = onCancel,
-                        iconSize = 16.dp,
+                        iconSize = PjmIconSize.Text,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

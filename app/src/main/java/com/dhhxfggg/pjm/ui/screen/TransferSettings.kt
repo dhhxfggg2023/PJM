@@ -44,6 +44,7 @@ import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.TransferFailedItem
 import com.dhhxfggg.pjm.ui.viewmodel.TransferUiState
@@ -232,7 +233,7 @@ private fun RangeChip(
 ) {
     Surface(
         modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
+        shape = AppShapes.item,
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Box(
@@ -349,9 +350,9 @@ private fun ExportSection(
                                     Modifier
                                         .weight(1f)
                                         .padding(vertical = 3.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(AppShapes.chip)
                                         .clickable { viewModel.toggleDate(day) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = AppShapes.chip,
                                 color =
                                     if (selected) {
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
@@ -389,7 +390,7 @@ private fun ExportSection(
             val remaining = (t.total - t.done).coerceAtLeast(0)
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
-                shape = RoundedCornerShape(14.dp),
+                shape = AppShapes.inner,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
             ) {
                 Column(modifier = Modifier.padding(PjmSpacing.Roomy)) {
@@ -496,7 +497,7 @@ private fun FailedFileRow(item: TransferFailedItem) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(AppShapes.item)
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                 .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
 import kotlinx.coroutines.delay
@@ -151,7 +151,7 @@ internal fun BoxScope.QuickScrollScrubber(
                 .offset(y = (maxHeight - thumbHeight) * fraction)
                 .width(PjmSpacing.ScreenGutter)
                 .height(thumbHeight)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(AppShapes.card)
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
         )
         // 拖动时旁边冒一个小气泡，告诉你现在滑到哪一段时间了；松手立刻消失
@@ -172,7 +172,7 @@ internal fun BoxScope.QuickScrollScrubber(
                             // 必须用 requiredWidthIn：气泡挂在 26dp 宽的滑条里，普通 widthIn 会被父约束
                             // 压到只剩几十 dp，只够显示一个字
                             .requiredWidthIn(max = 160.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = AppShapes.item,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
                     shadowElevation = 4.dp,
                 ) {

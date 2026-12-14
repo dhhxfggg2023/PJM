@@ -40,7 +40,9 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.UpdateController
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import kotlinx.coroutines.delay
 
 /**
@@ -163,7 +165,7 @@ fun UpdateNoticeBanner(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (progress != null) {
-                    PjmCircularProgress(size = 20.dp, strokeWidth = 3.dp)
+                    PjmCircularProgress(size = 20.dp, strokeWidth = PjmStroke.Ring)
                 } else {
                     Icon(
                         imageVector = Lucide.Download,
@@ -201,7 +203,7 @@ fun UpdateNoticeBanner(
                         icon = Lucide.X,
                         contentDescription = stringResource(R.string.update_banner_close),
                         onClick = { UpdateController.dismiss() },
-                        iconSize = 16.dp,
+                        iconSize = PjmIconSize.Text,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }

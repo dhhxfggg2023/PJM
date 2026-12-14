@@ -165,14 +165,31 @@ object PjmIconSize {
     /** 跟正文同排的小图标（占位提示、状态行） */
     val Inline: Dp = 14.dp
 
+    /**
+     * 16dp：与正文严格对齐的图标（列表行首、通知条）。
+     *
+     * 与 [Inline] 差 2dp 而不是合并：这一档要和 16sp 的正文自然对齐，
+     * 缩到 14 会让图标比文字明显小一圈。
+     */
+    val Text: Dp = 16.dp
+
     /** 按钮里的图标 */
     val Button: Dp = 18.dp
+
+    /** 列表行 / 设置项里的图标（比按钮大半档，撑得住行高） */
+    val Row: Dp = 20.dp
 
     /** 卡片 / 列表行图标底上的图标（配合 [PjmSpacing.IconBox]） */
     val Card: Dp = 22.dp
 
+    /** 中号强调图标（播放器控件、媒体详情） */
+    val Prominent: Dp = 24.dp
+
     /** 空状态、页头这类主视觉图标 */
     val Hero: Dp = 28.dp
+
+    /** 大号展示图标（播放/暂停这类主操作、大缩略图占位） */
+    val Display: Dp = 32.dp
 }
 
 /**
@@ -184,6 +201,21 @@ object PjmIconSize {
 object PjmStroke {
     val Hairline: Dp = 0.5.dp
     val Regular: Dp = 1.dp
+
+    /**
+     * 2dp：强调描边（选中态的卡片框、聚焦态）。
+     *
+     * 比 [Regular] 明显一档，用于「必须一眼看出被选中」的场合。
+     */
+    val Emphasis: Dp = 2.dp
+
+    /**
+     * 3dp：进度环的环宽。
+     *
+     * 它和描边是两件事：描边围住容器，环宽是图形本身的笔画。
+     * 但两者都是线的粗细，归在同一个对象里比再造一个 PjmRingWidth 好。
+     */
+    val Ring: Dp = 3.dp
 }
 
 /**
@@ -196,6 +228,15 @@ object PjmStroke {
  * 审计发现裸写的圆角值有 19 种（2/3/5/6/7/8/10/12/13/14/16/18/20/24/32/42/50…），
  * 同一屏里卡片 24、内部小卡 10、图标底 13、胶囊 50 混用。
  * 收敛成四档后，同屏最多出现三种圆角，且彼此有倍数关系。
+ *
+ * ### 为什么后来又补了几档
+ * 只保留「四档」的写法在实践中失败了：真正写代码时，一个需要 10dp 的小按钮
+ * 找不到可用的名字，于是又裸写一个 10 —— 令牌表就变成了
+ * 「只在有人记得的时候才用」的装饰。
+ *
+ * 所以现在的原则是：**网格上有的取值都必须有名字**。收敛靠的是
+ * 「同一层级必须用同一档」，而不是把不同的取值硬凑成一个 ——
+ * 后者会改变视觉，且没人敢做。
  */
 object AppShapes {
     /** 大卡（分类卡、设置分组、聊天气泡外层） */
@@ -212,6 +253,26 @@ object AppShapes {
 
     /** 输入框 */
     val field = RoundedCornerShape(18.dp)
+
+    /** 中号容器（对话框里的分区、次级面板） */
+    val panel = RoundedCornerShape(16.dp)
+
+    /** 小容器（列表行内的缩略图、标签块） */
+    val item = RoundedCornerShape(12.dp)
+
+    /** 更小的容器（行内 chip、小缩略图） */
+    val chip = RoundedCornerShape(10.dp)
+
+    /** 极小（徽标、色块） */
+    val dot = RoundedCornerShape(8.dp)
+
+    /**
+     * 最细的一档：细线、竖直色条、2dp 的进度轨迹。
+     *
+     * 2dp 圆角几乎看不出来，它表达的不是圆角风格，而是
+     * 「这个 2dp 宽的东西两端别是刀切的直角」。
+     */
+    val hairline = RoundedCornerShape(2.dp)
 
     /**
      * 气泡圆角（聊天气泡、工具回执这类「说话」的容器）。
