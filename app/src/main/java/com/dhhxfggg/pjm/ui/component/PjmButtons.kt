@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.dangerRed
 import com.dhhxfggg.pjm.ui.theme.onDangerRed
 
@@ -343,7 +344,7 @@ fun CompactActionButton(
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(PjmSpacing.Tight))
             }
             Text(
                 text = text,

@@ -23,6 +23,7 @@ import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 // 检查更新、应用内下载与安装引导三个对话框。
 //
@@ -108,20 +109,20 @@ internal fun UpdateCheckDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(PjmSpacing.Small))
                     Text(
                         stringResource(R.string.msg_update_inapp_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (result.releaseNotes.isNotBlank()) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(PjmSpacing.Normal))
                         Text(
                             stringResource(R.string.label_update_release_notes),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(PjmSpacing.Hair))
                         Text(
                             result.releaseNotes,
                             style = MaterialTheme.typography.bodySmall,
@@ -156,13 +157,13 @@ internal fun UpdateDownloadProgressDialog(progress: Float) {
     ) {
         Column(Modifier.fillMaxWidth()) {
             PjmLinearProgress(progress = progress, modifier = Modifier.fillMaxWidth(), height = 6.dp)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(PjmSpacing.Normal))
             Text(
                 "${(progress * 100).toInt()}%",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
             Text(
                 stringResource(R.string.msg_downloading_hint),
                 style = MaterialTheme.typography.bodySmall,

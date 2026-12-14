@@ -43,6 +43,7 @@ class CapabilityAssemblyDeviceTest {
             setOf(
                 "get_plugin_spec",
                 "list_plugins",
+                "install_plugin",
                 "run_plugin",
                 "list_app_actions",
                 "get_app_action",

@@ -206,13 +206,13 @@ fun StorageUsageModule(
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Lucide.HardDrive, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(PjmSpacing.Small))
                 Text(stringResource(R.string.label_cabinet_usage), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(FileUtils.formatFileSize(totalSize), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(PjmSpacing.Normal))
 
             Box(
                 modifier =
@@ -253,12 +253,12 @@ fun StorageUsageModule(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(PjmSpacing.Normal))
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Normal),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Hair),
             ) {
                 CabinetManager.CATEGORIES.forEach { category ->
                     val size = categorySizes[category] ?: 0L
@@ -268,7 +268,7 @@ fun StorageUsageModule(
                         val color = categoryInfo.third
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(PjmSpacing.Hair))
                             Text(
                                 text = "$name ${FileUtils.formatFileSize(size)}",
                                 style = MaterialTheme.typography.labelSmall,

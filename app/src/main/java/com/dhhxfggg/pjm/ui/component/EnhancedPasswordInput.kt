@@ -15,6 +15,7 @@ import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 带可见性切换与强度提示的密码输入框。
@@ -134,7 +135,7 @@ fun EnhancedPasswordInput(
                 },
             style = MaterialTheme.typography.labelSmall,
             color = strengthColor,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = PjmSpacing.Hair),
         )
     }
 }

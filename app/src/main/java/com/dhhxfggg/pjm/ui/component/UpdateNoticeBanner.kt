@@ -40,6 +40,7 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.UpdateController
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.delay
 
 /**
@@ -171,7 +172,7 @@ fun UpdateNoticeBanner(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(PjmSpacing.Normal))
                 val text =
                     if (progress != null) {
                         stringResource(R.string.update_banner_downloading, (progress * 100).toInt())
@@ -187,7 +188,7 @@ fun UpdateNoticeBanner(
                     modifier = Modifier.weight(1f, fill = false),
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(PjmSpacing.Hair))
                 // 关闭按钮的命中区补到 48dp：图标本身只有 16dp，
                 // 直接用它当触控目标在单手持机时很难点中；视觉尺寸保持 16dp 不变。
                 Box(
@@ -207,7 +208,7 @@ fun UpdateNoticeBanner(
             }
             if (progress != null) {
                 PjmLinearProgress(progress = progress, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(PjmSpacing.Hair))
             }
         }
     }

@@ -31,6 +31,7 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -129,11 +130,11 @@ fun PjmDeleteConfirmDialog(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = PjmSpacing.Small),
                 )
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
 
             // 可勾选文件列表
             LazyColumn(
@@ -141,7 +142,7 @@ fun PjmDeleteConfirmDialog(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
             ) {
                 items(candidates, key = { it.relativePath }) { entity ->
                     DeletableFileRow(
@@ -155,7 +156,7 @@ fun PjmDeleteConfirmDialog(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
 
             // 可回收空间
             val size = remember(candidates) { candidates.sumOf { it.size } }
@@ -288,7 +289,7 @@ private fun DeletableFileRow(
                         Lucide.File,
                         null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(PjmSpacing.Normal),
                     )
             }
         }

@@ -16,6 +16,7 @@ import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 // 完整性检查的结果对话框。
 //
@@ -124,7 +125,7 @@ internal fun IntegrityResultDialog(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(PjmSpacing.Small))
                     // 文案按**实际存在的每一类**问题分别给，不挑一条讲：
                     // 同时有「丢失」和「损坏」时只讲索引的话，损坏那句永远看不到，
                     // 而修索引并不能修好损坏的内容 —— 用户点完「立即修复」发现数量没变，只能猜。
@@ -150,7 +151,7 @@ internal fun IntegrityResultDialog(
                     }
                     // 未比对的条目与真正的问题并列说明：用户要能一眼看出「结论只覆盖了一部分」
                     if (unchecked.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(PjmSpacing.Small))
                         Text(
                             stringResource(R.string.msg_integrity_unchecked, unchecked.size),
                             style = MaterialTheme.typography.bodySmall,

@@ -16,6 +16,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import kotlin.math.roundToInt
 
@@ -61,7 +62,7 @@ internal fun EqualizerPage(
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal),
             horizontalArrangement = Arrangement.End,
         ) {
             TextActionButton(text = stringResource(R.string.eq_reset), onClick = onReset)
@@ -105,7 +106,7 @@ private fun BandSlider(
             valueRange = -12f..12f,
             onValueChange = onValueChange,
             onValueChangeFinished = onCommit,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            modifier = Modifier.weight(1f).padding(horizontal = PjmSpacing.Small),
         )
         Text(
             text = if (db > 0) "+$db" else db.toString(),

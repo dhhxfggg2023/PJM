@@ -60,6 +60,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.CabinetHeatmapViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SizeBucket
 import com.dhhxfggg.pjm.ui.viewmodel.SizeHistogram
@@ -139,7 +140,7 @@ fun CabinetHeatmapScreen(
             )
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(PjmSpacing.Normal))
         val dayCount = selectedDay?.let { state.counts[it] ?: 0 } ?: 0
         val info =
             selectedDay?.let { stringResource(R.string.heatmap_day_info, formatEpochDay(it), dayCount) }
@@ -148,14 +149,14 @@ fun CabinetHeatmapScreen(
             text = info,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp),
+            modifier = Modifier.padding(horizontal = PjmSpacing.Large),
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(PjmSpacing.Normal))
         HeatmapLegend()
         Spacer(Modifier.height(18.dp))
         MonthlyStats(counts = state.counts, today = state.today)
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(PjmSpacing.Large))
         SizeDistribution(
             histograms = state.sizeHistograms,
             savedSelection = savedSizeSelection,
@@ -265,13 +266,13 @@ private fun HeatmapGrid(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = PjmSpacing.Normal)
                 .clip(RoundedCornerShape(16.dp))
                 // 格子这一块垫一层不透明底：色块由主色透明度叠出，直接铺在壁纸上会混色。
                 // 不能写死白色 —— 深色主题下白底配浅色文字会看不清，用不透明的主题 surface 才能
                 // 在明暗两套主题下都保持对比。
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(vertical = 12.dp),
+                .padding(vertical = PjmSpacing.Normal),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Box(modifier = Modifier.width(26.dp).height(gridHeight)) {
@@ -354,10 +355,10 @@ private fun HeatmapLegend() {
     val empty = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(horizontal = 20.dp),
+        modifier = Modifier.padding(horizontal = PjmSpacing.Large),
     ) {
         Text(stringResource(R.string.heatmap_legend_less), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(PjmSpacing.Tight))
         colors.forEach { color ->
             Box(
                 modifier =
@@ -371,7 +372,7 @@ private fun HeatmapLegend() {
         Text(stringResource(R.string.heatmap_legend_more), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(10.dp))
         Box(modifier = Modifier.size(14.dp).background(empty, RoundedCornerShape(2.dp)))
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(PjmSpacing.Hair))
         Text(stringResource(R.string.heatmap_legend_none), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -471,9 +472,9 @@ private fun SizeDistribution(
     val total = histogram.total
     val selectedLabelRes = available.firstOrNull { it.first == selected }?.second
 
-    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+    Column(modifier = Modifier.padding(horizontal = PjmSpacing.Large)) {
         Text(stringResource(R.string.heatmap_size_title), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(PjmSpacing.Tight))
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 用描边按钮 + DropdownMenu 而不是 ExposedDropdownMenuBox：
             // 后者是实验 API，menuAnchor 的签名在 Material3 各版本间反复变动，
@@ -513,14 +514,14 @@ private fun SizeDistribution(
                     }
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(PjmSpacing.Normal))
             Text(
                 text = stringResource(R.string.heatmap_size_total, total),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(PjmSpacing.Small))
         histogram.buckets.forEachIndexed { index, bucket ->
             SizeBucketRow(
                 highlighted = index == bucketIndex,
@@ -623,13 +624,13 @@ private fun MonthlyStats(
             result
         }
     val max = (months.values.maxOrNull() ?: 0).coerceAtLeast(1)
-    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+    Column(modifier = Modifier.padding(horizontal = PjmSpacing.Large)) {
         Text(
             text = stringResource(R.string.heatmap_monthly_title),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(PjmSpacing.Tight))
         months.forEach { (key, value) ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,

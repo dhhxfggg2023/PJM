@@ -395,7 +395,7 @@ internal fun AudioViewer(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             Text(
                 text =
                     listOfNotNull(info?.artist, info?.album)
@@ -413,7 +413,7 @@ internal fun AudioViewer(
             // 进度条 + 时间文本单独成叶子：只有它读每 500ms 变的 progress，
             // 整屏（封面 Image / blur(56.dp) / 渐变底 / 按钮行）不会跟着一起重组。
             AudioProgressLeaf(progress = progress, controller = controller, textColor = subtleColor)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             // 底部槽位：平时是播放控制行，定时滚轮展开时换成滚轮。
             //
             // 用「互相替换」而不是「叠加」有两个原因：
@@ -453,7 +453,7 @@ internal fun AudioViewer(
                     )
                 }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

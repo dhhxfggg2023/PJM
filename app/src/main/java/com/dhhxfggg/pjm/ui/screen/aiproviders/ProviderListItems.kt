@@ -107,10 +107,10 @@ internal fun ProviderCard(
                     // 用户完全不知道到底哪个是真的。
                     // 事实是：停用了就不再是「正在用」，所以停用优先。
                     if (!profile.enabled) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(PjmSpacing.Small))
                         Badge(stringResource(R.string.ai_providers_disabled), scheme.onSurfaceVariant)
                     } else if (isActive) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(PjmSpacing.Small))
                         Badge(stringResource(R.string.ai_providers_in_use), scheme.primary)
                     }
                 }
@@ -134,7 +134,7 @@ internal fun ProviderCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 rowWarning(profile, needsKey, hasKey)?.let {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(PjmSpacing.Hair))
                     Text(text = it, style = MaterialTheme.typography.labelSmall, color = scheme.error)
                 }
             }
@@ -378,7 +378,7 @@ internal fun ModelRow(
                         .background(scheme.primary.copy(alpha = 0.1f))
                         .padding(horizontal = 7.dp, vertical = 3.dp),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(PjmSpacing.Tight))
         }
         // 思考强度入口**永远显示**。
         //

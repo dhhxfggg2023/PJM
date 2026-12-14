@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.delay
 
 /**
@@ -157,7 +158,7 @@ private fun PjmNoticeCard(
                         .background(accent, RoundedCornerShape(2.dp))
                         .padding(vertical = 14.dp),
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(PjmSpacing.Normal))
             // liveRegion（#177）：读屏用户感知不到「本次用保存的密码解开」这类关键提示。
             // polite 让读屏在提示出现时插播一段。
             Column(
@@ -168,7 +169,7 @@ private fun PjmNoticeCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     notice.icon?.let {
                         Icon(it, contentDescription = null, tint = accent)
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(PjmSpacing.Small))
                     }
                     Text(
                         text = notice.title,

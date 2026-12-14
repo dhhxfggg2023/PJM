@@ -30,6 +30,7 @@ import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 待确认记忆的审阅弹窗。
@@ -74,7 +75,7 @@ internal fun MemoryCandidateDialog(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(PjmSpacing.Hair),
                 ) {
                     items(candidates, key = { it.id }) { candidate ->
                         MemoryCandidateRow(
@@ -120,7 +121,7 @@ private fun MemoryCandidateRow(
                 color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(PjmSpacing.Small))
         Icon(
             imageVector = iconPack.actionCheck,
             contentDescription = stringResource(R.string.ai_memory_candidate_approve),

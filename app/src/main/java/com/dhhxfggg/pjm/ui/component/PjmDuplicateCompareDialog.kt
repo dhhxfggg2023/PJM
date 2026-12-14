@@ -26,6 +26,7 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.DuplicateGroup
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -130,10 +131,10 @@ fun PjmDuplicateCompareDialog(
                 text = stringResource(R.string.msg_duplicates_cleanup_info),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Small),
             )
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
 
             // 分组列表：每组标题 + 每行两张对比图
             LazyColumn(
@@ -179,7 +180,7 @@ fun PjmDuplicateCompareDialog(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
 
             // 可回收空间
             val totalSize = remember(groups) { allMembers.sumOf { it.size } }
@@ -210,7 +211,7 @@ private fun GroupHeader(
             fontWeight = FontWeight.Black,
             color = MaterialTheme.colorScheme.primary,
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(PjmSpacing.Small))
         Text(
             text = stringResource(R.string.label_recommended_keep, keepName),
             style = MaterialTheme.typography.labelSmall,
@@ -219,7 +220,7 @@ private fun GroupHeader(
             overflow = TextOverflow.Ellipsis,
         )
     }
-    PjmDivider(modifier = Modifier.padding(top = 4.dp))
+    PjmDivider(modifier = Modifier.padding(top = PjmSpacing.Hair))
 }
 
 /**
@@ -276,7 +277,7 @@ private fun CompareImageCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                 .clickable(onClick = onToggle)
-                .padding(8.dp),
+                .padding(PjmSpacing.Small),
     ) {
         // 大缩略图（固定高度，等比裁剪，便于并排对比）
         Box(
@@ -306,7 +307,7 @@ private fun CompareImageCard(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(PjmSpacing.Tight))
 
         // 文件名
         Text(
@@ -329,12 +330,12 @@ private fun CompareImageCard(
             overflow = TextOverflow.Ellipsis,
         )
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(PjmSpacing.Hair))
 
         // 勾选 + 推荐保留标签
         Row(verticalAlignment = Alignment.CenterVertically) {
             PjmCheckbox(checked = isChecked, onCheckedChange = { onToggle() }, tone = CheckboxTone.Danger)
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(PjmSpacing.Hair))
             Text(
                 text =
                     if (isChecked) {

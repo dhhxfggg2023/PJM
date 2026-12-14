@@ -69,6 +69,7 @@ import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PjmTopBar
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -173,7 +174,7 @@ internal fun ReaderBottomBar(
                     contentColor = Color.White,
                     onClick = onPrevChapter,
                 )
-                Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Box(modifier = Modifier.weight(1f).padding(horizontal = PjmSpacing.Hair)) {
                     PjmSlider(
                         value = shownProgress,
                         onValueChange = { next ->
@@ -201,7 +202,7 @@ internal fun ReaderBottomBar(
                 text = progressDetail,
                 color = Color.White.copy(alpha = 0.6f),
                 fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = PjmSpacing.Hair),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -258,7 +259,7 @@ internal fun ReaderLoading(
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             PjmCircularProgress(color = color)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(PjmSpacing.Normal))
             Text(text = text, color = color.copy(alpha = 0.7f), fontSize = 12.sp)
         }
     }
@@ -283,7 +284,7 @@ internal fun ReaderMessage(
                 textAlign = TextAlign.Center,
             )
             if (actionText != null && onAction != null) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(PjmSpacing.Normal))
                 TextActionButton(
                     text = actionText,
                     onClick = onAction,
@@ -424,7 +425,7 @@ private fun TocPageBody(
                             },
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(PjmSpacing.Tight))
                     PjmIconButton(
                         icon = Lucide.ArrowUpDown,
                         contentDescription = stringResource(R.string.reader_toc_reverse),
@@ -464,7 +465,7 @@ private fun TocPageBody(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(PjmSpacing.Small))
                             Text(
                                 text = "$pct%",
                                 style = MaterialTheme.typography.labelSmall,
@@ -523,7 +524,7 @@ private fun TocPageBody(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(PjmSpacing.Small))
                         DangerActionButton(
                             text = stringResource(R.string.action_delete),
                             onClick = { onToggleBookmark(paragraph) },
@@ -627,7 +628,7 @@ internal fun ReaderSearchPage(
                     },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             when {
                 searching -> {
                     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
@@ -639,7 +640,7 @@ internal fun ReaderSearchPage(
                         text = stringResource(R.string.reader_search_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 20.dp),
+                        modifier = Modifier.padding(vertical = PjmSpacing.Large),
                     )
                 }
                 hits.isNotEmpty() -> {
@@ -647,7 +648,7 @@ internal fun ReaderSearchPage(
                         text = stringResource(R.string.reader_search_count, hits.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 6.dp),
+                        modifier = Modifier.padding(bottom = PjmSpacing.Tight),
                     )
                     val totalPara = book.paragraphs.size.coerceAtLeast(1)
                     val highlightColor = MaterialTheme.colorScheme.primary
@@ -675,14 +676,14 @@ internal fun ReaderSearchPage(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.width(PjmSpacing.Small))
                                     Text(
                                         text = "$pct%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Spacer(Modifier.height(4.dp))
+                                Spacer(Modifier.height(PjmSpacing.Hair))
                                 val annotated =
                                     buildAnnotatedString {
                                         val s = hit.snippet

@@ -102,7 +102,7 @@ private fun RememberDialog(
                 text = stringResource(R.string.chat_remember_desc, MemoryEntry.MAX_TEXT_CHARS),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Small),
             )
             PjmTextField(
                 value = text,
@@ -364,7 +364,7 @@ fun ChatScreen(
             when {
                 // 未配置 AI 服务：给明确出口，而不是让人对着禁用输入框发呆
                 !state.configured ->
-                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.Large), contentAlignment = Alignment.Center) {
                         PjmEmptyState(
                             icon = iconPack.stateWarning,
                             title = stringResource(R.string.chat_not_configured_title),
@@ -377,7 +377,7 @@ fun ChatScreen(
 
                 // 配置齐了但服务不可用：原因各不同，一律引导去设置
                 state.unavailable != null ->
-                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.Large), contentAlignment = Alignment.Center) {
                         PjmEmptyState(
                             icon = iconPack.stateWarning,
                             title = stringResource(R.string.chat_unavailable_title),
@@ -787,7 +787,7 @@ internal fun ChatTopBar(
         // 没有判断时不占位 —— 空标签会让用户以为它一直在盯着自己。
         moodLabel?.let { label ->
             MoodChip(label = label, onClick = onOpenMood)
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(PjmSpacing.Hair))
         }
         // 人格 chip：点开切换。
         // 用 chip 而不是再放一个图标按钮 —— 顶栏右侧已经有两个图标，
@@ -803,7 +803,7 @@ internal fun ChatTopBar(
             iconPack = iconPack,
             onClick = if (canSwitchPersona) onOpenPersonas else null,
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(PjmSpacing.Hair))
         PjmIconButton(
             icon = iconPack.actionMore,
             contentDescription = stringResource(R.string.ai_action_sessions),

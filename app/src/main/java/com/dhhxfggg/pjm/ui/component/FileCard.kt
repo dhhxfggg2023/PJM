@@ -35,6 +35,7 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.theme.PjmMotion
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.fileIconForExtension
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
@@ -148,7 +149,7 @@ fun FileCard(
                     modifier =
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp)
+                            .padding(PjmSpacing.Small)
                             .size(24.dp),
                 )
             }
@@ -178,7 +179,7 @@ fun FileCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(PjmSpacing.Normal),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(

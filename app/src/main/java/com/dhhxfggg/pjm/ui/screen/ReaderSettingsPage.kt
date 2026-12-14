@@ -158,7 +158,7 @@ internal fun ReaderSettingsPage(
                     paragraphSpacingDp = paragraphSpacingDp,
                     indentEm = indentEm,
                     themeIndex = themeIndex,
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal),
                 )
                 Spacer(Modifier.height(PjmSpacing.Small))
                 StepperRow(
@@ -393,7 +393,7 @@ internal fun StepperRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = PjmSpacing.Normal)
                 .heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

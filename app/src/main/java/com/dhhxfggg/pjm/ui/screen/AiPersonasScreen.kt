@@ -179,7 +179,7 @@ private fun PersonaListPage(
                 // 添加入口放在末尾：配好一份之后下一步通常就是再配一份，
                 // 手指正好停在这一带。
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = PjmSpacing.Hair),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     // 它独立浮在卡片列表下面、没有容器可依附，纯文字会被当成正文。
@@ -243,7 +243,7 @@ private fun PersonaCard(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (isDefault) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(PjmSpacing.Small))
                         PersonaBadge(stringResource(R.string.ai_personas_default))
                     }
                 }
@@ -371,7 +371,7 @@ private fun PersonaDetailPage(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(top = 4.dp),
+                .padding(top = PjmSpacing.Hair),
     ) {
         // ---- 名字与内容 ----
         SettingsCategory(title = stringResource(R.string.ai_personas_section_body)) {
@@ -395,7 +395,7 @@ private fun PersonaDetailPage(
                     minLines = 6,
                     maxLines = 16,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(PjmSpacing.Normal))
                 PrimaryActionButton(
                     text = stringResource(R.string.action_save),
                     enabled = dirty,
@@ -432,7 +432,7 @@ private fun PersonaDetailPage(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = onMakeDefault,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(PjmSpacing.Small))
                 }
                 // 只剩一份时不许删：删完之后聊天就没有 system prompt 了。
                 // 按钮置灰而不是隐藏 —— 隐藏会让人以为这个功能不存在。

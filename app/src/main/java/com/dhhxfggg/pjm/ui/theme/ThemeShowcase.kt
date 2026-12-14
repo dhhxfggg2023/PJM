@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 主题展示内容，仅供 @Preview 渲染，不依赖任何业务或 ViewModel。
@@ -38,7 +39,7 @@ private fun ThemeShowcaseContent(dark: Boolean) {
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .padding(20.dp),
+                        .padding(PjmSpacing.Large),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text("PJM 资源柜", style = MaterialTheme.typography.headlineMedium)
@@ -76,7 +77,7 @@ private fun ThemeShowcaseContent(dark: Boolean) {
 
                 // 卡片：观察 surfaceContainer 层级带来的抬升差异
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small)) {
                         Text("图片库", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("共 18,632 个项目 · 31.34 GB", style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(
@@ -108,7 +109,7 @@ private fun CategoryDot(
                 .clip(CircleShape)
                 .background(color.copy(alpha = 0.85f)),
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(PjmSpacing.Hair))
         Text(label, style = MaterialTheme.typography.labelSmall)
     }
 }

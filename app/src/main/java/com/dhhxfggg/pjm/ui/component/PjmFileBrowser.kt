@@ -30,6 +30,7 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.shizuku.EmbeddedPrivilegedIo
 import com.dhhxfggg.pjm.domain.util.BiliBridge
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -313,7 +314,7 @@ fun PjmFolderPickerDialog(
                                     },
                                     modifier = Modifier.clickable { if (!dataAccessReady) onRequestSafAuth(null) },
                                 )
-                                PjmDivider(modifier = Modifier.padding(vertical = 4.dp), strength = PjmDividerStrength.Subtle)
+                                PjmDivider(modifier = Modifier.padding(vertical = PjmSpacing.Hair), strength = PjmDividerStrength.Subtle)
                             }
                             // 所有文件访问（MANAGE_EXTERNAL_STORAGE）——未开启时给出入口
                             if (!hasAllFilesAccess && !privilegedAvailable) {
@@ -329,7 +330,7 @@ fun PjmFolderPickerDialog(
                                         leadingContent = { Icon(Lucide.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) },
                                         modifier = Modifier.clickable { onRequestSafAuth(null) },
                                     )
-                                    PjmDivider(modifier = Modifier.padding(vertical = 4.dp), strength = PjmDividerStrength.Subtle)
+                                    PjmDivider(modifier = Modifier.padding(vertical = PjmSpacing.Hair), strength = PjmDividerStrength.Subtle)
                                 }
                             }
                         }

@@ -42,6 +42,7 @@ import com.dhhxfggg.pjm.ui.component.VideoSurface
 import com.dhhxfggg.pjm.ui.component.ZoomableCabinetImage
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -464,7 +465,7 @@ internal fun VideoPage(
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(PjmSpacing.Tight))
                     Text(
                         text = reason,
                         color = Color.White.copy(alpha = 0.8f),

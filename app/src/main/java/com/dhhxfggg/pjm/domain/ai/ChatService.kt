@@ -105,6 +105,13 @@ class ChatService
             val canRemember: Boolean,
             /** 授权表键：只读正文按具体文件分开，其余按工具名 */
             val grantKey: String,
+            /**
+             * 工具自己声明的要点（见 [com.dhhxfggg.pjm.domain.ai.tool.AiTool.approvalHighlights]）。
+             *
+             * 参数摘要回答「这次带什么参数」，要点回答「这次要授予什么」——
+             * 安装插件时后者才是用户真正在批准的东西。空列表表示没有额外要点。
+             */
+            val highlights: List<String> = emptyList(),
         )
 
         /** 当前待批请求（审批生命周期在 [ChatApprovalCoordinator]） */

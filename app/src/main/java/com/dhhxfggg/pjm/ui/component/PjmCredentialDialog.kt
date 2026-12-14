@@ -14,8 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 插件凭据录入弹窗。
@@ -60,24 +60,24 @@ fun PjmCredentialDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(PjmSpacing.Normal))
             Text(
                 text = stringResource(R.string.sandbox_credential_host_label),
                 style = MaterialTheme.typography.labelMedium,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(PjmSpacing.Tight))
             PjmTextField(
                 value = host,
                 onValueChange = { host = it },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(PjmSpacing.Normal))
             Text(
                 text = stringResource(R.string.sandbox_credential_secret_label),
                 style = MaterialTheme.typography.labelMedium,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(PjmSpacing.Tight))
             PjmTextField(
                 value = secret,
                 onValueChange = { secret = it },

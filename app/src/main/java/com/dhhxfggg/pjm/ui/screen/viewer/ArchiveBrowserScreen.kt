@@ -550,7 +550,7 @@ private fun ArchiveEntryPreview(
                     Modifier
                         .align(Alignment.TopStart)
                         .statusBarsPadding()
-                        .padding(4.dp),
+                        .padding(PjmSpacing.Hair),
             ) {
                 PjmIconButton(
                     icon = Lucide.ChevronLeft,

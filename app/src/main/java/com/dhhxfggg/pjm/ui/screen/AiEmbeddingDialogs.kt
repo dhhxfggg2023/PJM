@@ -30,6 +30,7 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import java.util.Locale
 
 /**
@@ -122,12 +123,12 @@ internal fun EmbeddingServiceDialog(
                     text = stringResource(R.string.ai_embedding_service_invalid),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.error,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Tight),
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = PjmSpacing.Hair),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Hair),
             ) {
                 TextActionButton(
                     text = stringResource(if (testing) R.string.ai_embedding_testing else R.string.ai_embedding_test),
@@ -189,7 +190,7 @@ internal fun EmbeddingServiceDialog(
                     text = message,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (testOk) scheme.primary else scheme.error,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Hair),
                 )
             }
             fetchText?.let { message ->
@@ -197,7 +198,7 @@ internal fun EmbeddingServiceDialog(
                     text = message,
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Hair),
                 )
             }
             if (fetchedModels.isNotEmpty()) {
@@ -273,7 +274,7 @@ internal fun EmbeddingKeyDialog(
                     text = stringResource(R.string.ai_embedding_key_set),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Tight),
                 )
             }
         }

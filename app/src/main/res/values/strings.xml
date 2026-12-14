@@ -411,6 +411,9 @@
     <string name="ai_tool_pack_settings">设置</string>
     <string name="ai_tool_pack_web">联网</string>
     <string name="ai_tool_pack_diagnostics">诊断</string>
+    <string name="ai_tool_pack_app_control">应用操作</string>
+    <string name="ai_tool_pack_plugin_authoring">插件编写</string>
+    <string name="ai_tool_pack_plugin_run">插件</string>
     <string name="ai_tool_class_meta">只看列表</string>
     <string name="ai_tool_class_read">读内容</string>
     <string name="ai_tool_class_write">改数据</string>

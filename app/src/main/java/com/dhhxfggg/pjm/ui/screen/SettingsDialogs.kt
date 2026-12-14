@@ -22,6 +22,7 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 @Composable
 internal fun BiliScanResultDialog(
@@ -51,8 +52,8 @@ internal fun BiliScanResultDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.dialog_msg_bili_found_count, items.size), style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(PjmSpacing.Small))
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small)) {
                 // 用 items(key = ...) 而非 items(count)：索引身份在列表变化时会让行状态错位，
                 // 也无法复用已组合的项。
                 items(items, key = { it.videoM4s.toString() }) { item ->
@@ -64,11 +65,11 @@ internal fun BiliScanResultDialog(
                                 .clickable {
                                     val index = selectedItems.indexOfFirst { it.videoM4s == item.videoM4s }
                                     if (index >= 0) selectedItems.removeAt(index) else selectedItems.add(item)
-                                }.padding(vertical = 4.dp),
+                                }.padding(vertical = PjmSpacing.Hair),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PjmCheckbox(checked = isSelected, onCheckedChange = null)
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(PjmSpacing.Small))
                         Column {
                             Text(item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             item.partName?.let {
@@ -111,8 +112,8 @@ internal fun BiliMergedResultDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.dialog_msg_bili_merged_found_count, items.size), style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(PjmSpacing.Small))
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small)) {
                 items(items, key = { it.uri.toString() }) { item ->
                     val isSelected = item.uri.toString() in selectedKeys
                     Row(
@@ -122,11 +123,11 @@ internal fun BiliMergedResultDialog(
                                 .clickable {
                                     val index = selectedItems.indexOfFirst { it.uri == item.uri }
                                     if (index >= 0) selectedItems.removeAt(index) else selectedItems.add(item)
-                                }.padding(vertical = 4.dp),
+                                }.padding(vertical = PjmSpacing.Hair),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PjmCheckbox(checked = isSelected, onCheckedChange = null)
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(PjmSpacing.Small))
                         Text(item.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }

@@ -27,6 +27,7 @@ import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsCategory
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /** 4. 操作：设为当前 / 启用停用 / 自检 / 删除 */
@@ -54,7 +55,7 @@ internal fun ActionsSection(
                     enabled = profile.enabled && profile.isComplete,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
             }
             ActionRow(
                 icon = iconPack.actionTestTube,
@@ -70,7 +71,7 @@ internal fun ActionsSection(
                 trailingSwitch = profile.enabled,
                 onSwitchChange = onToggleEnabled,
             )
-            PjmDivider(modifier = Modifier.padding(vertical = 6.dp))
+            PjmDivider(modifier = Modifier.padding(vertical = PjmSpacing.Tight))
             ActionRow(
                 icon = iconPack.actionDelete,
                 title = stringResource(R.string.ai_providers_delete),

@@ -218,7 +218,7 @@ private fun PendingThumb(
                 )
             else ->
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Hair),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {

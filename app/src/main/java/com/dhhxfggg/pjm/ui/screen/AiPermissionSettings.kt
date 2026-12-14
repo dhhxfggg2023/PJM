@@ -216,7 +216,7 @@ private fun PermissionRow(
             text = description,
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = PjmSpacing.Tight),
         )
         val index =
             when {

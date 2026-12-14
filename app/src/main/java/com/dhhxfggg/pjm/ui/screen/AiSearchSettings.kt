@@ -30,6 +30,7 @@ import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
 
@@ -215,7 +216,7 @@ private fun SearchKeyDialog(
             )
             // 「去哪拿 Key」：用户最卡的一步就是找这个页面
             provider?.let { p ->
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 TextActionButton(
                     text = stringResource(R.string.ai_search_get_key),
                     onClick = {

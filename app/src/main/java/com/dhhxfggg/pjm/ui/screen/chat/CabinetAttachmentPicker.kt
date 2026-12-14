@@ -284,7 +284,7 @@ private fun PickerTile(
                     modifier =
                         Modifier
                             .align(Alignment.TopEnd)
-                            .padding(4.dp)
+                            .padding(PjmSpacing.Hair)
                             .size(20.dp)
                             .clip(CircleShape)
                             .background(scheme.primary),

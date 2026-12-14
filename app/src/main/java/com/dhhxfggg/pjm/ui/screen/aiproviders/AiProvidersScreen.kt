@@ -26,6 +26,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiProvidersViewModel
 
@@ -217,7 +218,7 @@ private fun ProviderListPage(
                 // 添加入口放在列表**末尾**：配好一份之后，下一步通常就是再配一份，
                 // 手指正好停在这一带；而顶栏右侧的按钮在长列表滚到底时够不着。
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = PjmSpacing.Hair),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     // 独立浮在列表末尾，需要可见的控件外形才看得出是可点入口。

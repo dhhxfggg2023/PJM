@@ -670,16 +670,26 @@ tasks.register<SourceEncodingGuard>("checkSourceEncoding") {
 }
 
 /**
- * 设计令牌守卫（当前为**报告模式**）。
+ * 设计令牌守卫：**棘轮**（ratchet）。
  *
- * ### 为什么先只统计、不失败
- * 全应用 UI 现状：约 1091 处裸 dp 字面量、令牌引用 114 处，73 个文件里 49 个
- * 一处令牌都没用。直接开成阻塞会把门禁全线打红，然后就只剩「关掉它」这一条路 ——
- * 一个永远红的守卫等于没有守卫。
+ * ### 为什么是棘轮而不是一句「不许写裸 dp」
+ * 全应用 UI 现状：1164 处裸 dp 字面量、241 处令牌引用、150 个文件里 57 个
+ * 一处令牌都没用。直接开成「不许新增」会把门禁全线打红，
+ * 然后就只剩「关掉它」这一条路 —— 一个永远红的守卫等于没有守卫。
  *
- * 所以这一版只做两件事：给出**逐文件的量化账单**，以及一个随时可打开的闸门。
- * 迁移到「新增/改动的文件不再出现裸间距」之后，用 `-PdesignTokensBlocking=true`
- * 把它切成阻塞（CI 里固定打开）。
+ * 棘轮换一种问法：**不比基线更差**。基线存在 `design-tokens-baseline.txt`，
+ * 数字只许往下走：
+ *  - 新增的裸 dp 会让总数超过基线 → 门禁红，必须顺手令牌化掉；
+ *  - 迁移掉一部分之后用 `-PdesignTokensUpdateBaseline=true` 把基线降下来，
+ *    从此不许回升。
+ *
+ * 这比「只拦新文件」更结实：新文件当然不许写裸 dp，老文件改代码时
+ * 也不许在原有 61 处之上再加第 62 处。
+ *
+ * ### 为什么粒度是总数而不是逐文件
+ * 逐文件基线会在「删掉一个文件」「重命名」时整片失效，维护成本高到没人愿意更新，
+ * 于是下一次就会有人直接把守卫关掉。总数是稳定的：重构搬动代码不会改变它，
+ * 而任何真实的新增都会。
  *
  * ### 为什么只统计间距类，不统计内容尺寸
  * `widthIn(max = 300.dp)`、`heightIn(max = 220.dp)` 这类是**内容约束**，
@@ -695,6 +705,20 @@ abstract class DesignTokenGuard : DefaultTask() {
 
     @get:Input
     abstract val blocking: Property<Boolean>
+
+    /**
+     * 棘轮基线：数字只许往下走。文件不存在时视为「还没有基线」，只记账不拦。
+     *
+     * 用 [Internal] + 注册处的 `inputs.file(...).optional()` 而不是
+     * `@InputFile @Optional`：后者在文件缺失时仍会被 Gradle 在配置阶段
+     * 判定为「声明了却不存在」直接失败 —— 而「还没有基线」正是第一次的合法状态。
+     */
+    @get:Internal
+    abstract val baselineFile: RegularFileProperty
+
+    /** 把当前账单写成新基线（只在明确执行迁移后才有意义） */
+    @get:Input
+    abstract val updateBaseline: Property<Boolean>
 
     /** 令牌引用：出现任意一个就算这个文件接入了令牌体系 */
     private val tokenUse = Regex("""PjmSpacing\.|AppShapes\.|PjmIconSize\.|PjmStroke\.|PjmMotion\.|PjmTouchTarget\.""")
@@ -761,6 +785,47 @@ abstract class DesignTokenGuard : DefaultTask() {
         rows.take(5).forEach { logger.lifecycle("  偏移最大：${it.file}（dp=${it.dp} 令牌=${it.tokens}）") }
         logger.lifecycle("完整账单：${reportFile.absolutePath}")
 
+        val baseline = baselineFile.orNull?.asFile
+        if (updateBaseline.get()) {
+            // 基线文件放在源码树里而不是 build/：它是**契约**，要跟着提交走。
+            // 放进 build/ 会被 clean 清掉，棘轮就每次重建都回到「没有基线」，
+            // 于是永远拦不住任何东西。
+            val target = baseline ?: error("updateBaseline 需要先配置 baselineFile")
+            target.parentFile.mkdirs()
+            target.writeText(baselineContent(totalDp, totalTokens))
+            logger.lifecycle("设计令牌：基线已更新为 裸dp=$totalDp 令牌引用=$totalTokens（${target.absolutePath}）")
+            return
+        }
+
+        if (baseline == null || !baseline.isFile) {
+            logger.lifecycle("设计令牌：还没有基线（${baseline?.absolutePath ?: "未配置"}），本次只记账不拦截。")
+            logger.lifecycle("设计令牌：用 -PdesignTokensUpdateBaseline=true 生成基线后开始棘轮。")
+            return
+        }
+
+        val (baselineDp, baselineTokens) = readBaseline(baseline.readText())
+        // 棘轮只对**裸 dp 总数**扣闸：令牌引用数是随之上升的结果，
+        // 它不该被当成独立指标 —— 否则「把一个 16.dp 换成令牌」与
+        // 「把两处合并成一处」都能让一个数字变好，却没有一处真的接入了体系。
+        if (totalDp > baselineDp) {
+            val top = rows.take(5).joinToString("\n") { "  ${it.file}：dp=${it.dp}" }
+            throw GradleException(
+                "裸 dp 比基线多了 ${totalDp - baselineDp} 处（$baselineDp → $totalDp）。\n" +
+                    "新增的间距/圆角/图标尺寸请用 PjmSpacing、AppShapes、PjmIconSize、PjmStroke。\n" +
+                    "最需要处理的文件：\n$top\n" +
+                    "完整账单：${reportFile.absolutePath}\n" +
+                    "确实无法避免时（例如一次性新页面），迁移掉等量的旧裸 dp 后再提交；\n" +
+                    "调低基线用 -PdesignTokensUpdateBaseline=true。",
+            )
+        }
+        if (totalDp < baselineDp) {
+            logger.lifecycle(
+                "设计令牌：比基线少了 ${baselineDp - totalDp} 处（$baselineDp → $totalDp）。" +
+                    "用 -PdesignTokensUpdateBaseline=true 把基线降下来，从此不许回升。",
+            )
+        }
+        logger.lifecycle("设计令牌：棘轮通过（基线 $baselineDp，当前 $totalDp）")
+
         if (blocking.get() && untouched > 0) {
             throw GradleException(
                 "还有 $untouched 个 UI 文件一处令牌都没用（详见 ${reportFile.absolutePath}）。\n" +
@@ -768,13 +833,60 @@ abstract class DesignTokenGuard : DefaultTask() {
             )
         }
     }
+
+    /**
+     * 基线文件的内容。
+     *
+     * 带注释是刻意的：这个文件会被提交、会在 diff 里出现，
+     * 看到 `rawDp=1164` 的人必须能当场知道「这个数是什么意思、
+     * 为什么它只能变小」，否则下一次有人会让它变大而不是去改代码。
+     */
+    private fun baselineContent(
+        rawDp: Int,
+        tokens: Int,
+    ): String =
+        buildString {
+            appendLine("# 设计令牌棘轮基线 —— 裸 dp 只许变少，不许变多。")
+            appendLine("#")
+            appendLine("# 由 :app:checkDesignTokens -PdesignTokensUpdateBaseline=true 生成。")
+            appendLine("# 迁移掉一部分裸间距之后再跑一次，把这两个数字降下来并一起提交。")
+            appendLine("# 数字变大等于「这一批新增了裸间距」—— 请改代码，不要改这个文件。")
+            appendLine("rawDp=$rawDp")
+            appendLine("tokenRefs=$tokens")
+        }
+
+    /** 读基线；文件被改坏时当作「没有基线」，而不是让门禁以一个看不懂的异常挂掉 */
+    private fun readBaseline(text: String): Pair<Int, Int> {
+        fun value(key: String): Int =
+            text
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("$key=") }
+                ?.substringAfter("=")
+                ?.trim()
+                ?.toIntOrNull()
+                ?: 0
+        return value("rawDp") to value("tokenRefs")
+    }
 }
 
 tasks.register<DesignTokenGuard>("checkDesignTokens") {
     group = "verification"
-    description = "设计令牌账单：统计 UI 层的裸 dp 与令牌引用（默认只统计；-PdesignTokensBlocking=true 时阻塞）"
+    description = "设计令牌棘轮：裸 dp 不得比 design-tokens-baseline.txt 更多"
     uiSourceDir.set(layout.projectDirectory.dir("src/main/java/com/dhhxfggg/pjm/ui"))
     reportFile.set(layout.buildDirectory.file("reports/design-tokens.txt"))
+    // 基线跟着源码走：它是契约，不是构建产物。
+    baselineFile.set(layout.projectDirectory.file("design-tokens-baseline.txt"))
+    // 一律重跑：这个任务只走一遍源码树，一秒不到。
+    // 声明成「可省略的输入」在文件尚不存在时会让 Gradle 在配置阶段就失败，
+    // 而「还没有基线」是第一次的合法状态；缓存带来的那点收益不值得为它加分支。
+    outputs.upToDateWhen { false }
+    updateBaseline.set(
+        providers
+            .gradleProperty("designTokensUpdateBaseline")
+            .map { it.toBoolean() }
+            .orElse(false),
+    )
     blocking.set(
         providers
             .gradleProperty("designTokensBlocking")

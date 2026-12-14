@@ -388,6 +388,9 @@
     <string name="ai_tool_pack_settings">Settings</string>
     <string name="ai_tool_pack_web">Network</string>
     <string name="ai_tool_pack_diagnostics">Diagnostics</string>
+    <string name="ai_tool_pack_app_control">App actions</string>
+    <string name="ai_tool_pack_plugin_authoring">Plugin authoring</string>
+    <string name="ai_tool_pack_plugin_run">Plugins</string>
     <string name="ai_tool_class_meta">Listing only</string>
     <string name="ai_tool_class_read">Reads content</string>
     <string name="ai_tool_class_write">Writes data</string>

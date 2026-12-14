@@ -163,6 +163,26 @@ interface AiTool {
      */
     fun outboundPayload(args: Map<String, JsonElement>): String? = null
 
+    /**
+     * 审批卡上必须让用户亲眼看到、但塞不进参数摘要的要点。
+     *
+     * ### 为什么需要它
+     * 参数摘要（见 ChatApprovalCoordinator.target）只摊开「键=值」，且长值一律不上卡。
+     * 这对改名、改设置这类工具刚好够用 —— 看到 `path=x` 就知道要改什么。
+     *
+     * 但有一类工具，用户要批准的**不是参数，而是参数所声明的权力**：
+     * 安装一个插件时，真正决定要不要装的是「它能访问哪些主机、能不能用凭据」，
+     * 而那是 manifest 里的一个子结构，摘要里只会显示成 `manifest={...` 被截断的一行。
+     * 用户看不见权限清单就点「允许」，等于把「安装时是唯一一次审视机会」
+     * 这条设计前提直接作废。
+     *
+     * ### 约束
+     * 返回的是**给人看的短句**，每行一条。实现方必须自己把它压到一屏能读完的长度：
+     * 这里没有截断保护，因为截断一条权限说明正好会把「还包括」那部分掐掉。
+     * 默认空 —— 绝大多数工具不需要它。
+     */
+    fun approvalHighlights(args: Map<String, JsonElement>): List<String> = emptyList()
+
     companion object {
         /** 默认执行上限：够慢工具跑完，又不至于让一次卡死变成永久挂起 */
         const val DEFAULT_TOOL_TIMEOUT_MS = 120_000L

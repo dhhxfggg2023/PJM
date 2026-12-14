@@ -40,6 +40,7 @@ import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 /**
@@ -78,7 +79,7 @@ internal fun PersonaChip(
                 tint = scheme.onSurfaceVariant.copy(alpha = 0.75f),
                 modifier = Modifier.size(12.dp),
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(PjmSpacing.Hair))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
@@ -244,7 +245,7 @@ internal fun PersonaOptionRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(PjmSpacing.Tight))
         }
         if (selected) {
             Icon(
@@ -303,7 +304,7 @@ internal fun ChatSessionDialog(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
             ) {
                 items(sessions, key = { it.id }) { session ->
                     SessionRow(

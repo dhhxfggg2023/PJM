@@ -341,7 +341,7 @@ internal fun FileViewerScreen(
             // 索引与磁盘不一致：说明这个分类显示不全，给一条明确提示与重建入口（#234）
             if (indexOutOfSync) {
                 Surface(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Small),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 ) {
@@ -423,8 +423,8 @@ internal fun FileViewerScreen(
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(settings.gridSpanCount),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
+                        horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                         modifier =
                             Modifier
                                 .fillMaxSize()
@@ -536,7 +536,7 @@ internal fun FileViewerScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                         modifier =
                             Modifier
                                 .fillMaxSize()

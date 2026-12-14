@@ -21,6 +21,7 @@ import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 提议卡：工具执行前问用户一次。
@@ -63,22 +64,36 @@ internal fun ApprovalCard(
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSecondaryContainer,
             )
-            Spacer(Modifier.padding(top = 6.dp))
+            Spacer(Modifier.padding(top = PjmSpacing.Tight))
             Text(
                 text = request.description,
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSecondaryContainer,
             )
-            Spacer(Modifier.padding(top = 4.dp))
+            Spacer(Modifier.padding(top = PjmSpacing.Hair))
             Text(
                 text = request.impact,
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSecondaryContainer.copy(alpha = 0.8f),
             )
-            Spacer(Modifier.padding(top = 12.dp))
+            // 要点清单：安装插件这类操作，用户要批准的不是参数而是**授权范围**，
+            // 而那份清单在参数摘要里只会被截成 "manifest={..." 一行。
+            // 放在 impact 之后、按钮之前：先说明可不可逆，再摊开具体范围，
+            // 让「允许」按钮永远是这张卡上最后被看到的东西。
+            if (request.highlights.isNotEmpty()) {
+                Spacer(Modifier.padding(top = PjmSpacing.Tight))
+                request.highlights.forEach { line ->
+                    Text(
+                        text = "· " + line,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSecondaryContainer,
+                    )
+                }
+            }
+            Spacer(Modifier.padding(top = PjmSpacing.Normal))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TonalActionButton(
@@ -86,13 +101,13 @@ internal fun ApprovalCard(
                     onClick = onApprove,
                 )
                 if (request.canRemember) {
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(PjmSpacing.Hair))
                     TextActionButton(
                         text = stringResource(R.string.chat_approval_allow_session),
                         onClick = onApproveForSession,
                     )
                 }
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(PjmSpacing.Hair))
                 TextActionButton(
                     text = stringResource(R.string.chat_approval_reject),
                     onClick = onReject,

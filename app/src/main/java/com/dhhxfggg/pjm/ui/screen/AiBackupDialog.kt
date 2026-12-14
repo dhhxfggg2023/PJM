@@ -17,6 +17,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 备份与恢复：记忆包、冷库、知识包。
@@ -66,7 +67,7 @@ internal fun BackupRestoreDialog(
                 text = stringResource(R.string.ai_backup_memory_count, memoryCount, archiveCount),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 6.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Tight),
             )
             SettingsButton(
                 icon = iconPack.actionOpen,
@@ -103,7 +104,7 @@ internal fun BackupRestoreDialog(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(PjmSpacing.Normal))
             Text(
                 text = stringResource(R.string.ai_backup_knowledge_group),
                 style = MaterialTheme.typography.labelMedium,
@@ -113,7 +114,7 @@ internal fun BackupRestoreDialog(
                 text = stringResource(R.string.ai_backup_knowledge_count, knowledgeCount),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 6.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Tight),
             )
             SettingsButton(
                 icon = iconPack.actionOpen,
@@ -129,7 +130,7 @@ internal fun BackupRestoreDialog(
             )
 
             if (busy) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 Text(
                     text = stringResource(R.string.ai_backup_busy),
                     style = MaterialTheme.typography.bodySmall,

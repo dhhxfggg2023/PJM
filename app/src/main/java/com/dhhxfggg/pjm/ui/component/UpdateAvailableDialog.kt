@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 点更新横幅之后弹出来的「有哪些新东西」。
@@ -81,7 +82,7 @@ fun UpdateAvailableDialog(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
             // 发布说明可以很长：限高 + 内部滚动，而不是把弹窗撑到屏幕外
             val notes =
                 update.releaseNotes.ifBlank { stringResource(R.string.msg_update_no_release_notes) }
@@ -101,7 +102,7 @@ fun UpdateAvailableDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
             // 说明「跳过」的范围：用户最担心的就是「点一次以后全没了」
             Text(
                 text = stringResource(R.string.msg_update_skip_scope),

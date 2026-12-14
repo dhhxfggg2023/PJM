@@ -17,6 +17,7 @@ import com.composables.icons.lucide.ShieldAlert
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 权限申请页：列出缺失的高危权限，并直接跳系统设置。
@@ -67,7 +68,7 @@ fun PermissionScreen(
                 shape = MaterialTheme.shapes.large,
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(PjmSpacing.Large),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(

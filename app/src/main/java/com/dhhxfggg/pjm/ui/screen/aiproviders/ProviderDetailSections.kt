@@ -45,6 +45,7 @@ import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
 import com.dhhxfggg.pjm.ui.screen.SettingsCategory
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
 // ---------------------------------------------------------------------------
@@ -110,7 +111,7 @@ internal fun ProviderDetailPage(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(top = 4.dp),
+                .padding(top = PjmSpacing.Hair),
     ) {
         BasicSection(
             profile = profile,
@@ -495,7 +496,7 @@ private fun CredentialSection(
                 tint = scheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp),
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(PjmSpacing.Normal))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.ai_label_api_key),
@@ -541,7 +542,7 @@ private fun CredentialSection(
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(19.dp),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(PjmSpacing.Normal))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.ai_label_balance),

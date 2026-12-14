@@ -14,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.CheckCheck
 import com.composables.icons.lucide.Download
@@ -28,6 +27,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
 
 /**
@@ -110,7 +110,7 @@ internal fun FileViewerTopBar(
                         }
                     },
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(PjmSpacing.Tight))
 
                 // 重命名只对「单选 + 非图片」出现：图片显示名固定是入库时间，改了也没意义。
                 // selectedFiles 会跨进程重建，而列表重新发流时会短暂为空；
@@ -121,7 +121,7 @@ internal fun FileViewerTopBar(
                         contentDescription = stringResource(R.string.action_rename),
                         onClick = { onRename(singleSelectedFile) },
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(PjmSpacing.Tight))
                 }
 
                 PjmIconButton(
@@ -129,7 +129,7 @@ internal fun FileViewerTopBar(
                     contentDescription = stringResource(R.string.action_share),
                     onClick = onShare,
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(PjmSpacing.Tight))
 
                 if (showExportAction) {
                     PjmIconButton(
@@ -137,7 +137,7 @@ internal fun FileViewerTopBar(
                         contentDescription = stringResource(R.string.action_export_to_gallery),
                         onClick = onExport,
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(PjmSpacing.Tight))
                 }
 
                 PjmIconButton(
@@ -155,7 +155,7 @@ internal fun FileViewerTopBar(
                         contentDescription = stringResource(R.string.size_filter_clear),
                         onClick = onClearSizeFilter,
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(PjmSpacing.Tight))
                 }
                 PjmIconButton(
                     icon = if (isGridView) Lucide.LayoutList else Lucide.LayoutGrid,

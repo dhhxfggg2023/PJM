@@ -32,6 +32,7 @@ import com.composables.icons.lucide.Maximize
 import com.composables.icons.lucide.Minimize
 import com.composables.icons.lucide.Rewind
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
@@ -243,7 +244,7 @@ fun VideoControlBar(
                 player?.seekTo(target)
                 progress.endScrub(target)
             },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal),
             activeColor = Color.White,
         )
         Row(

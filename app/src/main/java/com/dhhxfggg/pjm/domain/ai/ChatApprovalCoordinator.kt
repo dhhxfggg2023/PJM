@@ -54,6 +54,7 @@ internal class ChatApprovalCoordinator(
                     sessionId = sessionId,
                     canRemember = tool.actionClass.isSessionGrantable,
                     grantKey = sessionGrantKey(tool, call),
+                    highlights = highlights(tool, call),
                 )
             responder = deferred
             try {
@@ -77,6 +78,28 @@ internal class ChatApprovalCoordinator(
         responder?.complete(approved)
     }
 
+    /**
+     * 工具自己声明的要点清单。
+     *
+     * ### 为什么不让协调器去解析参数
+     * 「哪些参数是权限」只有工具自己知道。让协调器按参数名猜，就会重现
+     * 「按白名单取第一个参数」那种问题：猜错的时候不报错，只是卡片上少了一行。
+     *
+     * ### 为什么容许它抛异常
+     * 工具的实现是任意的，一张卡片不值得让整轮对话陪葬。
+     * 抛了就当作没有要点 —— 与「这个工具本来就没声明」同一条路径，
+     * 不会把用户卡在一个永远弹不出来的批准上。
+     */
+    private fun highlights(
+        tool: AiTool,
+        call: AiToolCall,
+    ): List<String> {
+        val args = runCatching { Json.parseToJsonElement(call.arguments).jsonObject.toMap() }.getOrNull() ?: return emptyList()
+        return runCatching { tool.approvalHighlights(args) }
+            .getOrDefault(emptyList())
+            .filter { it.isNotBlank() }
+    }
+
     fun describe(
         tool: AiTool,
         call: AiToolCall,
@@ -87,7 +110,7 @@ internal class ChatApprovalCoordinator(
                 AiActionClass.SETTINGS -> "AI 想修改一项设置"
                 AiActionClass.WRITE_CONTENT -> "AI 想改动你的数据"
                 AiActionClass.DELETE -> "AI 想删除文件"
-                AiActionClass.SYSTEM -> "AI 想执行一项系统级操作"
+                AiActionClass.SYSTEM -> "AI 想安装一个新能力"
                 AiActionClass.SEARCH -> "AI 想联网查询"
                 AiActionClass.DOWNLOAD -> "AI 想从网上下载文件"
                 AiActionClass.SEND_OUT -> "AI 想把内容发送到本机之外"
@@ -102,7 +125,7 @@ internal class ChatApprovalCoordinator(
             AiActionClass.SETTINGS -> "改错了可以再改回来"
             AiActionClass.WRITE_CONTENT -> "改动通常可以撤销，但要看具体操作"
             AiActionClass.DELETE -> "删除后无法恢复"
-            AiActionClass.SYSTEM -> "可能影响系统状态"
+            AiActionClass.SYSTEM -> "装上之后它能按上面列出的范围联网，直到你卸载它"
             AiActionClass.SEARCH -> "检索词会发到第三方"
             AiActionClass.DOWNLOAD -> "地址会发给对方，文件会占用手机存储"
             AiActionClass.SEND_OUT -> "内容会离开本机"

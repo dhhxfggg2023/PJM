@@ -3,7 +3,6 @@ package com.dhhxfggg.pjm.domain.sandbox
 import android.content.Context
 import androidx.core.content.edit
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import kotlinx.serialization.json.Json
 
 /**
  * 已安装插件的登记表。
@@ -31,12 +30,16 @@ internal class SandboxPluginStore(
             .filter { it.startsWith(PREFIX) }
             .mapNotNull { key ->
                 val raw = prefs.getString(key, null) ?: return@mapNotNull null
-                runCatching { Json.decodeFromString<SandboxPlugin>(raw) }
-                    .getOrElse {
-                        // 一条坏了不该让整个列表消失：用户会以为插件全没了
-                        PjmLogger.w("SandboxPluginStore", "插件条目解析失败：" + key, it)
+                when (val parsed = SandboxPluginCodec.decode(raw)) {
+                    is SandboxPluginCodec.Parsed.Ok -> parsed.plugin
+                    is SandboxPluginCodec.Parsed.Invalid -> {
+                        // 一条坏了不该让整个列表消失：用户会以为插件全没了。
+                        // 但也不能静默：坏条目的权限清单读不出来，留着它等于
+                        // 让一个「不知道能访问什么」的东西留在已装列表里。
+                        PjmLogger.w("SandboxPluginStore", "插件条目解析失败：" + key + "（" + parsed.problem + "）")
                         null
                     }
+                }
             }.sortedBy { it.name }
 
     fun find(id: String): SandboxPlugin? = installed().firstOrNull { it.id == id }
@@ -49,9 +52,7 @@ internal class SandboxPluginStore(
     fun install(plugin: SandboxPlugin): String? {
         val problems = plugin.validate()
         if (problems.isNotEmpty()) return problems.joinToString("；")
-        val encoded =
-            runCatching { Json.encodeToString(plugin) }
-                .getOrElse { return "插件无法序列化：" + it.message }
+        val encoded = SandboxPluginCodec.encode(plugin)
         prefs.edit { putString(PREFIX + plugin.id, encoded) }
         return null
     }

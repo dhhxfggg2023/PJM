@@ -3,6 +3,8 @@ package com.dhhxfggg.pjm.domain.ai.tool
 import android.content.Context
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.sandbox.SandboxCredentialStore
+import com.dhhxfggg.pjm.domain.sandbox.SandboxPlugin
+import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginCodec
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginRunner
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -92,6 +94,128 @@ class RunPluginTool
         }
     }
 
+/**
+ * 安装一个插件。
+ *
+ * ### 为什么 AI 能发起安装，却不能自己装上
+ * 能力清单里多一个 [RunPluginTool] 就多一条「把字节能发到某个第三方主机」的路，
+ * 而这正是用户装应用时最想审视的那类变化。所以写 manifest 交给 AI（它比人快、
+ * 也比人会写 JS），**批准权仍然在用户手上**：这个工具归 [AiActionClass.SYSTEM]，
+ * 那一档永远逐次确认、不给「本会话不再询问」，也不受「允许修改设置」影响。
+ *
+ * 于是完整链路是：AI 写 → 审批卡摊开权限清单 → 用户点一次 → 才能运行。
+ * 用户看到的主机列表与他批准之后脚本真正能访问的集合是同一份数据，
+ * 因为两边都从 [SandboxPlugin.normalizedAllowHosts] 取值。
+ *
+ * ### 为什么先自检再问人
+ * 一份自相矛盾的 manifest 不该占用用户一次注意力。校验放在执行阶段，
+ * 审批卡就可能先把一份坏的清单摆到用户面前 —— 他点了允许，然后才看到报错。
+ */
+@Singleton
+class InstallPluginTool
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+    ) : AiTool {
+        override val name: String = "install_plugin"
+
+        override val description: String =
+            "安装一个插件：提交 manifest JSON 文本，用户确认后即可用 run_plugin 调用。" +
+                "先用 get_plugin_spec 拿规范。重新提交同一个 id 会覆盖旧插件。"
+
+        override val actionClass: AiActionClass = AiActionClass.SYSTEM
+
+        override val parameters: String =
+            ToolParameters.objectSchema(
+                mapOf(
+                    "manifest" to prop(ToolParameters.Type.STRING, "完整 manifest JSON 文本，字段见 get_plugin_spec"),
+                ),
+                required = listOf("manifest"),
+            )
+
+        override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
+            val raw = args["manifest"]?.let { (it as? JsonPrimitive)?.content }?.trim().orEmpty()
+            if (raw.isEmpty()) return ToolEnvelope.Error(toolName = name, message = "缺少 manifest")
+
+            val plugin =
+                when (val parsed = parse(raw)) {
+                    is SandboxPluginCodec.Parsed.Invalid ->
+                        return ToolEnvelope.Error(toolName = name, message = "manifest 不合法：" + parsed.problem)
+                    is SandboxPluginCodec.Parsed.Ok -> parsed.plugin
+                }
+
+            val store = SandboxPluginStore(context)
+            val upgrading = store.find(plugin.id) != null
+            val failure = store.install(plugin)
+            if (failure != null) return ToolEnvelope.Error(toolName = name, message = "安装失败：$failure")
+
+            return ToolEnvelope.Ok(
+                toolName = name,
+                payload =
+                    buildJsonObject {
+                        put("id", JsonPrimitive(plugin.id))
+                        put("name", JsonPrimitive(plugin.name))
+                        put("upgraded", JsonPrimitive(upgrading))
+                        put(
+                            "allowHosts",
+                            buildJsonArray { plugin.normalizedAllowHosts().sorted().forEach { add(JsonPrimitive(it)) } },
+                        )
+                        put(
+                            "next",
+                            JsonPrimitive("安装完成，现在可以用 run_plugin 调用它；id=" + plugin.id),
+                        )
+                    },
+            )
+        }
+
+        /**
+         * 审批卡要点：把 manifest 里的**权限**翻成人话。
+         *
+         * 这里**不信任** manifest 能解析 —— 参数可能根本不是合法 JSON。
+         * 解析不了时明说「无法解析」，而不是显示一份空权限表：
+         * 空表的意思是「不访问网络」，与「我们看不懂」是两件完全不同的事，
+         * 混在一起会让用户在完全不知情的情况下批准。
+         */
+        override fun approvalHighlights(args: Map<String, JsonElement>): List<String> {
+            val raw = args["manifest"]?.let { (it as? JsonPrimitive)?.content }.orEmpty()
+            val plugin =
+                when (val parsed = parse(raw)) {
+                    is SandboxPluginCodec.Parsed.Invalid ->
+                        return listOf("manifest 有问题，不要批准：" + parsed.problem)
+                    is SandboxPluginCodec.Parsed.Ok -> parsed.plugin
+                }
+
+            val hosts = plugin.normalizedAllowHosts().sorted()
+            val creds = plugin.normalizedCredentialHosts().sorted()
+            val lines = mutableListOf<String>()
+            lines += "插件：" + plugin.name.ifBlank { plugin.id }
+            lines += "说明：" + plugin.description.ifBlank { "（没有写说明）" }
+            lines +=
+                if (hosts.isEmpty()) {
+                    "可访问：不访问网络"
+                } else {
+                    "可访问：" + hosts.joinToString("、")
+                }
+            lines +=
+                if (creds.isEmpty()) {
+                    "可使用凭据：无"
+                } else {
+                    "可使用凭据：" + creds.joinToString("、") + "（会带着已保存的登录信息请求这些站点）"
+                }
+            return lines
+        }
+
+        /**
+         * 解析 + 自检。
+         *
+         * 两个入口（执行与要点）都要这份结论，所以它只有这一份实现：
+         * 各写一份遍历逻辑，某天补一条规则就会只补在一处 ——
+         * 那时「能装上的」与「审批卡上显示的」就成两份事实了。
+         * 规则的真正所有者仍是 [SandboxPluginCodec]，这里不复制任何一条判断。
+         */
+        private fun parse(raw: String): SandboxPluginCodec.Parsed = SandboxPluginCodec.decode(raw)
+    }
+
 /** 列出已安装插件：AI 先用它发现能跑什么，再用 [RunPluginTool] 执行。 */
 @Singleton
 class ListPluginsTool
@@ -131,17 +255,24 @@ class ListPluginsTool
             )
     }
 
-/** 插件运行能力包 */
+/**
+ * 插件能力包：发现、安装、运行。
+ *
+ * 三个能力放同一个包，是因为它们共用同一个生命周期：
+ * 插件登记表被清掉时，这三条路一起失效。拆成两个包会让「装得上但跑不了」
+ * 这种半坏状态在装配层面合法化。
+ */
 @Singleton
 class PluginRunPack
     @Inject
     constructor(
         private val listTool: ListPluginsTool,
+        private val installTool: InstallPluginTool,
         private val runTool: RunPluginTool,
     ) : CapabilityPack {
         override val id: String = ID
 
-        override val tools: List<AiTool> = listOf(listTool, runTool)
+        override val tools: List<AiTool> = listOf(listTool, installTool, runTool)
 
         companion object {
             const val ID = "plugin_run"

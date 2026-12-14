@@ -205,7 +205,7 @@ fun AppBackupScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (result.apkCount > 0) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(PjmSpacing.Tight))
                     Text(
                         text = stringResource(R.string.app_backup_result_apks, result.apkCount),
                         style = MaterialTheme.typography.bodySmall,
@@ -213,7 +213,7 @@ fun AppBackupScreen(
                     )
                 }
                 if (result.failureCount > 0) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(PjmSpacing.Small))
                     Text(
                         text =
                             stringResource(
@@ -256,7 +256,7 @@ private fun AppBackupLoading() {
         verticalArrangement = Arrangement.Center,
     ) {
         PjmCircularProgress(size = 40.dp)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(PjmSpacing.Normal))
         Text(
             text = stringResource(R.string.app_backup_loading),
             style = MaterialTheme.typography.bodyMedium,
@@ -284,7 +284,7 @@ private fun AppBackupEmptyState(isSearchEmpty: Boolean) {
             style = MaterialTheme.typography.bodyMedium,
         )
         if (isSearchEmpty) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
             Text(
                 text = stringResource(R.string.app_backup_search_empty_hint),
                 style = MaterialTheme.typography.bodySmall,
@@ -326,7 +326,7 @@ private fun AppBackupRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (app.isSystem) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(PjmSpacing.Tight))
                     AppBackupTag(text = stringResource(R.string.app_backup_system_tag))
                 }
             }
@@ -353,7 +353,7 @@ private fun AppBackupRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(PjmSpacing.Small))
         PjmCheckbox(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
@@ -450,7 +450,7 @@ private fun AppBackupProgressDialog(progress: com.dhhxfggg.pjm.ui.viewmodel.AppB
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             // 进度条按字节走，应用序号按个走：两者都显示，用户才知道「还剩几个应用」
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PjmSpacing.Hair))
             Text(
                 text = String.format(Locale.US, "%d%%", (fraction * 100).toInt()),
                 style = MaterialTheme.typography.labelLarge,

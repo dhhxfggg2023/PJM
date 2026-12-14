@@ -115,7 +115,7 @@ internal fun DiscoverySettings(
                 // 选项按内容宽度居中排布，不用 weight(1f) 拉满宽度，避免又宽又挤。
                 options.chunked(2).forEach { row ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Hair),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
                         // 同一行两个选项宽度对半分：四个按钮大小一致，不会一宽一窄。
@@ -163,7 +163,7 @@ internal fun AppearanceSettings(
             SettingsOptionLabel(stringResource(R.string.settings_label_theme))
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf(
@@ -246,7 +246,7 @@ internal fun AppearanceSettings(
                 SettingsOptionLabel(stringResource(R.string.settings_label_cover_refresh))
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
                     listOf("daily" to R.string.cover_refresh_daily, "each" to R.string.cover_refresh_each).forEach { (key, labelRes) ->
                         PjmChip(

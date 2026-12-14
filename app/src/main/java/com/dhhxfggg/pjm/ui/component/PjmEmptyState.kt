@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 统一的空状态组件。
@@ -99,7 +100,7 @@ fun PjmEmptyState(
             )
 
             if (!description.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(PjmSpacing.Tight))
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,

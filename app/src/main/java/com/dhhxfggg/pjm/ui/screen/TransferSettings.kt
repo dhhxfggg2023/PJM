@@ -44,6 +44,7 @@ import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.TransferFailedItem
 import com.dhhxfggg.pjm.ui.viewmodel.TransferUiState
 import com.dhhxfggg.pjm.ui.viewmodel.TransferViewModel
@@ -81,7 +82,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 弱化档：右侧那行状态文字本身就在说「点这里能重新探测」，
@@ -132,7 +133,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
             SettingsCategory(title = stringResource(R.string.transfer_direction)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
                     RangeChip(stringResource(R.string.transfer_dir_push), mode == 0, Modifier.weight(1f)) { mode = 0 }
                     RangeChip(stringResource(R.string.transfer_dir_pull), mode == 1, Modifier.weight(1f)) { mode = 1 }
@@ -340,7 +341,7 @@ private fun ExportSection(
                     )
                 }
                 monthDays.chunked(3).forEach { rowDays ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight)) {
                         rowDays.forEach { day ->
                             val selected = day in state.selectedDates
                             Surface(
@@ -404,9 +405,9 @@ private fun ExportSection(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(PjmSpacing.Tight))
                     PjmLinearProgress(progress = percent, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(PjmSpacing.Tight))
                     Text(
                         stringResource(R.string.transfer_progress, t.done, t.total) +
                             " · " + FileUtils.formatFileSize(t.bytes) +
@@ -433,7 +434,7 @@ private fun ExportSection(
 
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
         ) {
             PrimaryActionButton(
                 text = stringResource(if (task?.active == true) R.string.transfer_in_progress else R.string.transfer_start_push),
@@ -469,10 +470,10 @@ private fun ExportSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
                 ) {
                     items(state.pushFailedItems, key = { it.entity?.relativePath ?: it.name }) { item ->
                         FailedFileRow(item)
@@ -519,7 +520,7 @@ private fun FailedFileRow(item: TransferFailedItem) {
                     Lucide.File,
                     null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(PjmSpacing.Normal),
                 )
             }
         }
@@ -597,8 +598,8 @@ private fun ImportSection(
             // 每个 chip 等宽铺满，两行就能放下全部分类，不再需要横向滚动。
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
                 maxItemsInEachRow = 4,
             ) {
                 categories.forEach { c ->
@@ -617,7 +618,7 @@ private fun ImportSection(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             )
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PagerArrowButton(
@@ -661,7 +662,7 @@ private fun ImportSection(
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
             ) {
                 PrimaryActionButton(
                     text = stringResource(if (state.importing) R.string.transfer_importing else R.string.transfer_import_to_phone),
@@ -711,7 +712,7 @@ private fun FolderRow(
                 RoundedCornerShape(6.dp),
             ),
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(PjmSpacing.Normal))
         Column(Modifier.weight(1f)) {
             // 分类与月份已在上面选好，行里只留「月-日」，省掉重复的分类名
             Text(

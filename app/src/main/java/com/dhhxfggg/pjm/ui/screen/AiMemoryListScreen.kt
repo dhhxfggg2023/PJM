@@ -112,7 +112,7 @@ internal fun AiMemoryListScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PjmTextField(
                     value = query,
@@ -123,7 +123,7 @@ internal fun AiMemoryListScreen(
                     singleLine = true,
                 )
                 if (!selectionMode) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(PjmSpacing.Small))
                     CompactActionButton(
                         text = stringResource(R.string.ai_memory_add_action),
                         icon = iconPack.actionPlus,
@@ -131,7 +131,7 @@ internal fun AiMemoryListScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             ) {
@@ -140,11 +140,11 @@ internal fun AiMemoryListScreen(
                         selected = filter == option,
                         onClick = { filter = option },
                         label = stringResource(option.labelRes()),
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier.padding(end = PjmSpacing.Small),
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(PjmSpacing.Tight))
             PjmSegmented(
                 options =
                     listOf(
@@ -198,7 +198,7 @@ internal fun AiMemoryListScreen(
                     text = stringResource(R.string.ai_memory_match_count, filtered.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Tight),
                 )
             }
         }
@@ -326,7 +326,7 @@ private fun MemoryCard(
                     onCheckedChange = { onToggleSelected() },
                     tone = CheckboxTone.Danger,
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(PjmSpacing.Small))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(

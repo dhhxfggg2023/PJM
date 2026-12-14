@@ -17,6 +17,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 选一个「后台任务用的模型」。
@@ -51,7 +52,7 @@ internal fun TaskModelPickerDialog(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Small),
             )
             if (choices.isEmpty()) {
                 Text(

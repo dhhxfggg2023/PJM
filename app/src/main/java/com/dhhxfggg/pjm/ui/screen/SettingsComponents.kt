@@ -65,7 +65,7 @@ internal fun SettingsCategory(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)),
         shape = AppShapes.card,
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
+        Column(modifier = Modifier.padding(PjmSpacing.Small)) {
             Text(
                 text = title,
                 // 与主页统一：分组标题用克制的次级标签（小号、中性色、加字距），

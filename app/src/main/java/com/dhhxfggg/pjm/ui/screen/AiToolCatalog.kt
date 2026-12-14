@@ -24,6 +24,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
 
 /**
@@ -77,7 +78,7 @@ internal fun ToolCatalogDialog(
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Small),
             )
             if (tools.isEmpty()) {
                 Text(
@@ -122,7 +123,7 @@ private fun ToolRowItem(
     policy: AgentPolicy,
     onToggle: (Boolean) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Tight)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = row.name,
@@ -130,7 +131,7 @@ private fun ToolRowItem(
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(PjmSpacing.Small))
             PjmSwitch(checked = !row.disabled, onCheckedChange = onToggle)
         }
         Text(
@@ -157,6 +158,11 @@ private fun packTitle(packId: String): String =
         "settings" -> stringResource(R.string.ai_tool_pack_settings)
         "web" -> stringResource(R.string.ai_tool_pack_web)
         "diagnostics" -> stringResource(R.string.ai_tool_pack_diagnostics)
+        "app_control" -> stringResource(R.string.ai_tool_pack_app_control)
+        "plugin_authoring" -> stringResource(R.string.ai_tool_pack_plugin_authoring)
+        "plugin_run" -> stringResource(R.string.ai_tool_pack_plugin_run)
+        // 认不出来就显示标识本身：它至少是真信息，编一个名字会误导，
+        // 而「这组是什么」正是用户打开这一页要问的问题。
         else -> packId
     }
 

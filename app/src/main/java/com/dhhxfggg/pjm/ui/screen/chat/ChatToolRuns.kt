@@ -30,6 +30,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
 
 /**
@@ -155,7 +156,7 @@ internal fun RoundProcessBlock(
                     tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.size(14.dp),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(PjmSpacing.Tight))
                 Text(
                     text = stringResource(R.string.chat_round_process, item.stepCount),
                     style = MaterialTheme.typography.labelSmall,
@@ -165,8 +166,8 @@ internal fun RoundProcessBlock(
             }
         }
         if (expanded) {
-            Spacer(Modifier.height(4.dp))
-            Column(modifier = Modifier.fillMaxWidth().padding(start = 8.dp)) {
+            Spacer(Modifier.height(PjmSpacing.Hair))
+            Column(modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.Small)) {
                 item.reasoning?.takeIf { it.isNotBlank() }?.let { text ->
                     ProcessStep(
                         label = stringResource(R.string.chat_round_step_reasoning),
@@ -233,7 +234,7 @@ private fun ProcessStep(
                         .fillMaxWidth()
                         .heightIn(max = 220.dp)
                         .verticalScroll(rememberScrollState())
-                        .padding(8.dp),
+                        .padding(PjmSpacing.Small),
             )
         }
     }

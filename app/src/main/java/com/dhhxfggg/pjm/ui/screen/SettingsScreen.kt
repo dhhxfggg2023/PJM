@@ -47,6 +47,7 @@ import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersNavState
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersScreen
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.RandomShareMode
 import com.dhhxfggg.pjm.ui.viewmodel.RepairOutcome
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
@@ -758,9 +759,9 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 Text(stringResource(R.string.dialog_msg_auth_steps), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 Text(
                     stringResource(R.string.dialog_msg_auth_restriction),
                     style = MaterialTheme.typography.bodySmall,
@@ -879,7 +880,7 @@ fun SettingsScreen(
                 Text(stringResource(R.string.dialog_msg_random_share), style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(16.dp))
                 Text(stringResource(R.string.label_random_mode), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = shareMode == RandomShareMode.PACKAGE_PJM,
@@ -892,7 +893,7 @@ fun SettingsScreen(
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                     ) { Text(stringResource(R.string.mode_random_direct)) }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(PjmSpacing.Tight))
                 Text(
                     text =
                         stringResource(
@@ -907,11 +908,11 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(stringResource(R.string.label_random_count), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 // 常用数量快捷选择：横向可滚动，避免 UI 缩放或窄屏时 chips 溢出挤压
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
                     listOf(5, 10, 20, 50).forEach { n ->
                         PjmChip(
@@ -921,7 +922,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(PjmSpacing.Normal))
                 // 数量输入
                 PjmTextField(
                     value = count.toString(),

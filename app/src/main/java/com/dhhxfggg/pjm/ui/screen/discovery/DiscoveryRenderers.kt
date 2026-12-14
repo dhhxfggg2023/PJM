@@ -250,7 +250,7 @@ internal fun DiscoveryAudioRenderer(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(PjmSpacing.Tight))
             Text(
                 text =
                     listOfNotNull(info?.artist, info?.album)
@@ -276,7 +276,7 @@ internal fun DiscoveryAudioRenderer(
 private fun DiscoveryAudioControls(player: ExoPlayer?) {
     // 轮询/拖动锁定逻辑和视频页共用一份，这里只管排布
     val progress = rememberPlayerProgress(player)
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Small)) {
         PlayerProgressBar(
             progress = progress.fraction,
             onScrub = { fraction -> progress.scrubTo((fraction * progress.durationMs).toLong()) },
@@ -288,7 +288,7 @@ private fun DiscoveryAudioControls(player: ExoPlayer?) {
             activeColor = Color.White,
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Small),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(formatPlaybackTime(progress.shownPositionMs), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)

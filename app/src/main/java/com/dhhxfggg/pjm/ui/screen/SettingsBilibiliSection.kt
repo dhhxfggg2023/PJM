@@ -32,6 +32,7 @@ import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetRose
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
@@ -76,10 +77,10 @@ internal fun SavedPasswordsDialog(
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Normal),
             )
             entries.forEach { entry ->
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Tight)) {
                     Text(
                         // 等宽字体：密码常含易混字符（l/1、O/0），比例字体下对不齐也看不清。
                         text = entry.password,
@@ -175,7 +176,7 @@ internal fun BilibiliSettings(
                         null,
                         tint = if (privilegedReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(PjmSpacing.Normal))
                     Column {
                         Text(
                             if (privilegedReady) {
@@ -318,9 +319,9 @@ internal fun BilibiliSettings(
         ) {
             Column {
                 Text(stringResource(R.string.dialog_label_steps), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(PjmSpacing.Hair))
                 Text(stringResource(R.string.dialog_msg_adb_steps), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(PjmSpacing.Normal))
                 Box(
                     modifier =
                         Modifier
@@ -328,7 +329,7 @@ internal fun BilibiliSettings(
                             .clip(
                                 MaterialTheme.shapes.medium,
                             ).background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(12.dp),
+                            .padding(PjmSpacing.Normal),
                 ) {
                     if (adbCommand.isEmpty()) {
                         // getStartCommand 返回空串：直接显示空白框会让用户以为「命令还没加载完」
@@ -348,7 +349,7 @@ internal fun BilibiliSettings(
                         Text(adbCommand, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 Text(
                     stringResource(R.string.dialog_msg_adb_multi_device_hint),
                     style = MaterialTheme.typography.labelSmall,

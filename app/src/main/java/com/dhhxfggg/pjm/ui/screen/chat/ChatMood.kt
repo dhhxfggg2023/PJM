@@ -24,6 +24,7 @@ import com.dhhxfggg.pjm.domain.ai.mood.MoodState
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 顶栏上的「心情」入口。
@@ -100,7 +101,7 @@ internal fun MoodDialog(
                     color = scheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             Text(
                 text = stringResource(R.string.chat_mood_tone, state.tone),
                 style = MaterialTheme.typography.bodyMedium,

@@ -99,7 +99,7 @@ internal fun ReasoningDialog(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSurface,
-                modifier = Modifier.padding(bottom = 4.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Hair),
             )
             Text(
                 text = stringResource(R.string.ai_providers_reasoning_hint),
@@ -387,12 +387,12 @@ internal fun ApiKeyDialog(
                     text = stringResource(R.string.ai_providers_key_set),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Tight),
                 )
             }
             // 「去哪拿 Key」：预设里带了链接就做成可点的 —— 用户最卡的一步就是找 Key。
             preset?.apiKeyUrl?.let { url ->
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(PjmSpacing.Small))
                 Row(
                     modifier =
                         Modifier
@@ -419,7 +419,7 @@ internal fun ApiKeyDialog(
                         tint = scheme.primary,
                         modifier = Modifier.size(16.dp),
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(PjmSpacing.Small))
                     Text(
                         text = stringResource(R.string.ai_providers_get_key),
                         style = MaterialTheme.typography.bodySmall,
@@ -460,7 +460,7 @@ internal fun TestResultDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (result.reply.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(PjmSpacing.Small))
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),

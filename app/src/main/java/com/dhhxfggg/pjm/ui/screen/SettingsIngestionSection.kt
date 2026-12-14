@@ -21,6 +21,7 @@ import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 
 // 入库设置页：扫描范围、大小过滤与自动整理规则。
@@ -38,7 +39,7 @@ internal fun IngestionSettings(
             SettingsOptionLabel(stringResource(R.string.settings_label_grid_columns))
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf(1, 2, 3, 4, 6).forEach { count ->
@@ -111,7 +112,7 @@ internal fun IngestionSettings(
             // 放进 onClick 这类普通 lambda 里编译期就会报错。
             val clearedMsg = stringResource(R.string.toast_saved_password_cleared)
             if (rememberPassword && savedCount > 0) {
-                Row(modifier = Modifier.padding(start = 12.dp)) {
+                Row(modifier = Modifier.padding(start = PjmSpacing.Normal)) {
                     TextActionButton(
                         text = stringResource(R.string.settings_view_saved_password),
                         onClick = { showPasswordList = true },

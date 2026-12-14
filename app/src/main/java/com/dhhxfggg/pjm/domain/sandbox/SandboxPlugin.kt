@@ -1,8 +1,5 @@
 package com.dhhxfggg.pjm.domain.sandbox
 
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-
 /**
  * 一个「学会的能力」的声明。
  *
@@ -15,7 +12,6 @@ import kotlinx.serialization.Serializable
  * 没声明的域名访问不了、没声明的凭据注入不了。这不是「默认允许 + 黑名单」，
  * 因为黑名单永远漏，而漏掉的恰好是还没被想到的那条路。
  */
-@Serializable
 data class SandboxPlugin(
     /** 稳定标识，重装同名插件视为升级 */
     val id: String,
@@ -29,10 +25,8 @@ data class SandboxPlugin(
      * 不接受通配符：`*.example.com` 这类写法一旦支持，
      * 就等于允许插件访问该域下任意子域，而用户审批时看到的是一行字。
      */
-    @SerialName("allow_hosts")
     val allowHosts: List<String> = emptyList(),
     /** 允许注入凭据的主机；必须是 [allowHosts] 的子集 */
-    @SerialName("credential_hosts")
     val credentialHosts: List<String> = emptyList(),
     /** JS 源码；约定导出一个 run(input) 函数作为入口 */
     val script: String,
@@ -50,40 +44,93 @@ data class SandboxPlugin(
         if (script.isBlank()) problems += "缺少脚本"
         if (description.isBlank()) problems += "缺少说明：用户靠它判断要不要装"
 
-        val normalizedHosts = allowHosts.map { it.trim().lowercase() }
+        // id 是 AI 之后调用它时唯一要复述的东西，也是登记表的键。
+        // 带空格/大写/标点的 id 会让「模型照着清单再念一遍」变成一个静默的失配。
+        if (id.isNotBlank() && !ID_PATTERN.matches(id)) {
+            problems += "id 只能用小写字母、数字、点、下划线与连字符（例如 net.example.bili），实际是 " + id
+        }
+        if (script.length > MAX_SCRIPT_CHARS) {
+            problems += "脚本过长（" + script.length + " 字符，上限 " + MAX_SCRIPT_CHARS + "）"
+        }
+
+        val normalizedHosts = allowHosts.map { normalizeHost(it) }
         if (normalizedHosts.any { it.isEmpty() }) problems += "allow_hosts 里有空项"
         if (normalizedHosts.any { it.contains('*') }) {
             problems += "allow_hosts 不支持通配符，请逐个列出主机"
         }
+        // 写成 URL 或带端口的条目**永远匹配不上**（匹配用的是 HttpUrl.host）。
+        // 不在装之前拦下来的话，插件会安静地变成「不访问网络」，
+        // 而用户在审批卡上以为自己批准了对那个站点的访问。
+        normalizedHosts.filter { it.isNotEmpty() && !isHostShaped(it) }.forEach { host ->
+            problems += "allow_hosts 里的 " + host + " 不是主机名：只写主机，不要带协议、路径或端口"
+        }
 
         // 凭据范围必须被访问白名单包住：否则声明了却永远取不到，是误导
-        val normalizedCreds = credentialHosts.map { it.trim().lowercase() }
+        val normalizedCreds = credentialHosts.map { normalizeHost(it) }
         normalizedCreds.filterNot { it in normalizedHosts }.forEach { host ->
             problems += "credential_hosts 里的 " + host + " 不在 allow_hosts 中"
         }
         return problems
     }
 
-    fun normalizedAllowHosts(): Set<String> = allowHosts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    fun normalizedAllowHosts(): Set<String> = allowHosts.map { normalizeHost(it) }.filter { it.isNotEmpty() }.toSet()
 
-    fun normalizedCredentialHosts(): Set<String> = credentialHosts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    fun normalizedCredentialHosts(): Set<String> = credentialHosts.map { normalizeHost(it) }.filter { it.isNotEmpty() }.toSet()
 
-    /**
-     * 给 AI 看的插件编写规范。
-     *
-     * 放在这里而不是工具里，是为了让规范和 [validate] 共享同一个所有者：
-     * 规则改了规范跟着改，不会出现「文档说可以、校验说不行」。
-     * 人不用读它 —— 它会被 get_plugin_spec 原样交给模型。
-     */
     companion object {
+        /** id 的字符集：小写、数字、点、下划线、连字符。别的地方按它做匹配与展示。 */
+        private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
+
+        /**
+         * manifest 文本上限。
+         *
+         * 这份文本由模型产出、原样进审批卡。没有上限时它会变成一个可以
+         * 撑爆界面、也能把上下文预算吃光的入口 —— 而一份 honest 的 manifest
+         * 本来就只有几 KB。
+         */
+        const val MAX_MANIFEST_CHARS = 64 * 1024
+
+        /** 脚本上限。与 manifest 上限分开：脚本是其中最大的一块，值得单独一个说法。 */
+        const val MAX_SCRIPT_CHARS = 48 * 1024
+
+        /**
+         * 主机名归一化：去空白、转小写、去掉尾部那个点。
+         *
+         * 尾点（`api.example.com.`）在 DNS 里表示绝对域名，与不带点时是同一个主机，
+         * 但字符串比较会把它们当成两个 —— 插件声明带点、请求不带点就永远匹配不上。
+         */
+        fun normalizeHost(raw: String): String = raw.trim().lowercase().removeSuffix(".")
+
+        /**
+         * 这一项像不像一个主机名。
+         *
+         * 只挡「显然不可能是主机」的形状：带协议、带路径、带端口、带空格。
+         * 不追求把主机名语法校完 —— 真正的裁决在运行期由
+         * [SandboxHttpPolicy] 用 OkHttp 解析出的 host 做精确匹配，
+         * 这里的目的只是别让用户批准一份永远不可能命中的清单。
+         */
+        private fun isHostShaped(host: String): Boolean {
+            if (host.contains('/') || host.contains(' ') || host.contains('@')) return false
+            // IPv6 字面量必须带方括号；带端口的条目用 : 区分（IPv6 已经在上一条被放过）
+            if (host.contains(':')) return host.startsWith("[") && host.endsWith("]")
+            return host.isNotEmpty()
+        }
+
+        /**
+         * 给 AI 看的插件编写规范。
+         *
+         * 放在这里而不是工具里，是为了让规范和 [validate] 共享同一个所有者：
+         * 规则改了规范跟着改，不会出现「文档说可以、校验说不行」。
+         * 人不用读它 —— 它会被 get_plugin_spec 原样交给模型。
+         */
         val AI_SPEC: String =
             """
-            插件是让 PJM 学会新能力的脚本，只要你写出 manifest，用户安装一次后你就能直接用。
+            插件是让 PJM 学会新能力的脚本。写好后用 install_plugin 提交 manifest，用户确认一次就装上了。
             字段：
-            - id：稳定标识，字符串，非空。同名再次安装视为升级。用反向域名式命名，如 net.example.bili。
+            - id：稳定标识，字符串，非空，只能用 [a-z0-9._-]，最长 64 字符，且必须小写字母或数字开头。同名再次安装视为升级。用反向域名式命名，如 net.example.bili。
             - name：给用户看的名字，非空。
             - description：一句话说清这个插件做什么，非空。用户靠这句话决定是否安装，必须诚实。
-            - allow_hosts：允许访问的主机数组，精确匹配，逐项列出，不支持通配符。
+            - allow_hosts：允许访问的主机数组，精确匹配，逐项列出，不支持通配符。只写主机名，不要带 https://、路径或端口。
             - credential_hosts：允许注入凭据的主机数组，必须是 allow_hosts 的子集；只列真正需要登录的域。
             - script：JS 源码字符串，必须定义 run(input) 函数，返回字符串。input 是 JSON 字符串参数。
             硬规则：
@@ -103,6 +150,8 @@ data class SandboxPlugin(
               "script": "function run(input) { var r = http.request('https://api.example.com/items'); if (!r.ok) return '失败:' + r.error; var d = JSON.parse(r.body); return '共 ' + d.items.length + ' 项'; }"
             }
             需要登录时，把主机同时写进 allow_hosts 与 credential_hosts，并在请求头里写Authorization: <pjm-credential>。
+            安装后：用 list_plugins 看已装了什么，用 run_plugin 调用（input 是 JSON 字符串）。
+            重新提交同一个 id 会覆盖旧插件；用户每次都会重新看到权限清单，所以不要指望偷偷扩权。
             """.trimIndent()
     }
 }

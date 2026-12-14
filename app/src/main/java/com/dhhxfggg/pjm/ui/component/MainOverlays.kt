@@ -62,6 +62,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.OperationTask
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
 import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
@@ -263,7 +264,7 @@ internal fun GlobalProgressOverlay(
                 } else {
                     PjmCircularProgress(progress = animatedProgress, size = 22.dp, strokeWidth = 3.dp)
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(PjmSpacing.Normal))
                 Text(
                     message,
                     style = MaterialTheme.typography.bodyMedium,
@@ -272,12 +273,12 @@ internal fun GlobalProgressOverlay(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(PjmSpacing.Small))
                 if (!isIndeterminate) {
                     Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                 }
                 if (onCancel != null) {
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(PjmSpacing.Hair))
                     // 核心新增：任务取消按钮 —— 进度条卡住时可随时中断
                     PjmIconButton(
                         icon = Lucide.X,
@@ -288,7 +289,7 @@ internal fun GlobalProgressOverlay(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             when {
                 isIndeterminate ->
                     // 不确定进度：无限循环线性条
@@ -465,10 +466,10 @@ internal fun DeleteOriginalConfirmDialog(
                 stringResource(R.string.dialog_msg_delete_original_count, uris.size),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
             ) {
                 // key 用 uri 字符串：列表重排/插入时让 Compose 认出同一个条目，
                 // 避免缩略图和状态跟着位置乱跳。

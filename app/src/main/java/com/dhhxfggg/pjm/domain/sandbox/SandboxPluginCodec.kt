@@ -1,0 +1,108 @@
+package com.dhhxfggg.pjm.domain.sandbox
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * 插件 manifest 的 JSON 编解码：安装时读的那份文本与登记表里存的那份是同一个格式。
+ *
+ * ### 为什么手写而不用 `@Serializable`
+ * 这个仓库没有引入 kotlinx 序列化编译器插件（见 `AiProviderCodec` / `AiPersonaCodec`
+ * 的说明：为几个字段加一层编译器插件不划算）。曾经 [SandboxPlugin] 上标着
+ * `@Serializable`，但因为没有插件，序列化器根本没被生成过 ——
+ * 表现是保存与读取都在运行期抛「Serializer not found」，
+ * 而单测只覆盖了 [SandboxPlugin.validate]，门禁全绿。
+ *
+ * 手写的第二个好处是**未知字段的处理可以逐字段决定**，而不是被插件一次性定死。
+ *
+ * ### 未知字段一律拒绝
+ * 反序列化时遇到不认识的键就整体失败。看起来更宽容的做法（忽略未知键）后果是：
+ * 模型把 `allow_hosts` 拼成 `allow_host` 时不会报错，插件静静地变成
+ * 「不访问网络」—— 用户在审批卡上看到的是一份不完整的权限清单，
+ * 而他以为那就是全部。拼错必须在**装的这一刻**炸掉。
+ */
+object SandboxPluginCodec {
+    sealed interface Parsed {
+        data class Ok(
+            val plugin: SandboxPlugin,
+        ) : Parsed
+
+        /** [problem] 是给人看的一句话；调用方直接展示即可 */
+        data class Invalid(
+            val problem: String,
+        ) : Parsed
+    }
+
+    /** 编码成一段 JSON 文本（登记表与 manifest 共用这一种形状） */
+    fun encode(plugin: SandboxPlugin): String =
+        buildJsonObject {
+            put("id", JsonPrimitive(plugin.id))
+            put("name", JsonPrimitive(plugin.name))
+            put("description", JsonPrimitive(plugin.description))
+            put("allow_hosts", JsonArray(plugin.allowHosts.map(::JsonPrimitive)))
+            put("credential_hosts", JsonArray(plugin.credentialHosts.map(::JsonPrimitive)))
+            put("script", JsonPrimitive(plugin.script))
+        }.toString()
+
+    /**
+     * 解码 + 自检。
+     *
+     * 解析成功还不够：形状对不代表声明自洽。装一个插件的代价全部集中在
+     * 用户点确认的那一次，所以这里把结构错误与语义错误合成同一份结论 ——
+     * 否则用户会先装上一个插件，再在运行期发现声明根本取不到。
+     */
+    fun decode(raw: String): Parsed {
+        val text = raw.trim()
+        if (text.isEmpty()) return Parsed.Invalid("manifest 是空的")
+        if (text.length > SandboxPlugin.MAX_MANIFEST_CHARS) {
+            return Parsed.Invalid("manifest 过长（" + text.length + " 字符，上限 " + SandboxPlugin.MAX_MANIFEST_CHARS + "）")
+        }
+        val obj =
+            runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+                ?: return Parsed.Invalid("manifest 必须是 JSON 对象")
+
+        val unknown =
+            obj.keys -
+                setOf("id", "name", "description", "allow_hosts", "credential_hosts", "script")
+        if (unknown.isNotEmpty()) {
+            return Parsed.Invalid("manifest 里有不认识的字段：" + unknown.sorted().joinToString("、") + "（字段名拼错了？）")
+        }
+
+        val plugin =
+            SandboxPlugin(
+                id = obj.string("id").orEmpty(),
+                name = obj.string("name").orEmpty(),
+                description = obj.string("description").orEmpty(),
+                allowHosts = obj.stringList("allow_hosts") ?: return Parsed.Invalid("allow_hosts 必须是字符串数组"),
+                credentialHosts = obj.stringList("credential_hosts") ?: return Parsed.Invalid("credential_hosts 必须是字符串数组"),
+                script = obj.string("script").orEmpty(),
+            )
+        val problems = plugin.validate()
+        if (problems.isNotEmpty()) return Parsed.Invalid(problems.joinToString("；"))
+        return Parsed.Ok(plugin)
+    }
+
+    /**
+     * 读一个字符串字段。
+     *
+     * 存在但不是字符串时返回 null 会被调用方当成「没写」，所以这里直接把
+     * 非字符串一律当成缺失处理 —— 后续的 [SandboxPlugin.validate] 会以
+     * 「缺少 X」报出来，比抛一个类型异常更好读。
+     */
+    private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    /** 读字符串数组：缺失按空数组；存在但不是字符串数组时返回 null（调用方必须报错） */
+    private fun JsonObject.stringList(key: String): List<String>? {
+        val element = this[key] ?: return emptyList()
+        val array = element as? JsonArray ?: return null
+        return array.map { item ->
+            val primitive = item as? JsonPrimitive ?: return null
+            if (!primitive.isString) return null
+            primitive.content
+        }
+    }
+}

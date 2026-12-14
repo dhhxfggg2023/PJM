@@ -39,6 +39,7 @@ import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
 import com.dhhxfggg.pjm.ui.viewmodel.InstalledApp
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
@@ -284,7 +285,7 @@ private fun StatusLine(
             tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             modifier = Modifier.size(14.dp),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(PjmSpacing.Small))
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
@@ -410,7 +411,7 @@ private fun TakeoverAppPickerDialog(
                 installed == null ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PjmCircularProgress(size = 18.dp, strokeWidth = 2.dp)
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(PjmSpacing.Normal))
                         Text(stringResource(R.string.takeover_picker_loading), style = MaterialTheme.typography.bodySmall)
                     }
 
@@ -427,7 +428,7 @@ private fun TakeoverAppPickerDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(PjmSpacing.Small))
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -450,7 +451,7 @@ private fun TakeoverAppPickerDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 PjmCheckbox(checked = checked, onCheckedChange = null)
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(PjmSpacing.Small))
                                 AppIcon(
                                     packageName = app.packageName,
                                     modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)),

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 弹窗正文区的高度上限（#184）。
@@ -109,7 +110,7 @@ fun PjmAeroDialog(
             Column(
                 modifier =
                     Modifier
-                        .padding(20.dp)
+                        .padding(PjmSpacing.Large)
                         .fillMaxWidth()
                         .heightIn(max = 620.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

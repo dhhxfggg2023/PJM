@@ -95,7 +95,7 @@ internal fun ChatInputBar(
                     // 这里只负责「输入卡与两侧、与底边之间」的留白：
                     // 左右 12dp 与官方客户端的输入卡一致，比正文卡片的 16dp 略窄 ——
                     // 输入区贴着屏幕边缘时会显得比内容还宽，视觉上「浮在外面」。
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = PjmSpacing.Normal)
                     .padding(top = PjmSpacing.Hair, bottom = PjmSpacing.CardGap),
             enabled = inputEnabled,
             busy = busy,

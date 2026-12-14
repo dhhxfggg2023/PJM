@@ -145,7 +145,7 @@ internal fun AiKnowledgeListScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PjmTextField(
                     value = query,
@@ -156,7 +156,7 @@ internal fun AiKnowledgeListScreen(
                     singleLine = true,
                 )
                 if (!selectionMode) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(PjmSpacing.Small))
                     CompactActionButton(
                         text = stringResource(R.string.ai_knowledge_import_button),
                         icon = iconPack.actionImport,
@@ -165,7 +165,7 @@ internal fun AiKnowledgeListScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             ) {
@@ -174,11 +174,11 @@ internal fun AiKnowledgeListScreen(
                         selected = filter == option,
                         onClick = { filter = option },
                         label = stringResource(option.labelRes()),
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier.padding(end = PjmSpacing.Small),
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(PjmSpacing.Tight))
             PjmSegmented(
                 options =
                     listOf(
@@ -237,7 +237,7 @@ internal fun AiKnowledgeListScreen(
                         },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Tight),
                 )
             }
             KnowledgeImportStatus(busy = state.knowledgeImportBusy, result = state.knowledgeImportResult)
@@ -304,7 +304,7 @@ internal fun AiKnowledgeListScreen(
                     text = stringResource(R.string.ai_knowledge_import_menu_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = PjmSpacing.Small),
                 )
                 SettingsButton(
                     icon = iconPack.fileDoc,
@@ -428,7 +428,7 @@ private fun KnowledgeCard(
                     onCheckedChange = { onToggleSelected() },
                     tone = CheckboxTone.Danger,
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(PjmSpacing.Small))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -515,7 +515,7 @@ private fun KnowledgePasteDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(PjmSpacing.Small))
             PjmTextField(
                 value = body,
                 onValueChange = { body = it },
@@ -598,7 +598,7 @@ private fun KnowledgeImportStatus(
         text = text,
         style = MaterialTheme.typography.bodySmall,
         color = if (result is KnowledgeImportOutcome.Failure) scheme.error else scheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 6.dp),
+        modifier = Modifier.padding(top = PjmSpacing.Tight),
     )
 }
 

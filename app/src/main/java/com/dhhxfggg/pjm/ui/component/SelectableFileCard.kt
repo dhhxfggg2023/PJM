@@ -25,6 +25,7 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.fileIconForExtension
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 
@@ -123,7 +124,7 @@ fun SelectableFileCard(
                         modifier =
                             Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(8.dp)
+                                .padding(PjmSpacing.Small)
                                 .size(24.dp)
                                 .background(MaterialTheme.colorScheme.primary, CircleShape),
                         contentAlignment = Alignment.Center,
@@ -144,7 +145,7 @@ fun SelectableFileCard(
                 Row(
                     modifier =
                         Modifier
-                            .padding(12.dp)
+                            .padding(PjmSpacing.Normal)
                             .align(Alignment.CenterStart),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -203,7 +204,7 @@ fun SelectableFileCard(
                         modifier =
                             Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(8.dp)
+                                .padding(PjmSpacing.Small)
                                 .size(24.dp)
                                 .background(MaterialTheme.colorScheme.primary, CircleShape),
                         contentAlignment = Alignment.Center,

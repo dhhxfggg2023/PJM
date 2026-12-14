@@ -269,7 +269,7 @@ private fun AudioAttachment(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp)
+                            .padding(top = PjmSpacing.Tight)
                             .height(3.dp)
                             .clip(CircleShape)
                             .background(scheme.onSurface.copy(alpha = 0.15f)),
@@ -295,7 +295,7 @@ private fun AudioAttachment(
                         },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = chatSp(11f)),
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Hair),
                 )
             }
             PjmIconButton(
