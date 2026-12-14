@@ -239,7 +239,7 @@ private fun PendingThumb(
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier.padding(top = PjmSpacing.Micro),
                     )
                 }
         }

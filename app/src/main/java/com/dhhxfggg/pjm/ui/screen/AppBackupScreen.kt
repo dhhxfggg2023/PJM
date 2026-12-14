@@ -138,7 +138,7 @@ fun AppBackupScreen(
                         searchText = it
                         viewModel.onQueryChange(it)
                     },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair),
                     placeholder = stringResource(R.string.app_backup_search_hint),
                     leadingIcon = { Icon(Lucide.Search, null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
@@ -166,7 +166,7 @@ fun AppBackupScreen(
                 isLoading -> AppBackupLoading()
                 filtered.isEmpty() -> AppBackupEmptyState(isSearchEmpty = query.isNotEmpty())
                 else ->
-                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = PjmSpacing.Hair)) {
                         items(filtered, key = { it.packageName }) { app ->
                             AppBackupRow(
                                 app = app,
@@ -175,7 +175,7 @@ fun AppBackupScreen(
                                 onToggle = { viewModel.toggleSelection(app.packageName) },
                             )
                         }
-                        item(key = "app_backup_bottom_spacer") { Spacer(Modifier.height(12.dp)) }
+                        item(key = "app_backup_bottom_spacer") { Spacer(Modifier.height(PjmSpacing.Normal)) }
                     }
             }
         }
@@ -236,7 +236,7 @@ private fun AppBackupBottomBar(
     onBackup: () -> Unit,
 ) {
     Surface(color = Color.Transparent) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact)) {
             // 页面的唯一主操作（开始备份），走主操作档；禁用态由统一组件按 enabled 处理。
             PrimaryActionButton(
                 text = stringResource(R.string.app_backup_action_backup, selectedCount),
@@ -278,7 +278,7 @@ private fun AppBackupEmptyState(isSearchEmpty: Boolean) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.size(40.dp),
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(PjmSpacing.Compact))
         Text(
             text = stringResource(if (isSearchEmpty) R.string.app_backup_search_empty else R.string.app_backup_empty),
             style = MaterialTheme.typography.bodyMedium,
@@ -310,11 +310,11 @@ private fun AppBackupRow(
                     enabled = enabled,
                     role = Role.Checkbox,
                     onValueChange = { onToggle() },
-                ).padding(horizontal = 16.dp, vertical = 10.dp),
+                ).padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AppIconBox(packageName = app.packageName)
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(PjmSpacing.Roomy))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -330,7 +330,7 @@ private fun AppBackupRow(
                     AppBackupTag(text = stringResource(R.string.app_backup_system_tag))
                 }
             }
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(PjmSpacing.Micro))
             Text(
                 text = app.packageName,
                 style = MaterialTheme.typography.bodySmall,
@@ -373,7 +373,7 @@ private fun AppBackupTag(text: String) {
             Modifier
                 .clip(RoundedCornerShape(6.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                .padding(horizontal = 6.dp, vertical = 1.dp),
+                .padding(horizontal = PjmSpacing.Tight, vertical = 1.dp),
     )
 }
 
@@ -436,7 +436,7 @@ private fun AppBackupProgressDialog(progress: com.dhhxfggg.pjm.ui.viewmodel.AppB
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             PjmLinearProgress(progress = fraction, modifier = Modifier.fillMaxWidth(), height = 6.dp)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             Text(
                 text =
                     stringResource(

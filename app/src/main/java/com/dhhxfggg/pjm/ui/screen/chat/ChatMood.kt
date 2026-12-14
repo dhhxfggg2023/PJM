@@ -87,14 +87,14 @@ internal fun MoodDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(PjmSpacing.Roomy))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = state.label,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(PjmSpacing.Compact))
                 Text(
                     text = stringResource(R.string.chat_mood_confidence, (state.confidence * 100).toInt()),
                     style = MaterialTheme.typography.labelMedium,
@@ -106,7 +106,7 @@ internal fun MoodDialog(
                 text = stringResource(R.string.chat_mood_tone, state.tone),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             Text(
                 text = stringResource(R.string.chat_mood_ttl),
                 style = MaterialTheme.typography.labelSmall,

@@ -44,7 +44,7 @@ internal fun ActionsSection(
     val scheme = MaterialTheme.colorScheme
     val iconPack = rememberIconPack()
     SettingsCategory(title = stringResource(R.string.ai_providers_section_actions)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro)) {
             // 「设为当前」：已经是当前时不给入口 —— 点了什么都不会变的按钮
             // 比没有按钮更让人困惑。
             if (!isActive) {
@@ -108,7 +108,7 @@ private fun ActionRow(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(enabled = enabled && trailingSwitch == null, onClick = onClick)
-                .padding(vertical = 12.dp, horizontal = 4.dp),
+                .padding(vertical = PjmSpacing.Normal, horizontal = PjmSpacing.Hair),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(

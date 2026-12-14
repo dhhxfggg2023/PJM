@@ -230,7 +230,7 @@ private fun BasicSection(
 ) {
     val iconPack = rememberIconPack()
     SettingsCategory(title = stringResource(R.string.ai_providers_section_basic)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro)) {
             // 名字与地址都用**本地状态 + 手动提交**：
             // 每敲一个字符就写一次 DataStore，输入法联想时会把光标顶掉。
             var name by remember(profile.id, profile.name) { mutableStateOf(profile.name) }
@@ -251,7 +251,7 @@ private fun BasicSection(
                     }
                 },
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             PjmTextField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
@@ -329,7 +329,7 @@ private fun ModelsSection(
     val hiddenCount = (profile.models.size - 1).coerceAtLeast(0)
 
     SettingsCategory(title = stringResource(R.string.ai_providers_section_models)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text =
@@ -408,7 +408,7 @@ private fun ModelsSection(
                             ),
                         icon = if (showAllModels) iconPack.actionChevronDown else iconPack.actionChevron,
                         onClick = { showAllModels = !showAllModels },
-                        modifier = Modifier.padding(start = 2.dp),
+                        modifier = Modifier.padding(start = PjmSpacing.Micro),
                     )
                     if (showAllModels) {
                         profile.models
@@ -432,14 +432,14 @@ private fun ModelsSection(
                     text = stringResource(R.string.ai_providers_reasoning_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(start = PjmSpacing.Hair, end = PjmSpacing.Hair, top = PjmSpacing.Tight, bottom = PjmSpacing.Hair),
                 )
                 if (profile.models.any { isEmbeddingModelId(it.id) }) {
                     Text(
                         text = stringResource(R.string.ai_providers_embedding_hint),
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(start = PjmSpacing.Hair, end = PjmSpacing.Hair, bottom = PjmSpacing.Hair),
                     )
                 }
             } else if (!isDetecting) {
@@ -450,7 +450,7 @@ private fun ModelsSection(
                     text = detectFailureHint(detectFailure),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(start = PjmSpacing.Hair, end = PjmSpacing.Hair, top = PjmSpacing.Hair, bottom = PjmSpacing.Hair),
                 )
                 // 手动输入模型名。列表为空时它**是唯一出路**：
                 // 「自定义」预设没有出厂模型，网关又不给 /models 的话，
@@ -459,7 +459,7 @@ private fun ModelsSection(
                     text = stringResource(R.string.ai_providers_add_model_manual),
                     icon = iconPack.actionPlus,
                     onClick = onAddManualModel,
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Micro),
                 )
             }
         }
@@ -487,7 +487,7 @@ private fun CredentialSection(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onEditKey)
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                    .padding(horizontal = PjmSpacing.Normal, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -533,7 +533,7 @@ private fun CredentialSection(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = hasKey && !balanceLoading, onClick = onRefreshBalance)
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                        .padding(horizontal = PjmSpacing.Normal, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(

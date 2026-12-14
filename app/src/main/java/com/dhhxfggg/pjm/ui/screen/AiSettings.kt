@@ -15,7 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
@@ -23,6 +22,7 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
 
@@ -171,7 +171,7 @@ internal fun AiSettings(
             )
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(PjmSpacing.Panel))
         SettingsBottomSpacer()
     }
 

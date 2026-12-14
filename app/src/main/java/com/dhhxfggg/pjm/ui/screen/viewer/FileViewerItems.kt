@@ -9,11 +9,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.ui.component.FileCard
 import com.dhhxfggg.pjm.ui.component.SelectableFileCard
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**
  * 资源柜列表/网格里的单个条目。
@@ -31,7 +31,7 @@ internal fun DateHeader(date: String) {
         text = date,
         modifier =
             Modifier
-                .padding(vertical = 12.dp, horizontal = 4.dp)
+                .padding(vertical = PjmSpacing.Normal, horizontal = PjmSpacing.Hair)
                 .fillMaxWidth(),
         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),

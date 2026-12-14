@@ -187,7 +187,7 @@ private fun VideoAttachment(
                     text = formatClock(item.durationMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Tight, vertical = PjmSpacing.Micro),
                 )
             }
         }

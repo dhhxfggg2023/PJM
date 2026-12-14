@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingOutcome
@@ -95,7 +94,7 @@ internal fun EmbeddingServiceDialog(
                 text = stringResource(R.string.ai_embedding_service_dialog_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 10.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Compact),
             )
             PjmTextField(
                 value = baseUrl,
@@ -107,7 +106,7 @@ internal fun EmbeddingServiceDialog(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             PjmTextField(
                 value = modelId,
                 onValueChange = { modelId = it },
@@ -258,7 +257,7 @@ internal fun EmbeddingKeyDialog(
                 text = stringResource(R.string.ai_embedding_key_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 10.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Compact),
             )
             PjmTextField(
                 value = key,

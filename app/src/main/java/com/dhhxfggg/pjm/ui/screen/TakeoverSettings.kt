@@ -81,7 +81,7 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact),
             )
         }
 
@@ -98,7 +98,7 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
                     text = stringResource(R.string.takeover_switch_off_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact),
                 )
             }
         }
@@ -117,7 +117,7 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
                     text = stringResource(R.string.takeover_empty_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact),
                 )
             } else {
                 managedApps.forEach { app ->
@@ -202,13 +202,13 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
                         },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (running) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
                 )
                 Text(
                     text = stringResource(R.string.takeover_status_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
                 )
                 if (!backgroundExempt) {
                     SettingsButton(
@@ -276,7 +276,7 @@ private fun StatusLine(
     ok: Boolean,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -310,14 +310,14 @@ private fun ManagedAppRow(
                 .fillMaxWidth()
                 // 总开关关掉后这些应用不再被接管，整行置灰提示状态
                 .alpha(if (active) 1f else 0.38f)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AppIcon(
             packageName = app.packageName,
             modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)),
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(PjmSpacing.Roomy))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = app.displayName,
@@ -353,11 +353,11 @@ private fun FailureLine(
     color: Color,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Small),
         verticalAlignment = Alignment.Top,
     ) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(PjmSpacing.Compact))
         Text(text = text, style = MaterialTheme.typography.bodySmall, color = color)
     }
 }
@@ -431,7 +431,7 @@ private fun TakeoverAppPickerDialog(
                     Spacer(Modifier.height(PjmSpacing.Small))
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(PjmSpacing.Micro),
                     ) {
                         items(available, key = { it.packageName }) { app ->
                             val checked = app.packageName in selected
@@ -447,7 +447,7 @@ private fun TakeoverAppPickerDialog(
                                                 } else {
                                                     selected + app.packageName
                                                 }
-                                        }.padding(vertical = 6.dp, horizontal = 4.dp),
+                                        }.padding(vertical = PjmSpacing.Tight, horizontal = PjmSpacing.Hair),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 PjmCheckbox(checked = checked, onCheckedChange = null)
@@ -456,7 +456,7 @@ private fun TakeoverAppPickerDialog(
                                     packageName = app.packageName,
                                     modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)),
                                 )
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.width(PjmSpacing.Compact))
                                 Text(
                                     text = app.label,
                                     style = MaterialTheme.typography.bodyMedium,

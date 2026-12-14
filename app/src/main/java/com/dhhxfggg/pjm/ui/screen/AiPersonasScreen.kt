@@ -149,7 +149,7 @@ private fun PersonaListPage(
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (personas.isEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(PjmSpacing.ScreenGutter)) {
                 PjmEmptyState(
                     icon = iconPack.persona,
                     title = stringResource(R.string.ai_personas_empty_title),
@@ -164,8 +164,8 @@ private fun PersonaListPage(
         }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
+            verticalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
         ) {
             items(personas, key = { it.id }) { persona ->
                 PersonaCard(
@@ -226,7 +226,7 @@ private fun PersonaCard(
             ),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 13.dp, bottom = 13.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.Roomy, end = PjmSpacing.Small, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PersonaIconBox(isDefault)
@@ -324,7 +324,7 @@ private fun PersonaBadge(text: String) {
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onPrimaryContainer,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = PjmSpacing.Micro),
         )
     }
 }
@@ -375,7 +375,7 @@ private fun PersonaDetailPage(
     ) {
         // ---- 名字与内容 ----
         SettingsCategory(title = stringResource(R.string.ai_personas_section_body)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.CardPadding, vertical = 4.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.CardPadding, vertical = PjmSpacing.Hair)) {
                 PjmTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -384,7 +384,7 @@ private fun PersonaDetailPage(
                     supportingText = stringResource(R.string.ai_personas_desc_name),
                     singleLine = true,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(PjmSpacing.Compact))
                 PjmTextField(
                     value = body,
                     onValueChange = { body = it },
@@ -410,7 +410,7 @@ private fun PersonaDetailPage(
 
         // ---- 状态与操作 ----
         SettingsCategory(title = stringResource(R.string.ai_personas_section_actions)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro)) {
                 Text(
                     text =
                         if (isDefault) {
@@ -420,7 +420,7 @@ private fun PersonaDetailPage(
                         },
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(start = PjmSpacing.Hair, end = PjmSpacing.Hair, top = PjmSpacing.Small, bottom = PjmSpacing.Hair),
                 )
                 if (!isDefault) {
                     // 次操作而不是主操作：这一页的主操作是上面的「保存」，
@@ -447,7 +447,7 @@ private fun PersonaDetailPage(
                         text = stringResource(R.string.ai_personas_delete_last_hint),
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+                        modifier = Modifier.padding(start = PjmSpacing.Hair, bottom = PjmSpacing.Small),
                     )
                 }
             }

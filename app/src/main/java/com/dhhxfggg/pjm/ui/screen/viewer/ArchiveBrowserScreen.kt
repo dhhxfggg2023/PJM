@@ -264,7 +264,7 @@ private fun ArchiveListScaffold(
                 needPassword -> {
                     // 加密包：只在这里索取密码，不在进入时预先弹窗
                     Column(
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        modifier = Modifier.align(Alignment.Center).padding(PjmSpacing.Panel),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
@@ -334,7 +334,7 @@ private fun ArchiveEntryRow(
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Roomy),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val icon =
@@ -354,7 +354,7 @@ private fun ArchiveEntryRow(
                 },
             modifier = Modifier.size(24.dp),
         )
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(PjmSpacing.ScreenGutter))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = row.name,
@@ -407,7 +407,7 @@ private fun ArchiveEntryPasswordPrompt(
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(24.dp),
+                    .padding(PjmSpacing.Panel),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -501,7 +501,7 @@ private fun ArchiveEntryPreview(
         when {
             target.unsupported ->
                 Column(
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    modifier = Modifier.align(Alignment.Center).padding(PjmSpacing.Panel),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(

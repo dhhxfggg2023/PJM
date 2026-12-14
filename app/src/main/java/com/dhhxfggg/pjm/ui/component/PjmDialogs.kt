@@ -116,7 +116,7 @@ fun PjmAeroDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (icon != null) {
-                    Box(modifier = Modifier.padding(bottom = 16.dp)) { icon() }
+                    Box(modifier = Modifier.padding(bottom = PjmSpacing.ScreenGutter)) { icon() }
                 }
 
                 if (title != null) {
@@ -125,7 +125,7 @@ fun PjmAeroDialog(
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(bottom = 16.dp),
+                        modifier = Modifier.padding(bottom = PjmSpacing.ScreenGutter),
                     )
                 }
 
@@ -148,12 +148,12 @@ fun PjmAeroDialog(
                     }
                 }
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(PjmSpacing.Panel))
 
                 // 按钮纵向全宽排列：缩放后横向并排的按钮容易挤压换行，纵向可避免
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
                 ) {
                     // 「始终允许」这类增强动作排在确认之前：
                     // 最轻的「这一次」在最下方（靠近拇指、最易点），

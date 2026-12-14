@@ -85,7 +85,7 @@ internal fun ProviderCard(
             ),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 13.dp, bottom = 13.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.Roomy, end = PjmSpacing.Small, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProviderIconBox(profile)
@@ -283,7 +283,7 @@ private fun Badge(
             Modifier
                 .clip(RoundedCornerShape(5.dp))
                 .background(color.copy(alpha = 0.14f))
-                .padding(horizontal = 6.dp, vertical = 1.dp),
+                .padding(horizontal = PjmSpacing.Tight, vertical = 1.dp),
     )
 }
 
@@ -338,7 +338,7 @@ internal fun ModelRow(
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (selected) scheme.primary.copy(alpha = 0.08f) else Color.Transparent)
                 .clickable(enabled = !selected, onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 9.dp),
+                .padding(horizontal = PjmSpacing.Small, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -412,7 +412,7 @@ internal fun ModelRow(
                             scheme.surfaceVariant.copy(alpha = 0.6f)
                         },
                     ).clickable(onClick = onReasoning)
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                    .padding(horizontal = 9.dp, vertical = PjmSpacing.Hair),
         )
     }
 }

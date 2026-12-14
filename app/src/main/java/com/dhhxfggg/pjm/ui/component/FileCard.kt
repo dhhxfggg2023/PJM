@@ -217,7 +217,7 @@ fun FileCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(PjmSpacing.ScreenGutter))
             Column(modifier = Modifier.weight(1f)) {
                 // 列表里必须能看见文件名：只给日期和大小根本认不出是哪个文件
                 Text(

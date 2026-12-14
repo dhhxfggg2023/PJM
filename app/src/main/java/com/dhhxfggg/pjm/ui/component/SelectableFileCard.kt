@@ -178,7 +178,7 @@ fun SelectableFileCard(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(PjmSpacing.ScreenGutter))
 
                     Column(modifier = Modifier.weight(1f)) {
                         // 标题必须是文件名：只显示时间的话，一排卡片根本分不清哪个是哪个
@@ -188,7 +188,7 @@ fun SelectableFileCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(PjmSpacing.Hair))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = FileUtils.formatFileSize(fileEntity.size),

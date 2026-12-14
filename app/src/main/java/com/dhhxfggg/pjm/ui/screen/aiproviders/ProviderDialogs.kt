@@ -105,7 +105,7 @@ internal fun ReasoningDialog(
                 text = stringResource(R.string.ai_providers_reasoning_hint),
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 10.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Compact),
             )
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                 // 「不指定」排第一个：它是最安全的默认值，不该埋在列表末尾
@@ -135,7 +135,7 @@ internal fun ReasoningDialog(
                     text = stringResource(R.string.ai_providers_reasoning_undeclared),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp),
+                    modifier = Modifier.padding(top = PjmSpacing.Compact),
                 )
             }
         }
@@ -156,7 +156,7 @@ private fun ReasoningOption(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .selectable(selected = selected, onClick = onClick)
-                .padding(vertical = 11.dp, horizontal = 8.dp),
+                .padding(vertical = 11.dp, horizontal = PjmSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -363,7 +363,7 @@ internal fun ApiKeyDialog(
                 text = stringResource(R.string.ai_desc_api_key),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 10.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Compact),
             )
             PjmTextField(
                 value = key,
@@ -410,7 +410,7 @@ internal fun ApiKeyDialog(
                                     )
                                 runCatching { context.startActivity(intent) }
                                     .onFailure { AppNoticeBus.warning(title = cannotOpenBrowserMsg) }
-                            }.padding(horizontal = 12.dp, vertical = 10.dp),
+                            }.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -469,7 +469,7 @@ internal fun TestResultDialog(
                                 text = result.reply,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = 9.dp),
                             )
                         }
                     }
@@ -525,7 +525,7 @@ internal fun ManualModelDialog(
                 text = stringResource(R.string.ai_providers_add_model_manual_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 10.dp),
+                modifier = Modifier.padding(bottom = PjmSpacing.Compact),
             )
             PjmTextField(
                 value = name,

@@ -65,7 +65,7 @@ internal fun MemoryCandidateDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             if (candidates.isEmpty()) {
                 Text(
                     text = stringResource(R.string.ai_memory_candidate_empty),
@@ -100,7 +100,7 @@ private fun MemoryCandidateRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth().clip(AppShapes.inner).padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().clip(AppShapes.inner).padding(horizontal = PjmSpacing.Small, vertical = PjmSpacing.Tight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -128,7 +128,7 @@ private fun MemoryCandidateRow(
             tint = scheme.primary,
             modifier = Modifier.size(PjmIconSize.Card).clickable(onClick = onApprove),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(PjmSpacing.Compact))
         Icon(
             imageVector = iconPack.actionClose,
             contentDescription = stringResource(R.string.ai_memory_candidate_reject),

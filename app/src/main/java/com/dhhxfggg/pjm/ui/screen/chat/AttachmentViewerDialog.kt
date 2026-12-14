@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.util.UnstableApi
@@ -29,6 +28,7 @@ import com.dhhxfggg.pjm.ui.screen.viewer.ArchiveBrowserScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.PdfViewerScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.isBrowsableArchive
 import com.dhhxfggg.pjm.ui.theme.DarkColorScheme
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AttachmentUi
 import java.io.File
 
@@ -74,7 +74,7 @@ internal fun AttachmentViewerDialog(
                     Text(
                         text = stringResource(R.string.chat_attachment_missing),
                         color = Color.White,
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        modifier = Modifier.align(Alignment.Center).padding(PjmSpacing.Panel),
                     )
                     return@Box
                 }
@@ -123,7 +123,7 @@ internal fun AttachmentViewerDialog(
                         Text(
                             text = stringResource(R.string.chat_attachment_unsupported),
                             color = Color.White,
-                            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                            modifier = Modifier.align(Alignment.Center).padding(PjmSpacing.Panel),
                         )
                     }
                 }

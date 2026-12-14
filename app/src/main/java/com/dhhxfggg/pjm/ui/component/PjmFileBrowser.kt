@@ -270,7 +270,7 @@ fun PjmFolderPickerDialog(
                 PjmTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair),
                     placeholder = stringResource(R.string.filebrowser_search_hint),
                     leadingIcon = { Icon(Lucide.Search, null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
@@ -410,7 +410,7 @@ fun PjmFolderPickerDialog(
                 }
 
                 Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f), tonalElevation = 8.dp) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(PjmSpacing.ScreenGutter), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
                         // 「选定此目录」是弹窗的唯一主操作，走主操作档（自带图标间距）。
                         PrimaryActionButton(
@@ -472,7 +472,7 @@ private fun FolderItem(
 ) {
     val context = LocalContext.current
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Roomy),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (appInfo != null) {
@@ -486,7 +486,7 @@ private fun FolderItem(
         } else {
             Icon(Lucide.File, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(PjmSpacing.ScreenGutter))
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!isDirectory && fileSize != null) {

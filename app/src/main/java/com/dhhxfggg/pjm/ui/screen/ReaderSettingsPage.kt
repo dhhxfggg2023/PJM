@@ -118,7 +118,7 @@ internal fun ReaderSettingsPage(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = PjmSpacing.Panel),
         ) {
             SettingsCategory(title = stringResource(R.string.reader_cat_appearance)) {
                 SettingsSwitch(
@@ -136,7 +136,7 @@ internal fun ReaderSettingsPage(
                 Spacer(Modifier.height(PjmSpacing.Small))
                 SettingsOptionLabel(stringResource(R.string.reader_font_family))
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter).padding(bottom = PjmSpacing.Compact),
                     horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
                     ReaderFontFamily.entries.forEach { font ->
@@ -196,7 +196,7 @@ internal fun ReaderSettingsPage(
             SettingsCategory(title = stringResource(R.string.reader_cat_paging)) {
                 SettingsOptionLabel(stringResource(R.string.reader_page_turn))
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter),
                     horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
                     PageTurnMode.entries.forEach { mode ->
@@ -210,7 +210,7 @@ internal fun ReaderSettingsPage(
                 if (pageTurnMode == PageTurnMode.Horizontal) {
                     SettingsOptionLabel(stringResource(R.string.reader_tap_mode))
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp),
+                        modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter).padding(bottom = PjmSpacing.Compact),
                         horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                     ) {
                         TapTurnMode.entries.forEach { mode ->
@@ -315,7 +315,7 @@ private fun ReaderStylePreview(
         color = Color(theme.background),
         border = BorderStroke(PjmStroke.Hairline, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = PjmSpacing.Roomy, vertical = PjmSpacing.Normal)) {
             Text(
                 text = stringResource(R.string.reader_settings_preview),
                 style = MaterialTheme.typography.labelSmall,
@@ -337,7 +337,7 @@ private fun ThemeSwatches(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         READER_THEMES.forEachIndexed { index, theme ->

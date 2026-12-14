@@ -18,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
@@ -187,7 +186,7 @@ private fun ProviderListPage(
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (profiles.isEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(PjmSpacing.ScreenGutter)) {
                 PjmEmptyState(
                     icon = iconPack.setAi,
                     title = stringResource(R.string.ai_providers_empty_title),
@@ -202,8 +201,8 @@ private fun ProviderListPage(
         }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
+            verticalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
         ) {
             items(profiles, key = { it.id }) { profile ->
                 ProviderCard(

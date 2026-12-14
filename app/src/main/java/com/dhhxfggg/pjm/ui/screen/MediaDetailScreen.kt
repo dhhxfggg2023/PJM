@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.PlaybackException
@@ -34,6 +33,7 @@ import com.dhhxfggg.pjm.ui.screen.viewer.ArchiveBrowserScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.PdfViewerScreen
 import com.dhhxfggg.pjm.ui.screen.viewer.isBrowsableArchive
 import com.dhhxfggg.pjm.ui.theme.PjmMotion
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
 import java.io.File
@@ -178,7 +178,7 @@ fun MediaDetailScreen(
                     // 查不到这条记录：不要再转圈，直接说清楚它不在了
                     error != null ->
                         Box(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.Panel),
                             contentAlignment = Alignment.Center,
                         ) {
                             PjmEmptyState(

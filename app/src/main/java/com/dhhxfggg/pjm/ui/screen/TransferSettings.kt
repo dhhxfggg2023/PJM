@@ -60,7 +60,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp),
+                .padding(bottom = PjmSpacing.ScreenGutter),
     ) {
         SettingsCategory(title = stringResource(R.string.transfer_group_usb)) {
             StatusLine(
@@ -100,7 +100,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 )
             }
             if (state.checking) {
-                PjmLinearProgress(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                PjmLinearProgress(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair))
             }
             SettingsSwitch(
                 icon = Lucide.MonitorSmartphone,
@@ -132,7 +132,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
         } else {
             SettingsCategory(title = stringResource(R.string.transfer_direction)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
                     horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
                     RangeChip(stringResource(R.string.transfer_dir_push), mode == 0, Modifier.weight(1f)) { mode = 0 }
@@ -162,7 +162,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 it,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
             )
         }
 
@@ -199,7 +199,7 @@ private fun StatusLine(
     good: Boolean,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(84.dp))
@@ -219,7 +219,7 @@ private fun Hint(text: String) {
         text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair),
     )
 }
 
@@ -237,7 +237,7 @@ private fun RangeChip(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = PjmSpacing.Tight, vertical = 9.dp),
         ) {
             Text(
                 label,
@@ -262,7 +262,7 @@ private fun ExportSection(
     var showFailedDialog by remember { mutableStateOf(false) }
     SettingsCategory(title = stringResource(R.string.transfer_dir_push)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Micro),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -308,7 +308,7 @@ private fun ExportSection(
                 }
             val monthAllSelected = monthDays.isNotEmpty() && monthDays.all { it in state.selectedDates }
             val monthLabel = monthTitle(month)
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     PagerArrowButton(
                         forward = false,
@@ -388,11 +388,11 @@ private fun ExportSection(
             val percent = if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f
             val remaining = (t.total - t.done).coerceAtLeast(0)
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(PjmSpacing.Roomy)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             stringResource(if (t.active) R.string.transfer_status_active else R.string.transfer_status_last),
@@ -433,7 +433,7 @@ private fun ExportSection(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
             horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
         ) {
             PrimaryActionButton(
@@ -498,7 +498,7 @@ private fun FailedFileRow(item: TransferFailedItem) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -524,7 +524,7 @@ private fun FailedFileRow(item: TransferFailedItem) {
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(PjmSpacing.Compact))
         Column(Modifier.weight(1f)) {
             Text(
                 item.name,
@@ -597,7 +597,7 @@ private fun ImportSection(
             // 7 个分类横着排会挤成一团。改用 FlowRow 自动换行（一行最多 4 个），
             // 每个 chip 等宽铺满，两行就能放下全部分类，不再需要横向滚动。
             FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
                 horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
                 verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
                 maxItemsInEachRow = 4,
@@ -615,7 +615,7 @@ private fun ImportSection(
                     " · " + stringResource(R.string.transfer_selected_folders, state.selected.size),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Micro),
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal),
@@ -640,7 +640,7 @@ private fun ImportSection(
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -661,7 +661,7 @@ private fun ImportSection(
                 FolderRow(folder, folder.key in state.selected) { onToggle(folder.key) }
             }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Small),
                 horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
             ) {
                 PrimaryActionButton(
@@ -683,7 +683,7 @@ private fun ImportSection(
             val percent = if (state.importTotal > 0) state.importDone.toFloat() / state.importTotal else 0f
             PjmLinearProgress(
                 progress = percent,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
             )
             Hint(
                 stringResource(R.string.transfer_import_progress, state.importDone, state.importTotal) +
@@ -703,7 +703,7 @@ private fun FolderRow(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

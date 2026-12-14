@@ -25,9 +25,12 @@ import com.dhhxfggg.pjm.debug.DebugChatSimEntry
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiStartupGate
 import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
+import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
+import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityBootstrap
+import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
@@ -137,6 +140,21 @@ class MainApplication :
 
         /** 聊天附件的字节存储（模拟对话要造一张真实的图） */
         fun chatAttachmentStore(): ChatAttachmentStore
+
+        /**
+         * 聊天编排。
+         *
+         * 设备测试要走**真实链路**（模型提议 → 闸门裁决 → 待批状态 → 用户应答 →
+         * 工具执行），这条链路的所有者只在 ChatService 里；替身把它拆开后，
+         * 被验证的就只剩「替身 + 工具」，而中间那三种状态本来就是分开的类。
+         */
+        fun chatService(): ChatService
+
+        /** 授权策略（三档读/改/删/联网），设备测试要先把 SYSTEM 档打开 */
+        fun agentPolicyStore(): AgentPolicyStore
+
+        /** 逐个能力的停用名单：上一个用例崩掉可能留下残留，跑前要清 */
+        fun toolPreferencesStore(): ToolPreferencesStore
     }
 
     /**

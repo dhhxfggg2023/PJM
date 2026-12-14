@@ -90,7 +90,7 @@ internal fun AiMemoryListScreen(
     val allVisibleSelected = filtered.isNotEmpty() && effectiveSelected.size == filtered.size
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 6.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(R.string.ai_memory_stats, entries.size, pinnedCount, usedCount),
@@ -220,7 +220,7 @@ internal fun AiMemoryListScreen(
                             } else {
                                 stringResource(R.string.ai_memory_no_match_desc)
                             },
-                        modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
                     )
                 }
             } else {
@@ -302,7 +302,7 @@ private fun MemoryCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = PjmSpacing.ScreenGutter, vertical = 4.dp)
+                .padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair)
                 .clickable(enabled = selectionMode, onClick = onToggleSelected),
         colors = CardDefaults.cardColors(containerColor = scheme.surface.copy(alpha = 0.86f)),
         border =
@@ -317,7 +317,7 @@ private fun MemoryCard(
             ),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.Roomy, top = PjmSpacing.Small, bottom = PjmSpacing.Small, end = PjmSpacing.Micro),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectionMode) {

@@ -45,6 +45,7 @@ import com.dhhxfggg.pjm.ui.component.VideoControlBar
 import com.dhhxfggg.pjm.ui.component.VideoSurface
 import com.dhhxfggg.pjm.ui.component.rememberIsAppVisible
 import com.dhhxfggg.pjm.ui.component.rememberPlayerProgress
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.DiscoveryItem
 
 /**
@@ -238,7 +239,7 @@ internal fun DiscoveryVideoRenderer(
                 color = Color.Black.copy(alpha = 0.6f),
                 shape = RoundedCornerShape(8.dp),
             ) {
-                Text(seekLabel, color = Color.White, modifier = Modifier.padding(16.dp), fontWeight = FontWeight.Bold)
+                Text(seekLabel, color = Color.White, modifier = Modifier.padding(PjmSpacing.ScreenGutter), fontWeight = FontWeight.Bold)
             }
         }
 

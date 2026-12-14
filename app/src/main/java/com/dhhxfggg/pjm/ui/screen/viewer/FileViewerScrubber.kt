@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
 import kotlinx.coroutines.delay
 
@@ -148,7 +149,7 @@ internal fun BoxScope.QuickScrollScrubber(
                 .align(Alignment.TopStart)
                 .padding(horizontal = 5.dp)
                 .offset(y = (maxHeight - thumbHeight) * fraction)
-                .width(16.dp)
+                .width(PjmSpacing.ScreenGutter)
                 .height(thumbHeight)
                 .clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
@@ -179,7 +180,7 @@ internal fun BoxScope.QuickScrollScrubber(
                         text = label,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Hair),
                     )
                 }
             }

@@ -152,7 +152,7 @@ internal fun BilibiliSettings(
         SettingsCategory(title = stringResource(R.string.settings_cat_privileged_access)) {
             // 状态卡（非按钮，仅展示）+ 横幅提示
             Card(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair),
                 colors =
                     CardDefaults.cardColors(
                         // 就绪用主色；未就绪用淡中性色。
@@ -168,7 +168,7 @@ internal fun BilibiliSettings(
                     ),
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(PjmSpacing.ScreenGutter),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(

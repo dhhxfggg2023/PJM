@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.Settings
@@ -53,7 +52,7 @@ internal fun BottomTabsSettings(
                 text = stringResource(R.string.settings_desc_bottom_tabs),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
             )
             NavTab.entries
                 .filter { it !in NavTabPolicy.PINNED }
@@ -77,7 +76,7 @@ internal fun BottomTabsSettings(
                     )
                 }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(PjmSpacing.Panel))
         SettingsBottomSpacer()
     }
 }
@@ -109,14 +108,14 @@ internal fun DiscoverySettings(
                 text = stringResource(R.string.discovery_default_cat_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
             )
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Column(modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair)) {
                 // 选项按内容宽度居中排布，不用 weight(1f) 拉满宽度，避免又宽又挤。
                 options.chunked(2).forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Hair),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small, Alignment.CenterHorizontally),
                     ) {
                         // 同一行两个选项宽度对半分：四个按钮大小一致，不会一宽一窄。
                         row.forEach { (value, labelRes) ->
@@ -136,7 +135,7 @@ internal fun DiscoverySettings(
                 text = stringResource(R.string.discovery_random_rules_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
             )
         }
         SettingsBottomSpacer()
@@ -162,7 +161,7 @@ internal fun AppearanceSettings(
         SettingsCategory(title = stringResource(R.string.settings_cat_theme_colors)) {
             SettingsOptionLabel(stringResource(R.string.settings_label_theme))
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small).fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -245,7 +244,7 @@ internal fun AppearanceSettings(
             if (settings.coverEnabled) {
                 SettingsOptionLabel(stringResource(R.string.settings_label_cover_refresh))
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
                     listOf("daily" to R.string.cover_refresh_daily, "each" to R.string.cover_refresh_each).forEach { (key, labelRes) ->

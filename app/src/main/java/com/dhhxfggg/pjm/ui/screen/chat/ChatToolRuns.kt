@@ -147,7 +147,7 @@ internal fun RoundProcessBlock(
                     Modifier
                         .fillMaxWidth()
                         .clickable { expanded = !expanded }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(

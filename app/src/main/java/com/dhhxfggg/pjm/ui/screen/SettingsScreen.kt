@@ -878,7 +878,7 @@ fun SettingsScreen(
         ) {
             Column(Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.dialog_msg_random_share), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(PjmSpacing.ScreenGutter))
                 Text(stringResource(R.string.label_random_mode), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(PjmSpacing.Small))
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -906,7 +906,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(PjmSpacing.ScreenGutter))
                 Text(stringResource(R.string.label_random_count), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(PjmSpacing.Small))
                 // 常用数量快捷选择：横向可滚动，避免 UI 缩放或窄屏时 chips 溢出挤压

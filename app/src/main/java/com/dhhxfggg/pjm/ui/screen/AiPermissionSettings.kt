@@ -26,7 +26,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
@@ -65,14 +64,14 @@ internal fun AiPermissionSettings(
             text = stringResource(R.string.ai_page_permissions_intro),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Small),
         )
         SettingsCategory(title = stringResource(R.string.ai_group_permission)) {
             Text(
                 text = stringResource(R.string.ai_perm_intro),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
             )
             PermissionRow(
                 icon = iconPack.actionOpen,
@@ -126,7 +125,7 @@ internal fun AiPermissionSettings(
                 onClick = { showResetConfirm = true },
             )
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(PjmSpacing.Panel))
         SettingsBottomSpacer()
     }
 
@@ -188,7 +187,7 @@ private fun PermissionRow(
     dangerLast: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier =
@@ -205,7 +204,7 @@ private fun PermissionRow(
                     modifier = Modifier.size(PjmIconSize.Card),
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(PjmSpacing.Roomy))
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -244,7 +243,7 @@ private fun PermissionRow(
                 }
             },
             dangerIndex = if (dangerLast) options.lastIndex else null,
-            modifier = Modifier.padding(top = 10.dp),
+            modifier = Modifier.padding(top = PjmSpacing.Compact),
         )
     }
 }

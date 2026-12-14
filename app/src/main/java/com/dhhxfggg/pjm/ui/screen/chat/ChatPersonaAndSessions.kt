@@ -132,7 +132,7 @@ internal fun PersonaPickerDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                 items(personaOptions(book, sessionPersonaId), key = { it.persona.id }) { option ->
                     val subtitle =
@@ -210,7 +210,7 @@ internal fun PersonaOptionRow(
                 .fillMaxWidth()
                 .clip(AppShapes.inner)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = PjmSpacing.Compact, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -219,7 +219,7 @@ internal fun PersonaOptionRow(
             tint = if (selected) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier.size(17.dp),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(PjmSpacing.Compact))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -414,7 +414,7 @@ internal fun SessionRow(
                 .clip(AppShapes.inner)
                 .background(if (active) scheme.primaryContainer.copy(alpha = 0.45f) else scheme.surface.copy(alpha = 0.7f))
                 .clickable(onClick = onClick)
-                .padding(start = 14.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+                .padding(start = PjmSpacing.Roomy, end = PjmSpacing.Hair, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

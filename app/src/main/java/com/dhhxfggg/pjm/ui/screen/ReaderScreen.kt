@@ -82,6 +82,7 @@ import com.dhhxfggg.pjm.domain.reader.BookLoadResult
 import com.dhhxfggg.pjm.domain.reader.BookLoader
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -893,14 +894,14 @@ fun ReaderScreen(
                                 .align(Alignment.BottomStart)
                                 // 页脚文字抬到导航条之上：它和正文一样是应用内容，
                                 // 压在系统手势条上既看不清、也点不到
-                                .padding(start = marginDp.dp, end = 120.dp, bottom = 10.dp + bottomInsetDp),
+                                .padding(start = marginDp.dp, end = 120.dp, bottom = PjmSpacing.Compact + bottomInsetDp),
                     )
                 }
                 Text(
                     text = footerText + if (currentBook.truncated) "  ·  " + stringResource(R.string.reader_truncated) else "",
                     color = Color(theme.foreground).copy(alpha = 0.45f),
                     fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = marginDp.dp, bottom = 10.dp + bottomInsetDp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = marginDp.dp, bottom = PjmSpacing.Compact + bottomInsetDp),
                 )
 
                 // 顶栏与底栏浮层

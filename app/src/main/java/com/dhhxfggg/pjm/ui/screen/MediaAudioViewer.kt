@@ -341,7 +341,7 @@ internal fun AudioViewer(
             Box(modifier = Modifier.fillMaxSize().background(scrimBrush))
         }
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter).padding(top = 88.dp, bottom = 24.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter).padding(top = 88.dp, bottom = PjmSpacing.Panel),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // 封面：内嵌封面优先，没有就用类型图标
@@ -432,7 +432,7 @@ internal fun AudioViewer(
                 if (timerOpen) {
                     SleepTimerPanel(
                         state = sleepTimer,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = PjmSpacing.Hair, bottom = PjmSpacing.Small),
                     )
                 } else {
                     AudioTransportRow(
@@ -457,7 +457,7 @@ internal fun AudioViewer(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Compact, Alignment.CenterHorizontally),
             ) {
                 if (lyrics.isNotEmpty()) {
                     CompactActionButton(
@@ -525,7 +525,7 @@ internal fun AudioViewer(
                                         } else {
                                             Color.Transparent
                                         },
-                                    ).padding(horizontal = 20.dp, vertical = 14.dp),
+                                    ).padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Roomy),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -755,7 +755,7 @@ private fun SleepTimerPanel(
                 // 那正是被换掉的浮窗给人的感觉。也不能用 onSurface 的透明度：
                 // 深色主题下这一页的底是纯黑，几个百分点的白压上去等于没画。
                 .background(scheme.surfaceVariant.copy(alpha = 0.35f))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Small),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -840,7 +840,7 @@ internal fun AudioProgressLeaf(
                 Text(
                     text = formatPlaybackTime(progress.shownPositionMs),
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
                 )
             }
         }

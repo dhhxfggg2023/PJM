@@ -423,7 +423,7 @@ fun ChatScreen(
                                     top = 12.dp,
                                     bottom = if (!atBottom && !imeVisible) 64.dp else 12.dp,
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
                         ) {
                             items(
                                 items = displayItems,
@@ -506,7 +506,7 @@ fun ChatScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = PjmSpacing.ScreenGutter, bottom = PjmSpacing.Normal),
                             )
                         }
                     }
@@ -762,7 +762,7 @@ internal fun ChatTopBar(
                 // 没有这行标题就会画到状态栏底下，被时间和电量图标压住
                 // （「聊天」两个字会和状态栏的时间叠在一起）。
                 .statusBarsPadding()
-                .padding(start = PjmSpacing.ScreenGutter, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = PjmSpacing.ScreenGutter, end = PjmSpacing.Small, top = PjmSpacing.Tight, bottom = PjmSpacing.Tight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

@@ -36,7 +36,7 @@ fun PermissionScreen(
                 Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
-                    .padding(24.dp)
+                    .padding(PjmSpacing.Panel)
                     .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -57,7 +57,7 @@ fun PermissionScreen(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -69,7 +69,7 @@ fun PermissionScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(PjmSpacing.Large),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(PjmSpacing.ScreenGutter),
                 ) {
                     Text(
                         text = stringResource(R.string.permission_msg_1),
@@ -99,7 +99,7 @@ fun PermissionScreen(
             )
 
             if (onSkip != null) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(PjmSpacing.Normal))
                 // 「跳过」是放弃主操作的出口，弱化到文字档。
                 TextActionButton(
                     text = stringResource(R.string.action_skip_permission),

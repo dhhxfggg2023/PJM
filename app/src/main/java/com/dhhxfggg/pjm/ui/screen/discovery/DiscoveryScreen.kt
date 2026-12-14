@@ -298,7 +298,7 @@ internal fun DiscoveryScreen(
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         // 往下挪：顶部有进度条/模式切换时会盖住这颗按钮，点不到
-                        .padding(top = 56.dp, end = 12.dp),
+                        .padding(top = 56.dp, end = PjmSpacing.Normal),
             ) {
                 // 「⋯」图形本身看不出是分享与删除的入口，补一行小字说明。
                 // 小字只是视觉补充，语义由图标的 contentDescription 负责，避免读屏念两遍。
@@ -360,7 +360,7 @@ internal fun DiscoveryScreen(
                 modifier =
                     Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 16.dp)
+                        .padding(top = PjmSpacing.ScreenGutter)
                         .statusBarsPadding(),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f),
                 shape = MaterialTheme.shapes.extraLarge,

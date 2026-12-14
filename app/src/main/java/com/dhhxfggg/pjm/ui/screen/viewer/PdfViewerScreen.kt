@@ -202,7 +202,7 @@ private fun PdfPages(
             text = pageIndicator,
             color = Color.White.copy(alpha = 0.6f),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 10.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = PjmSpacing.Roomy, bottom = PjmSpacing.Compact),
         )
         AnimatedVisibility(
             visible = chromeVisible,

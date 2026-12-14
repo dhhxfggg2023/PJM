@@ -71,7 +71,7 @@ internal fun EqualizerPage(
             text = stringResource(R.string.eq_band_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Hair),
         )
         SettingsBottomSpacer()
     }
@@ -92,7 +92,7 @@ private fun BandSlider(
 ) {
     val db = value.roundToInt()
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -150,7 +150,7 @@ internal fun AudioPlaybackSettings(
             // 摘要：五个频段的当前增益。点「调整」进均衡器页 ——
             // 推子不再摊在设置列表里，列表滚动手势和推子拖动互不打架。
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Micro),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -167,7 +167,7 @@ internal fun AudioPlaybackSettings(
             }
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_volume)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair)) {
                 Text(
                     text = stringResource(R.string.audio_app_volume) + "  " + (volume * 100).toInt() + "%",
                     style = MaterialTheme.typography.bodySmall,

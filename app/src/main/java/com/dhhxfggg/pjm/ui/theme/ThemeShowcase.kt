@@ -40,13 +40,13 @@ private fun ThemeShowcaseContent(dark: Boolean) {
                     Modifier
                         .fillMaxSize()
                         .padding(PjmSpacing.Large),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Roomy),
             ) {
                 Text("PJM 资源柜", style = MaterialTheme.typography.headlineMedium)
                 Text("完整色槽：secondary / tertiary / container / outline 均已显式覆盖", style = MaterialTheme.typography.bodyMedium)
 
                 // 分类色卡
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Compact)) {
                     CategoryDot("图库", PresetForest)
                     CategoryDot("视频", PresetAmber)
                     CategoryDot("音频", PresetRose)
@@ -56,7 +56,7 @@ private fun ThemeShowcaseContent(dark: Boolean) {
                 }
 
                 // 三种按钮在同一配色下的对比：filled / tonal / outlined
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Compact)) {
                     Button(onClick = {}) { Text("加密") }
                     FilledTonalButton(onClick = {}) { Text("提取") }
                     OutlinedButton(onClick = {}) { Text("删除") }
@@ -65,24 +65,24 @@ private fun ThemeShowcaseContent(dark: Boolean) {
                 // 表单与选择态控件，外带错误色按钮
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(checked = chipSelected, onCheckedChange = { chipSelected = it })
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(PjmSpacing.Compact))
                     FilterChip(
                         selected = chipSelected,
                         onClick = { chipSelected = !chipSelected },
                         label = { Text("收藏") },
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(PjmSpacing.Compact))
                     TextButton(onClick = {}) { Text("取消", color = MaterialTheme.colorScheme.error) }
                 }
 
                 // 卡片：观察 surfaceContainer 层级带来的抬升差异
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small)) {
+                    Column(Modifier.padding(PjmSpacing.ScreenGutter), verticalArrangement = Arrangement.spacedBy(PjmSpacing.Small)) {
                         Text("图片库", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("共 18,632 个项目 · 31.34 GB", style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(
                             progress = { 0.68f },
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            modifier = Modifier.fillMaxWidth().height(PjmSpacing.Tight).clip(RoundedCornerShape(3.dp)),
                         )
                     }
                 }

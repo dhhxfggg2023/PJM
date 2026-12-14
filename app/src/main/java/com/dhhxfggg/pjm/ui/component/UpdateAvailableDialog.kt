@@ -76,7 +76,7 @@ fun UpdateAvailableDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             Text(
                 text = stringResource(R.string.label_update_release_notes),
                 style = MaterialTheme.typography.labelLarge,
@@ -96,7 +96,7 @@ fun UpdateAvailableDialog(
                         .heightIn(max = 260.dp)
                         .verticalScroll(rememberScrollState()),
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(PjmSpacing.Compact))
             Text(
                 text = stringResource(R.string.msg_update_inapp_hint),
                 style = MaterialTheme.typography.bodySmall,

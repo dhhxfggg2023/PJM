@@ -106,11 +106,11 @@ fun CabinetHeatmapScreen(
                 // 被状态栏压住一块
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = bottomPadding + 16.dp),
+                .padding(bottom = bottomPadding + PjmSpacing.ScreenGutter),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Small, vertical = PjmSpacing.Hair),
         ) {
             // 用图标而不是「‹」字形：字形在不同字体下基线与大小不一，读屏也拿不到可读名
             PjmIconButton(
@@ -122,8 +122,8 @@ fun CabinetHeatmapScreen(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Small),
+            horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Panel),
         ) {
             StatBlock(stringResource(R.string.heatmap_total), state.total.toString())
             StatBlock(stringResource(R.string.heatmap_last30), state.last30.toString())
@@ -154,7 +154,7 @@ fun CabinetHeatmapScreen(
 
         Spacer(Modifier.height(PjmSpacing.Normal))
         HeatmapLegend()
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(PjmSpacing.Section))
         MonthlyStats(counts = state.counts, today = state.today)
         Spacer(Modifier.height(PjmSpacing.Large))
         SizeDistribution(
@@ -370,7 +370,7 @@ private fun HeatmapLegend() {
         }
         Spacer(Modifier.width(3.dp))
         Text(stringResource(R.string.heatmap_legend_more), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(PjmSpacing.Compact))
         Box(modifier = Modifier.size(14.dp).background(empty, RoundedCornerShape(2.dp)))
         Spacer(Modifier.width(PjmSpacing.Hair))
         Text(stringResource(R.string.heatmap_legend_none), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -563,7 +563,7 @@ private fun SizeBucketRow(
                 // 先 clip 再 clickable：否则 ripple 会溢出圆角、画到相邻两行上
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onClick)
-                .padding(vertical = 3.dp, horizontal = 2.dp),
+                .padding(vertical = 3.dp, horizontal = PjmSpacing.Micro),
     ) {
         Text(
             text = label,
@@ -575,7 +575,7 @@ private fun SizeBucketRow(
             modifier =
                 Modifier
                     .weight(1f)
-                    .height(10.dp)
+                    .height(PjmSpacing.Compact)
                     .clip(RoundedCornerShape(5.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
@@ -646,7 +646,7 @@ private fun MonthlyStats(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .height(10.dp)
+                            .height(PjmSpacing.Compact)
                             .clip(RoundedCornerShape(5.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {

@@ -90,7 +90,7 @@ internal fun ToolCatalogDialog(
             }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Micro),
             ) {
                 // 按包分组：同一组的能力是一起装上、一起卸掉的，
                 // 平铺成一长条会让「哪些是一伙的」彻底看不见
@@ -101,7 +101,7 @@ internal fun ToolCatalogDialog(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                            modifier = Modifier.padding(top = PjmSpacing.Compact, bottom = PjmSpacing.Micro),
                         )
                     }
                     items(group, key = { it.name }) { row ->
@@ -145,7 +145,7 @@ private fun ToolRowItem(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                 },
-            modifier = Modifier.padding(top = 2.dp),
+            modifier = Modifier.padding(top = PjmSpacing.Micro),
         )
     }
 }

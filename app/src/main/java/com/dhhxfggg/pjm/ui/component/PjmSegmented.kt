@@ -84,11 +84,11 @@ fun PjmSegmented(
                 Modifier
                     .offset(x = thumbX)
                     .width(segmentWidth)
-                    .height(SegmentHeight - 6.dp)
+                    .height(SegmentHeight - PjmSpacing.Tight)
                     .clip(AppShapes.inner)
                     .background(scheme.primaryContainer),
         )
-        Row(modifier = Modifier.fillMaxWidth().height(SegmentHeight - 6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(SegmentHeight - PjmSpacing.Tight)) {
             options.forEachIndexed { index, label ->
                 val selected = index == safeIndex
                 val color by animateColorAsState(
@@ -107,7 +107,7 @@ fun PjmSegmented(
                     modifier =
                         Modifier
                             .width(segmentWidth)
-                            .height(SegmentHeight - 6.dp)
+                            .height(SegmentHeight - PjmSpacing.Tight)
                             .clip(RoundedCornerShape(AppShapes.bubble))
                             .selectable(
                                 selected = selected,

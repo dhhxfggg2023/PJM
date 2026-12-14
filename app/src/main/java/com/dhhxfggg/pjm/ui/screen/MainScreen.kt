@@ -88,13 +88,13 @@ fun MainScreen(
                     .padding(horizontal = PjmSpacing.ScreenGutter)
                     .verticalScroll(rememberScrollState()),
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
             Text(
                 text = stringResource(R.string.main_title),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
 
             StorageUsageModule(
                 totalSize = uiState.totalCabinetSize,
@@ -113,7 +113,7 @@ fun MainScreen(
                 },
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
 
             CabinetManager.CATEGORIES.forEach { category ->
                 val categoryInfo = getCategoryInfo(category, iconPack)
@@ -137,7 +137,7 @@ fun MainScreen(
                     chevron = iconPack.actionChevron,
                     onClick = { onNavigateToCategory(category) },
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(PjmSpacing.Normal))
             }
 
             // 末尾留白只需让最后一张卡片能滚出渐隐区、停在底栏上沿之上。
@@ -203,7 +203,7 @@ fun StorageUsageModule(
         colors = CardDefaults.cardColors(containerColor = glassColor),
         border = androidx.compose.foundation.BorderStroke(0.5.dp, glassBorderColor),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(PjmSpacing.ScreenGutter)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Lucide.HardDrive, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(PjmSpacing.Small))
@@ -218,7 +218,7 @@ fun StorageUsageModule(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(PjmSpacing.Small)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.1f)),
             ) {
@@ -403,10 +403,10 @@ fun CabinetCategoryCard(
                 ) {
                     Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(PjmSpacing.Roomy))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(PjmSpacing.Micro))
                     val countLabel = stringResource(R.string.label_category_count, count)
                     Text(
                         text = if (sizeText.isNotEmpty()) "$countLabel · $sizeText" else countLabel,

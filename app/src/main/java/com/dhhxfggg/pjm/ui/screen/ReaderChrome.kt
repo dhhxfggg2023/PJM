@@ -143,7 +143,7 @@ internal fun ReaderBottomBar(
             Surface(
                 color = CHROME_BG,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.Panel, vertical = PjmSpacing.Small),
             ) {
                 Text(
                     text = seekPreviewLabel(draftProgress),
@@ -152,7 +152,7 @@ internal fun ReaderBottomBar(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Roomy, vertical = PjmSpacing.Small),
                 )
             }
         }
@@ -162,7 +162,7 @@ internal fun ReaderBottomBar(
                     .fillMaxWidth()
                     .background(CHROME_BG)
                     .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Tight),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -242,7 +242,7 @@ private fun ChromeActionItem(
             Modifier
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
@@ -359,7 +359,7 @@ private fun TocPageBody(
     var filterQuery by remember { mutableStateOf("") }
     var reversed by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(bottom = 24.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(bottom = PjmSpacing.Panel)) {
         PjmSegmented(
             options =
                 listOf(
@@ -368,7 +368,7 @@ private fun TocPageBody(
                 ),
             selectedIndex = tab,
             onSelect = { tab = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
         )
         if (tab == 0) {
             if (chapters.isEmpty()) {
@@ -376,7 +376,7 @@ private fun TocPageBody(
                     text = stringResource(R.string.reader_no_chapters),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.ScreenGutter),
                 )
             } else {
                 val currentChapter by remember(chapters, currentParagraph) {
@@ -401,7 +401,7 @@ private fun TocPageBody(
                     }
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PjmTextField(
@@ -486,7 +486,7 @@ private fun TocPageBody(
                 text = stringResource(R.string.reader_bookmarks_empty),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.ScreenGutter),
             )
         } else {
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
@@ -504,7 +504,7 @@ private fun TocPageBody(
                             Modifier
                                 .fillMaxWidth()
                                 .clickable { onJumpToParagraph(paragraph) }
-                                .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                                .padding(start = PjmSpacing.Large, end = PjmSpacing.Normal, top = PjmSpacing.Compact, bottom = PjmSpacing.Compact),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -605,8 +605,8 @@ internal fun ReaderSearchPage(
                 .background(MaterialTheme.colorScheme.background),
     ) {
         PjmTopBar(title = stringResource(R.string.reader_search_title), onBack = onBack)
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Spacer(Modifier.height(10.dp))
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter).padding(bottom = PjmSpacing.Panel)) {
+            Spacer(Modifier.height(PjmSpacing.Compact))
             PjmTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -631,7 +631,7 @@ internal fun ReaderSearchPage(
             Spacer(Modifier.height(PjmSpacing.Small))
             when {
                 searching -> {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Panel), contentAlignment = Alignment.Center) {
                         PjmCircularProgress()
                     }
                 }
@@ -662,7 +662,7 @@ internal fun ReaderSearchPage(
                                         .clickable {
                                             onJumpToParagraph(hit.paragraphIndex)
                                             onBack()
-                                        }.padding(vertical = 10.dp, horizontal = 4.dp),
+                                        }.padding(vertical = PjmSpacing.Compact, horizontal = PjmSpacing.Hair),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -724,7 +724,7 @@ internal fun SheetTab(
         shape = RoundedCornerShape(50),
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = PjmSpacing.Compact)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,

@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
@@ -136,7 +135,7 @@ internal fun IntegrityResultDialog(
                         )
                     }
                     if (corrupted.isNotEmpty()) {
-                        if (fixableByRebuild) Spacer(Modifier.height(6.dp))
+                        if (fixableByRebuild) Spacer(Modifier.height(PjmSpacing.Tight))
                         Text(
                             stringResource(R.string.msg_integrity_advice_corrupted),
                             style = MaterialTheme.typography.bodySmall,

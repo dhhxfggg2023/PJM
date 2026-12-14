@@ -442,7 +442,7 @@ internal fun VideoPage(
                     Modifier
                         .align(Alignment.Center)
                         .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = PjmSpacing.Roomy, vertical = PjmSpacing.Small),
             ) {
                 Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
             }
@@ -456,7 +456,7 @@ internal fun VideoPage(
                         .align(Alignment.Center)
                         .padding(horizontal = 32.dp)
                         .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.ScreenGutter),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -486,7 +486,7 @@ internal fun VideoPage(
                         .align(Alignment.TopCenter)
                         .padding(top = 88.dp)
                         .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = PjmSpacing.Roomy, vertical = PjmSpacing.Tight),
             ) {
                 Text(
                     text = String.format(java.util.Locale.US, "%.1fx", turboSpeed),

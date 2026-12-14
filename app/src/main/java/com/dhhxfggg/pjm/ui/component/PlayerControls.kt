@@ -248,7 +248,7 @@ fun VideoControlBar(
             activeColor = Color.White,
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(formatPlaybackTime(progress.shownPositionMs), color = Color.White, fontSize = 12.sp)
@@ -275,7 +275,7 @@ fun VideoControlBar(
                 Text(formatPlaybackTime(progress.durationMs), color = Color.White, fontSize = 12.sp)
             }
             if (onToggleFullscreen != null) {
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(PjmSpacing.Compact))
                 PjmIconButton(
                     icon = if (fullscreen) Lucide.Minimize else Lucide.Maximize,
                     contentDescription =

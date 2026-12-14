@@ -309,7 +309,7 @@ private fun PickerTile(
                 color = if (checked) scheme.primary else scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.Micro, vertical = PjmSpacing.Micro),
             )
         }
     }

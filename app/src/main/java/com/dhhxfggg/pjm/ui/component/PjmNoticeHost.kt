@@ -137,7 +137,7 @@ private fun PjmNoticeCard(
             PjmNoticeTone.Warning -> Color(0xFFFFB020)
         }
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Normal),
         shape = RoundedCornerShape(18.dp),
         // 必须不透明：提示条悬在内容之上，半透明会让底下的标题透出来，
         // 看起来像两层字叠在一起。
@@ -147,16 +147,16 @@ private fun PjmNoticeCard(
         onClick = onDismiss,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Roomy),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start,
         ) {
             Box(
                 modifier =
                     Modifier
-                        .width(4.dp)
+                        .width(PjmSpacing.Hair)
                         .background(accent, RoundedCornerShape(2.dp))
-                        .padding(vertical = 14.dp),
+                        .padding(vertical = PjmSpacing.Roomy),
             )
             Spacer(Modifier.width(PjmSpacing.Normal))
             // liveRegion（#177）：读屏用户感知不到「本次用保存的密码解开」这类关键提示。
@@ -179,7 +179,7 @@ private fun PjmNoticeCard(
                     )
                 }
                 notice.detail?.let {
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(PjmSpacing.Micro))
                     Text(
                         text = it,
                         fontSize = 12.sp,

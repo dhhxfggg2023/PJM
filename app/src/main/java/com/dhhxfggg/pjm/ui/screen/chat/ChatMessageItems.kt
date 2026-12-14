@@ -509,7 +509,7 @@ internal fun ReasoningBlock(
                 Modifier
                     .fillMaxWidth()
                     .clickable { expanded = !expanded }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = PjmSpacing.Compact, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -526,7 +526,7 @@ internal fun ReasoningBlock(
             )
         }
         if (expanded) {
-            PjmDivider(modifier = Modifier.padding(horizontal = 10.dp))
+            PjmDivider(modifier = Modifier.padding(horizontal = PjmSpacing.Compact))
             Text(
                 text = reasoning,
                 style = MaterialTheme.typography.bodySmall,
@@ -535,7 +535,7 @@ internal fun ReasoningBlock(
                     Modifier
                         .heightIn(max = 240.dp)
                         .verticalScroll(rememberScrollState())
-                        .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 9.dp),
+                        .padding(start = PjmSpacing.Compact, end = PjmSpacing.Compact, top = PjmSpacing.Small, bottom = 9.dp),
             )
         }
     }

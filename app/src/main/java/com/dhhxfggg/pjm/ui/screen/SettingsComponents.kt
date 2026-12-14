@@ -59,7 +59,7 @@ internal fun SettingsCategory(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small),
         // 与主页统一：同一套 surface @ 0.82，而不是另一套 surfaceVariant @ 0.78。
         // alpha 太低时，浅色花纹壁纸下卡片边界几乎不可见、文字发飘。
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)),
@@ -73,7 +73,7 @@ internal fun SettingsCategory(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.6.sp,
-                modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 6.dp),
+                modifier = Modifier.padding(start = PjmSpacing.Normal, top = PjmSpacing.Compact, bottom = PjmSpacing.Tight),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             content()
@@ -133,7 +133,7 @@ internal fun SettingsOptionLabel(text: String) {
         text = text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 16.dp, bottom = 4.dp, top = 8.dp),
+        modifier = Modifier.padding(start = PjmSpacing.ScreenGutter, bottom = PjmSpacing.Hair, top = PjmSpacing.Small),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -158,7 +158,7 @@ internal fun SettingsSwitch(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingsIconBox(icon, accent)
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(PjmSpacing.Roomy))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -193,7 +193,7 @@ internal fun SettingsButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingsIconBox(icon, accent)
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(PjmSpacing.Roomy))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             description?.let {
@@ -227,10 +227,10 @@ internal fun SettingsStepper(
     onValueChange: (Float) -> Unit,
 ) {
     var sliderValue by remember(value) { mutableFloatStateOf(value) }
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 13.dp)) {
+    Column(modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = 13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SettingsIconBox(icon, null)
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(PjmSpacing.Roomy))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 description?.let {

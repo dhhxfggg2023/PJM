@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.ui.theme.LucideIconPack
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.chatSp
 
 /**
@@ -315,7 +316,7 @@ private fun MarkdownCode(
     ) {
         // 顶栏：语言标识 + 复制按钮
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.Normal, end = PjmSpacing.Hair, top = PjmSpacing.Hair),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -339,7 +340,7 @@ private fun MarkdownCode(
                 Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact),
         ) {
             Text(
                 text = block.code,
@@ -379,7 +380,7 @@ private fun MarkdownList(
                     // 而它对应的正文从第二行开始，读起来像两段。
                     style = bodyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(24.dp),
+                    modifier = Modifier.width(PjmSpacing.Panel),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     item.blocks.forEachIndexed { blockIndex, child ->
@@ -413,7 +414,7 @@ private fun MarkdownQuote(
                     .clip(RoundedCornerShape(2.dp))
                     .background(scheme.primary.copy(alpha = 0.45f)),
         )
-        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(start = PjmSpacing.Compact)) {
             block.blocks.forEachIndexed { index, child ->
                 if (index > 0) Spacer(Modifier.height(BLOCK_GAP))
                 MarkdownBlockView(

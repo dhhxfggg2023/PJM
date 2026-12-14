@@ -15,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -57,7 +56,7 @@ internal fun ApprovalCard(
         shape = AppShapes.inner,
         color = scheme.secondaryContainer,
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(PjmSpacing.Roomy)) {
             Text(
                 text = stringResource(R.string.chat_approval_title),
                 style = MaterialTheme.typography.titleSmall,

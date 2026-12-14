@@ -149,7 +149,7 @@ fun UpdateNoticeBanner(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair)
                     .statusBarsPadding()
                     .clickable(enabled = progress == null) { showDetails = true },
             colors =
@@ -159,7 +159,7 @@ fun UpdateNoticeBanner(
             elevation = CardDefaults.cardElevation(8.dp),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (progress != null) {

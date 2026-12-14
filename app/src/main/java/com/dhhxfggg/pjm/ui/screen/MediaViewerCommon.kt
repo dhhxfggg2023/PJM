@@ -25,6 +25,7 @@ import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PlayerProgressState
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.formatPlaybackTime
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import java.io.File
 
 // 各查看器共用的小部件与无状态工具。
@@ -64,7 +65,7 @@ internal fun VideoScrubHint(
         modifier =
             modifier
                 .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact),
     ) {
         Text(
             text = formatPlaybackTime(progress.shownPositionMs) + " / " + formatPlaybackTime(progress.durationMs),
@@ -114,7 +115,7 @@ internal fun LyricsList(
                     Modifier
                         .fillMaxWidth()
                         .clickable { onSeekTo(startMs) }
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                        .padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Small),
             )
         }
     }
@@ -131,7 +132,7 @@ internal fun UnsupportedViewer(
     Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.error_unsupported_preview), color = Color.White)
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(PjmSpacing.Roomy))
             // 兜底页唯一的出路，就是这一页的主操作，走主操作档。
             PrimaryActionButton(
                 text = stringResource(R.string.action_open_with_system),
@@ -156,7 +157,7 @@ internal fun ViewerTopBar(
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.45f))
                 .statusBarsPadding()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = PjmSpacing.Tight, vertical = PjmSpacing.Hair),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 返回是通用图标，不再加小字。

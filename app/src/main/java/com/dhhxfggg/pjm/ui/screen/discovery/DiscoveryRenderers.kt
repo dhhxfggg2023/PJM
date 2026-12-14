@@ -242,7 +242,7 @@ internal fun DiscoveryAudioRenderer(
             } else {
                 AudioCoverPlaceholder(iconPack = iconPack)
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(PjmSpacing.Panel))
             Text(
                 text = info?.title ?: FileUtils.normalizedDisplayName(item.entity),
                 color = Color.White,

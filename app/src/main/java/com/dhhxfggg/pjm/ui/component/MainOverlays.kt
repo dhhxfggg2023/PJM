@@ -252,11 +252,11 @@ internal fun GlobalProgressOverlay(
     val animatedProgress by animateFloatAsState(targetValue = progress, label = "SmoothProg")
     Card(
         // 卡片紧凑化 —— 上下仅 2dp 外边距，多个进度条堆叠时不产生大间距/错位
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).statusBarsPadding(),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro).statusBarsPadding(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f)),
         elevation = CardDefaults.cardElevation(8.dp),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isIndeterminate) {
                     // 不确定进度：无限循环圆环，不显示百分比
@@ -335,7 +335,7 @@ internal fun StagedProgressBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(PjmSpacing.Tight)
                 .clip(RoundedCornerShape(3.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)),
     ) {
@@ -392,7 +392,7 @@ internal fun PasswordInputDialog(
     ) {
         Column {
             Text(stringResource(R.string.dialog_msg_password_required, fileName), style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(PjmSpacing.ScreenGutter))
             EnhancedPasswordInput(password = password, onPasswordChange = { password = it })
         }
     }
@@ -511,7 +511,7 @@ internal fun DeleteCandidateRow(
     val isVideo = FileUtils.isVideoFile(fileName)
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = PjmSpacing.Micro),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -522,7 +522,7 @@ internal fun DeleteCandidateRow(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             if (loadFailed) {
-                Icon(Lucide.File, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp))
+                Icon(Lucide.File, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(PjmSpacing.Roomy))
             } else {
                 AsyncImage(
                     model =
@@ -548,7 +548,7 @@ internal fun DeleteCandidateRow(
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(PjmSpacing.Compact))
         Column(Modifier.weight(1f)) {
             Text(fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(

@@ -142,7 +142,7 @@ fun PjmDuplicateCompareDialog(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
             ) {
                 groups.forEachIndexed { groupIndex, group ->
                     item(key = "header_$groupIndex") {
@@ -157,7 +157,7 @@ fun PjmDuplicateCompareDialog(
                         item(key = "group_${groupIndex}_row_$rowIndex") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
                             ) {
                                 rowItems.forEach { entity ->
                                     Box(modifier = Modifier.weight(1f)) {
@@ -202,7 +202,7 @@ private fun GroupHeader(
 ) {
     val keepName = group.members.firstOrNull()?.name ?: ""
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = PjmSpacing.Micro),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

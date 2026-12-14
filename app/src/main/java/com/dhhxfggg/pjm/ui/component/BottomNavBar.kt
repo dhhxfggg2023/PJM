@@ -46,6 +46,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmMotion
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /** 底栏胶囊本身的高度（不含上下留白与系统导航条） */
 val BottomNavBarContentHeight: Dp = 60.dp
@@ -146,7 +147,7 @@ fun BottomNavBar(
                     ),
                 ).padding(top = BottomNavBarTopFade)
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = BottomNavBarVerticalPadding),
+                .padding(horizontal = PjmSpacing.Section, vertical = BottomNavBarVerticalPadding),
     ) {
         // 底色直接取页面背景、不加描边与投影，只有选中项的高亮胶囊浮出来，
         // 避免出现「底栏一层、背景一层」的割裂感。
@@ -234,7 +235,7 @@ private fun NavBarItem(
             modifier =
                 Modifier
                     .clip(CircleShape)
-                    .padding(horizontal = 14.dp, vertical = 5.dp),
+                    .padding(horizontal = PjmSpacing.Roomy, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -250,7 +251,7 @@ private fun NavBarItem(
                 color = animatedTint,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier.padding(top = 2.dp),
+                modifier = Modifier.padding(top = PjmSpacing.Micro),
             )
         }
     }

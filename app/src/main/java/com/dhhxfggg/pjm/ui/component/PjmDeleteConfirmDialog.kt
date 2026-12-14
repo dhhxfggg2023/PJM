@@ -233,7 +233,7 @@ private fun DeletableFileRow(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                 .clickable(onClick = onToggle)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Tight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 缩略图 48dp
@@ -293,7 +293,7 @@ private fun DeletableFileRow(
                     )
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(PjmSpacing.Compact))
         Column(Modifier.weight(1f)) {
             // 文件名统一为规范化显示名（PJM_入库时间.ext），与文件柜、媒体详情保持一致；
             // pjm 容器显示其规范原名

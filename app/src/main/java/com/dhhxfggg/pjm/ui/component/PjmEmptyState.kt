@@ -89,7 +89,7 @@ fun PjmEmptyState(
                 )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(PjmSpacing.Section))
 
             Text(
                 text = title,
@@ -110,7 +110,7 @@ fun PjmEmptyState(
             }
 
             if (actionLabel != null && onAction != null) {
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(PjmSpacing.Section))
                 PrimaryActionButton(
                     text = actionLabel,
                     icon = actionIcon,

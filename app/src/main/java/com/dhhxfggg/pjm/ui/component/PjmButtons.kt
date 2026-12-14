@@ -62,7 +62,7 @@ import com.dhhxfggg.pjm.ui.theme.onDangerRed
  * 需要的是小一号的次要按钮时仍取 [TonalActionButton]，只是换个尺寸。
  */
 private val BUTTON_SHAPE = RoundedCornerShape(percent = 50)
-private val BUTTON_PADDING = PaddingValues(horizontal = 20.dp, vertical = 11.dp)
+private val BUTTON_PADDING = PaddingValues(horizontal = PjmSpacing.Large, vertical = 11.dp)
 
 /**
  * 紧凑胶囊的视觉高度。
@@ -338,7 +338,7 @@ fun CompactActionButton(
                         Modifier
                     },
                 ).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

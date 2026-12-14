@@ -334,7 +334,7 @@ internal fun FileViewerScreen(
         },
         containerColor = Color.Transparent,
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding).padding(horizontal = 16.dp)) {
+        Box(modifier = Modifier.padding(innerPadding).padding(horizontal = PjmSpacing.ScreenGutter)) {
             // 快速滚动条状态（列表/网格各自独立，切换模式不重置位置）
             val listState = rememberLazyListState()
             val gridState = rememberLazyGridState()
@@ -346,7 +346,7 @@ internal fun FileViewerScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.Roomy, end = PjmSpacing.Tight, top = PjmSpacing.Small, bottom = PjmSpacing.Small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -675,13 +675,13 @@ internal fun FileViewerScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(PjmSpacing.Hair))
                 Text(
                     stringResource(R.string.label_file_size, FileUtils.formatFileSize(entity.size)),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (entity.extension == "pjm") {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
                     Text(
                         text = stringResource(R.string.msg_pjm_archive_info),
                         color = MaterialTheme.colorScheme.primary,
