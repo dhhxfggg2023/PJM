@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -247,5 +248,27 @@ class SandboxHttpFetcherTest {
             SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER,
             recorded.getHeader("Authorization"),
         )
+    }
+
+    /**
+     * 墙钟预算必须掐断阻塞在 socket 上的 OkHttp 调用，而不是把 CancellationException
+     * 抛回 JNI。MockWebServer 用 NO_RESPONSE 制造一个连上后永不回头的读。
+     */
+    @Test
+    fun timeoutCancelsHangingReadAndReturnsFailed() {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val f = fetcher("127.0.0.1")
+        val started = System.currentTimeMillis()
+        val outcome =
+            runBlocking {
+                f.fetch(
+                    url("/hang"),
+                    timeoutMs = 150,
+                )
+            }
+        val elapsed = System.currentTimeMillis() - started
+        assertTrue("超时必须返回 Failed，实际 " + outcome, outcome is SandboxHttpFetcher.Outcome.Failed)
+        assertTrue("超时必须及时返回，实际 " + elapsed + "ms", elapsed < 2_000)
+        assertEquals("必须真的发出请求", 1, server.requestCount)
     }
 }

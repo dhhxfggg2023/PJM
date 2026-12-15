@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.domain.sandbox
 
+import androidx.annotation.Keep
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -56,10 +58,15 @@ internal object QuickJsEngine {
         http: HostHttpBridge? = null,
     ): Result {
         val handle = http?.let { nativeCreateBridge(it) } ?: 0L
+        // native 的中断回调只能掐 JS 指令，掐不断宿主 OkHttp 的 connect/read；
+        // 同一份墙钟预算必须写进 bridge 实例，JNI 保持四参数签名不变。
+        val safeTimeoutMs = timeoutMs.coerceIn(1, 60_000).toLong()
+        http?.beginEvaluation(System.nanoTime() + safeTimeoutMs * 1_000_000L)
         try {
             val raw = nativeEvaluate(source, timeoutMs, memoryLimitMb, handle)
             return parseResult(raw)
         } finally {
+            http?.endEvaluation()
             if (handle != 0L) nativeDestroyBridge(handle)
         }
     }
@@ -104,10 +111,25 @@ internal object QuickJsEngine {
  * 它们都是纯 Kotlin，能用 JVM 单测穷举，不需要设备。
  *
  * 方法名与签名被 native 的 GetMethodID 硬编码，改名必须同步改 C++。
+ * 墙钟截止时间放在实例字段里（而不是加第五个 JNI 参数），这样
+ * GetMethodID 看到的 `(String,String,String,String)String` 契约保持不变。
  */
+@Keep
 internal class HostHttpBridge(
-    private val fetcher: SandboxHttpFetcher,
+    private val fetcher: HttpFetcher,
 ) {
+    // 0 = 没有求值在进行；native 只在同步 http.request 期间读取它。
+    @Volatile
+    private var deadlineNanos: Long = 0L
+
+    internal fun beginEvaluation(deadlineNanos: Long) {
+        this.deadlineNanos = deadlineNanos
+    }
+
+    internal fun endEvaluation() {
+        deadlineNanos = 0L
+    }
+
     /**
      * 由 native 在脚本线程上同步调用。
      *
@@ -115,6 +137,7 @@ internal class HostHttpBridge(
      * 返回前本来就做不了别的事。异步返回需要 Promise 支持，而第一阶段
      * 故意没装 Promise intrinsic。
      */
+    @Keep
     @Suppress("unused") // 由 native 反射式调用
     fun request(
         url: String,
@@ -123,6 +146,12 @@ internal class HostHttpBridge(
         body: String?,
     ): String =
         runBlocking {
+            val remainingMs =
+                if (deadlineNanos == 0L) {
+                    Long.MAX_VALUE
+                } else {
+                    ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+                }
             val headers =
                 runCatching {
                     Json
@@ -131,7 +160,12 @@ internal class HostHttpBridge(
                         .mapValues { (_, v) -> v.jsonPrimitive.content }
                 }.getOrDefault(emptyMap())
 
-            when (val outcome = fetcher.fetch(url, method, headers, body)) {
+            val outcome =
+                withTimeoutOrNull(remainingMs) {
+                    fetcher.fetchWithBudget(url, method, headers, body, remainingMs)
+                } ?: SandboxHttpFetcher.Outcome.Failed("网络请求超时")
+
+            when (outcome) {
                 is SandboxHttpFetcher.Outcome.Ok ->
                     buildJsonObject {
                         put("ok", true)

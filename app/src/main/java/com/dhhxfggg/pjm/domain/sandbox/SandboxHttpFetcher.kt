@@ -1,12 +1,35 @@
 package com.dhhxfggg.pjm.domain.sandbox
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * [HostHttpBridge] 依赖的抓取能力。
+ * 生产只有一个实现；测试用挂起更久的假实现证明墙钟预算确实穿过了 JNI 边界。
+ */
+internal interface HttpFetcher {
+    suspend fun fetchWithBudget(
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?,
+        timeoutMs: Long,
+    ): SandboxHttpFetcher.Outcome
+}
 
 /**
  * 沙箱脚本的 HTTP 出口：宿主代发请求，脚本拿不到 socket。
@@ -17,6 +40,11 @@ import java.util.concurrent.TimeUnit
  *
  * ### 响应体上限
  * 边读边计数，超过上限立刻断开 —— 先读完再判断在压缩炸弹面前没有意义。
+ *
+ * ### 墙钟预算
+ * 外层 [withTimeoutOrNull] 掐整个请求（含全部重定向跳），超时返回 Failed，
+ * 绝不把 CancellationException 抛回 JNI。阻塞的 OkHttp execute() 收到协程取消
+ * 后必须显式 cancel()，连接/read 才会真的停下来。
  *
  * ### 凭据注入
  * 脚本在请求头里写 [CREDENTIAL_PLACEHOLDER] 占位符，宿主在这里替换成该主机
@@ -36,9 +64,9 @@ internal class SandboxHttpFetcher(
      * 缺了这层，一个只需读公开接口的插件就能顺手拿走同域下的登录态。
      */
     private val credentialScope: Set<String> = emptySet(),
-) {
+) : HttpFetcher {
     // 跳转由 fetch 手动跟，见类注释
-    private val client: OkHttpClient = client.newBuilder().followRedirects(false).build()
+    private val client: OkHttpClient = client.newBuilder().followRedirects(followRedirects = false).build()
 
     /** 一次请求的结果；脚本侧看到的是 JSON */
     sealed interface Outcome {
@@ -58,59 +86,109 @@ internal class SandboxHttpFetcher(
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
+        /** 墙钟预算（毫秒）；不传表示沿用 OkHttp 自己的连接/读取超时。 */
+        timeoutMs: Long = Long.MAX_VALUE,
+    ): Outcome = fetchWithBudget(url, method, headers, body, timeoutMs)
+
+    override suspend fun fetchWithBudget(
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?,
+        timeoutMs: Long,
     ): Outcome =
-        withContext(Dispatchers.IO) {
-            var current = url
-            var redirects = 0
-            while (true) {
-                val verdict = policy.authorize(current)
-                if (verdict is SandboxHttpPolicy.Verdict.Rejected) return@withContext Outcome.Failed(verdict.reason)
-                val target = (verdict as SandboxHttpPolicy.Verdict.Allowed).url
+        withTimeoutOrNull(timeoutMs) {
+            withContext(Dispatchers.IO) {
+                var current = url
+                var redirects = 0
+                while (true) {
+                    val verdict = policy.authorize(current)
+                    if (verdict is SandboxHttpPolicy.Verdict.Rejected) return@withContext Outcome.Failed(verdict.reason)
+                    val target = (verdict as SandboxHttpPolicy.Verdict.Allowed).url
 
-                val request =
-                    runCatching {
-                        Request
-                            .Builder()
-                            .url(target)
-                            .method(
-                                method.uppercase(),
-                                if (body == null) {
-                                    null
-                                } else {
-                                    body.toRequestBody(JSON_MEDIA_TYPE)
-                                },
-                            ).also { builder ->
-                                headers.forEach { (k, v) ->
-                                    builder.header(k, injectCredential(v, target.host))
-                                }
-                            }.build()
-                    }.getOrElse { return@withContext Outcome.Failed("请求构造失败：" + it.message) }
+                    val request =
+                        runCatching {
+                            Request
+                                .Builder()
+                                .url(target)
+                                .method(
+                                    method.uppercase(),
+                                    if (body == null) {
+                                        null
+                                    } else {
+                                        body.toRequestBody(JSON_MEDIA_TYPE)
+                                    },
+                                ).also { builder ->
+                                    headers.forEach { (k, v) ->
+                                        builder.header(k, injectCredential(v, target.host))
+                                    }
+                                }.build()
+                        }.getOrElse { return@withContext Outcome.Failed("请求构造失败：" + it.message) }
 
-                val response =
-                    runCatching { client.newCall(request).execute() }
-                        .getOrElse { return@withContext Outcome.Failed("网络错误：" + (it.message ?: it.javaClass.simpleName)) }
+                    val response =
+                        try {
+                            executeCancellable(client.newCall(request))
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (failure: Exception) {
+                            return@withContext Outcome.Failed("网络错误：" + (failure.message ?: failure.javaClass.simpleName))
+                        }
 
-                response.use { resp ->
-                    if (resp.code in REDIRECT_CODES) {
-                        if (++redirects > policy.redirectLimit) return@withContext Outcome.Failed("重定向次数过多")
-                        val location = resp.header("Location") ?: return@withContext Outcome.Failed("重定向缺少 Location")
-                        current = target.resolve(location)?.toString() ?: return@withContext Outcome.Failed("重定向目标无法解析")
-                        return@use
+                    response.use { resp ->
+                        if (resp.code in REDIRECT_CODES) {
+                            if (++redirects > policy.redirectLimit) return@withContext Outcome.Failed("重定向次数过多")
+                            val location = resp.header("Location") ?: return@withContext Outcome.Failed("重定向缺少 Location")
+                            current = target.resolve(location)?.toString() ?: return@withContext Outcome.Failed("重定向目标无法解析")
+                            return@use
+                        }
+                        val bytes =
+                            runCatching { readCapped(resp.body?.byteStream(), policy.responseLimit) }
+                                .getOrElse { return@withContext Outcome.Failed("读取响应失败：" + it.message) }
+                        if (bytes == null) return@withContext Outcome.Failed("响应超过体积上限")
+                        if (!policy.recordBytes(bytes.size.toLong())) return@withContext Outcome.Failed("累计流量超过上限")
+                        return@withContext Outcome.Ok(
+                            status = resp.code,
+                            body = bytes.toString(Charsets.UTF_8),
+                            finalUrl = current,
+                        )
                     }
-                    val bytes =
-                        runCatching { readCapped(resp.body?.byteStream(), policy.responseLimit) }
-                            .getOrElse { return@withContext Outcome.Failed("读取响应失败：" + it.message) }
-                    if (bytes == null) return@withContext Outcome.Failed("响应超过体积上限")
-                    if (!policy.recordBytes(bytes.size.toLong())) return@withContext Outcome.Failed("累计流量超过上限")
-                    return@withContext Outcome.Ok(
-                        status = resp.code,
-                        body = bytes.toString(Charsets.UTF_8),
-                        finalUrl = current,
-                    )
                 }
+                @Suppress("UNREACHABLE_CODE")
+                Outcome.Failed("未知错误")
             }
-            @Suppress("UNREACHABLE_CODE")
-            Outcome.Failed("未知错误")
+        } ?: Outcome.Failed("网络请求超时")
+
+    /**
+     * OkHttp 用异步 enqueue 执行，协程取消时立刻 call.cancel()。
+     * 若用阻塞的 execute()，超时后协程栈已经取消，但 OkHttp 仍会等到默认的
+     * 30s read timeout 才返回 —— 墙钟预算必须能立刻掐断 socket。
+     */
+    private suspend fun executeCancellable(call: Call): Response =
+        suspendCancellableCoroutine { continuation ->
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(
+                        call: Call,
+                        e: IOException,
+                    ) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(e)
+                        }
+                    }
+
+                    override fun onResponse(
+                        call: Call,
+                        response: Response,
+                    ) {
+                        if (continuation.isActive) {
+                            continuation.resume(response)
+                        } else {
+                            response.close()
+                        }
+                    }
+                },
+            )
+            continuation.invokeOnCancellation { call.cancel() }
         }
 
     /**

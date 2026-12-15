@@ -44,6 +44,19 @@
     native <methods>;
 }
 
+# [PJM QuickJS/JNI] 同一条 JNI 契约钉两处：
+# 1) nativeEvaluate/nativeCreateBridge/nativeDestroyBridge 由固定 JNI 符号查找，
+#    参数类型同样参与符号生成，必须 includedescriptorclasses；
+# 2) HostHttpBridge 由 GetObjectClass + GetMethodID 反射调用，类名/方法名/描述符
+#    都不能改。四个 String 参数是刻意冻住的契约，墙钟截止时间走实例字段传递。
+
+-keepclasseswithmembernames,includedescriptorclasses class com.dhhxfggg.pjm.domain.sandbox.QuickJsEngine {
+    native <methods>;
+}
+-keep,includedescriptorclasses class com.dhhxfggg.pjm.domain.sandbox.HostHttpBridge {
+    public java.lang.String request(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
+}
+
 # [PJM Shizuku/特权服务] 关键：FileServerMain 由 app_process 反射启动，
 # 类名/入口绝不能混淆（否则 release 版特权服务无法启动）
 -keep class com.dhhxfggg.pjm.domain.shizuku.** { *; }

@@ -2,7 +2,10 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "quickjs/quickjs.h"
 
@@ -41,6 +44,84 @@ int interruptCallback(JSRuntime*, void* opaque) {
 
 // GetStringUTFChars 产生 modified UTF-8（增补字符用 6 字节代理对），
 // QuickJS 要标准 UTF-8。这里显式从 UTF-16 转换，避免 emoji 让脚本变味。
+/** 追加一个 UTF-16 码元；超出 char16_t 的码点拆成代理对。 */
+void appendUtf16(std::vector<jchar>& out, uint32_t cp) {
+    if (cp <= 0xFFFF) {
+        out.push_back(static_cast<jchar>(cp));
+    } else {
+        cp -= 0x10000;
+        out.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+        out.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+    }
+}
+
+/**
+ * 标准 UTF-8 -> UTF-16，供 JNI NewString 使用。
+ * NewStringUTF 收的是 modified UTF-8：标准 UTF-8 的 4 字节 emoji 会被它当成非法字节，
+ * 内嵌 NUL 也会被截断。这里显式解码，非法序列用 U+FFFD 保守替换，长度由调用方给出。
+ */
+jstring utf8ToJString(JNIEnv* env, const char* data, size_t length) {
+    if (!env) return nullptr;
+    if (!data || length == 0) return env->NewString(nullptr, 0);
+    if (length > static_cast<size_t>(INT32_MAX)) length = static_cast<size_t>(INT32_MAX);
+
+    std::vector<jchar> chars;
+    chars.reserve(length);
+    const auto* bytes = reinterpret_cast<const unsigned char*>(data);
+    size_t i = 0;
+    while (i < length) {
+        const unsigned char first = bytes[i];
+        size_t needed = 0;
+        uint32_t cp = 0;
+        if (first < 0x80) {
+            cp = first;
+            needed = 1;
+        } else if ((first & 0xE0) == 0xC0) {
+            cp = first & 0x1Fu;
+            needed = 2;
+        } else if ((first & 0xF0) == 0xE0) {
+            cp = first & 0x0Fu;
+            needed = 3;
+        } else if ((first & 0xF8) == 0xF0) {
+            cp = first & 0x07u;
+            needed = 4;
+        } else {
+            appendUtf16(chars, 0xFFFD);
+            ++i;
+            continue;
+        }
+        bool valid = length - i >= needed;
+        for (size_t j = 1; valid && j < needed; ++j) {
+            const unsigned char next = bytes[i + j];
+            if ((next & 0xC0) != 0x80) {
+                valid = false;
+            } else {
+                cp = (cp << 6) | (next & 0x3Fu);
+            }
+        }
+        if (valid && ((needed == 2 && cp < 0x80) ||
+                      (needed == 3 && cp < 0x800) ||
+                      (needed == 4 && cp < 0x10000) ||
+                      cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) {
+            valid = false;
+        }
+        if (!valid) {
+            // 只吞掉引领字节，下一个字节重新按引领字节判断，避免吞掉有效后续文本。
+            appendUtf16(chars, 0xFFFD);
+            ++i;
+            continue;
+        }
+        appendUtf16(chars, cp);
+        i += needed;
+    }
+    return env->NewString(chars.data(), static_cast<jsize>(chars.size()));
+}
+
+/** std::string 版本；长度取自 size()，因此内嵌 NUL 不会截断。 */
+jstring utf8ToJString(JNIEnv* env, const std::string& value) {
+    return utf8ToJString(env, value.data(), value.size());
+}
+
 std::string utf16ToUtf8(const jchar* chars, jsize length) {
     std::string out;
     out.reserve(static_cast<size_t>(length) * 2);
@@ -160,21 +241,27 @@ JSValue jsHttpRequest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         return JS_ThrowTypeError(ctx, "no JNI env");
     }
 
-    jstring jUrl = env->NewStringUTF(url.c_str());
-    jstring jMethod = env->NewStringUTF(method.c_str());
-    jstring jHeaders = env->NewStringUTF(headersJson.c_str());
-    jstring jBody = hasBody ? env->NewStringUTF(body.c_str()) : nullptr;
+    std::vector<jstring> localRefs;
+    auto track = [&](jstring value) {
+        if (value) localRefs.push_back(value);
+        return value;
+    };
+    jstring jUrl = track(utf8ToJString(env, url));
+    jstring jMethod = track(utf8ToJString(env, method));
+    jstring jHeaders = track(utf8ToJString(env, headersJson));
+    jstring jBody = hasBody ? track(utf8ToJString(env, body)) : nullptr;
 
-    auto result = static_cast<jstring>(
-        env->CallObjectMethod(bridge->bridge, bridge->requestMethod, jUrl, jMethod, jHeaders, jBody));
-
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(jUrl);
-        env->DeleteLocalRef(jMethod);
-        env->DeleteLocalRef(jHeaders);
-        if (jBody) env->DeleteLocalRef(jBody);
-        return JS_ThrowTypeError(ctx, "host request failed");
+    jstring result = nullptr;
+    try {
+        result = static_cast<jstring>(
+            env->CallObjectMethod(bridge->bridge, bridge->requestMethod, jUrl, jMethod, jHeaders, jBody));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            result = nullptr;
+        }
+    } catch (const std::exception&) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        result = nullptr;
     }
 
     std::string payload = "{}";
@@ -187,10 +274,7 @@ JSValue jsHttpRequest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         env->DeleteLocalRef(result);
     }
 
-    env->DeleteLocalRef(jUrl);
-    env->DeleteLocalRef(jMethod);
-    env->DeleteLocalRef(jHeaders);
-    if (jBody) env->DeleteLocalRef(jBody);
+    for (jstring ref : localRefs) env->DeleteLocalRef(ref);
 
     // 把宿主返回的 JSON 解析成真正的对象，脚本才能直接取字段
     JSValue parsed = JS_ParseJSON(ctx, payload.c_str(), payload.size(), "<http>");
@@ -250,7 +334,7 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
         jint memoryLimitMb,
         jlong bridgeHandle) {
     if (!env || !jsource) {
-        return env ? env->NewStringUTF("{\"ok\":false,\"kind\":\"error\",\"error\":\"missing source\"}") : nullptr;
+        return env ? utf8ToJString(env, "{\"ok\":false,\"kind\":\"error\",\"error\":\"missing source\"}") : nullptr;
     }
 
     const jchar* chars = env->GetStringChars(jsource, nullptr);
@@ -269,7 +353,7 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
 
     JSRuntime* runtime = JS_NewRuntime();
     if (!runtime) {
-        return env->NewStringUTF("{\"ok\":false,\"kind\":\"oom\",\"error\":\"runtime\"}");
+        return utf8ToJString(env, "{\"ok\":false,\"kind\":\"oom\",\"error\":\"runtime\"}");
     }
 
     JS_SetMemoryLimit(runtime, static_cast<size_t>(safeMemoryMb) * 1024 * 1024);
@@ -280,7 +364,7 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
     JSContext* context = JS_NewContextRaw(runtime);
     if (!context) {
         JS_FreeRuntime(runtime);
-        return env->NewStringUTF("{\"ok\":false,\"kind\":\"oom\",\"error\":\"context\"}");
+        return utf8ToJString(env, "{\"ok\":false,\"kind\":\"oom\",\"error\":\"context\"}");
     }
     JS_AddIntrinsicBaseObjects(context);
     // BaseObjects 会装上 JS 层的 eval / Function（它们都能执行任意代码）。
@@ -328,18 +412,20 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
 
     if (JS_IsException(value)) {
         JSValue error = JS_GetException(context);
-        const char* message = JS_ToCString(context, error);
+        size_t messageLen = 0;
+        const char* message = JS_ToCStringLen(context, &messageLen, error);
         const std::string escaped =
-            message ? jsonEscape(message, std::strlen(message), MAX_OUTPUT_BYTES) : std::string("");
+            message ? jsonEscape(message, messageLen, MAX_OUTPUT_BYTES) : std::string("");
         if (message) JS_FreeCString(context, message);
         JS_FreeValue(context, error);
         const char* kind = limits.interrupted ? "timeout" : "error";
         resultJson = std::string("{\"ok\":false,\"kind\":\"") + kind +
                      "\",\"error\":\"" + escaped + "\"}";
     } else {
-        const char* text = JS_ToCString(context, value);
+        size_t textLen = 0;
+        const char* text = JS_ToCStringLen(context, &textLen, value);
         const std::string escaped =
-            text ? jsonEscape(text, std::strlen(text), MAX_OUTPUT_BYTES) : std::string("undefined");
+            text ? jsonEscape(text, textLen, MAX_OUTPUT_BYTES) : std::string("undefined");
         if (text) JS_FreeCString(context, text);
         resultJson = "{\"ok\":true,\"kind\":\"ok\",\"value\":\"" + escaped + "\"}";
     }
@@ -348,5 +434,5 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
     JS_FreeContext(context);
     JS_FreeRuntime(runtime);
 
-    return env->NewStringUTF(resultJson.c_str());
+    return utf8ToJString(env, resultJson);
 }
