@@ -10,7 +10,6 @@ import com.dhhxfggg.pjm.domain.ai.ToolOutputLimit
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -50,7 +49,8 @@ class MediaInfoTool
                     ?: return ToolEnvelope.Error(toolName = name, message = "必须提供 path 参数")
 
             val entity =
-                repository.allFiles.first().firstOrNull { it.relativePath == path || it.name == path }
+                repository.getFileByPath(path)
+                    ?: repository.getFileByName(path)
                     ?: return ToolEnvelope.Error(toolName = name, message = "资源柜中没有找到该文件：$path")
 
             val file = CabinetManager.getFileFromEntity(context, entity)
@@ -69,7 +69,7 @@ class MediaInfoTool
                     put("mimeType", JsonPrimitive(mimeType))
 
                     when {
-                        mimeType.startsWith("image/") || entity.category == "picture" -> {
+                        mimeType.startsWith("image/") || entity.category == CabinetManager.CAT_IMAGES -> {
                             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             BitmapFactory.decodeFile(file.absolutePath, options)
                             put("width", JsonPrimitive(options.outWidth))
@@ -77,7 +77,11 @@ class MediaInfoTool
                             put("imageMime", JsonPrimitive(options.outMimeType ?: mimeType))
                         }
 
-                        mimeType.startsWith("video/") || mimeType.startsWith("audio/") || entity.category == "video" || entity.category == "audio" -> {
+                        mimeType.startsWith("video/") ||
+                            mimeType.startsWith("audio/") ||
+                            entity.category == CabinetManager.CAT_VIDEOS ||
+                            entity.category == CabinetManager.CAT_AUDIOS ||
+                            entity.category == CabinetManager.CAT_BILI_VIDEOS -> {
                             val retriever = MediaMetadataRetriever()
                             runCatching {
                                 retriever.setDataSource(file.absolutePath)

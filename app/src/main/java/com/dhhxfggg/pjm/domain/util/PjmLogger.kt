@@ -34,6 +34,9 @@ object PjmLogger {
     @Volatile
     private var writerStarted = false
 
+    @Volatile
+    private var crashHandlerInstalled = false
+
     private val logDateFormatter =
         object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -111,6 +114,10 @@ object PjmLogger {
      * 配合「导出诊断日志」，可在崩溃后从用户处取回一线堆栈。
      */
     fun installCrashHandler() {
+        // 只在首次安装时包裹默认处理器。以前重复调用会把上一次的 lambda 当作 previous 再包一层；
+        // 一旦处理器内部记录日志时自己抛异常，就会沿 previous 链反复调用自己，形成递归并吃满 CPU。
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
@@ -123,7 +130,13 @@ object PjmLogger {
                 // 记录失败不得影响后续系统处理
             }
             // 交回原有处理器，保留系统默认崩溃行为
-            previous?.uncaughtException(thread, throwable)
+            if (previous != null) {
+                try {
+                    previous.uncaughtException(thread, throwable)
+                } catch (_: Throwable) {
+                    // 原处理器失败不得再次冒泡到自身
+                }
+            }
         }
     }
 

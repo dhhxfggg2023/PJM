@@ -131,6 +131,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- 应用内更新安装完成后清理缓存里的安装包（只在自身被替换后收到） -->
+        <receiver
+            android:name=".domain.service.UpdateCleanupReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Shizuku：以 shell/root 身份运行的文件桥接服务 -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

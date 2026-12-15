@@ -775,7 +775,8 @@
     <string name="msg_update_package_size">Package %1$s</string>
     <string name="msg_update_uptodate">You are on the latest version (v%1$s) ✅</string>
     <string name="dialog_title_downloading">Downloading update</string>
-    <string name="msg_downloading_hint">The installer will launch automatically when done. Please keep this page open…</string>
+    <string name="msg_downloading_hint">The installer will launch automatically when done; you can cancel anytime and resume next time.</string>
+    <string name="action_cancel_download">Cancel download</string>
     <string name="dialog_title_download_failed">Download incomplete</string>
     <string name="action_browser_download">Download in browser</string>
     <string name="toast_log_not_generated">Log file not generated or empty</string>

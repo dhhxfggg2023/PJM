@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
+import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
 import com.dhhxfggg.pjm.domain.ai.AiFileUploader
@@ -39,6 +40,8 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import org.junit.After
@@ -105,12 +108,43 @@ class ChatViewModelBusyTest {
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope = ToolEnvelope.Ok(toolName = name, payload = textPayload("ok"))
     }
 
+    /** 可控的假提供方：送出第一段增量后挂起，等测试放行才返回完整答案 */
+    private class GatedProvider(
+        private val started: CompletableDeferred<Unit>,
+        private val release: CompletableDeferred<Unit>,
+    ) : AiProvider {
+        override val id: String = "gated"
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = generateStreaming(request, {}, toolsJson)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            onDelta("半截")
+            started.complete(Unit)
+            release.await()
+            return AiResult.Success("完整回答", id)
+        }
+    }
+
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        buildViewModel(FakeProvider())
+    }
+
+    /** 用给定提供方重建 ChatService 与 ChatViewModel（每个用例只调用一次） */
+    private fun buildViewModel(provider: AiProvider): ChatService {
         val providers = AiProviderRegistry()
-        providers.register(FakeProvider())
+        providers.register(provider)
         // 策略用「全部静默放行」：默认策略下写/删类操作会挂起等用户批准，
         // 而这些测试不测审批流程。
         val policyStore = AgentPolicyStore(context)
@@ -178,6 +212,7 @@ class ChatViewModelBusyTest {
                     OneShotCompletion(context, AiProviderStore(context)),
                 ),
             )
+        return service
     }
 
     @After
@@ -253,5 +288,56 @@ class ChatViewModelBusyTest {
         val stored = viewModel.state.value.messages
         val userQuestions = stored.count { it.role == ChatViewModel.ROLE_USER }
         assertEquals("两条提问都应在历史里", 2, userQuestions)
+    }
+
+    @Test
+    fun switchingSessionDuringGeneration_doesNotLeakOldOutputOrOverwriteNewSession() {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val service = buildViewModel(GatedProvider(started, release))
+
+        val existing = runBlocking { service.createSession("旧会话") }
+        runBlocking {
+            db.chatDao().insertMessage(
+                ChatMessageEntity(sessionId = existing.id, role = "user", content = "旧问题", createdAt = 1),
+            )
+        }
+        viewModel.openSession(existing.id)
+        assertTrue(
+            "打开旧会话后应显示它的历史消息",
+            waitUntil { viewModel.state.value.sessionId == existing.id && viewModel.state.value.messages.size == 1 },
+        )
+
+        viewModel.send("正在生成的提问")
+        assertTrue("请求应已进入提供方", waitUntil { started.isCompleted })
+        assertTrue("流式气泡应已收到第一段", waitUntil { viewModel.streaming.value == "半截" })
+
+        // 切换会话：旧轮必须立刻结束，已收到的半截内容不能跟着进入新会话。
+        viewModel.newSession()
+        assertTrue("新会话应处于空闲态", waitUntil { !viewModel.state.value.isBusy })
+        assertEquals("新会话不能显示旧会话的流式内容", "", viewModel.streaming.value)
+        val freshState = viewModel.state.value
+        assertTrue(
+            "新会话消息列表应为空",
+            freshState.messages.isEmpty(),
+        )
+
+        // 让旧轮迟到完成：它不能再改动新会话的界面状态。
+        release.complete(Unit)
+        repeat(20) {
+            Thread.sleep(25)
+            flush()
+        }
+        assertEquals("旧轮迟到完成后流式内容仍不能出现在新会话", "", viewModel.streaming.value)
+        val lateState = viewModel.state.value
+        assertTrue(
+            "旧轮迟到完成不能把旧会话消息写回新会话",
+            lateState.messages.isEmpty(),
+        )
+
+        // 用户已切走，旧会话里也不该留下那条没有回答的提问。
+        val oldMessages = runBlocking(Dispatchers.IO) { service.messages(existing.id) }
+        assertEquals("被切走的旧轮应从旧会话回滚", 1, oldMessages.size)
+        assertEquals("旧问题", oldMessages.single().content)
     }
 }

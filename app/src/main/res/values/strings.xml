@@ -805,7 +805,8 @@
     <string name="msg_update_package_size">安装包 %1$s</string>
     <string name="msg_update_uptodate">您已在使用最新版本 (v%1$s) ✅</string>
     <string name="dialog_title_downloading">正在下载更新</string>
-    <string name="msg_downloading_hint">下载完成后将自动拉起安装，请勿关闭本页面…</string>
+    <string name="msg_downloading_hint">下载完成后将自动拉起安装；可随时取消，已下载部分会保留，下次继续。</string>
+    <string name="action_cancel_download">取消下载</string>
     <string name="dialog_title_download_failed">下载未完成</string>
     <string name="action_browser_download">前往浏览器下载</string>
     <string name="toast_log_not_generated">日志文件尚未生成或为空</string>

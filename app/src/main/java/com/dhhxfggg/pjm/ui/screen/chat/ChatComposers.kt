@@ -22,6 +22,7 @@ import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import java.util.Locale
 
 /** 「回到底部」按钮 */
 @Composable
@@ -235,6 +236,6 @@ internal fun ChatUsageFooter(
 internal fun formatTokens(value: Int): String =
     when {
         value < 1000 -> value.toString()
-        value < 1_000_000 -> String.format("%.1fk", value / 1000f)
-        else -> String.format("%.1fM", value / 1_000_000f)
+        value < 1_000_000 -> String.format(Locale.ROOT, "%.1fk", value / 1000f)
+        else -> String.format(Locale.ROOT, "%.1fM", value / 1_000_000f)
     }

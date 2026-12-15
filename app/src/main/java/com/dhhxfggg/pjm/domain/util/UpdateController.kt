@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.domain.util
 import android.content.Context
 import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,22 +120,62 @@ object UpdateController {
         if (downloadJob?.isActive == true) return
         val appContext = context.applicationContext
         _downloadProgress.value = 0f
+        val block = downloadForTest
         downloadJob =
             MainApplication.applicationScope.launch {
-                val result = UpdateChecker.downloadApk(appContext, update.apkUrl) { p -> _downloadProgress.value = p }
-                _downloadProgress.value = null
-                when (result) {
-                    is UpdateChecker.DownloadResult.Success -> {
-                        val ok = UpdateChecker.installApk(appContext, result.apkFile)
-                        _dismissed.value = true
-                        if (!ok) _message.value = appContext.getString(R.string.msg_update_install_fallback)
+                try {
+                    val result =
+                        (block ?: { ctx, url, onProgress -> UpdateChecker.downloadApk(ctx, url, onProgress) })(
+                            appContext,
+                            update.apkUrl,
+                        ) { p -> _downloadProgress.value = p }
+                    when (result) {
+                        is UpdateChecker.DownloadResult.Success -> {
+                            val ok = UpdateChecker.installApk(appContext, result.apkFile)
+                            _dismissed.value = true
+                            if (!ok) _message.value = appContext.getString(R.string.msg_update_install_fallback)
+                        }
+                        is UpdateChecker.DownloadResult.Error -> {
+                            _dismissed.value = true
+                            _message.value = result.message
+                        }
                     }
-                    is UpdateChecker.DownloadResult.Error -> {
-                        _dismissed.value = true
-                        _message.value = result.message
-                    }
+                } catch (cancel: CancellationException) {
+                    // 用户主动取消：不弹失败提示，不把横幅关掉；断点留给下次续传。
+                    throw cancel
+                } finally {
+                    _downloadProgress.value = null
                 }
             }
+    }
+
+    /** 取消正在进行的更新下载；没有下载时无操作。已下载部分与断点元数据保留，供下次续传。 */
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        _downloadProgress.value = null
+    }
+
+    /** 当前是否有下载任务在跑 */
+    fun isDownloading(): Boolean = downloadJob?.isActive == true
+
+    /**
+     * 供测试注入下载协程体：默认调用 [UpdateChecker.downloadApk]；
+     * 测试用它把「取消后状态清理」与真实网络隔离，避免依赖在线服务。
+     */
+    internal var downloadForTest: (suspend (Context, String, (Float) -> Unit) -> UpdateChecker.DownloadResult)? = null
+
+    /** 测试专用：清除所有内存状态（避免用例间串扰） */
+    internal fun resetForTest() {
+        checkJob?.cancel()
+        downloadJob?.cancel()
+        checkJob = null
+        downloadJob = null
+        downloadForTest = null
+        dismissedTag = null
+        _available.value = null
+        _downloadProgress.value = null
+        _dismissed.value = false
+        _message.value = null
     }
 
     /** 关闭横幅：记住被关掉的版本并清空 available，避免下次冷启动被旧结果挡住 */

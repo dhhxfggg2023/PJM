@@ -191,6 +191,15 @@ fun UpdateNoticeBanner(
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Spacer(Modifier.width(PjmSpacing.Hair))
+                if (progress != null) {
+                    PjmIconButton(
+                        icon = Lucide.X,
+                        contentDescription = stringResource(R.string.action_cancel_download),
+                        onClick = { UpdateController.cancelDownload() },
+                        iconSize = PjmIconSize.Text,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
                 // 关闭按钮的命中区补到 48dp：图标本身只有 16dp，
                 // 直接用它当触控目标在单手持机时很难点中；视觉尺寸保持 16dp 不变。
                 Box(

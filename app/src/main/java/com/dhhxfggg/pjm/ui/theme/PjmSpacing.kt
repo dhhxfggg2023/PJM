@@ -190,6 +190,9 @@ object PjmIconSize {
 
     /** 大号展示图标（播放/暂停这类主操作、大缩略图占位） */
     val Display: Dp = 32.dp
+
+    /** 应用列表里的应用图标（44dp 方形头像） */
+    val AppIcon: Dp = 44.dp
 }
 
 /**

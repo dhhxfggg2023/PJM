@@ -41,6 +41,7 @@ import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AppBackupViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.BackupAppInfo
@@ -389,9 +390,10 @@ private fun AppBackupTag(text: String) {
 @Composable
 private fun AppIconBox(
     packageName: String,
-    modifier: Modifier = Modifier.size(44.dp),
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val sized = modifier.size(PjmIconSize.AppIcon)
     val cached = remember(packageName) { AppIconCache.get(packageName) }
     val icon by
         produceState<ImageBitmap?>(initialValue = cached, packageName) {
@@ -411,10 +413,10 @@ private fun AppIconBox(
         Image(
             bitmap = current,
             contentDescription = null,
-            modifier = modifier.clip(shape),
+            modifier = sized.clip(shape),
         )
     } else {
-        Box(modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant))
+        Box(modifier = sized.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant))
     }
 }
 

@@ -220,6 +220,24 @@ interface ChatDao {
     @Query("SELECT localName FROM chat_attachments WHERE localName IS NOT NULL")
     suspend fun allLocalNames(): List<String>
 
+    /** 某条消息起（含）之后全部本地附件文件名（重新生成替换旧回答后清理磁盘用） */
+    @Query(
+        "SELECT a.localName FROM chat_attachments a " +
+            "INNER JOIN chat_messages m ON a.messageId = m.id " +
+            "WHERE m.sessionId = :sessionId AND m.id >= :fromId AND a.localName IS NOT NULL",
+    )
+    suspend fun localNamesFrom(
+        sessionId: String,
+        fromId: Long,
+    ): List<String>
+
+    /** 某条消息起（含）之后的旧版 chat_messages.imagePath 文件名 */
+    @Query("SELECT imagePath FROM chat_messages WHERE sessionId = :sessionId AND id >= :fromId AND imagePath IS NOT NULL")
+    suspend fun imagePathsFrom(
+        sessionId: String,
+        fromId: Long,
+    ): List<String>
+
     /** 清空全部聊天记录 */
     @Query("DELETE FROM chat_messages")
     suspend fun clearMessages()

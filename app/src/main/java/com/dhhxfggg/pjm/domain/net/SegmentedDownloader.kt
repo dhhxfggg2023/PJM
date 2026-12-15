@@ -2,13 +2,16 @@ package com.dhhxfggg.pjm.domain.net
 
 import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -18,14 +21,19 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * 一次下载的目标与参数。
@@ -158,6 +166,13 @@ class SegmentedDownloader(
      * 后者等于拆掉真正的安全边界。默认值即生产行为，调用方不传时完全不变。
      */
     private val guard: (String) -> WebUrlGuard.Verdict = WebUrlGuard::check,
+    /**
+     * 额外的地址准入检查：入口地址与每一跳重定向都必须通过，默认全部放行。
+     *
+     * 更新模块用它把地址限制在固定白名单（GitHub 自家域名）内，同时保留本类的
+     * Range 探测、分段续传、ETag 一致性与进度记录 —— 这份逻辑只有这一处所有者。
+     */
+    private val allowUrl: (String) -> Boolean = { true },
 ) {
     // 跳转必须由 [probe] 手动跟：OkHttp 的自动跳转不会再过 WebUrlGuard，
     // 一个公网地址 302 到 127.0.0.1 就能绕过入口检查。
@@ -181,6 +196,12 @@ class SegmentedDownloader(
                 return@withContext DownloadResult.Failure(
                     reason = DownloadFailure.INVALID_URL,
                     detail = verdict.describe(),
+                )
+            }
+            if (!allowUrl(verdict.url.toString())) {
+                return@withContext DownloadResult.Failure(
+                    reason = DownloadFailure.INVALID_URL,
+                    detail = "下载地址不在允许列表内",
                 )
             }
             val url = verdict.url
@@ -209,6 +230,9 @@ class SegmentedDownloader(
                 }
                 return@withContext streamSegmented(resolvedUrl, request, total, probe, onProgress)
             } catch (e: IOException) {
+                // 取消时底层 socket 会被 cancel() 打断并表现为 IOException；
+                // 必须先恢复取消语义，不能把它伪装成「下载失败」。
+                currentCoroutineContext().ensureActive()
                 PjmLogger.w(TAG, "下载失败：" + url, e)
                 DownloadResult.Failure(e.failureKind(), e.message)
             }
@@ -234,7 +258,7 @@ class SegmentedDownloader(
      * 拿到 200 说明它忽略了 Range —— 那这一次响应就是**整个文件**，
      * 直接关掉、改走单连接，不必再发一次请求去确认。
      */
-    private fun probe(startUrl: HttpUrl): Probe {
+    private suspend fun probe(startUrl: HttpUrl): Probe {
         var url = startUrl
         var redirects = 0
         while (true) {
@@ -247,29 +271,34 @@ class SegmentedDownloader(
                     .header("Accept-Encoding", "identity")
                     .get()
                     .build()
-            client.newCall(request).execute().use { response ->
-                if (response.code in REDIRECT_CODES) {
-                    if (++redirects > MAX_REDIRECTS) throw IOException("重定向次数过多")
-                    val location = response.header("Location") ?: throw IOException("重定向缺少 Location")
-                    val next = url.resolve(location) ?: throw IOException("重定向目标无法解析")
-                    // 每一跳都重新过闸门：入口地址合法不代表跳转目标合法。
-                    when (val verdict = guard(next.toString())) {
-                        is WebUrlGuard.Verdict.Ok -> url = verdict.url
-                        is WebUrlGuard.Verdict.Rejected -> throw UnsafeRedirectException(verdict)
+            val probe: Probe? =
+                client.awaitCall(request) { response ->
+                    if (response.code in REDIRECT_CODES) {
+                        if (++redirects > MAX_REDIRECTS) throw IOException("重定向次数过多")
+                        val location = response.header("Location") ?: throw IOException("重定向缺少 Location")
+                        val next = url.resolve(location) ?: throw IOException("重定向目标无法解析")
+                        if (!allowUrl(next.toString())) {
+                            throw UnsafeRedirectException("重定向目标不在允许列表内")
+                        }
+                        // 每一跳都重新过闸门：入口地址合法不代表跳转目标合法。
+                        when (val verdict = guard(next.toString())) {
+                            is WebUrlGuard.Verdict.Ok -> url = verdict.url
+                            is WebUrlGuard.Verdict.Rejected -> throw UnsafeRedirectException(verdict)
+                        }
+                        return@awaitCall null
                     }
-                    return@use
+                    val disposition = response.header("Content-Disposition")
+                    val etag = response.header("ETag") ?: response.header("Last-Modified")
+                    if (response.code == HTTP_PARTIAL) {
+                        val total = parseContentRangeTotal(response.header("Content-Range"))
+                        return@awaitCall Probe(url = url, ranged = total != null, total = total, etag = etag, disposition = disposition)
+                    }
+                    if (!response.isSuccessful) throw HttpStatusException(response.code)
+                    // 200：服务端忽略了 Range。contentLength 可能为 -1（分块传输）。
+                    val length = response.body?.contentLength()?.takeIf { it >= 0 }
+                    return@awaitCall Probe(url = url, ranged = false, total = length, etag = etag, disposition = disposition)
                 }
-                val disposition = response.header("Content-Disposition")
-                val etag = response.header("ETag") ?: response.header("Last-Modified")
-                if (response.code == HTTP_PARTIAL) {
-                    val total = parseContentRangeTotal(response.header("Content-Range"))
-                    return Probe(url = url, ranged = total != null, total = total, etag = etag, disposition = disposition)
-                }
-                if (!response.isSuccessful) throw HttpStatusException(response.code)
-                // 200：服务端忽略了 Range。contentLength 可能为 -1（分块传输）。
-                val length = response.body?.contentLength()?.takeIf { it >= 0 }
-                return Probe(url = url, ranged = false, total = length, etag = etag, disposition = disposition)
-            }
+            if (probe != null) return probe
         }
     }
 
@@ -297,28 +326,31 @@ class SegmentedDownloader(
                 .header("Accept-Encoding", "identity")
                 .get()
                 .build()
-        client.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) throw HttpStatusException(response.code)
-            val body = response.body ?: throw IOException("响应没有正文")
-            val total = body.contentLength().takeIf { it >= 0 } ?: probe.total ?: 0L
-            body.byteStream().use { input ->
-                temp.outputStream().use { output ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        written += read
-                        if (written > request.maxBytes) {
-                            temp.delete()
-                            return DownloadResult.Failure(DownloadFailure.TOO_LARGE, null)
+        val tooLarge =
+            client.awaitCall(req) { response ->
+                if (!response.isSuccessful) throw HttpStatusException(response.code)
+                val body = response.body ?: throw IOException("响应没有正文")
+                val total = body.contentLength().takeIf { it >= 0 } ?: probe.total ?: 0L
+                body.byteStream().use { input ->
+                    temp.outputStream().use { output ->
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            written += read
+                            if (written > request.maxBytes) {
+                                temp.delete()
+                                return@awaitCall true
+                            }
+                            output.write(buffer, 0, read)
+                            if (throttler.shouldEmit()) onProgress(DownloadProgress(written, total))
                         }
-                        output.write(buffer, 0, read)
-                        if (throttler.shouldEmit()) onProgress(DownloadProgress(written, total))
                     }
                 }
+                false
             }
-        }
+        if (tooLarge) return DownloadResult.Failure(DownloadFailure.TOO_LARGE, null)
         if (written == 0L) {
             temp.delete()
             return DownloadResult.Failure(DownloadFailure.EMPTY)
@@ -391,7 +423,24 @@ class SegmentedDownloader(
                 segments
                     .map { segment ->
                         async(Dispatchers.IO) {
-                            val finish = streamSegment(url, segment, request.target, written[segment.index], request.maxBytes)
+                            val finish =
+                                streamSegment(
+                                    url = url,
+                                    segment = segment,
+                                    target = request.target,
+                                    already = written[segment.index],
+                                    maxBytes = request.maxBytes,
+                                    onProgressBytes = { bytes ->
+                                        val sum =
+                                            synchronized(writtenLock) {
+                                                written[segment.index] = bytes
+                                                written.sum()
+                                            }
+                                        if (throttler.shouldEmit()) {
+                                            onProgress(DownloadProgress(sum, total))
+                                        }
+                                    },
+                                )
                             synchronized(writtenLock) { written[segment.index] = finish }
                             val sum = done.addAndGet(finish)
                             if (throttler.shouldEmit()) onProgress(DownloadProgress(sum, total))
@@ -399,6 +448,10 @@ class SegmentedDownloader(
                         }
                     }.awaitAll()
             }
+        } catch (cancel: CancellationException) {
+            // 取消前把已经写下的进度落盘：下次续传从断点继续，而不是从 0 重来。
+            persist()
+            throw cancel
         } catch (e: IOException) {
             // 已完成的段要留住：下次续传从它们之后开始
             persist()
@@ -430,16 +483,18 @@ class SegmentedDownloader(
         target: File,
         already: Long,
         maxBytes: Long,
+        onProgressBytes: (Long) -> Unit = {},
     ): Long {
         if (already >= segment.size) return already
         var written = already
         var attempt = 0
         while (true) {
             try {
-                return streamSegmentOnce(url, segment, target, written, maxBytes)
+                return streamSegmentOnce(url, segment, target, written, maxBytes, onProgressBytes)
             } catch (e: IOException) {
                 // 瞬时断流很常见（移动网络切换、服务端限流）。重试两次，
                 // 每次从**当前写入位置**续 —— 已写的字节不重下。
+                currentCoroutineContext().ensureActive()
                 if (attempt >= MAX_RETRIES) throw e
                 attempt++
                 PjmLogger.w(TAG, "分段下载中断，重试第 " + attempt + " 次：" + e.message)
@@ -454,6 +509,7 @@ class SegmentedDownloader(
         target: File,
         already: Long,
         maxBytes: Long,
+        onProgressBytes: (Long) -> Unit = {},
     ): Long {
         val from = segment.start + already
         val request =
@@ -465,7 +521,7 @@ class SegmentedDownloader(
                 .header("Accept-Encoding", "identity")
                 .get()
                 .build()
-        client.newCall(request).execute().use { response ->
+        return client.awaitCall(request) { response ->
             if (response.code == HTTP_OK) throw IOException("服务端不支持断点续传（对 Range 请求回了 200）")
             if (response.code != HTTP_PARTIAL) throw HttpStatusException(response.code)
             val body = response.body ?: throw IOException("响应没有正文")
@@ -482,11 +538,12 @@ class SegmentedDownloader(
                         written += read
                         if (written > maxBytes) throw IOException("超过体积上限")
                         file.write(buffer, 0, read)
+                        onProgressBytes(written)
                     }
                 }
             }
             if (written < segment.size) throw IOException("这一段的连接提前结束了")
-            return written
+            return@awaitCall written
         }
     }
 
@@ -658,8 +715,61 @@ private class HttpStatusException(
 
 /** 跳转目标被 [WebUrlGuard] 拒绝；与普通网络中断分开报 */
 private class UnsafeRedirectException(
-    verdict: WebUrlGuard.Verdict.Rejected,
-) : IOException("重定向到不安全的地址：" + verdict.describe())
+    message: String,
+) : IOException(message) {
+    constructor(verdict: WebUrlGuard.Verdict.Rejected) : this("重定向到不安全的地址：" + verdict.describe())
+}
+
+/**
+ * 把 OkHttp 调用挂起到协程上：取消时 cancel() 会真正打断阻塞读，
+ * 而不是让用户点了停止之后还卡在 socket 上等超时。
+ */
+private suspend fun Call.await(): Response =
+    suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        enqueue(
+            object : Callback {
+                override fun onFailure(
+                    call: Call,
+                    e: IOException,
+                ) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(
+                    call: Call,
+                    response: Response,
+                ) {
+                    if (continuation.isActive) {
+                        continuation.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            },
+        )
+    }
+
+/**
+ * 执行一次 OkHttp 请求并把响应交给 [block]，整个期间协程取消都会 cancel() 这次调用。
+ *
+ * 只在 `await()` 里监听取消是不够的：响应返回之后，读响应体仍是阻塞 IO；
+ * 不把取消接到 [Call.cancel] 上，用户点取消后还会卡在 socket 上直到超时。
+ */
+private suspend fun <T> OkHttpClient.awaitCall(
+    request: Request,
+    block: suspend (Response) -> T,
+): T =
+    coroutineScope {
+        val call = newCall(request)
+        val job = currentCoroutineContext()[Job]
+        val handle = job?.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
+        try {
+            call.await().use { response -> block(response) }
+        } finally {
+            handle?.dispose()
+        }
+    }
 
 /** 异常 → 失败原因 */
 private fun IOException.failureKind(): DownloadFailure =

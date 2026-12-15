@@ -1088,6 +1088,7 @@ class ChatService
             // 与正常回答完全一样。
             val content = withTruncationMark(raw, endReason).trim()
             if (content.isNotEmpty()) {
+                val replaced = replacedLocalFiles(sessionId, replaceFrom)
                 chatDao.replaceMessagesFromWithAttachments(
                     sessionId = sessionId,
                     fromId = replaceFrom,
@@ -1114,6 +1115,7 @@ class ChatService
                         ),
                     attachments = sentFiles,
                 )
+                deleteReplacedLocalFiles(replaced)
             } else {
                 // ### 正文为空但**有**推理过程
                 // 推理模型把额度全花在思考上时会走到这里：思考有内容、正文是空的。
@@ -1125,6 +1127,7 @@ class ChatService
                 // 让用户至少能看到模型想了什么，也知道该重试或换档位。
                 val draft = reasoning?.trim().orEmpty()
                 if (draft.isNotEmpty()) {
+                    val replaced = replacedLocalFiles(sessionId, replaceFrom)
                     chatDao.replaceMessagesFrom(
                         sessionId = sessionId,
                         fromId = replaceFrom,
@@ -1142,6 +1145,7 @@ class ChatService
                                 requestRounds = rounds,
                             ),
                     )
+                    deleteReplacedLocalFiles(replaced)
                     chatDao.touchSession(sessionId, System.currentTimeMillis())
                     return ChatResult.Success(
                         text = NO_ANSWER_PLACEHOLDER,
@@ -1157,6 +1161,29 @@ class ChatService
             }
             chatDao.touchSession(sessionId, System.currentTimeMillis())
             return ChatResult.Success(content, endReason, usage = usage, contextUsage = contextUsage, rounds = rounds)
+        }
+
+        /**
+         * 重新生成会替换掉旧回答（以及它之后的工具行）。旧回答如果带着本地附件，
+         * 消息行随 CASCADE 删掉后就再也查不到文件名，这些字节会永远留在应用目录里。
+         * 删行之前先把文件名取出来，删行之后再清理磁盘。
+         */
+        private suspend fun replacedLocalFiles(
+            sessionId: String,
+            fromId: Long,
+        ): Pair<List<String>, List<String>> {
+            if (fromId <= 0L) return emptyList<String>() to emptyList()
+            val attachments = runCatching { chatDao.localNamesFrom(sessionId, fromId) }.getOrDefault(emptyList())
+            val images = runCatching { chatDao.imagePathsFrom(sessionId, fromId) }.getOrDefault(emptyList())
+            return attachments to images
+        }
+
+        private fun deleteReplacedLocalFiles(replaced: Pair<List<String>, List<String>>) {
+            replaced.first.forEach { name ->
+                attachmentStore.delete(name)
+                imageStore.delete(name)
+            }
+            replaced.second.forEach(imageStore::delete)
         }
 
         /**

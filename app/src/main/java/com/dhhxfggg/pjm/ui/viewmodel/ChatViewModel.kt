@@ -106,6 +106,15 @@ class ChatViewModel
         private var sendJob: Job? = null
 
         /**
+         * 当前轮次的标识。
+         *
+         * 取消/切换会话后，网络线程上可能还有迟到或正在发布的增量回调：
+         * 回调先比对标识，过期轮次的增量一律丢弃，不能写进新会话的流式气泡。
+         */
+        @Volatile
+        private var activeRoundToken: Long = 0L
+
+        /**
          * 插话：生成中用户又发的一条。只保留最新一条 —— 后来的插话覆盖前面的，
          * 避免堆一队列让用户在取消后连吃好几个旧问题。
          */
@@ -209,6 +218,9 @@ class ChatViewModel
 
         /** 打开一个已有会话 */
         fun openSession(sessionId: String) {
+            // 切会话先结束正在生成的那一轮：否则旧会话的增量会显示在新会话里，
+            // 旧轮结束时还会把新会话的消息列表覆盖回旧会话。
+            abortRoundForSessionSwitch()
             viewModelScope.launch {
                 val messages = chatService.messages(sessionId)
                 // 会话自己的人格要一起读出来：顶栏与切换弹窗都靠它。
@@ -230,6 +242,7 @@ class ChatViewModel
                         messages = messages,
                         error = null,
                         unavailable = null,
+                        endNote = null,
                         personaBook = book,
                         sessionPersonaId = overrideId,
                         personaLabel = personaLabelOf(book, overrideId),
@@ -256,12 +269,14 @@ class ChatViewModel
 
         /** 新建会话并进入 */
         fun newSession() {
+            abortRoundForSessionSwitch()
             _state.update {
                 it.copy(
                     sessionId = null,
                     messages = emptyList(),
                     error = null,
                     unavailable = null,
+                    endNote = null,
                     // 新会话没有任何历史 → 用量与轮数必须一起归零。
                     // 留着上一个会话的数字会让「上下文占用」继续显示旧值，
                     // 而那正好是判断「要不要开新会话」的依据 —— 它必须是新的。
@@ -323,6 +338,7 @@ class ChatViewModel
             buffer.reset()
             _streaming.value = ""
             currentRoundSessionId = null
+            val token = ++activeRoundToken
 
             val job =
                 viewModelScope.launch {
@@ -360,22 +376,33 @@ class ChatViewModel
                                     throw e
                                 } catch (e: Exception) {
                                     null
-                                }?.also { detected -> _state.update { it.copy(detectedMood = detected) } }
+                                }?.also { detected ->
+                                    if (activeRoundToken == token) {
+                                        _state.update { it.copy(detectedMood = detected) }
+                                    }
+                                }
                             },
-                            onDelta = { delta ->
+                            onDelta = deltaLoop@{ delta ->
+                                if (activeRoundToken != token) return@deltaLoop
                                 buffer.append(delta)
                                 publishIfDue()
                             },
                             // 模型要先调工具再回答时，撤掉上一段正文重来
                             onReset = {
-                                buffer.reset()
-                                _streaming.value = ""
+                                if (activeRoundToken == token) {
+                                    buffer.reset()
+                                    _streaming.value = ""
+                                }
                             },
                             // 提问落库后立刻回读，让这句话马上出现在界面上。
                             onUserMessageStored = { storedSessionId, _ ->
-                                refreshMessages(storedSessionId)
+                                if (activeRoundToken == token && _state.value.sessionId == storedSessionId) {
+                                    refreshMessages(storedSessionId)
+                                }
                             },
                         )
+                    // 已经切走会话或点过停止：迟到回来的结果不能再落到当前界面。
+                    if (activeRoundToken != token) return@launch
                     // 走到这里说明请求正常完成（没被取消）：落结果。
                     flushStreaming()
                     applyResult(result, sessionId)
@@ -392,12 +419,17 @@ class ChatViewModel
             job.invokeOnCompletion { cause ->
                 // 收尾与消费插话在同一个协程里串行，保证「先回滚完再发下一条」。
                 viewModelScope.launch(Dispatchers.Main.immediate) {
+                    // 新的一轮已经接管状态：旧轮不能清掉新轮的 isBusy / 流式内容。
+                    if (sendJob !== job) return@launch
                     // 被取消：已落库的提问与工具回执由 ChatService 删掉
                     // （它在插库那一层就知道 id，见 `ChatService.send` 的 catch）。
                     // 界面这边只负责把列表刷新回真实状态 —— 不刷新的话，
                     // 屏幕上还挂着一条已经被删掉的提问，用户重进会话才发现它没了。
                     if (cause is CancellationException) {
-                        currentRoundSessionId?.let { refreshMessages(it) }
+                        // 切走会话时 currentRoundSessionId 已被清空，这里不会把旧会话的消息写回来。
+                        currentRoundSessionId
+                            ?.takeIf { it == _state.value.sessionId }
+                            ?.let { refreshMessages(it) }
                         clearStreaming()
                     }
                     // 收尾必须**无条件**回到空闲态：正常完成也要清。
@@ -587,6 +619,7 @@ class ChatViewModel
             val sessionId = _state.value.sessionId ?: return
             if (sendJob?.isActive == true || _state.value.isBusy) return
             currentRoundSessionId = null
+            val token = ++activeRoundToken
             val job =
                 viewModelScope.launch {
                     _state.update { it.copy(isBusy = true, error = null, unavailable = null) }
@@ -598,15 +631,19 @@ class ChatViewModel
                             messageId = messageId,
                             contextWindow = _state.value.contextWindow,
                             mood = freshMood(),
-                            onDelta = { delta ->
+                            onDelta = deltaLoop@{ delta ->
+                                if (activeRoundToken != token) return@deltaLoop
                                 buffer.append(delta)
                                 publishIfDue()
                             },
                             onReset = {
-                                buffer.reset()
-                                _streaming.value = ""
+                                if (activeRoundToken == token) {
+                                    buffer.reset()
+                                    _streaming.value = ""
+                                }
                             },
                         )
+                    if (activeRoundToken != token) return@launch
                     flushStreaming()
                     applyResult(result, sessionId)
                     _sessions.value = chatService.sessions()
@@ -614,6 +651,7 @@ class ChatViewModel
             sendJob = job
             job.invokeOnCompletion { cause ->
                 viewModelScope.launch(Dispatchers.Main.immediate) {
+                    if (sendJob !== job) return@launch
                     // 重新生成被取消：旧回答还在，不回滚，只清掉半截流式正文。
                     // 恢复空闲态两种结局都要做，交给 [finishRoundSync]。
                     if (cause is CancellationException) {
@@ -633,6 +671,8 @@ class ChatViewModel
          * 回滚在 job 的 invokeOnCompletion 里做，确保协程确实退出后才删库。
          */
         fun stop() {
+            // 先作废旧轮的增量回调：取消是异步的，网络线程可能还会送来最后一小段。
+            activeRoundToken++
             // 用户主动停止。排着的插话**不丢** —— 还原回输入框。
             //
             // 插话时输入框已经清空了（内容进了 pendingSend）。
@@ -644,6 +684,19 @@ class ChatViewModel
                 _state.update { it.copy(restoredDraft = pending.text) }
             }
             sendJob?.cancel()
+        }
+
+        /**
+         * 切换/新建会话前结束当前生成。
+         *
+         * 不能只改 `sessionId`：旧轮还在跑时，流式增量、`isBusy` 与收尾时的
+         * `refreshMessages(旧会话)` 都会写进新会话。
+         */
+        private fun abortRoundForSessionSwitch() {
+            stop()
+            currentRoundSessionId = null
+            _state.update { it.copy(isBusy = false) }
+            clearStreaming()
         }
 
         /**

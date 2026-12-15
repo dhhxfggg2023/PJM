@@ -9,6 +9,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.dhhxfggg.pjm.domain.net.DownloadFailure
+import com.dhhxfggg.pjm.domain.net.DownloadRequest
+import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -16,6 +20,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import com.dhhxfggg.pjm.domain.net.DownloadResult as NetDownloadResult
 
 /**
  * 通过 GitHub Release 检查更新，并在应用内下载安装。
@@ -36,7 +41,10 @@ object UpdateChecker {
     private const val TIMEOUT_MS = 15000
 
     /** 下载目录，位于 cache 下 */
-    private const val DOWNLOAD_DIR = "pjm_updates"
+    internal const val DOWNLOAD_DIR = "pjm_updates"
+
+    /** 下载好的安装包文件名（清缓存与安装后清理共用这一个名字） */
+    internal const val APK_FILE_NAME = "pjm_update.apk"
 
     /** 允许下载 APK 的域名；GitHub Release 会重定向到 objects.githubusercontent.com */
     private val ALLOWED_DOWNLOAD_HOSTS =
@@ -51,6 +59,54 @@ object UpdateChecker {
 
     /** 安装包体积上限，防止恶意响应写满缓存 */
     private const val MAX_APK_BYTES = 300L * 1024 * 1024
+
+    /**
+     * 更新下载器：只接受 GitHub 自家域名，连接/重定向都会逐跳校验。
+     *
+     * 用独立实例（单连接足够：APK 只有几 MB，但断点续传、ETag 一致性与取消
+     * 都复用 [SegmentedDownloader] 这一份所有者，不在这里再写一套）。
+     *
+     * 延迟初始化：纯 JVM 的版本比较测试与注入替换下载器的测试都不应为此构造 OkHttpClient。
+     */
+    private val downloader by lazy {
+        SegmentedDownloader(
+            allowUrl = { raw -> isTrustedUrl(raw) },
+        )
+    }
+
+    /** 供测试替换下载器（默认即生产配置）；MockWebServer 只能监听回环，因此测试会传入放宽 guard/allowUrl 的实例。 */
+    internal var downloaderForTest: SegmentedDownloader? = null
+
+    /** 供测试放宽下载地址白名单（仅测试使用；生产为 null，始终走 [isTrustedDownloadUrl]）。 */
+    internal var trustedUrlForTest: ((String) -> Boolean)? = null
+
+    private fun isTrustedUrl(raw: String): Boolean {
+        val override = trustedUrlForTest
+        return if (override != null) override(raw) else isTrustedDownloadUrl(raw)
+    }
+
+    /** 供测试跳过真实 APK 签名校验（仅测试使用；生产为 null，始终走 [isSameSignerAsInstalled]）。 */
+    internal var signatureCheckForTest: ((Context, File) -> Boolean)? = null
+
+    /** 下载目录（清缓存、安装后清理与下载共用） */
+    fun downloadDir(context: Context): File = File(context.cacheDir, DOWNLOAD_DIR)
+
+    /** 当前下载进度对应的安装包路径 */
+    internal fun apkFile(context: Context): File = File(downloadDir(context), APK_FILE_NAME)
+
+    /** 下载中断后留下的断点元数据路径 */
+    internal fun resumeMetaFile(context: Context): File = File(downloadDir(context), APK_FILE_NAME + SegmentedDownloader.META_SUFFIX)
+
+    /** 清理取消/失败留下的半成品，保留完整 APK 给安装器读取 */
+    internal fun cleanupPartialDownload(context: Context) {
+        val dir = downloadDir(context)
+        if (!dir.isDirectory) return
+        dir.listFiles()?.forEach { file ->
+            if (file.name.endsWith(SegmentedDownloader.META_SUFFIX) || file.name.endsWith(".part")) {
+                file.delete()
+            }
+        }
+    }
 
     /** 检查结果 */
     sealed class CheckResult {
@@ -106,6 +162,8 @@ object UpdateChecker {
     suspend fun checkForUpdate(context: Context): CheckResult =
         withContext(Dispatchers.IO) {
             val current = getLocalVersionName(context)
+            // 上次取消/失败留下的断点文件先留着，供接下来这次下载续传；
+            // 已经是最新版本时（见下方 UpToDate 分支）再整体清掉。
             try {
                 val conn = URL(GITHUB_API).openConnection() as HttpURLConnection
                 try {
@@ -157,6 +215,8 @@ object UpdateChecker {
                             )
                         }
                     } else {
+                        // 已经是最新版本：缓存里若还留着上一版的安装包/断点文件就是过期残留，清掉。
+                        cleanupDownloadedApk(context)
                         CheckResult.UpToDate(current)
                     }
                 } finally {
@@ -300,107 +360,59 @@ object UpdateChecker {
     ): DownloadResult =
         withContext(Dispatchers.IO) {
             // 再次校验地址：即使调用方绕过 checkForUpdate，也不能跳过白名单
-            if (!isTrustedDownloadUrl(url)) {
+            if (!isTrustedUrl(url)) {
                 PjmLogger.e(TAG, "下载地址不在白名单内: $url")
                 return@withContext DownloadResult.Error("下载地址不可信，已阻止")
             }
-
-            // 清理旧下载残留
-            val dir = File(context.cacheDir, DOWNLOAD_DIR)
-            dir.deleteRecursively()
-            dir.mkdirs()
-            val apkFile = File(dir, "pjm_update.apk")
-
-            var conn: HttpURLConnection? = null
             try {
-                // 关闭自动重定向，手工逐跳校验 Location。
-                // 开启自动重定向时，跳转目标不会被校验：Location 指向任意主机都会被直接跟随下载。
-                var currentUrl = url
-                var finalConn: HttpURLConnection? = null
-                for (hop in 0 until 5) {
-                    if (!isTrustedDownloadUrl(currentUrl)) {
-                        PjmLogger.e(TAG, "下载地址不在白名单内: $currentUrl")
-                        return@withContext DownloadResult.Error("下载地址不可信，已阻止")
+                val dir = downloadDir(context).apply { mkdirs() }
+                val apkFile = apkFile(context)
+                val result: NetDownloadResult =
+                    (downloaderForTest ?: downloader).download(
+                        DownloadRequest(
+                            url = url,
+                            target = apkFile,
+                            connections = 1,
+                            maxBytes = MAX_APK_BYTES,
+                            resume = true,
+                        ),
+                    ) { progress ->
+                        onProgress(progress.fraction)
                     }
-                    val c = URL(currentUrl).openConnection() as HttpURLConnection
-                    conn = c
-                    c.requestMethod = "GET"
-                    c.connectTimeout = TIMEOUT_MS
-                    c.readTimeout = 30000
-                    c.setRequestProperty("User-Agent", "PJM-Android")
-                    c.instanceFollowRedirects = false
-                    val code = c.responseCode
-                    if (code in 301..308 && code != 304) {
-                        val location = c.getHeaderField("Location")
-                        if (location.isNullOrBlank()) {
-                            return@withContext DownloadResult.Error("重定向缺少 Location")
-                        }
-                        // 相对 Location 按当前 URL 解析，下一跳仍需通过白名单校验
-                        currentUrl = runCatching { URL(URL(currentUrl), location).toString() }.getOrDefault(location)
-                        c.disconnect()
-                        conn = null
-                        continue
-                    }
-                    if (code != 200) {
-                        return@withContext DownloadResult.Error("下载失败 (HTTP $code)")
-                    }
-                    finalConn = c
-                    break
-                }
-                val code = finalConn?.responseCode ?: return@withContext DownloadResult.Error("重定向次数过多，已阻止")
-                if (code != 200) {
-                    return@withContext DownloadResult.Error("下载失败 (HTTP $code)")
-                }
-                conn = finalConn
-                val total = conn.contentLengthLong
-                if (total > MAX_APK_BYTES) {
-                    return@withContext DownloadResult.Error("安装包体积异常，已阻止")
-                }
-                var downloaded = 0L
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-
-                conn.inputStream.use { input ->
-                    apkFile.outputStream().use { output ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            downloaded += read
-                            // 服务器可能不返回 Content-Length，需边下边校验上限
-                            if (downloaded > MAX_APK_BYTES) {
-                                apkFile.delete()
-                                return@withContext DownloadResult.Error("安装包体积异常，已阻止")
+                when (result) {
+                    is NetDownloadResult.Failure -> {
+                        val message =
+                            when (result.reason) {
+                                DownloadFailure.INVALID_URL -> "下载地址不可信，已阻止"
+                                DownloadFailure.HTTP_ERROR -> "下载失败（${result.detail ?: "服务器拒绝请求"}）"
+                                DownloadFailure.NETWORK -> "下载失败：${result.detail ?: "网络异常"}"
+                                DownloadFailure.TOO_LARGE -> "安装包体积异常，已阻止"
+                                DownloadFailure.EMPTY -> "下载内容为空"
                             }
-                            output.write(buffer, 0, read)
-                            if (total > 0) {
-                                onProgress((downloaded.toFloat() / total).coerceIn(0f, 1f))
-                            }
+                        DownloadResult.Error(message)
+                    }
+                    is NetDownloadResult.Success -> {
+                        if (apkFile.length() <= 0) {
+                            return@withContext DownloadResult.Error("下载内容为空")
                         }
+                        // 签名不一致的包直接丢弃，不得交给系统安装器
+                        val signatureOverride = signatureCheckForTest
+                        val signatureOk = if (signatureOverride != null) signatureOverride(context, apkFile) else isSameSignerAsInstalled(context, apkFile)
+                        if (!signatureOk) {
+                            apkFile.delete()
+                            File(dir, apkFile.name + SegmentedDownloader.META_SUFFIX).delete()
+                            cleanupPartialDownload(context)
+                            return@withContext DownloadResult.Error("安装包签名校验未通过，已丢弃")
+                        }
+                        DownloadResult.Success(apkFile)
                     }
                 }
-                if (apkFile.length() <= 0) {
-                    return@withContext DownloadResult.Error("下载内容为空")
-                }
-                // 有 Content-Length 时必须校验实际收到的字节数：截断的包会让
-                // getPackageArchiveInfo 解析失败，用户看到的是「签名校验未通过」而非「下载不完整」。
-                if (total > 0 && downloaded != total) {
-                    apkFile.delete()
-                    return@withContext DownloadResult.Error("下载不完整（$downloaded/$total 字节），请重试")
-                }
-                // 签名不一致的包直接丢弃，不得交给系统安装器
-                if (!isSameSignerAsInstalled(context, apkFile)) {
-                    apkFile.delete()
-                    return@withContext DownloadResult.Error("安装包签名校验未通过，已丢弃")
-                }
-                DownloadResult.Success(apkFile)
+            } catch (cancel: CancellationException) {
+                // 用户取消不是失败：保留断点元数据与目标文件，下次点下载可以续传。
+                throw cancel
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "APK 下载失败", e)
-                apkFile.delete()
                 DownloadResult.Error("下载失败：${e.message ?: "网络异常"}")
-            } finally {
-                try {
-                    conn?.disconnect()
-                } catch (_: Exception) {
-                }
             }
         }
 
@@ -423,6 +435,36 @@ object UpdateChecker {
             return false
         }
         return launchInstaller(context, apkFile)
+    }
+
+    /**
+     * 安装完成后清理下载目录。
+     *
+     * 安装器读取 APK 通过 FileProvider 完成，应用被替换后旧进程生命周期结束，
+     * 由 [com.dhhxfggg.pjm.domain.service.UpdateCleanupReceiver] 在重装完成时调用，
+     * 避免保留下来的安装包永久占用缓存空间。也可在下次启动/检查更新时兜底调用。
+     */
+    fun cleanupDownloadedApk(context: Context) {
+        runCatching { downloadDir(context).deleteRecursively() }
+            .onFailure { PjmLogger.w(TAG, "清理更新安装包失败", it) }
+    }
+
+    /**
+     * 校验下载后缓存的 APK 是否与当前安装包同源（包名 + 签名）。
+     *
+     * 单独公开成函数是为了让更新流程的测试能把「下载后签名不符必须拒绝」
+     * 作为独立契约钉住，而不必真的启动系统安装器。
+     */
+    internal fun verifyDownloadedSignature(
+        context: Context,
+        apkFile: File,
+    ): Boolean = isSameSignerAsInstalled(context, apkFile)
+
+    /** 是否还有下载/续传留下的文件（根据安装包或断点元数据判断） */
+    fun hasDownloadedApk(context: Context): Boolean {
+        val dir = downloadDir(context)
+        if (!dir.isDirectory) return false
+        return dir.listFiles()?.any { it.isFile && (it.name == APK_FILE_NAME || it.name.startsWith(APK_FILE_NAME + ".")) } == true
     }
 
     /**

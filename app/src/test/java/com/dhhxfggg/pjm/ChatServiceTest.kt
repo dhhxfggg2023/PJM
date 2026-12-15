@@ -49,6 +49,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -394,6 +397,55 @@ class ChatServiceTest {
                 payload = textPayload("图片"),
                 images = listOf(ToolImage(byteArrayOf(1, 2, 3), "image/png")),
             )
+    }
+
+    /** AI 生成文件发给用户：回执带 sent_name + sent_content，ChatService 会落一份本地附件 */
+    private class SendFileTool : AiTool {
+        override val name: String = "send_file_to_user"
+        override val description: String = "把生成的文件发给用户"
+        override val actionClass: AiActionClass = AiActionClass.READ_META
+        override val parameters: String = """{"type":"object","properties":{}}"""
+
+        override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope =
+            ToolEnvelope.Ok(
+                toolName = name,
+                payload =
+                    buildJsonObject {
+                        put("sent_name", JsonPrimitive("notes.txt"))
+                        put("sent_content", JsonPrimitive("第一版内容"))
+                    },
+            )
+    }
+
+    /** 第一轮调 send_file_to_user，之后每次直接给答案（重新生成走第三次） */
+    private class SendFileThenAnswerProvider : AiProvider {
+        override val id: String = "send-file-then-answer"
+        private var calls = 0
+
+        override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+
+        override suspend fun generate(
+            request: AiRequest,
+            toolsJson: String?,
+        ): AiResult = generateStreaming(request, {}, toolsJson)
+
+        override suspend fun generateStreaming(
+            request: AiRequest,
+            onDelta: (String) -> Unit,
+            toolsJson: String?,
+        ): AiResult {
+            calls++
+            return if (calls == 1) {
+                AiResult.Success(
+                    text = "",
+                    providerId = id,
+                    toolCalls = listOf(AiToolCall(id = "send-1", name = "send_file_to_user", arguments = "{}")),
+                )
+            } else {
+                onDelta("回答$calls")
+                AiResult.Success("回答$calls", id)
+            }
+        }
     }
 
     @Before
@@ -861,6 +913,32 @@ class ChatServiceTest {
             service.deleteSession(session.id)
             // 记录没了、文件还在的话，应用目录会单调增长
             assertTrue("删会话必须一并删掉附件字节", service.localAttachmentFile(name) == null)
+        }
+
+    @Test
+    fun regenerate_deletesLocalAttachmentsOfTheReplacedAnswer() =
+        runBlocking {
+            // 旧回答带的本地附件（AI 生成的文件）属于旧回答：重新生成成功替换掉它之后，
+            // 这些字节没有任何行再引用，必须一并清理，否则应用目录会单调增长。
+            val provider = SendFileThenAnswerProvider()
+            val (service, _) = service(provider, tools = listOf(SendFileTool()))
+            val session = service.createSession("写个文件")
+            service.send(session.id, "写个文件")
+
+            val oldAnswer = service.messages(session.id).last { it.role == "assistant" }
+            val oldAttachment = service.attachmentsOfMessage(oldAnswer.id).single()
+            val oldLocalName = oldAttachment.localName
+            assertTrue("回答应带本地附件", !oldLocalName.isNullOrBlank())
+            assertTrue("附件字节应已落盘", service.localAttachmentFile(oldLocalName!!) != null)
+
+            val result = service.regenerate(session.id, oldAnswer.id)
+            assertTrue("重新生成应成功：$result", result is ChatService.ChatResult.Success)
+            assertTrue("旧回答的附件字节必须随替换清理", service.localAttachmentFile(oldLocalName) == null)
+            val newMessages = service.messages(session.id)
+            // 重新生成那一轮由提供方直接给答案；旧回答之前的工具行保留，但旧回答本身已换掉
+            assertTrue("旧回答应已从历史里消失", newMessages.none { it.id == oldAnswer.id })
+            val newAnswer = newMessages.last { it.role == "assistant" }
+            assertTrue("新回答不应保留旧附件行", service.attachmentsOfMessage(newAnswer.id).isEmpty())
         }
 
     @Test

@@ -145,8 +145,8 @@ internal fun UpdateCheckDialog(
 /**
  * 应用内下载进度。
  *
- * 没有可点的按钮：下载由进程级控制器推进，用户不需要（也不应该）在这里操作，
- * 中途离开由返回键或页面切换完成，进度本身不会丢。
+ * 下载由进程级控制器推进，离开页面不会中断；但用户可以在这里取消，
+ * 已下载部分与断点元数据保留，下次点下载可以继续。
  */
 @Composable
 internal fun UpdateDownloadProgressDialog(progress: Float) {
@@ -154,7 +154,12 @@ internal fun UpdateDownloadProgressDialog(progress: Float) {
         onDismissRequest = { },
         title = stringResource(R.string.dialog_title_downloading),
         confirmButton = {},
-        dismissButton = {},
+        dismissButton = {
+            TextActionButton(
+                text = stringResource(R.string.action_cancel_download),
+                onClick = { UpdateController.cancelDownload() },
+            )
+        },
     ) {
         Column(Modifier.fillMaxWidth()) {
             PjmLinearProgress(progress = progress, modifier = Modifier.fillMaxWidth(), height = 6.dp)
