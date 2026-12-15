@@ -179,13 +179,18 @@ object IngestionEngine {
                                 val jobKey = dao?.let { FileUtils.takeoverKey(context, uri) }
                                 if (dao != null && jobKey != null) {
                                     val existing = dao.findByAnyUri(listOf(jobKey, uri.toString()))
-                                    if (IngestionSkipPolicy.shouldSkip(existing?.status)) {
-                                        // 只有真正收尾的状态才跳过：IMPORTED/PENDING/IMPORT_FAILED 表示
+                                    if (IngestionSkipPolicy.shouldSkip(existing?.status, existing?.createdAt)) {
+                                        // 只有真正收尾的状态才跳过：IMPORTED/IMPORT_FAILED 表示
                                         // 「这个文件已由接管通道接管」，重复导入会因为源已被删而误报失败。
-                                        // DELETE_FAILED 例外，理由见上方注释。
+                                        // DELETE_FAILED 与崩溃残留的 PENDING 例外，理由见上方注释。
                                         PjmLogger.i(TAG, "已由接管服务处理，分享导入跳过: $uri (status=" + existing?.status + ")")
                                         skippedCount.incrementAndGet()
                                         return@withPermit // 不增加 failedCount，也不登记为可删
+                                    }
+                                    // 崩溃残留的 PENDING：原文件既没进库也没被删，用户重新分享它时
+                                    // 必须删掉旧行、按新文件重新走完整入库流程，否则这次导入永远进不去。
+                                    if (existing?.status == TakeoverStatus.PENDING) {
+                                        dao.deleteByUri(existing.uri)
                                     }
                                     // 占位：接管服务见到 PENDING 会跳过，避免重复处理。
                                     // 登记时一并记下文件身份（大小 + 修改时间）：

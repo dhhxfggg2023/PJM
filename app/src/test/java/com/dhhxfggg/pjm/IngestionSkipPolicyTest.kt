@@ -27,6 +27,31 @@ class IngestionSkipPolicyTest {
     }
 
     @Test
+    fun freshPending_isSkipped() {
+        val now = System.currentTimeMillis()
+        assertTrue(
+            IngestionSkipPolicy.shouldSkip(
+                status = TakeoverStatus.PENDING,
+                createdAt = now - 60_000L,
+                now = now,
+            ),
+        )
+    }
+
+    @Test
+    fun stalePending_isNotSkipped() {
+        // 进程被杀后残留的 PENDING 不能永久挡住文件：用户再次分享必须能重新入库
+        val now = System.currentTimeMillis()
+        assertFalse(
+            IngestionSkipPolicy.shouldSkip(
+                status = TakeoverStatus.PENDING,
+                createdAt = now - 11 * 60_000L,
+                now = now,
+            ),
+        )
+    }
+
+    @Test
     fun importFailed_isSkipped() {
         // 由接管通道自己重试；分享侧再试一次会重复记失败
         assertTrue(IngestionSkipPolicy.shouldSkip(TakeoverStatus.IMPORT_FAILED))
