@@ -638,16 +638,20 @@ object SevenZipUtils {
     /**
      * 7z 密码错误的表现：解密出乱码后交给压缩解码器，抛出内容损坏类异常。
      *
-     * 错误密码得到的是 org.tukaani.xz.CorruptedInputException: Compressed data is corrupt，
-     * 消息里既没有 password 也没有 decrypt，只按措辞会判成「解压失败」。
+     * 错误密码多数得到 org.tukaani.xz.CorruptedInputException: Compressed data is corrupt，
+     * 少数乱码恰好骗过 LZMA2，改由条目的校验和把关，抛
+     * IOException("Checksum verification failed.")（commons-compress 的
+     * ChecksumVerifyingInputStream）。两种消息都没有 password/decrypt，
+     * 只按旧措辞会漏掉后者，把加密包判成「解压失败」按原文件入库。
      */
-    private fun isSevenZContentCorruption(e: Exception): Boolean {
+    internal fun isSevenZContentCorruption(e: Exception): Boolean {
         if (e.javaClass.name.startsWith("org.tukaani.xz.")) return true
         val msg = e.message.orEmpty()
         return msg.contains("Compressed data is corrupt", ignoreCase = true) ||
             msg.contains("Corrupted", ignoreCase = true) ||
             msg.contains("range coder", ignoreCase = true) ||
-            msg.contains("RangeCoder", ignoreCase = true)
+            msg.contains("RangeCoder", ignoreCase = true) ||
+            msg.contains("Checksum verification failed", ignoreCase = true)
     }
 
     /**
