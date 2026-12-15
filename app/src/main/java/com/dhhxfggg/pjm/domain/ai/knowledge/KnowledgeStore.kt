@@ -27,6 +27,17 @@ private val Context.aiKnowledgeDataStore by contextScopedDataStore(
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
+private data class CachedChunks(
+    val chunks: List<String>,
+    val tokenSets: List<Set<String>>,
+) {
+    companion object {
+        fun from(chunks: List<String>): CachedChunks = CachedChunks(chunks, chunks.map { SearchTokens.of(it) })
+    }
+}
+
+private val SHARED_WHITESPACE_RUN = Regex("\\s+")
+
 /**
  * 知识库：原文存文件，元数据存 DataStore，检索靠本地词法（中文 bigram）。
  *
@@ -51,7 +62,7 @@ class KnowledgeStore
     ) {
         private val dataStore get() = context.applicationContext.aiKnowledgeDataStore
 
-        private val chunkCache = ConcurrentHashMap<String, List<String>>()
+        private val chunkCache = ConcurrentHashMap<String, CachedChunks>()
 
         val docs: Flow<List<KnowledgeDoc>> = dataStore.data.map { prefs -> KnowledgeCodec.decode(prefs[KEY_DOCS]) }
 
@@ -94,7 +105,7 @@ class KnowledgeStore
                     val list = KnowledgeCodec.decode(prefs[KEY_DOCS])
                     prefs[KEY_DOCS] = KnowledgeCodec.encode((listOf(doc) + list).take(MAX_DOCS))
                 }
-                chunkCache[id] = chunks
+                chunkCache[id] = CachedChunks.from(chunks)
                 doc
             }
 
@@ -201,7 +212,7 @@ class KnowledgeStore
                 load()
                     .filter { it.enabled }
                     .flatMap { doc ->
-                        chunksOf(doc).mapIndexed { index, text ->
+                        chunksOf(doc).chunks.mapIndexed { index, text ->
                             KnowledgeChunk(docId = doc.id, title = doc.title, order = index, text = text)
                         }
                     }
@@ -244,13 +255,15 @@ class KnowledgeStore
             }
 
         /** 一份资料的全部块（首次用到时才读文件、切块，之后走进程内缓存） */
-        private fun chunksOf(doc: KnowledgeDoc): List<String> =
+        private fun chunksOf(doc: KnowledgeDoc): CachedChunks =
             chunkCache.getOrPut(doc.id) {
-                File(dir(), doc.id + ".txt")
-                    .takeIf { it.isFile }
-                    ?.readText(Charsets.UTF_8)
-                    ?.let { KnowledgeChunker.split(it) }
-                    .orEmpty()
+                CachedChunks.from(
+                    File(dir(), doc.id + ".txt")
+                        .takeIf { it.isFile }
+                        ?.readText(Charsets.UTF_8)
+                        ?.let { KnowledgeChunker.split(it) }
+                        .orEmpty(),
+                )
             }
 
         /** 这份资料里与问题有词面重叠的块，各带一个 0..1 的分数 */
@@ -258,11 +271,11 @@ class KnowledgeStore
             doc: KnowledgeDoc,
             cueTokens: Set<String>,
         ): List<KnowledgeHit> {
-            val chunks = chunksOf(doc)
-            if (chunks.isEmpty()) return emptyList()
+            val cached = chunksOf(doc)
+            if (cached.chunks.isEmpty()) return emptyList()
             val out = ArrayList<KnowledgeHit>(4)
-            chunks.forEach { chunk ->
-                val score = SearchTokens.overlap(cueTokens, SearchTokens.of(chunk))
+            cached.chunks.forEachIndexed { index, chunk ->
+                val score = SearchTokens.overlap(cueTokens, cached.tokenSets[index])
                 if (score > 0.0) {
                     out.add(KnowledgeHit(docId = doc.id, title = doc.title, text = chunk, score = score))
                 }
@@ -304,7 +317,7 @@ private fun searchSnippet(
 ): String {
     val start = (index - radius).coerceAtLeast(0)
     val end = (index + length + radius).coerceAtMost(line.length)
-    val body = line.substring(start, end).replace(Regex("\\s+"), " ").trim()
+    val body = line.substring(start, end).replace(SHARED_WHITESPACE_RUN, " ").trim()
     return buildString {
         if (start > 0) append("…")
         append(body)

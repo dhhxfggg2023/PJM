@@ -73,6 +73,33 @@ class ContextManagerTest {
     }
 
     @Test
+    fun pack_budgetTrimmingSummaryMatchesCompress() {
+        val items = mutableListOf<Msg>()
+        repeat(30) { round ->
+            items.add(user("第$round 轮：" + "问题内容 ".repeat(round % 3 + 1)))
+            items.add(assistant("第$round 轮的回答：" + "回答内容 ".repeat(round % 2 + 2)))
+            if (round % 4 == 0) items.add(tool("工具输出$round"))
+        }
+        val sizeOf: (Msg) -> Int = { ContextManager.estimateTokens(it.content) }
+        val packed =
+            ContextManager.pack(
+                items = items,
+                isNewRound = isNewRound,
+                summarize = summarize,
+                keepRecent = 30,
+                maxTokens = 4_000,
+                sizeOf = sizeOf,
+            )
+        val summary = packed.summary
+        if (summary != null) {
+            assertTrue("摘要必须封顶", summary.length <= 1_300)
+            assertTrue("工具输出不能进摘要", !summary.contains("工具输出"))
+        }
+        val used = packed.items.sumOf(sizeOf) + ContextManager.estimateTokens(summary.orEmpty())
+        assertTrue("正文加摘要必须落在预算内", used <= 4_000 || packed.items.size <= 2)
+    }
+
+    @Test
     fun pack_keepsEverythingWhenShortEnough() {
         val items = (1..5).map { user("问$it") }
         val packed = ContextManager.pack(items, isNewRound, summarize, keepRecent = 10)

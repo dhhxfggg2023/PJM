@@ -49,6 +49,8 @@ object ContextManager {
     /** 摘要最多列多少条（与字符上限一起生效，先到先算） */
     private const val MAX_SUMMARY_LINES = 24
 
+    private val SHARED_WHITESPACE_RUN = Regex("\\s+")
+
     /**
      * 一次上下文装配的结果。
      *
@@ -132,9 +134,47 @@ object ContextManager {
             return Packed(items = items, summary = null)
         }
 
-        fun summaryOf(start: Int): String? = compress(rounds.subList(0, start).flatten().mapNotNull(summarize))
+        val roundTokens = IntArray(rounds.size) { index -> rounds[index].sumOf(sizeOf) }
+        val keptTokens = IntArray(rounds.size + 1)
+        for (i in rounds.indices.reversed()) {
+            keptTokens[i] = keptTokens[i + 1] + roundTokens[i]
+        }
 
-        fun tokensOf(start: Int): Int = rounds.subList(start, rounds.size).flatten().sumOf(sizeOf) + estimateTokens(summaryOf(start).orEmpty())
+        // 摘要只保留离当前最近的有限行。预算裁剪时 start 只会递增，
+        // 因此逐轮加入并同步淘汰最旧行即可，不必每次重新遍历整个前缀。
+        val summaryWindow = ArrayDeque<String>()
+        var summaryWindowChars = 0
+        var summaryTotalLines = 0
+        var summaryStart = 0
+
+        fun addSummaryLine(line: SummaryLine) {
+            val entry = renderSummaryLine(line) ?: return
+            summaryTotalLines++
+            summaryWindow.addLast(entry)
+            summaryWindowChars += entry.length + 1
+            while (summaryWindow.size > MAX_SUMMARY_LINES ||
+                summaryWindowChars > MAX_SUMMARY_CHARS
+            ) {
+                val removed = summaryWindow.removeFirst()
+                summaryWindowChars -= removed.length + 1
+            }
+        }
+
+        fun summaryOf(start: Int): String? {
+            while (summaryStart < start) {
+                rounds[summaryStart].forEach { item ->
+                    summarize(item)?.let(::addSummaryLine)
+                }
+                summaryStart++
+            }
+            if (summaryTotalLines == 0) return null
+            return summaryHeader(summaryTotalLines - summaryWindow.size) + "\n" + summaryWindow.joinToString("\n")
+        }
+
+        fun tokensOf(start: Int): Int {
+            val summary = summaryOf(start)
+            return keptTokens[start] + estimateTokens(summary.orEmpty())
+        }
 
         // 按轮次切：最后 keepRecent 轮全留，更早的压成摘要。
         // 按**条数**回退到 keepRecent 是不行的 —— 一轮可能有多条。
@@ -151,9 +191,10 @@ object ContextManager {
             dropped++
         }
         if (start == 0) return Packed(items = items, summary = null)
+        val summary = summaryOf(start)
         return Packed(
             items = rounds.subList(start, rounds.size).flatten(),
-            summary = summaryOf(start),
+            summary = summary,
             droppedByBudget = dropped,
         )
     }
@@ -195,17 +236,7 @@ object ContextManager {
      */
     fun compress(lines: List<SummaryLine>): String? {
         if (lines.isEmpty()) return null
-        val rendered =
-            lines.mapNotNull { line ->
-                val first =
-                    line.text
-                        .replace(Regex("\\s+"), " ")
-                        .trim()
-                        .take(SUMMARY_HEAD_CHARS)
-                        .takeIf { it.isNotEmpty() }
-                        ?: return@mapNotNull null
-                "- ${line.speaker}：$first" + if (first.length >= SUMMARY_HEAD_CHARS) "…" else ""
-            }
+        val rendered = lines.mapNotNull(::renderSummaryLine)
         if (rendered.isEmpty()) return null
 
         // 从**最后一条**往前取：摘要是给「接着聊」用的，离当前越近越有用。
@@ -220,15 +251,26 @@ object ContextManager {
             kept.addFirst(entry)
             used += cost
         }
-        val omitted = rendered.size - kept.size
-        val header =
-            if (omitted > 0) {
-                "（以下是较早对话的摘要；更早的 $omitted 条已省略）"
-            } else {
-                "（以下是较早对话的摘要）"
-            }
-        return header + "\n" + kept.joinToString("\n")
+        return summaryHeader(rendered.size - kept.size) + "\n" + kept.joinToString("\n")
     }
+
+    private fun renderSummaryLine(line: SummaryLine): String? {
+        val first =
+            line.text
+                .replace(SHARED_WHITESPACE_RUN, " ")
+                .trim()
+                .take(SUMMARY_HEAD_CHARS)
+                .takeIf { it.isNotEmpty() }
+                ?: return null
+        return "- ${line.speaker}：$first" + if (first.length >= SUMMARY_HEAD_CHARS) "…" else ""
+    }
+
+    private fun summaryHeader(omitted: Int): String =
+        if (omitted > 0) {
+            "（以下是较早对话的摘要；更早的 $omitted 条已省略）"
+        } else {
+            "（以下是较早对话的摘要）"
+        }
 
     /**
      * 裁剪单条消息的长度。
