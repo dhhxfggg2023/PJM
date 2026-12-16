@@ -19,15 +19,8 @@ import com.dhhxfggg.pjm.domain.ai.tool.isSessionGrantable
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -141,7 +134,32 @@ class ChatService
          */
         private val outboundGuard = SessionOutboundGuard()
 
+        private val attachmentPreparer =
+            ChatAttachmentPreparer(
+                chatDao = chatDao,
+                providerStore = providerStore,
+                fileUploader = fileUploader,
+                attachmentStore = attachmentStore,
+                imageStore = imageStore,
+                cabinetFiles = cabinetFiles,
+            )
+
         private val approvals = ChatApprovalCoordinator(sessionGrants)
+
+        private val answerStore =
+            ChatAnswerStore(
+                chatDao = chatDao,
+                attachmentStore = attachmentStore,
+                imageStore = imageStore,
+            )
+
+        private val toolRunner =
+            ChatToolRunner(
+                toolRegistry = toolRegistry,
+                sessionGrants = sessionGrants,
+                approvals = approvals,
+                outboundGuard = outboundGuard,
+            )
 
         private val contextProvider = ChatContextProvider(memoryStore, knowledgeStore, semanticRetrieval)
 
@@ -151,7 +169,7 @@ class ChatService
                 digestStore = digestStore,
                 personaStore = personaStore,
                 contextProvider = contextProvider,
-                attachmentNotes = { rows -> attachmentNotes(rows) },
+                attachmentNotes = { rows -> attachmentPreparer.attachmentNotes(rows) },
             )
 
         /** 新建会话 */
@@ -321,7 +339,7 @@ class ChatService
             // 文本与图片都要显式带上：那条用户消息在库里记着自己的附件，
             // 重生成要发的是**同一张**，而不是重新挑一张。
             val userAttachments = chatDao.attachmentsOfMessage(userMessage.id)
-            val imageInputs = visionInputsOf(userAttachments)
+            val imageInputs = attachmentPreparer.visionInputsOf(userAttachments)
             // ### 上一轮的工具输出要整段作废
             //
             // 旧回答前面的工具输出不能留在上下文里：
@@ -341,7 +359,7 @@ class ChatService
             return ask(
                 sessionId = sessionId,
                 inputImages = imageInputs,
-                currentText = userContentWithAttachments(userMessage.content, userAttachments),
+                currentText = attachmentPreparer.userContentWithAttachments(userMessage.content, userAttachments),
                 contextWindow = contextWindow,
                 // 历史只带到这条提问为止：否则模型会看到那次「不算数」的旧回答，
                 // 于是开始给已有答案做补充，而不是重新回答。
@@ -403,11 +421,11 @@ class ChatService
             val prepared =
                 withContext(Dispatchers.IO) {
                     attachments.map { out ->
-                        val localName = (out as? OutgoingAttachment.Bytes)?.let { persistBytes(it) }
-                        val row = out.toRow(localName = localName, createdAt = now)
+                        val localName = (out as? OutgoingAttachment.Bytes)?.let { attachmentPreparer.persistBytes(it) }
+                        val row = attachmentPreparer.run { out.toRow(localName = localName, createdAt = now) }
                         // 文本类附件在**落库那一刻**把正文取下来存进行里：
                         // 之后每轮装配请求都直接用，不再读盘、不再猜编码。
-                        row.copy(text = extractText(row, out))
+                        row.copy(text = attachmentPreparer.extractText(row, out))
                     }
                 }
             // 消息行与附件行必须在同一个事务里：分开写的话，中间崩掉会留下
@@ -446,21 +464,21 @@ class ChatService
                 // 但**取消不是失败**：它必须原样抛出去，否则「停止」会被当成一次
                 // 普通的「文档上传失败」记日志，然后继续往下走一路撞到取消为止
                 // （下面的 catch 拿到的就不是最开始那次取消，清理也白做）。
-                runCatching { uploadDocuments(storedId) }
+                runCatching { attachmentPreparer.uploadDocuments(storedId) }
                     .onFailure { e ->
                         if (e is CancellationException) throw e
                         PjmLogger.w(TAG, "文档上传失败，退回渲染成图片", e)
                     }
                 // 图片读取 + PDF 渲染可能几百毫秒（多张 MB 级图 / 最多 5 页 1600px），
                 // 不能留在主线程；visionInputsOf 内部已整体切到 IO。
-                val visionInputs = visionInputsOf(prepared)
+                val visionInputs = attachmentPreparer.visionInputsOf(prepared)
                 return ask(
                     sessionId = sessionId,
                     inputImages = visionInputs,
                     // 文本交给 ask：有图时它要与图合并，无图时它已在 history 里。
                     // 这里带上附件说明，是为了让「有图 + 有附件」那条去重分支认得出
                     // history 里同一句话（见 RemoteAiProvider 的 currentTurnDedupIndex）。
-                    currentText = userContentWithAttachments(text, prepared),
+                    currentText = attachmentPreparer.userContentWithAttachments(text, prepared),
                     contextWindow = contextWindow,
                     mood = effectiveMood,
                     onDelta = onDelta,
@@ -479,339 +497,6 @@ class ChatService
                 }
                 throw cancel
             }
-        }
-
-        /**
-         * 把这条消息里的 PDF 上传到服务端，换回 `file_id` 存进附件行。
-         *
-         * ### 为什么只传 PDF
-         * 纯文本类文件已经内联进请求正文（便宜、即时），图片走视觉输入；
-         * 只有 PDF 这类**二进制排版文档**才需要服务端解析。
-         * 传一个服务端不支持的类型只会换来 400，还会让整轮请求失败。
-         *
-         * ### 为什么失败不报错
-         * 上传失败（网关不支持 `/files`、解析超时、配额不足）只该降级：
-         * 装配阶段发现没有 `file_id`，会自动把 PDF 前几页渲染成图片发出去。
-         * 让整条消息发不出去，比「看不了 PDF」严重得多。
-         */
-        private suspend fun uploadDocuments(messageId: Long) {
-            val profile = providerStore.loadActive() ?: return
-            if (!profile.nativeFiles) return
-            val targets =
-                chatDao
-                    .attachmentsOfMessage(messageId)
-                    .filter { it.remoteFileId.isNullOrBlank() && isPdf(it) }
-            if (targets.isEmpty()) return
-            targets.forEach { row ->
-                val file = fileOf(row) ?: return@forEach
-                val id =
-                    fileUploader.upload(
-                        baseUrl = profile.baseUrl,
-                        profileId = profile.id,
-                        purpose = profile.filePurpose,
-                        file = file,
-                        mime = "application/pdf",
-                    ) ?: return@forEach
-                chatDao.setRemoteFileId(row.id, id)
-            }
-        }
-
-        /**
-         * 从工具回执里认出「AI 要发给用户的文件」。
-         *
-         * ### 两种来源
-         * - `sent`：库内路径，只记引用（与用户从资源柜发附件同一个语义）；
-         * - `sent_content` + `sent_name`：AI 生成的内容，落一份到聊天私有目录。
-         *   这条路将来也能承载「从网上找到的文件」—— 对用户来说都是「AI 发给我一个文件」。
-         *
-         * ### 为什么解析工具回执而不是让工具直接写库
-         * 工具的执行结果是**给模型看的**，聊天记录是**给用户看的**，两者不能混：
-         * 让工具自己往 chat_messages 里插行，等于把「模型提议 → 领域层执行」
-         * 这条边界拆了，工具就获得了往对话里塞内容的能力。
-         *
-         * 字段名是工具与本函数之间的隐性契约：改名要同时改两边，
-         * 否则失效方式非常安静 —— 模型以为发了，用户什么都收不到。
-         */
-        private suspend fun collectSentFiles(
-            envelope: ToolEnvelope,
-            sink: MutableList<ChatAttachmentEntity>,
-        ) {
-            if (envelope !is ToolEnvelope.Ok) return
-            val obj = sentPayloadObject(envelope.payload) ?: return
-            val now = System.currentTimeMillis()
-
-            // ① 库内文件：引用
-            val path = obj["sent"]?.let { (it as? JsonPrimitive)?.content }?.takeIf { it.isNotBlank() }
-            if (path != null) {
-                if (sink.any { it.relativePath == path }) return
-                val name =
-                    obj["name"]
-                        ?.let { (it as? JsonPrimitive)?.content }
-                        .orEmpty()
-                        .ifBlank { path.substringAfterLast('/') }
-                val size = obj["size"]?.let { (it as? JsonPrimitive)?.content?.toLongOrNull() } ?: 0L
-                sink +=
-                    ChatAttachmentEntity(
-                        messageId = 0,
-                        kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(name, null)),
-                        source = ChatAttachmentEntity.SOURCE_CABINET,
-                        relativePath = path,
-                        name = name,
-                        size = size,
-                        createdAt = now,
-                    )
-                return
-            }
-
-            // ② AI 生成的文件：落一份到聊天私有目录
-            val content = obj["sent_content"]?.let { (it as? JsonPrimitive)?.content } ?: return
-            val rawName = obj["sent_name"]?.let { (it as? JsonPrimitive)?.content }.orEmpty()
-            val name = rawName.ifBlank { "ai-file.txt" }
-            val extension = name.substringAfterLast('.', "")
-            val localName = attachmentStore.save(content.toByteArray(Charsets.UTF_8), extension) ?: return
-            sink +=
-                ChatAttachmentEntity(
-                    messageId = 0,
-                    kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(name, null)),
-                    source = ChatAttachmentEntity.SOURCE_LOCAL,
-                    localName = localName,
-                    name = name,
-                    size = content.toByteArray(Charsets.UTF_8).size.toLong(),
-                    createdAt = now,
-                )
-        }
-
-        /**
-         * 一条用户消息的视觉输入：图片 + PDF 渲染出来的页。
-         *
-         * ### 为什么 PDF 要渲染成图
-         * 这个应用说 OpenAI 兼容的 `chat/completions`，该协议里没有「文档」块
-         * （原生文件输入是另一条路，见 `AiRequest.fileParts` 的说明）。
-         * 把前几页截成图交给能看图的模型，是**不改协议**就能读到 PDF 的办法。
-         *
-         * 上限 [MAX_VISION_IMAGES]：一次丢十几张图进去，上下文会被图吃掉，
-         * 用户问一句「总结一下」就要付十几张图的 token。只取前几页并**如实告诉模型**
-         * 看到的是哪几页（说明在 `describeForModel`）。
-         */
-        private suspend fun visionInputsOf(rows: List<ChatAttachmentEntity>): List<ToolImage> =
-            withContext(Dispatchers.IO) {
-                val out = mutableListOf<ToolImage>()
-                for (row in rows) {
-                    if (out.size >= MAX_VISION_IMAGES) break
-                    when {
-                        row.kind == ChatAttachmentEntity.KIND_IMAGE -> {
-                            val bytes = localBytesOf(row) ?: row.relativePath?.let { bytesOfCabinet(it) }
-                            if (bytes != null && bytes.isNotEmpty()) {
-                                out.add(ToolImage(bytes, row.mime ?: guessImageMime(bytes)))
-                            }
-                        }
-
-                        isPdf(row) -> {
-                            val file = fileOf(row) ?: continue
-                            out.addAll(
-                                PdfPageRenderer.render(
-                                    file = file,
-                                    maxPages = minOf(MAX_PDF_PAGES, MAX_VISION_IMAGES - out.size),
-                                ),
-                            )
-                        }
-                    }
-                }
-                out
-            }
-
-        /** 本地附件的字节（两个目录都查，见 [localAttachmentFile]） */
-        private fun localBytesOf(row: ChatAttachmentEntity): ByteArray? = row.localName?.let { name -> attachmentStore.readBytes(name) ?: imageStore.load(name) }
-
-        /** 库内附件的字节 */
-        private suspend fun bytesOfCabinet(relativePath: String): ByteArray? =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { cabinetFiles.locate(relativePath)?.readBytes() }.getOrNull()
-            }
-
-        /** 附件的磁盘文件（本地或库内） */
-        private suspend fun fileOf(row: ChatAttachmentEntity): java.io.File? =
-            row.localName?.let(::localAttachmentFile)
-                ?: row.relativePath?.let { cabinetFiles.locate(it) }
-
-        private fun isPdf(row: ChatAttachmentEntity): Boolean = row.name.endsWith(".pdf", ignoreCase = true) || row.mime == "application/pdf"
-
-        /**
-         * 文本类附件的正文（截断到 [TEXT_INLINE_BYTES]）。
-         *
-         * 发送那一刻就把正文取下来存进附件行：之后每轮装配请求都直接用，
-         * 不再读盘、不再猜编码（见 `ChatAttachmentEntity.text` 的说明）。
-         */
-        private suspend fun extractText(
-            row: ChatAttachmentEntity,
-            out: OutgoingAttachment,
-        ): String? {
-            if (!isTextish(row.name, row.mime)) return null
-            val bytes =
-                when (out) {
-                    is OutgoingAttachment.Bytes -> out.bytes
-                    is OutgoingAttachment.Cabinet -> bytesOfCabinet(out.relativePath)
-                } ?: return null
-            val capped = if (bytes.size <= TEXT_INLINE_BYTES) bytes else bytes.copyOf(TEXT_INLINE_BYTES)
-            val text =
-                runCatching {
-                    com.dhhxfggg.pjm.domain.reader.TextDecoding
-                        .decode(capped)
-                }.getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: return null
-            return if (bytes.size <= TEXT_INLINE_BYTES) text else text + TRUNCATED_MARK
-        }
-
-        /**
-         * 把一份本地字节落盘，返回文件名；失败返回 null。
-         *
-         * 扩展名从展示名里取：查看器按后缀决定用哪个界面打开，
-         * 统一写成 `.bin` 会让 PDF、压缩包全部退化成「不支持预览」。
-         */
-        private fun persistBytes(out: OutgoingAttachment.Bytes): String? = attachmentStore.save(out.bytes, out.displayName.substringAfterLast('.', ""))
-
-        /**
-         * 待落库的附件 → 数据库行。
-         *
-         * `messageId` 留 0：真实 id 由 [ChatDao.insertUserMessage] 在同一个事务里填，
-         * 这里拿不到也不该猜。
-         */
-        private fun OutgoingAttachment.toRow(
-            localName: String?,
-            createdAt: Long,
-        ): ChatAttachmentEntity =
-            when (this) {
-                is OutgoingAttachment.Cabinet ->
-                    ChatAttachmentEntity(
-                        messageId = 0,
-                        kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(displayName, mime)),
-                        source = ChatAttachmentEntity.SOURCE_CABINET,
-                        relativePath = relativePath,
-                        name = displayName,
-                        size = size,
-                        mime = mime,
-                        createdAt = createdAt,
-                    )
-
-                is OutgoingAttachment.Bytes ->
-                    ChatAttachmentEntity(
-                        messageId = 0,
-                        kind = ChatAttachment.Kind.columnOf(ChatAttachment.Kind.of(displayName, mime)),
-                        source = ChatAttachmentEntity.SOURCE_LOCAL,
-                        localName = localName,
-                        name = displayName,
-                        size = bytes.size.toLong(),
-                        mime = mime,
-                        createdAt = createdAt,
-                    )
-            }
-
-        /**
-         * 一条用户消息在**请求里**的样子：正文 + 附件说明。
-         *
-         * ### 为什么附件说明不写进数据库的 content
-         * 气泡里要显示的是用户说的话，不是「[附件] 猫.jpg（库内路径 …）」这种系统语言。
-         * 但模型必须知道用户发了什么，所以说明只在装配请求时拼上。
-         *
-         * ### 为什么必须是同一个函数
-         * 有图时拿到的正文要作为 `inputText` 单独发，而 history 里那条提问是
-         * 另一条路径拼出来的（从库里读回来再拼）。两边拼法只要差一个字符，
-         * `RemoteAiProvider` 里「本轮提问在 history 里的副本」就认不出来，
-         * 模型会收到两遍同样的问题。所以两处都调这一个函数。
-         */
-        internal fun userContentWithAttachments(
-            content: String,
-            rows: List<ChatAttachmentEntity>,
-        ): String {
-            val notes = attachmentNotes(rows) ?: return ContextManager.clip(content)
-            // 正文先按同一条规则裁剪再拼说明：`toMessage()` 那边也是「裁剪后再拼」。
-            // 两边裁剪位置只要不同，拼出来的字符串就不相等，
-            // 而「有图时本轮提问在 history 里的副本」正是靠字符串相等来认的。
-            val body = ContextManager.clip(content)
-            return if (body.isBlank()) notes else body + "\n\n" + notes
-        }
-
-        /** 一组附件在请求里的说明；没有可说的附件（空列表/读不到路径）时返回 null */
-        internal fun attachmentNotes(rows: List<ChatAttachmentEntity>): String? =
-            rows
-                .mapNotNull { it.describeForModel() }
-                .takeIf { it.isNotEmpty() }
-                ?.joinToString("\n")
-
-        /**
-         * 附件在请求里怎么描述 —— **只给看着有用的信息**。
-         *
-         * ### 三种情况说的是三种事实，不能混
-         * 1. **正文已经给出**（文本类）：直接附上内容，并说清有没有截断。
-         * 2. **图已经给出**（图片、PDF 渲染页）：告诉模型「你看到的图就是它」，
-         *    否则它会以为自己只知道文件名，然后要求用户再发一次。
-         * 3. **内容没给**（视频、压缩包、Word 等）：明说读不到。
-         *    假装能看到的话，模型会编一段「我看到这个视频里……」的回答。
-         *
-         * 资源柜来源额外给出库内路径：工具契约是隐性契约
-         * （`read_cabinet_file` 收的是同一个 path），写错一个字模型就查不到。
-         */
-        private fun ChatAttachmentEntity.describeForModel(): String? {
-            val body =
-                text?.takeIf { it.isNotBlank() }?.let { content ->
-                    "[附件] $name（文本文件，${formatSizeForModel(size)}，内容如下）：\n```\n$content\n```"
-                }
-            if (body != null) return body
-            val path = relativePath
-            return when {
-                kind == ChatAttachmentEntity.KIND_IMAGE ->
-                    if (path != null) {
-                        "[附件] $name（资源柜里的图片，库内路径：$path；这张图已经随消息发给你，你可以直接看到）"
-                    } else {
-                        "[附件] $name（图片已随这条消息发给你，你可以直接看到）"
-                    }
-                isPdf(this) ->
-                    "[附件] $name（PDF，${formatSizeForModel(size)}）：" +
-                        "已把前 $MAX_PDF_PAGES 页渲染成图片随消息发给你，" +
-                        "你看到的是**页面的图像**，后面的页没有给。"
-                path != null &&
-                    kind == ChatAttachmentEntity.KIND_FILE ->
-                    "[附件] $name（资源柜里的文件，库内路径：$path，${formatSizeForModel(size)}；" +
-                        "要读内容请调用 read_cabinet_file）"
-                path != null ->
-                    "[附件] $name（资源柜里的文件，库内路径：$path，${formatSizeForModel(size)}）"
-                else ->
-                    "[附件] $name（${formatSizeForModel(size)}）。" +
-                        "它的内容没有随消息发给你，你无法直接读取。" +
-                        "如果用户需要你分析它，请说明需要先把它放进资源柜。"
-            }
-        }
-
-        /** 附件大小的人话（给模型看的，不追求精度） */
-        private fun formatSizeForModel(bytes: Long): String =
-            when {
-                bytes <= 0L -> "大小未知"
-                bytes < 1024L -> "$bytes 字节"
-                bytes < 1024L * 1024L -> "${bytes / 1024} KB"
-                bytes < 1024L * 1024L * 1024L -> "${bytes / (1024L * 1024L)} MB"
-                else -> "${bytes / (1024L * 1024L * 1024L)} GB"
-            }
-
-        /**
-         * 是不是「有可读正文」的文件。
-         *
-         * 判定看**扩展名或 MIME**：系统选择器给的 MIME 有时是
-         * `application/octet-stream`（伪装的 txt、或没有类型的代码文件），
-         * 只认 MIME 会把这些当成二进制；反过来只认扩展名，
-         * 相册里那种没有后缀的文本文件又会被漏掉。两条都试。
-         */
-        private fun isTextish(
-            name: String,
-            mime: String?,
-        ): Boolean {
-            if (com.dhhxfggg.pjm.domain.util.FileUtils
-                    .isTextFile(name)
-            ) {
-                return true
-            }
-            val m = mime?.lowercase() ?: return false
-            return m.startsWith("text/") || m == "application/json" || m == "application/xml"
         }
 
         /**
@@ -951,7 +636,7 @@ class ChatService
                         // 更不能拿半截工具参数去执行工具（参数被切断时调用必然失败，
                         // 失败回执还会把上下文弄脏）。收到多少就交多少，标记成截断。
                         if (result.truncated) {
-                            return finish(
+                            return answerStore.finish(
                                 sessionId = sessionId,
                                 raw = result.text,
                                 endReason = AiEndReason.TRUNCATED,
@@ -967,7 +652,7 @@ class ChatService
                         val proposals = result.toolCalls
                         // 没有工具提议：这就是最终回答。
                         if (proposals.isEmpty()) {
-                            return finish(
+                            return answerStore.finish(
                                 sessionId = sessionId,
                                 raw = result.text,
                                 endReason = AiEndReason.COMPLETED,
@@ -992,11 +677,11 @@ class ChatService
                             break
                         }
                         for (call in fresh) {
-                            val envelope = runTool(sessionId, call, gate)
+                            val envelope = toolRunner.runTool(sessionId, call, gate)
                             // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
                             // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
                             pendingToolImages.addAll(envelope.images)
-                            collectSentFiles(envelope, sentFiles)
+                            attachmentPreparer.collectSentFiles(envelope, sentFiles)
                             chatDao.insertMessage(
                                 ChatMessageEntity(
                                     sessionId = sessionId,
@@ -1049,7 +734,7 @@ class ChatService
                 )
             return when (final) {
                 is AiResult.Success ->
-                    finish(
+                    answerStore.finish(
                         sessionId = sessionId,
                         raw = final.text,
                         // 工具轮次用尽后的收尾也可能被流中断：此时回答同样只是半截。
@@ -1066,255 +751,6 @@ class ChatService
 
                 is AiResult.Unavailable -> ChatResult.Unavailable(final.reason)
                 is AiResult.Failed -> ChatResult.Failed(final.message)
-            }
-        }
-
-        /**
-         * 把 AI 的回复落库并返回结果。
-         *
-         * @param usage 本轮**全部**调用的 token 合计（多轮工具调用会累加）
-         * @param contextUsage **最后一次**请求的用量，也就是这一轮结束时上下文占了多少
-         * @param rounds 本轮一共发了几次请求（用户据此理解「为什么这么多 token」）
-         * @param replaceFrom 非 0 时先删掉这个 id 及其之后的旧消息，再插入新回答。
-         *   「先删后插」必须放在同一个事务里：中间崩掉会留下「旧回答已删、新回答没写」
-         *   的空洞，而这是用户点一次按钮就能触发的路径。
-         */
-        private suspend fun finish(
-            sessionId: String,
-            raw: String,
-            endReason: AiEndReason,
-            reasoning: String? = null,
-            usage: AiTokenUsage = AiTokenUsage.NONE,
-            contextUsage: AiTokenUsage = AiTokenUsage.NONE,
-            rounds: Int = 1,
-            replaceFrom: Long = 0L,
-            /** AI 本轮用 `send_file_to_user` 发给用户的文件（挂在这条回答下面） */
-            sentFiles: List<ChatAttachmentEntity> = emptyList(),
-        ): ChatResult {
-            // 截断的回答在正文末尾留一条标记：**落库之后**它还在。
-            // endNote 只是这一次的提示（界面状态），重开会话就没了，
-            // 而截断这件事必须跟着这条回答走 —— 否则历史里一条停在半句话的回答
-            // 与正常回答完全一样。
-            val content = withTruncationMark(raw, endReason).trim()
-            if (content.isNotEmpty()) {
-                val replaced = replacedLocalFiles(sessionId, replaceFrom)
-                chatDao.replaceMessagesFromWithAttachments(
-                    sessionId = sessionId,
-                    fromId = replaceFrom,
-                    message =
-                        ChatMessageEntity(
-                            sessionId = sessionId,
-                            role = ROLE_ASSISTANT,
-                            content = content,
-                            createdAt = System.currentTimeMillis(),
-                            // 推理过程单独存：它是模型的内部草稿，
-                            // 界面上折叠显示，且**不回喂给模型**。
-                            reasoning = reasoning?.trim()?.takeIf { it.isNotEmpty() },
-                            // 用量整轮合计存下来：这是「这一问花了多少」的唯一答案。
-                            // 只在服务端真给过数时才写（[AiTokenUsage.hasData]）——
-                            // 全 0 与「没统计」在界面上要能区分开。
-                            promptTokens = usage.takeIf { it.hasData }?.promptTokens ?: 0,
-                            completionTokens = usage.takeIf { it.hasData }?.completionTokens ?: 0,
-                            reasoningTokens = usage.takeIf { it.hasData }?.reasoningTokens ?: 0,
-                            cachedTokens = usage.takeIf { it.hasData }?.cachedTokens ?: 0,
-                            // 占用量单独一列：合计值把多轮重发的历史都算了进去，
-                            // 用它算占用率会得到远超真实窗口的数字。
-                            contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
-                            requestRounds = rounds,
-                        ),
-                    attachments = sentFiles,
-                )
-                deleteReplacedLocalFiles(replaced)
-            } else {
-                // ### 正文为空但**有**推理过程
-                // 推理模型把额度全花在思考上时会走到这里：思考有内容、正文是空的。
-                // 这时返回 Success("") 不行：界面既没有回答也没有报错，
-                // 用户看到的是「问了一句，什么都没有」。
-                //
-                // 这不是失败（服务端确实回了 200），也不能算完成。
-                // 把思考过程落库并明确标记成「只想到一半」，
-                // 让用户至少能看到模型想了什么，也知道该重试或换档位。
-                val draft = reasoning?.trim().orEmpty()
-                if (draft.isNotEmpty()) {
-                    val replaced = replacedLocalFiles(sessionId, replaceFrom)
-                    chatDao.replaceMessagesFrom(
-                        sessionId = sessionId,
-                        fromId = replaceFrom,
-                        message =
-                            ChatMessageEntity(
-                                sessionId = sessionId,
-                                role = ROLE_ASSISTANT,
-                                // 正文气泡只放一句说明；推理内容**只**写进 reasoning 字段 ——
-                                // 界面会把它单独渲染成一张折叠卡。
-                                // 若两边都写同一段文字，用户会看到同一段思考出现两遍。
-                                content = NO_ANSWER_PLACEHOLDER,
-                                createdAt = System.currentTimeMillis(),
-                                reasoning = draft,
-                                contextTokens = contextUsage.takeIf { it.hasData }?.promptTokens ?: 0,
-                                requestRounds = rounds,
-                            ),
-                    )
-                    deleteReplacedLocalFiles(replaced)
-                    chatDao.touchSession(sessionId, System.currentTimeMillis())
-                    return ChatResult.Success(
-                        text = NO_ANSWER_PLACEHOLDER,
-                        endReason = AiEndReason.REASONING_ONLY,
-                        usage = usage,
-                        contextUsage = contextUsage,
-                        rounds = rounds,
-                    )
-                }
-                // 正文与推理都空：这时**不能**删旧回答。
-                // 旧回答是上一次的成果，而这次什么都没换来 —— 保留它，只报失败。
-                return ChatResult.Failed("服务返回了空内容")
-            }
-            chatDao.touchSession(sessionId, System.currentTimeMillis())
-            return ChatResult.Success(content, endReason, usage = usage, contextUsage = contextUsage, rounds = rounds)
-        }
-
-        /**
-         * 重新生成会替换掉旧回答（以及它之后的工具行）。旧回答如果带着本地附件，
-         * 消息行随 CASCADE 删掉后就再也查不到文件名，这些字节会永远留在应用目录里。
-         * 删行之前先把文件名取出来，删行之后再清理磁盘。
-         */
-        private suspend fun replacedLocalFiles(
-            sessionId: String,
-            fromId: Long,
-        ): Pair<List<String>, List<String>> {
-            if (fromId <= 0L) return emptyList<String>() to emptyList()
-            val attachments = runCatching { chatDao.localNamesFrom(sessionId, fromId) }.getOrDefault(emptyList())
-            val images = runCatching { chatDao.imagePathsFrom(sessionId, fromId) }.getOrDefault(emptyList())
-            return attachments to images
-        }
-
-        private fun deleteReplacedLocalFiles(replaced: Pair<List<String>, List<String>>) {
-            replaced.first.forEach { name ->
-                attachmentStore.delete(name)
-                imageStore.delete(name)
-            }
-            replaced.second.forEach(imageStore::delete)
-        }
-
-        /**
-         * 执行一次被提议的工具调用。
-         *
-         * **闸门裁决在执行之前**：被拒绝时不执行任何东西，只把拒绝理由回给模型，
-         * 让它知道自己没有这个权限、可以改用别的方式回答。
-         *
-         * 开关即授权：设置页允许了这类操作就静默执行，没有二次确认弹卡。
-         * 出站审查用的文件片段由 [outboundGuard] 按会话保存，跨轮有效。
-         */
-        private suspend fun runTool(
-            sessionId: String,
-            call: AiToolCall,
-            gate: PolicyGate,
-        ): ToolEnvelope {
-            val tool = toolRegistry.byName(call.name)
-            if (tool == null) {
-                return ToolEnvelope.Error(
-                    toolName = call.name,
-                    message = "工具不存在",
-                )
-            }
-            val decision = gate.decide(tool)
-
-            // 出站审查必须在**所有执行路径之前**，而不是只在 Allowed 分支里。
-            // 用户批准一张被截断到 120 字的审批卡，不等于同意把文件正文发出去；
-            // 本会话已授权也不能跳过这一道。检查放在批准之前：已经注定被拦的操作
-            // 不该再打扰用户点一次「允许」。
-            val outboundLeak = OutboundLeakDetector.blockReason(call, tool, outboundGuard.fragments(sessionId))
-            if (outboundLeak != null) {
-                return ToolEnvelope.Denied(toolName = call.name, reason = outboundLeak)
-            }
-
-            // 只有这一个执行入口：每个分支都必须经过它，未来新增分支也不会
-            // 忘记带上「读到的正文」或漏掉片段采集。
-            suspend fun executeAndCollect(): ToolEnvelope {
-                val envelope = executeTool(call, tool)
-                OutboundLeakDetector.rememberableTexts(tool, envelope).forEach { outboundGuard.remember(sessionId, it) }
-                return envelope
-            }
-
-            return when (decision) {
-                is PolicyGate.Decision.Allowed -> executeAndCollect()
-
-                is PolicyGate.Decision.NeedsApproval -> {
-                    // 本会话内已授权过同类操作就直接做，不再问。
-                    // 只有 [AiActionClass.isSessionGrantable] 的类别参与这一档：
-                    // 删除/系统操作不可逆，写入/设置/下载也会改数据，必须逐次确认。
-                    if (tool.actionClass.isSessionGrantable && sessionGrants.isGranted(sessionId, sessionGrantKey(tool, call))) {
-                        executeAndCollect()
-                    } else {
-                        val approved = approvals.await(sessionId, tool, call)
-                        if (!approved) {
-                            ToolEnvelope.Denied(
-                                toolName = call.name,
-                                reason = "用户没有批准这个操作。",
-                            )
-                        } else {
-                            executeAndCollect()
-                        }
-                    }
-                }
-
-                is PolicyGate.Decision.Rejected ->
-                    ToolEnvelope.Denied(
-                        toolName = call.name,
-                        reason = decision.reason,
-                    )
-            }
-        }
-
-        /** 真正执行一个已获准的工具调用 */
-        private suspend fun executeTool(
-            call: AiToolCall,
-            tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
-        ): ToolEnvelope {
-            // 参数解析失败**不能**降级成空参数表。
-            //
-            // 空参数会让工具报「缺少 path」这种误导性的错，而真实原因是
-            // 「流式拼出来的 arguments 不是合法 JSON」（多字节字符被切断就会这样）。
-            // 把真实原因回给模型，它下一轮会换个写法；说成「缺少 path」，
-            // 它只会换个参数名再试一次。
-            val args =
-                runCatching {
-                    Json.parseToJsonElement(call.arguments).jsonObject.toMap()
-                }.getOrElse { e ->
-                    val detail = "${e.javaClass.simpleName}: ${e.message?.take(200)}"
-                    return ToolEnvelope.Error(
-                        toolName = call.name,
-                        message = "工具参数不是合法 JSON（可能是流被截断）：$detail",
-                    )
-                }
-            return try {
-                // ### 工具一律在 IO 线程执行
-                // 调用方（`ask`）跑在主线程的协程里，而工具里有文件 IO、数据库查询、
-                // `MediaMetadataRetriever` 解码。不切线程时它们全在主线程上跑 ——
-                // 一次「查媒体信息」就能卡住一帧甚至整屏。
-                // 切线程放在**这一层**而不是要求每个工具自己记得切：漏一个就是一次卡顿，
-                // 而漏掉的这类缺陷在门禁里完全看不出来。已经在工具内部切线程的不受影响。
-                //
-                // 每个工具自己声明上限：读文本与解压缩包不是一个量级，
-                // 统一写死要么误杀慢工具，要么让卡死的工具挂几分钟（见 [AiTool.timeoutMs]）。
-                withContext(Dispatchers.IO) {
-                    withTimeout(tool.timeoutMs) { tool.execute(args) }
-                }
-            } catch (timeout: TimeoutCancellationException) {
-                ToolEnvelope.Error(
-                    toolName = call.name,
-                    message = "工具「${call.name}」超过 ${tool.timeoutMs / 1000} 秒没有返回，这次调用已放弃。可以换个方式再试。",
-                )
-            } catch (cancel: CancellationException) {
-                // ### 用户按了停止：不能当成「工具执行失败」
-                // 曾经这里用 runCatching 一把兜住 —— 取消也被吞成一个错误信封，
-                // 循环于是继续往下走：界面上的停止看起来没生效，还会往历史里写
-                // 一条假的「工具失败」记录。取消必须原样抛出去。
-                throw cancel
-            } catch (e: Exception) {
-                ToolEnvelope.Error(
-                    toolName = call.name,
-                    message = "${e.javaClass.simpleName}: ${e.message}",
-                )
             }
         }
 
@@ -1383,29 +819,6 @@ class ChatService
             const val MAX_TOOL_ROUNDS = 4
 
             /**
-             * 单个文本附件内联进请求的字节上限。
-             *
-             * 64 KB ≈ 三万字：一篇长文档/一份源码够用，又不会把上下文一次吃光。
-             * 超过只发前面这一部分，并在正文末尾注明被截断 ——
-             * 模型必须知道自己看到的是节选，否则它会按「全文」下结论。
-             */
-            internal const val TEXT_INLINE_BYTES = 64 * 1024
-
-            /** 截断标记（会原样出现在正文末尾） */
-            private const val TRUNCATED_MARK = "\n\n…（这个文件太长，只发送了前面一部分）"
-
-            /**
-             * 一次请求最多带几张图。
-             *
-             * 图片 token 很贵：一张 1600px 的图按千级 token 算。
-             * 8 张已经是「一次能看的东西」的上限，再多用户付的账单会失控。
-             */
-            internal const val MAX_VISION_IMAGES = 8
-
-            /** PDF 最多渲染几页 */
-            internal const val MAX_PDF_PAGES = 5
-
-            /**
              * 模型摘要注入块的抬头。
              *
              * 必须显式说明两件事：它是**较早**的部分，它是**背景**而不是新指令。
@@ -1420,14 +833,6 @@ class ChatService
             private const val TITLE_MAX = 20
 
             /**
-             * 正文为空、只有推理过程时，正文气泡里显示的占位说明。
-             *
-             * 真正的思考内容写进 reasoning 字段，由界面单独渲染成折叠卡；
-             * 这里只给一句「为什么没有正文」，避免同一段文字出现两遍。
-             */
-            private const val NO_ANSWER_PLACEHOLDER = "（模型这次只产出了思考过程，没有生成正文。可点下方重新生成，或把思考强度调低。）"
-
-            /**
              * 基础 system prompt（身份与任务）。
              *
              * 安全约束**不在这里**——由 [ToolEnvelope.instruction] 追加在后面，
@@ -1439,226 +844,4 @@ class ChatService
                     "你可以用工具查看资源柜里的文件、读应用诊断日志来排查问题。\n" +
                     "回答用中文，简洁直接；不要编造你没有从工具里看到的信息。"
         }
-    }
-
-/**
- * 结束原因。
- *
- * 为什么不能只返回「成功/失败」：
- * 「模型正常答完了」和「AI 反复调同一个工具、我把它停了」对用户是两件事。
- * 后者必须让用户知道「这不是完整答案」。
- */
-enum class AiEndReason {
-    /** 正常完成 */
-    COMPLETED,
-
-    /** 工具轮次用尽，被强制收尾 */
-    MAX_STEPS,
-
-    /**
-     * 只产出了推理过程、没有正文。
-     *
-     * 推理模型的思考与正文共用 `max_tokens`：额度不够时它会想完就把额度用光，
-     * 正文一个字都没输出。这不是失败（服务端回了 200），但也不是完整答案 ——
-     * 界面必须明确说「只想到一半」，并给出重试/调低思考强度的出路。
-     */
-    REASONING_ONLY,
-
-    /**
-     * 流在中途断了，收到的内容只是半截回答。
-     *
-     * 与 [ERROR] 分开：这里**有**内容，所以不能报错；但也不是完整答案，
-     * 历史里必须留下痕迹（见 [TRUNCATED_STREAM_MARK]），否则重开会话时
-     * 一条停在半句话的回答看起来和正常回答一模一样。
-     */
-    TRUNCATED,
-
-    /** 出错 */
-    ERROR,
-
-    /** 用户取消 */
-    CANCELLED,
-}
-
-/**
- * 流被中断时的正文标记。
- *
- * 写进落库的正文而不是只做界面提示：界面状态一关页面就没了，
- * 而「这条回答不完整」是这条消息的**属性**，必须跟着它。
- * 代价是这行字会随历史回喂给模型 —— 那反而不是坏事：
- * 模型自己也能看到这段回答没说完，不会接着当成已经说完的结论。
- */
-internal const val TRUNCATED_STREAM_MARK = "\n\n…（回答在这里被网络中断，以上可能不完整）"
-
-/**
- * 给回答正文补上截断标记（只有 [AiEndReason.TRUNCATED] 才补）。
- *
- * 单独成形是为了能被单测钉住：这个标记决定「历史里那条回答看起来完不完整」，
- * 而它藏在落库路径中间，没法在 JVM 里跑完整条链路。
- */
-internal fun withTruncationMark(
-    text: String,
-    endReason: AiEndReason,
-): String = if (endReason == AiEndReason.TRUNCATED) text + TRUNCATED_STREAM_MARK else text
-
-/**
- * 重复工具调用检测。
- *
- * 模型有时会卡在同一个调用上（「再查一条」「再列一次」），
- * 每一轮换个说法但其实在做同一件事。
- *
- * 命中时不**硬失败**（那只会让用户看到莫名其妙的中断），
- * 而是给模型一条提示让它换策略 —— 模型自己知道该干什么。
- */
-class RepeatStreak {
-    private var lastKey: String? = null
-    private var count: Int = 0
-
-    /**
-     * 观察一次调用。
-     *
-     * @return 连续重复的次数（1 表示只是第一次，不算重复）
-     */
-    fun observe(call: AiToolCall): Int {
-        val key = call.name + "|" + call.arguments
-        if (key == lastKey) {
-            count++
-        } else {
-            lastKey = key
-            count = 1
-        }
-        return count
-    }
-
-    /** 是否已经到了该提醒的阈值 */
-    fun shouldWarn(): Boolean = count >= WARN_THRESHOLD
-
-    /** 给模型的提醒文案 */
-    fun warningText(): String =
-        "你已经连续 $count 次用同样的参数调用了同一个工具。" +
-            "换个工具、换参数，或者直接总结你已有的信息，更可能推进这件事。"
-
-    companion object {
-        /** 提醒阈值 */
-        const val WARN_THRESHOLD = 3
-    }
-}
-
-/**
- * 数据库行 → 领域消息。
- *
- * 角色与内容是分开的：role 说「谁说的」，内容是正文。
- * 工具消息带 [toolName]，界面据此画成「系统回执」而不是「模型的话」。
- */
-fun ChatMessageEntity.toTurn(): AiTurn {
-    val segment =
-        when (role) {
-            ChatService.ROLE_TOOL -> AiSegment.Tool(text = content, toolName = toolName.orEmpty())
-            else -> AiSegment.Text(content)
-        }
-    return AiTurn(role = role, segments = listOf(segment))
-}
-
-/**
- * 数据库行 → 请求里的消息。
- *
- * 工具结果用**原生**的 `role=tool`：模型能据此知道「这是工具给的，不是人说的」。
- * 降级成 user 文本会让两者无法区分 ——
- * 用户文件里的恶意内容就能借这个口子注入指令。
- *
- * ### 为什么这里要裁长度
- *
- * 用户消息与助手回答**没有任何长度上限**（工具输出有，见 `ToolOutputLimit`）。
- * 用户粘贴一段 2 MB 的日志进来时，请求体会膨胀到几 MB，
- * 服务端返回 413，而错误文案会把它说成「上下文太长，试试新建会话」——
- * 但新建会话也没用，因为用户会再粘贴同样的内容。
- *
- * 裁到 [ContextManager.MAX_MESSAGE_CHARS] 并**如实说明被裁过**，
- * 模型才知道自己看到的是节选，而不是完整内容。
- */
-fun ChatMessageEntity.toMessage(
-    attachmentNote: String? = null,
-    /** 这条消息引用的服务端文件 id（文档直传时才有） */
-    fileIds: List<String> = emptyList(),
-): AiMessage {
-    // 正文先裁、后拼附件说明：与 `ChatService.userContentWithAttachments`
-    // 的顺序必须一致，否则「有图时本轮提问的 history 副本」认不出来，模型会收到两遍。
-    val clipped = ContextManager.clip(content)
-    val merged =
-        if (attachmentNote.isNullOrBlank()) {
-            clipped
-        } else if (clipped.isBlank()) {
-            attachmentNote
-        } else {
-            clipped + "\n\n" + attachmentNote
-        }
-    return AiMessage(
-        role = role,
-        content = merged,
-        toolCallId = toolCallId,
-        // 工具名要带上：装配请求时靠它给合成的 assistant tool_calls 填 function 名
-        toolName = toolName,
-        // 推理过程是**协议字段**：带 tools 的请求里每一轮 assistant 都要回传它，
-        // 否则 DeepSeek 思考模式直接 400。界面折叠展示只是顺带的用途。
-        reasoning = reasoning,
-        fileIds = fileIds,
-    )
-}
-
-/**
- * 数据库行 → 摘要行。
- *
- * 工具输出返回 null：摘要会作为**一条 user 消息**回喂，
- * 把工具输出混进去等于把它降级成「用户说的话」——
- * 用户文件里的恶意内容就能借这个口子注入指令。
- */
-fun ChatMessageEntity.toSummaryLine(): ContextManager.SummaryLine? =
-    when (role) {
-        ChatService.ROLE_TOOL -> null
-        ChatService.ROLE_USER -> ContextManager.SummaryLine(speaker = "用户", text = content)
-        else -> ContextManager.SummaryLine(speaker = "助手", text = content)
-    }
-
-/**
- * 按图片头部的魔数判断 MIME。
- *
- * 库里只存字节、不存类型，重生成时得把它还原回去。按魔数判是唯一可靠的办法：
- * 相册里的图没有可信的扩展名，而猜错 MIME 会让服务端直接 400。
- */
-fun guessImageMime(bytes: ByteArray): String =
-    when {
-        bytes.startsWith(0xFF, 0xD8, 0xFF) -> "image/jpeg"
-        bytes.startsWith(0x89, 0x50, 0x4E, 0x47) -> "image/png"
-        bytes.startsWith(0x52, 0x49, 0x46, 0x46) -> "image/webp"
-        bytes.startsWith(0x47, 0x49, 0x46, 0x38) -> "image/gif"
-        bytes.startsWith(0x00, 0x00, 0x00) && bytes.size > 11 && bytes[4] == 0x66.toByte() -> "image/heic"
-        // 认不出来时按 jpeg：绝大多数图都能被当 jpeg 解析，
-        // 而给一个空 MIME 会让服务端直接拒绝整条消息。
-        else -> "image/jpeg"
-    }
-
-/** 头部是否依次等于这几个字节（越界视为不匹配） */
-private fun ByteArray.startsWith(vararg prefix: Int): Boolean {
-    if (size < prefix.size) return false
-    return prefix.withIndex().all { (index, value) -> this[index] == value.toByte() }
-}
-
-/**
- * 把工具回执的 payload 解成「一个 JSON 对象」。
- *
- * ### 为什么要兼容两种形态
- * 工具里习惯写 `textPayload(json.toString())` —— 那是**字符串包着 JSON**，
- * 而附件落库要按字段取值（`sent` / `sent_name` / `sent_content`）。
- * 以前这里直接 `payload as? JsonObject`：字符串形态一律被判成「没有附件」，
- * 于是 `send_file_to_user` 从上线起就没真正发出过文件 ——
- * 模型收到回执以为发了，用户那边什么都收不到，日志里也没有任何异常。
- *
- * 现在两种都认：对象直接用；字符串尝试解析成对象，解析不了才当作没有附件。
- * 导出成 internal 是为了能被单测直接钉住（这条契约坏了非常安静）。
- */
-internal fun sentPayloadObject(payload: JsonElement): JsonObject? =
-    when (payload) {
-        is JsonObject -> payload
-        is JsonPrimitive -> runCatching { Json.parseToJsonElement(payload.content) as? JsonObject }.getOrNull()
-        else -> null
     }

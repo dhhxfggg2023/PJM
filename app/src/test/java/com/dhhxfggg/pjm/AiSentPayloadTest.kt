@@ -54,14 +54,20 @@ class AiSentPayloadTest {
     fun chatServiceParsesPayloadThroughTheHelper() {
         // 这条守的是**调用点**：helper 存在但没人用，等于没修。
         // 曾经坏掉的那一行就是 `envelope.payload as? JsonObject` —— 字符串形态一律失效。
-        val source = java.io.File("src/main/java/com/dhhxfggg/pjm/domain/ai/ChatService.kt").readText(Charsets.UTF_8)
+        // 附件收集已拆到 ChatAttachmentPreparer；ChatService 必须委托给它。
+        val source = java.io.File("src/main/java/com/dhhxfggg/pjm/domain/ai/ChatAttachmentPreparer.kt").readText(Charsets.UTF_8)
+        val service = java.io.File("src/main/java/com/dhhxfggg/pjm/domain/ai/ChatService.kt").readText(Charsets.UTF_8)
         assertTrue(
             "collectSentFiles 必须经 sentPayloadObject 解析回执，不能直接 as? JsonObject",
             !source.contains("envelope.payload as? JsonObject"),
         )
         assertTrue(
-            "ChatService 里应当调用 sentPayloadObject",
+            "ChatAttachmentPreparer 里应当调用 sentPayloadObject",
             source.contains("sentPayloadObject("),
+        )
+        assertTrue(
+            "ChatService 必须把工具回执交给 attachmentPreparer.collectSentFiles",
+            service.contains("attachmentPreparer.collectSentFiles("),
         )
     }
 }

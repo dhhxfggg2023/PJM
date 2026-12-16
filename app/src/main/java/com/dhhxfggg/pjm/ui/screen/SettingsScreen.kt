@@ -9,9 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,7 +18,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -36,20 +33,9 @@ import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
-import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
-import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
-import com.dhhxfggg.pjm.ui.component.PjmChip
-import com.dhhxfggg.pjm.ui.component.PjmDuplicateCompareDialog
-import com.dhhxfggg.pjm.ui.component.PjmFolderPickerDialog
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
-import com.dhhxfggg.pjm.ui.component.PjmTextField
-import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
-import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersNavState
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersScreen
-import com.dhhxfggg.pjm.ui.theme.PjmSpacing
-import com.dhhxfggg.pjm.ui.viewmodel.RandomShareMode
-import com.dhhxfggg.pjm.ui.viewmodel.RepairOutcome
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
 import dagger.hilt.android.EntryPointAccessors
@@ -728,323 +714,80 @@ fun SettingsScreen(
         }
     }
 
-    // 全局对话框
-    if (showBiliAuthExplanation) {
-        PjmAeroDialog(
-            onDismissRequest = { showBiliAuthExplanation = false },
-            title = stringResource(R.string.dialog_title_dir_auth),
-            icon = { Icon(Lucide.ShieldAlert, null, tint = MaterialTheme.colorScheme.primary) },
-            confirmButton = {
-                // 这份弹窗只有一个真实动作（去系统界面授权），取消由 dismissButton 承担
-                PrimaryActionButton(
-                    text = stringResource(R.string.action_goto_grant),
-                    onClick = {
-                        showBiliAuthExplanation = false
-                        launchSafAuth(null)
-                    },
-                )
-            },
-            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showBiliAuthExplanation = false }) },
-        ) {
-            Column {
-                Text(
-                    stringResource(R.string.dialog_label_auth_steps),
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Spacer(Modifier.height(PjmSpacing.Small))
-                Text(stringResource(R.string.dialog_msg_auth_steps), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(PjmSpacing.Small))
-                Text(
-                    stringResource(R.string.dialog_msg_auth_restriction),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-
-    if (showPjmFolderPicker) {
-        PjmFolderPickerDialog(
-            onDismiss = { showPjmFolderPicker = false },
-            extraTreeUri = lastSafTreeUri,
-            onFolderSelected = { selectedUri ->
-                showPjmFolderPicker = false
-                settingsViewModel.scanBiliCache(selectedUri)
-            },
-            onRequestSafAuth = { pkg ->
-                pendingSafAction = if (pkg != null) "cache" else null
-                launchSafAuth(pkg)
-            },
-        )
-    }
-
-    if (showMergedFolderPicker) {
-        PjmFolderPickerDialog(
-            onDismiss = { showMergedFolderPicker = false },
-            extraTreeUri = lastSafTreeUri,
-            onFolderSelected = { selectedUri ->
-                showMergedFolderPicker = false
-                settingsViewModel.scanBiliMerged(selectedUri)
-            },
-            onRequestSafAuth = { pkg ->
-                pendingSafAction = if (pkg != null) "merged" else null
-                launchSafAuth(pkg)
-            },
-        )
-    }
-
-    if (showFactoryResetConfirm) {
-        PjmAeroDialog(
-            onDismissRequest = { showFactoryResetConfirm = false },
-            title = stringResource(R.string.dialog_title_factory_reset_confirm),
-            confirmButton = {
-                // 恢复出厂设置是二次确认对话框里的**危险确认**：实心红，
-                // 与入口的淡红（DangerActionButton）形成强度递进。
-                DangerConfirmButton(
-                    text = stringResource(R.string.action_confirm_reset),
-                    onClick = {
-                        showFactoryResetConfirm = false
-                        // 顶部横幅：与其它功能一致的完成提示
-                        scope.launch(CabinetManager.PjmDispatchers.IO) {
-                            // 同一任务防连点，不同任务可并发
-                            if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_RESET)) return@launch
-                            try {
-                                CabinetManager.updateProgress(
-                                    0.5f,
-                                    resettingMsg,
-                                    taskId = CabinetManager.TASK_RESET,
-                                )
-                                // 用回调拿真实成败：resetAllSettings 内部是另一个协程，
-                                // 直接顺序执行会在它还没跑完时就报「完成」，失败时更会
-                                // 先弹「已重置」再弹「重置失败」。
-                                val succeeded = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                                settingsViewModel.resetAllSettings { ok -> succeeded.complete(ok) }
-                                val ok = succeeded.await()
-                                if (ok) {
-                                    CabinetManager.updateProgress(
-                                        1f,
-                                        resetDoneMsg,
-                                        taskId = CabinetManager.TASK_RESET,
-                                    )
-                                    delay(1200)
-                                    CabinetManager.clearProgress(CabinetManager.TASK_RESET)
-                                } else {
-                                    CabinetManager.clearProgress(CabinetManager.TASK_RESET)
-                                }
-                            } finally {
-                                CabinetManager.endOperation(CabinetManager.TASK_RESET)
-                            }
-                        }
-                    },
-                )
-            },
-            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showFactoryResetConfirm = false }) },
-        ) {
-            Text(stringResource(R.string.dialog_msg_factory_reset_confirm), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-
-    if (showRandomShareDialog) {
-        var count by remember { mutableStateOf(10) }
-        var shareMode by remember { mutableStateOf(RandomShareMode.PACKAGE_PJM) }
-        PjmAeroDialog(
-            onDismissRequest = { showRandomShareDialog = false },
-            title = stringResource(R.string.dialog_title_random_share),
-            confirmButton = {
-                // 随机分享的「开始」是这个弹窗唯一的前进动作
-                PrimaryActionButton(
-                    text = stringResource(R.string.action_start_random),
-                    onClick = {
-                        showRandomShareDialog = false
-                        when (shareMode) {
-                            RandomShareMode.PACKAGE_PJM -> settingsViewModel.randomPickAndEncrypt(count)
-                            RandomShareMode.DIRECT_FILES ->
-                                settingsViewModel.randomPickForDirectShare(count) { result ->
-                                    shareRandomPickedFiles(activity, result.paths, result.skipped)
-                                }
-                        }
-                    },
-                )
-            },
-            dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = { showRandomShareDialog = false }) },
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.dialog_msg_random_share), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(PjmSpacing.ScreenGutter))
-                Text(stringResource(R.string.label_random_mode), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(PjmSpacing.Small))
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = shareMode == RandomShareMode.PACKAGE_PJM,
-                        onClick = { shareMode = RandomShareMode.PACKAGE_PJM },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    ) { Text(stringResource(R.string.mode_random_package)) }
-                    SegmentedButton(
-                        selected = shareMode == RandomShareMode.DIRECT_FILES,
-                        onClick = { shareMode = RandomShareMode.DIRECT_FILES },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    ) { Text(stringResource(R.string.mode_random_direct)) }
-                }
-                Spacer(Modifier.height(PjmSpacing.Tight))
-                Text(
-                    text =
-                        stringResource(
-                            if (shareMode == RandomShareMode.PACKAGE_PJM) {
-                                R.string.hint_random_package
-                            } else {
-                                R.string.hint_random_direct
-                            },
-                        ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(PjmSpacing.ScreenGutter))
-                Text(stringResource(R.string.label_random_count), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(PjmSpacing.Small))
-                // 常用数量快捷选择：横向可滚动，避免 UI 缩放或窄屏时 chips 溢出挤压
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
-                ) {
-                    listOf(5, 10, 20, 50).forEach { n ->
-                        PjmChip(
-                            selected = count == n,
-                            onClick = { count = n },
-                            label = stringResource(R.string.label_unit_count, n),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(PjmSpacing.Normal))
-                // 数量输入
-                PjmTextField(
-                    value = count.toString(),
-                    onValueChange = { input ->
-                        count = input
-                            .filter { it.isDigit() }
-                            .take(3)
-                            .toIntOrNull()
-                            ?.coerceIn(1, SettingsViewModel.MAX_RANDOM_PICK) ?: count
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = stringResource(R.string.label_random_count),
-                    singleLine = true,
-                    keyboardOptions =
-                        androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-                        ),
-                )
-            }
-        }
-    }
-
-    // 检查更新：一个弹窗贯穿「检查中 → 结果」两个阶段。
-    // 检查未结束时结果到达只更新状态，不再自动弹窗。
-    if (showUpdateDialog) {
-        UpdateCheckDialog(
-            checking = isCheckingUpdate,
-            result = updateCheckResult,
-            onDismissRequest = {
-                showUpdateDialog = false
-                if (!isCheckingUpdate) updateCheckResult = null
-            },
-            onDownload = { available ->
-                showUpdateDialog = false
-                updateCheckResult = null
-                // 下载交给进程级的 UpdateController：离开设置页也不会被取消。
-                // 横幅的「可用更新」状态与设置页检查结果共用同一条数据。
-                UpdateController.publishAvailable(available)
-                UpdateController.startDownload(context)
-            },
-            onClose = {
-                showUpdateDialog = false
-                updateCheckResult = null
-            },
-        )
-    }
-
-    // 应用内下载进度
-    updateDownloadProgress?.let { progress ->
-        UpdateDownloadProgressDialog(progress = progress)
-    }
-
-    // 下载失败/安装引导
-    updateDownloadMessage?.let { err ->
-        UpdateDownloadFailedDialog(message = err)
-    }
-
-    integrityFailureRes?.let { res ->
-        IntegrityFailedDialog(message = stringResource(res), onDismiss = { integrityFailureRes = null })
-    }
-    integrityResults?.let { results ->
-        IntegrityResultDialog(
-            results = results,
-            onRepair = {
-                integrityResults = null
-                settingsViewModel.repairAndRecheckIntegrity { outcome ->
-                    when (outcome) {
-                        is RepairOutcome.Done -> {
-                            integrityFailureRes = null
-                            integrityResults = outcome.results
-                        }
-                        // 两种没跑成要分开说：用户据此决定是「等一会儿再点」
-                        // 还是「换个办法（看日志 / 腾空间）」，混成一句只能反复点。
-                        RepairOutcome.Failed -> integrityFailureRes = R.string.msg_integrity_repair_failed
-                        RepairOutcome.CheckFailed -> integrityFailureRes = R.string.msg_integrity_failed
-                    }
-                }
-            },
-            onComputeFingerprints = {
-                integrityResults = null
-                settingsViewModel.computeMissingHashes { ok, failed ->
-                    notifyFingerprintsComputed(context, ok, failed)
-                    // 补完立刻重查：让用户直接看到「还有多少没覆盖」，
-                    // 而不是自己去再点一次「检查完整性」。
-                    settingsViewModel.checkIntegrity { recheck ->
-                        if (recheck == null) {
-                            integrityFailureRes = R.string.msg_integrity_failed
-                        } else {
-                            integrityFailureRes = null
-                            integrityResults = recheck
-                        }
-                    }
-                }
-            },
-            onDismiss = { integrityResults = null },
-        )
-    }
-
-    val duplicateGroups = uiState.duplicateFiles
-    // 副作用必须移出组合函数体：组合是可重入、可丢弃的，若在组合期 Toast 并写状态，
-    // 状态传播回来之前每次重组都会再弹一次；组合期写本组合读取的状态同样属于 Compose 禁忌，
-    // 可能引发额外的重组循环。
-    LaunchedEffect(duplicateGroups) {
-        if (duplicateGroups != null && duplicateGroups.isEmpty()) {
-            AppNoticeBus.info(title = noDuplicatesMsg)
-            settingsViewModel.clearDuplicateState()
-        }
-    }
-
-    duplicateGroups?.let { groups ->
-        if (groups.isNotEmpty()) {
-            // 对比确认弹窗：每行两张并排展示，确认无误后再勾选删除
-            PjmDuplicateCompareDialog(
-                groups = groups,
-                onDismiss = { settingsViewModel.clearDuplicateState() },
-                onConfirm = { selected -> settingsViewModel.performDeleteDuplicates(selected) },
-            )
-        }
-    }
-
-    uiState.biliItems?.let { items ->
-        BiliScanResultDialog(items = items, onDismiss = { settingsViewModel.clearBiliState() }, onConfirm = { selected ->
-            settingsViewModel.importBiliItems(selected)
-        })
-    }
-
-    uiState.biliMergedVideos?.let { items ->
-        BiliMergedResultDialog(items = items, onDismiss = { settingsViewModel.clearBiliMergedState() }, onConfirm = { selected ->
-            settingsViewModel.importBiliMergedVideos(selected)
-        })
-    }
+    // 全局对话框（实现见 SettingsDialogHosts.kt）
+    BiliAuthExplanationDialog(
+        visible = showBiliAuthExplanation,
+        onDismiss = { showBiliAuthExplanation = false },
+        onGoGrant = {
+            showBiliAuthExplanation = false
+            launchSafAuth(null)
+        },
+    )
+    SettingsFolderPickerHosts(
+        showPjmFolderPicker = showPjmFolderPicker,
+        showMergedFolderPicker = showMergedFolderPicker,
+        lastSafTreeUri = lastSafTreeUri,
+        onDismissPjm = { showPjmFolderPicker = false },
+        onSelectedPjm = { selectedUri ->
+            showPjmFolderPicker = false
+            settingsViewModel.scanBiliCache(selectedUri)
+        },
+        onRequestSafPjm = { pkg ->
+            pendingSafAction = if (pkg != null) "cache" else null
+            launchSafAuth(pkg)
+        },
+        onDismissMerged = { showMergedFolderPicker = false },
+        onSelectedMerged = { selectedUri ->
+            showMergedFolderPicker = false
+            settingsViewModel.scanBiliMerged(selectedUri)
+        },
+        onRequestSafMerged = { pkg ->
+            pendingSafAction = if (pkg != null) "merged" else null
+            launchSafAuth(pkg)
+        },
+    )
+    FactoryResetConfirmDialog(
+        visible = showFactoryResetConfirm,
+        onDismiss = { showFactoryResetConfirm = false },
+        onConfirm = {
+            showFactoryResetConfirm = false
+            performFactoryReset(scope, settingsViewModel, resettingMsg, resetDoneMsg)
+        },
+    )
+    RandomShareDialog(
+        visible = showRandomShareDialog,
+        activity = activity,
+        settingsViewModel = settingsViewModel,
+        onDismiss = { showRandomShareDialog = false },
+    )
+    SettingsUpdateDialogHost(
+        showUpdateDialog = showUpdateDialog,
+        checking = isCheckingUpdate,
+        result = updateCheckResult,
+        onDismissRequest = {
+            showUpdateDialog = false
+            if (!isCheckingUpdate) updateCheckResult = null
+        },
+        onDownload = { available ->
+            showUpdateDialog = false
+            updateCheckResult = null
+            // 下载交给进程级的 UpdateController：离开设置页也不会被取消。
+            // 横幅的「可用更新」状态与设置页检查结果共用同一条数据。
+            UpdateController.publishAvailable(available)
+            UpdateController.startDownload(context)
+        },
+        onClose = {
+            showUpdateDialog = false
+            updateCheckResult = null
+        },
+    )
+    SettingsUpdateDownloadDialogs()
+    SettingsIntegrityDialogHost(
+        integrityResults = integrityResults,
+        integrityFailureRes = integrityFailureRes,
+        settingsViewModel = settingsViewModel,
+        onResultsChange = { integrityResults = it },
+        onFailureResChange = { integrityFailureRes = it },
+    )
+    SettingsResultDialogHost(uiState = uiState, settingsViewModel = settingsViewModel)
 }
