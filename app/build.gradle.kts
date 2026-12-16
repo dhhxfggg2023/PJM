@@ -967,3 +967,169 @@ tasks.register<DesignTokenGuard>("checkDesignTokens") {
             .orElse(false),
     )
 }
+
+/**
+ * 大类/文件行数棘轮（checkClassSizes）。
+ *
+ * ### 为什么需要它
+ * 项目变大后，真正拖慢 AI 和人的不是文件总数，而是单文件不断膨胀：
+ * 每次改动都要重新读懂整份大文件，重构风险与上下文成本一起上升。
+ * 靠“记得别写太长”没有反馈回路；这个守卫把“只许变小、不许变大”变成构建失败。
+ *
+ * ### 规则
+ * - 统计 `src/main/java/**/*.kt` 的行数；测试源码不计入。
+ * - 超过 [threshold] 的新文件直接失败：请拆成职责更小的文件/协作者。
+ * - 基线 `class-sizes-baseline.txt` 逐文件记录当前上限：已有大文件只许减少，
+ *   任何增长都会失败；拆小后用 `-PclassSizesUpdateBaseline=true` 收紧基线。
+ * - 基线只是存量债务清单，不是新增大文件的许可证。不要为了让它变绿而调高数字。
+ */
+abstract class ClassSizeGuard : DefaultTask() {
+    @get:InputDirectory
+    abstract val sourceRoot: DirectoryProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @get:Internal
+    abstract val baselineFile: RegularFileProperty
+
+    @get:Input
+    abstract val updateBaseline: Property<Boolean>
+
+    @get:Input
+    abstract val threshold: Property<Int>
+
+    @TaskAction
+    fun check() {
+        val root = sourceRoot.get().asFile
+        val limit = threshold.get()
+        val rows =
+            root
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .map { file ->
+                    val text = file.readText(Charsets.UTF_8)
+                    val lines = countLines(text)
+                    file.relativeTo(root).invariantSeparatorsPath to lines
+                }.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+                .toList()
+        val over = rows.filter { it.second > limit }
+        val baseline = baselineFile.orNull?.asFile
+        if (updateBaseline.get()) {
+            val target = baseline ?: error("updateBaseline 需要先配置 baselineFile")
+            target.parentFile.mkdirs()
+            target.writeText(baselineContent(over, limit))
+            logger.lifecycle("类大小：基线已更新（阈值 $limit，收录 ${over.size} 个文件，${target.absolutePath}）")
+            return
+        }
+        val baselineMap = if (baseline != null && baseline.isFile) readBaseline(baseline.readText()) else emptyMap()
+        val violations = mutableListOf<String>()
+        over.forEach { (path, lines) ->
+            val allowed = baselineMap[path]
+            when {
+                allowed == null ->
+                    violations += "$path：$lines 行，超过阈值 $limit 行，且不在基线中 —— 请拆成职责更小的文件/协作者"
+                lines > allowed ->
+                    violations += "$path：$lines 行，比基线 $allowed 行多 ${lines - allowed} 行 —— 大文件只许变小，新逻辑请拆到新文件"
+            }
+        }
+        val report =
+            buildString {
+                appendLine("类大小账单（阈值 $limit 行）")
+                appendLine("=".repeat(60))
+                appendLine("Kotlin 文件数=${rows.size}  超过阈值=${over.size}  基线条目=${baselineMap.size}")
+                appendLine()
+                over.forEach { (path, lines) ->
+                    val allowed = baselineMap[path]
+                    val mark =
+                        when {
+                            allowed == null -> "新增超限"
+                            lines > allowed -> "超过基线 +${lines - allowed}"
+                            else -> "基线=$allowed"
+                        }
+                    appendLine("%-58s %4d 行  %s".format(path, lines, mark))
+                }
+                if (baselineMap.isNotEmpty()) {
+                    appendLine()
+                    appendLine("可收紧的基线条目：")
+                    baselineMap.toSortedMap().forEach { (path, allowed) ->
+                        val current = rows.firstOrNull { it.first == path }?.second
+                        when {
+                            current == null -> appendLine("  $path：文件已不存在，可从基线移除")
+                            current <= limit -> appendLine("  $path：已降到阈值内（$current 行），可从基线移除")
+                            current < allowed -> appendLine("  $path：比基线少 ${allowed - current} 行（$current < $allowed），可收紧")
+                        }
+                    }
+                }
+            }
+        val reportFile = reportFile.get().asFile
+        reportFile.parentFile.mkdirs()
+        reportFile.writeText(report)
+        logger.lifecycle("类大小：阈值=$limit 超过阈值=${over.size} 个文件，完整账单：${reportFile.absolutePath}")
+        over.take(5).forEach { (path, lines) -> logger.lifecycle("  最大：$path（$lines 行）") }
+        if (violations.isNotEmpty()) {
+            violations.take(20).forEach { logger.error("类大小守卫：$it") }
+            if (violations.size > 20) logger.error("类大小守卫：……另有 ${violations.size - 20} 处，详见报告")
+            throw GradleException(
+                "发现 ${violations.size} 处类大小回归。\n" +
+                    "规则：超过 $limit 行的新文件必须拆分；基线内的大文件只许缩小，不许增长。\n" +
+                    "拆小后用 -PclassSizesUpdateBaseline=true 收紧基线并一起提交。\n" +
+                    "完整账单：${reportFile.absolutePath}",
+            )
+        }
+        logger.lifecycle("类大小：棘轮通过（阈值 $limit，基线 ${baselineMap.size} 条）")
+    }
+
+    private fun countLines(text: String): Int {
+        if (text.isEmpty()) return 0
+        val newlines = text.count { it == '\n' }
+        return if (text.endsWith('\n')) newlines else newlines + 1
+    }
+
+    private fun baselineContent(
+        over: List<Pair<String, Int>>,
+        limit: Int,
+    ): String =
+        buildString {
+            appendLine("# 大类/文件行数棘轮基线 —— 只许变小，不许变大。")
+            appendLine("#")
+            appendLine("# 由 :app:checkClassSizes -PclassSizesUpdateBaseline=true 生成。")
+            appendLine("# 阈值：单个 Kotlin 文件 $limit 行（仅统计 app/src/main/java 下的生产源码）。")
+            appendLine("# 每行格式：相对 app/src/main/java 的路径=允许的最大行数。")
+            appendLine("# 新文件超过阈值会直接失败；基线内文件只许减少，拆小后请重新生成基线并提交。")
+            appendLine("# 不要为了让新增代码通过而调高这里的数字 —— 请拆到新文件/协作者。")
+            over.forEach { (path, lines) -> appendLine("$path=$lines") }
+        }
+
+    private fun readBaseline(text: String): Map<String, Int> =
+        text
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                val index = line.lastIndexOf('=')
+                if (index <= 0) {
+                    null
+                } else {
+                    val path = line.substring(0, index).trim()
+                    val lines = line.substring(index + 1).trim().toIntOrNull()
+                    if (lines == null) null else path to lines
+                }
+            }.toMap()
+}
+
+tasks.register<ClassSizeGuard>("checkClassSizes") {
+    group = "verification"
+    description = "大类守卫：已有大文件只许缩小，新文件不得超过 500 行"
+    sourceRoot.set(layout.projectDirectory.dir("src/main/java"))
+    reportFile.set(layout.buildDirectory.file("reports/class-sizes.txt"))
+    baselineFile.set(layout.projectDirectory.file("class-sizes-baseline.txt"))
+    threshold.set(500)
+    outputs.upToDateWhen { false }
+    updateBaseline.set(
+        providers
+            .gradleProperty("classSizesUpdateBaseline")
+            .map { it.toBoolean() }
+            .orElse(false),
+    )
+}

@@ -221,6 +221,8 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 ./gradlew ktlintCheck             # 代码风格检查
 ```
 
+**协作入口**：仓库根的 [AGENTS.md](AGENTS.md) 给 AI 与贡献者提供了模块地图、关键入口、硬约束和验证节奏。日常改动用 `tools\verify.bat compile` / `guards` / `test --tests "完整类名"` 做定向验证；发版前仍跑完整串行门禁 `app\build\gate4.bat`。其中 `:app:checkClassSizes` 是类大小棘轮：新文件不得超过 500 行，`app/class-sizes-baseline.txt` 内的大文件只许缩小。
+
 **运行要求**：Android 7.0+（minSdk 24），targetSdk 35。需要存储权限；Android 11+ 的「所有文件访问」是可选的（不授予也能使用本地资源柜，仅影响 `Android/data` 访问），也可用 Shizuku 替代。
 
 ---
