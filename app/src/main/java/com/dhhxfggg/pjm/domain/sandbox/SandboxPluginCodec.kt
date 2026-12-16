@@ -26,6 +26,15 @@ import kotlinx.serialization.json.put
  * 而他以为那就是全部。拼错必须在**装的这一刻**炸掉。
  */
 object SandboxPluginCodec {
+    /** manifest 字段集合的唯一来源：encode / decode / 未知字段校验都从这里派生。 */
+    private const val F_ID = "id"
+    private const val F_NAME = "name"
+    private const val F_DESCRIPTION = "description"
+    private const val F_ALLOW_HOSTS = "allow_hosts"
+    private const val F_CREDENTIAL_HOSTS = "credential_hosts"
+    private const val F_SCRIPT = "script"
+    private val FIELDS = setOf(F_ID, F_NAME, F_DESCRIPTION, F_ALLOW_HOSTS, F_CREDENTIAL_HOSTS, F_SCRIPT)
+
     sealed interface Parsed {
         data class Ok(
             val plugin: SandboxPlugin,
@@ -40,12 +49,12 @@ object SandboxPluginCodec {
     /** 编码成一段 JSON 文本（登记表与 manifest 共用这一种形状） */
     fun encode(plugin: SandboxPlugin): String =
         buildJsonObject {
-            put("id", JsonPrimitive(plugin.id))
-            put("name", JsonPrimitive(plugin.name))
-            put("description", JsonPrimitive(plugin.description))
-            put("allow_hosts", JsonArray(plugin.allowHosts.map(::JsonPrimitive)))
-            put("credential_hosts", JsonArray(plugin.credentialHosts.map(::JsonPrimitive)))
-            put("script", JsonPrimitive(plugin.script))
+            put(F_ID, JsonPrimitive(plugin.id))
+            put(F_NAME, JsonPrimitive(plugin.name))
+            put(F_DESCRIPTION, JsonPrimitive(plugin.description))
+            put(F_ALLOW_HOSTS, JsonArray(plugin.allowHosts.map(::JsonPrimitive)))
+            put(F_CREDENTIAL_HOSTS, JsonArray(plugin.credentialHosts.map(::JsonPrimitive)))
+            put(F_SCRIPT, JsonPrimitive(plugin.script))
         }.toString()
 
     /**
@@ -65,21 +74,19 @@ object SandboxPluginCodec {
             runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
                 ?: return Parsed.Invalid("manifest 必须是 JSON 对象")
 
-        val unknown =
-            obj.keys -
-                setOf("id", "name", "description", "allow_hosts", "credential_hosts", "script")
+        val unknown = obj.keys - FIELDS
         if (unknown.isNotEmpty()) {
             return Parsed.Invalid("manifest 里有不认识的字段：" + unknown.sorted().joinToString("、") + "（字段名拼错了？）")
         }
 
         val plugin =
             SandboxPlugin(
-                id = obj.string("id").orEmpty(),
-                name = obj.string("name").orEmpty(),
-                description = obj.string("description").orEmpty(),
-                allowHosts = obj.stringList("allow_hosts") ?: return Parsed.Invalid("allow_hosts 必须是字符串数组"),
-                credentialHosts = obj.stringList("credential_hosts") ?: return Parsed.Invalid("credential_hosts 必须是字符串数组"),
-                script = obj.string("script").orEmpty(),
+                id = obj.string(F_ID).orEmpty(),
+                name = obj.string(F_NAME).orEmpty(),
+                description = obj.string(F_DESCRIPTION).orEmpty(),
+                allowHosts = obj.stringList(F_ALLOW_HOSTS) ?: return Parsed.Invalid("$F_ALLOW_HOSTS 必须是字符串数组"),
+                credentialHosts = obj.stringList(F_CREDENTIAL_HOSTS) ?: return Parsed.Invalid("$F_CREDENTIAL_HOSTS 必须是字符串数组"),
+                script = obj.string(F_SCRIPT).orEmpty(),
             )
         val problems = plugin.validate()
         if (problems.isNotEmpty()) return Parsed.Invalid(problems.joinToString("；"))

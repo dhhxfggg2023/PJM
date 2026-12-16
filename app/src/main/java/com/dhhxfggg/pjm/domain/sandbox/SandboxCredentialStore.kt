@@ -88,23 +88,15 @@ internal class SandboxCredentialStore(
     // ---- 内部实现 ----
 
     /**
-     * 主机名归一化。
+     * 主机名归一化：小写、去端口、去尾部绝对域名点，保留 IPv6 字面量。
      *
-     * 小写 + 去端口：`API.Example.com:443` 与 `api.example.com` 必须是同一个槽，
-     * 否则用户按带端口的写法存了凭据，脚本按不带端口的写法去取，
+     * 插件清单与凭据槽必须使用同一个键：曾有两份实现，一份只去尾点、一份只去端口，
+     * 结果带尾点/带端口的写法两边算出不同键，凭据静默不注入。这里是唯一权威实现。
+     * `API.Example.com.:443` 与 `api.example.com` 必须是同一个槽，
+     * 否则用户按带端口/带点的写法存了凭据，脚本按裸主机名去取，
      * 表现为「明明配了却用不上」，而且没有任何报错。
      */
-    internal fun normalizeHost(host: String): String? {
-        val trimmed = host.trim().lowercase()
-        if (trimmed.isEmpty()) return null
-        val withoutPort =
-            when {
-                trimmed.startsWith("[") -> trimmed.substringBefore(']') + "]"
-                trimmed.count { it == ':' } == 1 -> trimmed.substringBefore(':')
-                else -> trimmed
-            }
-        return withoutPort.takeIf { it.isNotEmpty() }
-    }
+    internal fun normalizeHost(host: String): String? = normalizeHostKey(host)
 
     internal fun prefsKeyOf(host: String): String = PREFIX + host
 
@@ -112,6 +104,22 @@ internal class SandboxCredentialStore(
     internal fun aliasOf(host: String): String = ALIAS_PREFIX + host
 
     companion object {
+        /**
+         * 唯一的主机名归一化实现，插件清单与凭据槽共用。
+         * 小写、去端口、去尾部绝对域名点，保留 IPv6 字面量；空串返回 null。
+         */
+        internal fun normalizeHostKey(host: String): String? {
+            val trimmed = host.trim().lowercase()
+            if (trimmed.isEmpty()) return null
+            val withoutPort =
+                when {
+                    trimmed.startsWith("[") -> trimmed.substringBefore(']') + "]"
+                    trimmed.count { it == ':' } == 1 -> trimmed.substringBefore(':')
+                    else -> trimmed
+                }
+            return withoutPort.removeSuffix(".").takeIf { it.isNotEmpty() }
+        }
+
         private const val PREFS = "sandbox_credentials"
         private const val PREFIX = "cred."
         private const val ALIAS_PREFIX = "pjm_sandbox_cred_"

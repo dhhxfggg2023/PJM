@@ -53,7 +53,7 @@ data class SandboxPlugin(
             problems += "脚本过长（" + script.length + " 字符，上限 " + MAX_SCRIPT_CHARS + "）"
         }
 
-        val normalizedHosts = allowHosts.map { normalizeHost(it) }
+        val normalizedHosts = allowHosts.map { normalizeHostKey(it).orEmpty() }
         if (normalizedHosts.any { it.isEmpty() }) problems += "allow_hosts 里有空项"
         if (normalizedHosts.any { it.contains('*') }) {
             problems += "allow_hosts 不支持通配符，请逐个列出主机"
@@ -66,16 +66,16 @@ data class SandboxPlugin(
         }
 
         // 凭据范围必须被访问白名单包住：否则声明了却永远取不到，是误导
-        val normalizedCreds = credentialHosts.map { normalizeHost(it) }
+        val normalizedCreds = credentialHosts.map { normalizeHostKey(it).orEmpty() }
         normalizedCreds.filterNot { it in normalizedHosts }.forEach { host ->
             problems += "credential_hosts 里的 " + host + " 不在 allow_hosts 中"
         }
         return problems
     }
 
-    fun normalizedAllowHosts(): Set<String> = allowHosts.map { normalizeHost(it) }.filter { it.isNotEmpty() }.toSet()
+    fun normalizedAllowHosts(): Set<String> = allowHosts.mapNotNull { normalizeHostKey(it) }.toSet()
 
-    fun normalizedCredentialHosts(): Set<String> = credentialHosts.map { normalizeHost(it) }.filter { it.isNotEmpty() }.toSet()
+    fun normalizedCredentialHosts(): Set<String> = credentialHosts.mapNotNull { normalizeHostKey(it) }.toSet()
 
     companion object {
         /** id 的字符集：小写、数字、点、下划线、连字符。别的地方按它做匹配与展示。 */
@@ -94,12 +94,10 @@ data class SandboxPlugin(
         const val MAX_SCRIPT_CHARS = 48 * 1024
 
         /**
-         * 主机名归一化：去空白、转小写、去掉尾部那个点。
-         *
-         * 尾点（`api.example.com.`）在 DNS 里表示绝对域名，与不带点时是同一个主机，
-         * 但字符串比较会把它们当成两个 —— 插件声明带点、请求不带点就永远匹配不上。
+         * 主机名归一化统一委托给凭据槽的唯一实现，避免两份实现算出不同的键，
+         * 导致清单里声明的主机与凭据槽对不上、凭据静默不注入。
          */
-        fun normalizeHost(raw: String): String = raw.trim().lowercase().removeSuffix(".")
+        private fun normalizeHostKey(raw: String): String? = SandboxCredentialStore.normalizeHostKey(raw)
 
         /**
          * 这一项像不像一个主机名。
@@ -138,7 +136,7 @@ data class SandboxPlugin(
             2. 网络只能走 http.request(url, opts)。opts 可含 method、headers、body；返回对象有 ok/status/body/url，失败时有 error。
             3. 访问 allow_hosts 之外的主机会被拒绝；没列进 credential_hosts 的主机不会带凭据。
             4. 请求头值写 <pjm-credential> 表示使用这个主机已保存的凭据。不要拼接、不要改写到别处；你看不到明文。
-            5. 脚本在 10 秒内必须返回，内存上限 8MB，单响应 2MB、累计 10MB、最多 30 次请求、5 跳重定向。
+            5. 脚本在 ${SandboxHttpPolicy.RUN_TIMEOUT_MS / 1000} 秒内必须返回，内存上限 ${SandboxHttpPolicy.RUN_MEMORY_MB}MB，单响应 ${SandboxHttpPolicy.MAX_RESPONSE_BYTES / (1024L * 1024L)}MB、累计 ${SandboxHttpPolicy.MAX_TOTAL_BYTES / (1024L * 1024L)}MB、最多 ${SandboxHttpPolicy.MAX_REQUESTS} 次请求、${SandboxHttpPolicy.MAX_REDIRECTS} 跳重定向。
             6. 不要把凭据、Cookie、Token 写进返回值或日志。返回的只是给用户看的结果文本。
             完整示例（解析一个公开 JSON 接口）：
             {

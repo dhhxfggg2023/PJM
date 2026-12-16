@@ -18,6 +18,17 @@ import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** 查重与清理重复两个工具共用的口径：一个事实一个所有者。 */
+private object DuplicateScanSpec {
+    const val SCOPE_EXACT = "exact"
+    const val SCOPE_SIMILAR = "similar"
+    const val SCOPE_BOTH = "both"
+    val SCOPE_VALUES = setOf(SCOPE_EXACT, SCOPE_SIMILAR, SCOPE_BOTH)
+
+    /** 查重要读全库文件算指纹，几万条时远超默认的 120 秒 */
+    const val SCAN_TIMEOUT_MS = 300_000L
+}
+
 /**
  * 查重：把资源柜里的重复内容找出来报给用户。
  *
@@ -154,10 +165,8 @@ class FindDuplicatesTool
 
         private companion object {
             const val MAX_GROUPS = 20
-            val SCOPE_VALUES = setOf("exact", "similar", "both")
-
-            /** 查重要读全库文件算指纹，几万条时远超默认的 120 秒 */
-            const val SCAN_TIMEOUT_MS = 300_000L
+            val SCOPE_VALUES get() = DuplicateScanSpec.SCOPE_VALUES
+            const val SCAN_TIMEOUT_MS = DuplicateScanSpec.SCAN_TIMEOUT_MS
         }
     }
 
@@ -294,10 +303,8 @@ class DeleteDuplicatesTool
 
         private companion object {
             const val MAX_DELETE = 200
-
-            /** 与查重同一量级：还要额外删文件 */
-            const val SCAN_TIMEOUT_MS = 300_000L
-            val SCOPE_VALUES = setOf("exact", "similar", "both")
+            const val SCAN_TIMEOUT_MS = DuplicateScanSpec.SCAN_TIMEOUT_MS
+            val SCOPE_VALUES get() = DuplicateScanSpec.SCOPE_VALUES
         }
     }
 

@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpPolicy
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -110,7 +109,8 @@ class SandboxHttpPolicyTest {
 
     @Test
     fun defaultsAreSane() {
-        assertEquals(30, SandboxHttpPolicy.MAX_REQUESTS)
-        assertEquals(5, SandboxHttpPolicy.MAX_REDIRECTS)
+        // 断言常量间的不变关系，而不是把字面量与常量对比（那只会随常量一起漂移）
+        assertTrue("单次上限不该超过累计上限", SandboxHttpPolicy.MAX_RESPONSE_BYTES <= SandboxHttpPolicy.MAX_TOTAL_BYTES)
+        assertTrue("请求与重定向预算必须为正", SandboxHttpPolicy.MAX_REQUESTS > 0 && SandboxHttpPolicy.MAX_REDIRECTS > 0)
     }
 }

@@ -54,7 +54,7 @@ internal object QuickJsEngine {
     fun evaluate(
         source: String,
         timeoutMs: Int = 5000,
-        memoryLimitMb: Int = 8,
+        memoryLimitMb: Int = SandboxHttpPolicy.RUN_MEMORY_MB,
         http: HostHttpBridge? = null,
     ): Result {
         val handle = http?.let { nativeCreateBridge(it) } ?: 0L

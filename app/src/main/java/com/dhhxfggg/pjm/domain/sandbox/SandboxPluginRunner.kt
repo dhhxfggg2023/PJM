@@ -30,7 +30,7 @@ internal class SandboxPluginRunner(
     fun run(
         plugin: SandboxPlugin,
         input: String = "{}",
-        timeoutMs: Int = 10_000,
+        timeoutMs: Int = SandboxHttpPolicy.RUN_TIMEOUT_MS,
     ): Outcome {
         val problems = plugin.validate()
         if (problems.isNotEmpty()) {

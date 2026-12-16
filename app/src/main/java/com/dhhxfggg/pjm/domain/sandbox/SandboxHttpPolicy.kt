@@ -99,6 +99,12 @@ internal class SandboxHttpPolicy(
         const val MAX_TOTAL_BYTES = 10L * 1024 * 1024
 
         const val MAX_REDIRECTS = 5
+
+        /** 单脚本墙钟上限 10 秒：SandboxPluginRunner 与 AI 规范共用同一口径 */
+        const val RUN_TIMEOUT_MS = 10_000
+
+        /** 单脚本内存上限 8MB：QuickJsEngine 与 AI 规范共用同一口径 */
+        const val RUN_MEMORY_MB = 8
     }
 }
 

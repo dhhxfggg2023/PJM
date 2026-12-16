@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.domain.ai.tool.GetPluginSpecTool
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpPolicy
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPlugin
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
@@ -26,7 +27,15 @@ class PluginSpecTest {
 
     @Test
     fun specStatesHardLimits() {
-        listOf("10 秒", "8MB", "2MB", "10MB", "30 次", "5 跳").forEach {
+        val mb = 1024L * 1024L
+        listOf(
+            "${SandboxHttpPolicy.RUN_TIMEOUT_MS / 1000} 秒",
+            "${SandboxHttpPolicy.RUN_MEMORY_MB}MB",
+            "${SandboxHttpPolicy.MAX_RESPONSE_BYTES / mb}MB",
+            "${SandboxHttpPolicy.MAX_TOTAL_BYTES / mb}MB",
+            "${SandboxHttpPolicy.MAX_REQUESTS} 次",
+            "${SandboxHttpPolicy.MAX_REDIRECTS} 跳",
+        ).forEach {
             assertTrue("规范漏了限制 $it", spec.contains(it))
         }
     }
