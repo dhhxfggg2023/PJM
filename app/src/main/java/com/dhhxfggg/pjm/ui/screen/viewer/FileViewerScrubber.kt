@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.ui.screen.viewer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,7 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -96,7 +104,25 @@ internal fun BoxScope.QuickScrollScrubber(
         derivedStateOf { currentScrollFraction.value().coerceIn(0f, 1f) }
     }
     val thumbHeight = 48.dp
-    // 隐藏时彻底不挂手势，触摸直接落到下面的列表上
+    val fraction = if (dragging) dragFraction else liveFraction
+    val scrubDescription = stringResource(R.string.cd_adjust_slider)
+    // 隐藏时彻底不挂手势，触摸直接落到下面的列表上；
+    // 无障碍语义同样只在展开时挂上，避免读屏在列表里读出一条看不见的滑条。
+    val semanticsModifier =
+        if (shown) {
+            Modifier
+                .focusable()
+                .semantics {
+                    contentDescription = scrubDescription
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    setProgress { target ->
+                        onScrubToFraction(target.coerceIn(0f, 1f))
+                        true
+                    }
+                }
+        } else {
+            Modifier
+        }
     val gestureModifier =
         if (!shown) {
             Modifier
@@ -133,9 +159,9 @@ internal fun BoxScope.QuickScrollScrubber(
                 .fillMaxHeight()
                 .width(26.dp)
                 .alpha(alpha)
+                .then(semanticsModifier)
                 .then(gestureModifier),
     ) {
-        val fraction = if (dragging) dragFraction else liveFraction
         Box(
             Modifier
                 .fillMaxHeight()

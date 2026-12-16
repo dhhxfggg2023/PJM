@@ -13,6 +13,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -37,6 +39,10 @@ fun PjmCredentialDialog(
 ) {
     var host by remember(initialHost) { mutableStateOf(initialHost) }
     var secret by remember { mutableStateOf("") }
+    // 独立 Text 只负责视觉标签，不会自动成为输入框的无障碍名称；
+    // 同一份 string 既给标签又给输入框的 contentDescription，读屏才能读出「这是什么框」。
+    val hostLabel = stringResource(R.string.sandbox_credential_host_label)
+    val secretLabel = stringResource(R.string.sandbox_credential_secret_label)
     PjmAeroDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.sandbox_credential_title),
@@ -62,7 +68,7 @@ fun PjmCredentialDialog(
             )
             Spacer(Modifier.height(PjmSpacing.Normal))
             Text(
-                text = stringResource(R.string.sandbox_credential_host_label),
+                text = hostLabel,
                 style = MaterialTheme.typography.labelMedium,
             )
             Spacer(Modifier.height(PjmSpacing.Tight))
@@ -70,11 +76,14 @@ fun PjmCredentialDialog(
                 value = host,
                 onValueChange = { host = it },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = hostLabel },
             )
             Spacer(Modifier.height(PjmSpacing.Normal))
             Text(
-                text = stringResource(R.string.sandbox_credential_secret_label),
+                text = secretLabel,
                 style = MaterialTheme.typography.labelMedium,
             )
             Spacer(Modifier.height(PjmSpacing.Tight))
@@ -84,7 +93,10 @@ fun PjmCredentialDialog(
                 singleLine = true,
                 // 明文不该停在屏幕上：旁边可能有人，也可能被截图
                 visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = secretLabel },
             )
         }
     }

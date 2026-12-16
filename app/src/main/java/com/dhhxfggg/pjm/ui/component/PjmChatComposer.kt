@@ -29,8 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
@@ -148,7 +154,11 @@ fun PjmChatComposer(
             // 附件入口放在卡片内部左下：它属于「这次输入」的一部分。
             // 现在的说法是「加号」而不是「图片」图标 —— 里面能选的不只是图。
             if (onPickAttachment != null) {
-                ComposerSlot(enabled = enabled, onClick = onPickAttachment) {
+                ComposerSlot(
+                    description = stringResource(R.string.chat_attachment_title),
+                    enabled = enabled,
+                    onClick = onPickAttachment,
+                ) {
                     Icon(
                         imageVector = iconPack.actionPlus,
                         contentDescription = null,
@@ -162,7 +172,11 @@ fun PjmChatComposer(
             // 生成中插话：取消当前生成再把这句话发出去。「停止」靠右（主操作位），
             // 「立即发送」在它左边。
             if (busy && onSendInterrupt != null) {
-                ComposerSlot(enabled = true, onClick = onSendInterrupt) {
+                ComposerSlot(
+                    description = stringResource(R.string.chat_send_interrupt),
+                    enabled = true,
+                    onClick = onSendInterrupt,
+                ) {
                     Icon(
                         imageVector = iconPack.actionSend,
                         contentDescription = null,
@@ -175,6 +189,7 @@ fun PjmChatComposer(
             val actionTint = if (busy || canSend) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.45f)
             val actionFill = if (busy || canSend) scheme.primary else Color.Transparent
             CircleAction(
+                description = stringResource(if (busy) R.string.chat_stop else R.string.chat_send),
                 enabled = busy || canSend,
                 onClick = { if (busy) onStop() else onSend() },
                 fill = actionFill,
@@ -193,6 +208,7 @@ fun PjmChatComposer(
 /** 卡片内的小图标槽：36dp 触摸目标，图标本身 18dp */
 @Composable
 private fun ComposerSlot(
+    description: String,
     enabled: Boolean,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
@@ -202,7 +218,13 @@ private fun ComposerSlot(
             Modifier
                 .size(SLOT_SIZE)
                 .clip(CircleShape)
-                .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+                .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+                // 点击区是自定义 Box + clickable 而不是 PjmIconButton（图标槽有特定视觉），
+                // 所以无障碍语义必须在这里补齐：读屏要能认出这是按钮并读出用途。
+                .semantics {
+                    this.contentDescription = description
+                    role = Role.Button
+                },
         contentAlignment = Alignment.Center,
     ) {
         content()
@@ -217,6 +239,7 @@ private fun ComposerSlot(
  */
 @Composable
 private fun CircleAction(
+    description: String,
     enabled: Boolean,
     onClick: () -> Unit,
     fill: Color,
@@ -230,7 +253,12 @@ private fun CircleAction(
                 // 这里不裁就是一个比方圆更大的**方形**水波 —— 真机反馈
                 // 「点发送按钮周围是方形阴影，像粗制滥造」就是它。
                 .clip(CircleShape)
-                .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+                .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+                // 同理：发送/停止圆是自定义 Box + clickable，读屏语义在这里补。
+                .semantics {
+                    this.contentDescription = description
+                    role = Role.Button
+                },
         contentAlignment = Alignment.Center,
     ) {
         Box(
