@@ -15,6 +15,34 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
+ * 拖选时手指停在边缘要自动滚动的方向与速度。
+ *
+ * 返回值为每帧要滚的像素数；0 表示不滚。[edgeSize] 是判定为“边缘”的带宽（px），
+ * 越靠近边缘滚得越快，但始终封顶在 [maxSpeedPx]，避免一帧跳过半屏。
+ */
+internal fun dragScrollDelta(
+    finger: Float,
+    min: Float,
+    max: Float,
+    edgeSize: Float,
+    maxSpeedPx: Float,
+): Float {
+    if (max <= min || edgeSize <= 0f) return 0f
+    val zone = minOf(edgeSize, (max - min) / 2f)
+    return when {
+        finger < min + zone -> {
+            val depth = ((min + zone) - finger).coerceIn(0f, zone)
+            -maxSpeedPx * (depth / zone)
+        }
+        finger > max - zone -> {
+            val depth = (finger - (max - zone)).coerceIn(0f, zone)
+            maxSpeedPx * (depth / zone)
+        }
+        else -> 0f
+    }
+}
+
+/**
  * 文件库的无状态动作与命中测试：不含任何 Compose 状态，只处理文件与坐标。
  *
  * 哪些类型交给应用内查看器（其余走系统应用）。

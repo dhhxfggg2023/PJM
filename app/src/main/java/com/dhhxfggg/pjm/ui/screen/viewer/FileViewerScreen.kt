@@ -20,9 +20,11 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,12 +53,23 @@ import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 「索引与磁盘不一致」复核间隔：给落库与列表刷新留出收尾时间 */
 private const val IS_INDEX_CHECK_RETRY_MS = 1200L
+
+/**
+ * 拖选边缘自动滚动的阈值（单位 dp；在组合期按密度换算成 px）。
+ *
+ * 这两个值是手势物理参数，不是设计间距 —— 72dp 覆盖拇指停在上/下边缘的自然区域，
+ * 28dp/帧 封顶避免一帧飞过十几行导致选区跳行。用常量而非裸 dp 是为了单一出处。
+ */
+private const val DRAG_EDGE_ZONE_DP = 72f
+private const val DRAG_EDGE_SPEED_DP = 28f
 
 /**
  * 单个分类下的文件库页面：浏览、多选批处理与视图切换。
@@ -218,6 +231,23 @@ internal fun FileViewerScreen(
 
     // 长按松手时 combinedClickable 还会补发一次点击：记录「这一项在此时间点之前不要反选」
     var suppressLongPressClick by remember { mutableStateOf<Pair<String, Long>?>(null) }
+
+    // 相册式边缘自动滚动：手指停在列表上/下边缘时持续滚动，选区跟着视野继续延伸。
+    // 用独立的协程循环驱动，而不是在 pointerInput 里同步 scrollBy —— 后者会与 Lazy 的
+    // 滚动争用同一帧，表现为「卡住不动」。滚动量按到边缘的距离渐进，越贴边越快。
+    val edgeScrollJob = remember { mutableStateOf<Job?>(null) }
+    val stopEdgeScroll =
+        remember {
+            {
+                edgeScrollJob.value?.cancel()
+                edgeScrollJob.value = null
+                Unit
+            }
+        }
+    // 边缘判定带宽与最大滚动速度：贴边越近滚得越快，但每帧封顶防止一下子飞过几十行。
+    val edgeZonePx = with(LocalDensity.current) { DRAG_EDGE_ZONE_DP.dp.toPx() }
+    val edgeMaxPxPerFrame = with(LocalDensity.current) { DRAG_EDGE_SPEED_DP.dp.toPx() }
+    DisposableEffect(Unit) { onDispose { stopEdgeScroll() } }
 
     val toggleSelection =
         remember {
@@ -432,8 +462,39 @@ internal fun FileViewerScreen(
                                 .pointerInput(Unit) {
                                     var dragAnchor = -1
                                     var dragBase = emptySet<String>()
+                                    var lastFingerX = 0f
+                                    var lastFingerY = 0f
+                                    var areaHeight = 0
+
+                                    fun updateEdgeScroll() {
+                                        if (dragAnchor < 0) return
+                                        val dy = dragScrollDelta(lastFingerY, 0f, areaHeight.toFloat(), edgeZonePx, edgeMaxPxPerFrame)
+                                        val atBound =
+                                            (dy > 0f && !gridState.canScrollForward) ||
+                                                (dy < 0f && !gridState.canScrollBackward)
+                                        if (dy == 0f || atBound) {
+                                            stopEdgeScroll()
+                                            return
+                                        }
+                                        if (edgeScrollJob.value?.isActive == true) return
+                                        edgeScrollJob.value =
+                                            scope.launch {
+                                                while (isActive) {
+                                                    val frameDy = dragScrollDelta(lastFingerY, 0f, areaHeight.toFloat(), edgeZonePx, edgeMaxPxPerFrame)
+                                                    if (frameDy == 0f) break
+                                                    gridState.scroll { scrollBy(frameDy * 0.5f) }
+                                                    gridIndexAt(gridState, Offset(lastFingerX, lastFingerY))?.let { current ->
+                                                        applySelectionRange(dragAnchor, current, dragBase)
+                                                    }
+                                                    delay(16)
+                                                }
+                                            }
+                                    }
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { offset ->
+                                            areaHeight = size.height
+                                            lastFingerX = offset.x
+                                            lastFingerY = offset.y
                                             val anchor = gridIndexAt(gridState, offset) ?: -1
                                             if (anchor >= 0) {
                                                 dragAnchor = anchor
@@ -449,12 +510,17 @@ internal fun FileViewerScreen(
                                         },
                                         onDrag = { change, _ ->
                                             if (dragAnchor >= 0) {
+                                                lastFingerX = change.position.x
+                                                lastFingerY = change.position.y
                                                 gridIndexAt(gridState, change.position)?.let { current ->
                                                     applySelectionRange(dragAnchor, current, dragBase)
-                                                    change.consume()
                                                 }
+                                                updateEdgeScroll()
+                                                change.consume()
                                             }
                                         },
+                                        onDragEnd = { stopEdgeScroll() },
+                                        onDragCancel = { stopEdgeScroll() },
                                     )
                                 },
                     ) {
@@ -544,8 +610,39 @@ internal fun FileViewerScreen(
                                 .pointerInput(Unit) {
                                     var dragAnchor = -1
                                     var dragBase = emptySet<String>()
+                                    var lastFingerX = 0f
+                                    var lastFingerY = 0f
+                                    var areaHeight = 0
+
+                                    fun updateEdgeScroll() {
+                                        if (dragAnchor < 0) return
+                                        val dy = dragScrollDelta(lastFingerY, 0f, areaHeight.toFloat(), edgeZonePx, edgeMaxPxPerFrame)
+                                        val atBound =
+                                            (dy > 0f && !listState.canScrollForward) ||
+                                                (dy < 0f && !listState.canScrollBackward)
+                                        if (dy == 0f || atBound) {
+                                            stopEdgeScroll()
+                                            return
+                                        }
+                                        if (edgeScrollJob.value?.isActive == true) return
+                                        edgeScrollJob.value =
+                                            scope.launch {
+                                                while (isActive) {
+                                                    val frameDy = dragScrollDelta(lastFingerY, 0f, areaHeight.toFloat(), edgeZonePx, edgeMaxPxPerFrame)
+                                                    if (frameDy == 0f) break
+                                                    listState.scroll { scrollBy(frameDy * 0.5f) }
+                                                    listIndexAt(listState, Offset(lastFingerX, lastFingerY))?.let { current ->
+                                                        applySelectionRange(dragAnchor, current, dragBase)
+                                                    }
+                                                    delay(16)
+                                                }
+                                            }
+                                    }
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { offset ->
+                                            areaHeight = size.height
+                                            lastFingerX = offset.x
+                                            lastFingerY = offset.y
                                             val anchor = listIndexAt(listState, offset) ?: -1
                                             if (anchor >= 0) {
                                                 dragAnchor = anchor
@@ -561,12 +658,17 @@ internal fun FileViewerScreen(
                                         },
                                         onDrag = { change, _ ->
                                             if (dragAnchor >= 0) {
+                                                lastFingerX = change.position.x
+                                                lastFingerY = change.position.y
                                                 listIndexAt(listState, change.position)?.let { current ->
                                                     applySelectionRange(dragAnchor, current, dragBase)
-                                                    change.consume()
                                                 }
+                                                updateEdgeScroll()
+                                                change.consume()
                                             }
                                         },
+                                        onDragEnd = { stopEdgeScroll() },
+                                        onDragCancel = { stopEdgeScroll() },
                                     )
                                 },
                     ) {
