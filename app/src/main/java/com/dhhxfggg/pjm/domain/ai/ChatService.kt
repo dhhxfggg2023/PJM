@@ -398,13 +398,17 @@ class ChatService
             // 落盘失败不阻断发送：那一行照样建，`localName` 留空，
             // 气泡上显示成「文件已失效」。把整条消息拒掉更糟 ——
             // 用户看到的是「点了发送什么都没发生」，而文字其实是可以发出去的。
+            // 落盘与正文解码都是同步 IO/CPU：点发送后直接跑在 viewModelScope(Main) 上，
+            // 多张大图写盘会掉帧。整段下移到 IO，仅 UI 回调用留在调用方。
             val prepared =
-                attachments.map { out ->
-                    val localName = (out as? OutgoingAttachment.Bytes)?.let { persistBytes(it) }
-                    val row = out.toRow(localName = localName, createdAt = now)
-                    // 文本类附件在**落库那一刻**把正文取下来存进行里：
-                    // 之后每轮装配请求都直接用，不再读盘、不再猜编码。
-                    row.copy(text = extractText(row, out))
+                withContext(Dispatchers.IO) {
+                    attachments.map { out ->
+                        val localName = (out as? OutgoingAttachment.Bytes)?.let { persistBytes(it) }
+                        val row = out.toRow(localName = localName, createdAt = now)
+                        // 文本类附件在**落库那一刻**把正文取下来存进行里：
+                        // 之后每轮装配请求都直接用，不再读盘、不再猜编码。
+                        row.copy(text = extractText(row, out))
+                    }
                 }
             // 消息行与附件行必须在同一个事务里：分开写的话，中间崩掉会留下
             // 「有提问、没附件」的记录，而用户明确发过附件。
@@ -447,9 +451,12 @@ class ChatService
                         if (e is CancellationException) throw e
                         PjmLogger.w(TAG, "文档上传失败，退回渲染成图片", e)
                     }
+                // 图片读取 + PDF 渲染可能几百毫秒（多张 MB 级图 / 最多 5 页 1600px），
+                // 不能留在主线程；visionInputsOf 内部已整体切到 IO。
+                val visionInputs = visionInputsOf(prepared)
                 return ask(
                     sessionId = sessionId,
-                    inputImages = visionInputsOf(prepared),
+                    inputImages = visionInputs,
                     // 文本交给 ask：有图时它要与图合并，无图时它已在 history 里。
                     // 这里带上附件说明，是为了让「有图 + 有附件」那条去重分支认得出
                     // history 里同一句话（见 RemoteAiProvider 的 currentTurnDedupIndex）。
@@ -586,31 +593,32 @@ class ChatService
          * 用户问一句「总结一下」就要付十几张图的 token。只取前几页并**如实告诉模型**
          * 看到的是哪几页（说明在 `describeForModel`）。
          */
-        private suspend fun visionInputsOf(rows: List<ChatAttachmentEntity>): List<ToolImage> {
-            val out = mutableListOf<ToolImage>()
-            for (row in rows) {
-                if (out.size >= MAX_VISION_IMAGES) break
-                when {
-                    row.kind == ChatAttachmentEntity.KIND_IMAGE -> {
-                        val bytes = localBytesOf(row) ?: row.relativePath?.let { bytesOfCabinet(it) }
-                        if (bytes != null && bytes.isNotEmpty()) {
-                            out.add(ToolImage(bytes, row.mime ?: guessImageMime(bytes)))
+        private suspend fun visionInputsOf(rows: List<ChatAttachmentEntity>): List<ToolImage> =
+            withContext(Dispatchers.IO) {
+                val out = mutableListOf<ToolImage>()
+                for (row in rows) {
+                    if (out.size >= MAX_VISION_IMAGES) break
+                    when {
+                        row.kind == ChatAttachmentEntity.KIND_IMAGE -> {
+                            val bytes = localBytesOf(row) ?: row.relativePath?.let { bytesOfCabinet(it) }
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                out.add(ToolImage(bytes, row.mime ?: guessImageMime(bytes)))
+                            }
+                        }
+
+                        isPdf(row) -> {
+                            val file = fileOf(row) ?: continue
+                            out.addAll(
+                                PdfPageRenderer.render(
+                                    file = file,
+                                    maxPages = minOf(MAX_PDF_PAGES, MAX_VISION_IMAGES - out.size),
+                                ),
+                            )
                         }
                     }
-
-                    isPdf(row) -> {
-                        val file = fileOf(row) ?: continue
-                        out.addAll(
-                            PdfPageRenderer.render(
-                                file = file,
-                                maxPages = minOf(MAX_PDF_PAGES, MAX_VISION_IMAGES - out.size),
-                            ),
-                        )
-                    }
                 }
+                out
             }
-            return out
-        }
 
         /** 本地附件的字节（两个目录都查，见 [localAttachmentFile]） */
         private fun localBytesOf(row: ChatAttachmentEntity): ByteArray? = row.localName?.let { name -> attachmentStore.readBytes(name) ?: imageStore.load(name) }

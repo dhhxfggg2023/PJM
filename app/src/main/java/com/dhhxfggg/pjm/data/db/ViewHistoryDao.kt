@@ -113,12 +113,19 @@ interface ViewHistoryDao {
      * 两边的主键都是 `relativePath`，JOIN 的结果与 `IN` 完全相同（不会多出行），
      * 但 `IN (子查询)` 让优化器多一步「把它当表还是当集合」，实测计划里会走
      * 临时 B 树；改成等值 JOIN 后直接用两边的索引。
+     *
+     * ### 为什么封顶 1 万条
+     * 只用于发现页重建时播种本次会话去重集合（DiscoveryQueue 上限同为 1 万）；
+     * 数万条已看路径一次性读进内存是大分类长会话后的峰值来源，且超过上限的部分
+     * 本来也进不了队列。按 viewedAt 倒序取最近的，留着最可能被再次推到的那些。
      */
     @Query(
         """
         SELECT f.relativePath FROM files AS f
         INNER JOIN view_history AS h ON h.relativePath = f.relativePath
         WHERE f.category = :category
+        ORDER BY h.viewedAt DESC
+        LIMIT 10000
         """,
     )
     suspend fun getViewedPathsByCategory(category: String): List<String>
