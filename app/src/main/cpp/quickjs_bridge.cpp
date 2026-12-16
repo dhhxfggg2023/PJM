@@ -374,9 +374,17 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
     JSValue global = JS_GetGlobalObject(context);
     JS_SetPropertyStr(context, global, "eval", JS_UNDEFINED);
     // Function 是第二条逃逸路径：(function(){}).constructor("...")() 等价 eval。
-    // 它只有这一处全局安装（见 quickjs.c 的 JS_NewGlobalCConstructor2），删掉即封死。
+    // 仅删全局名不够：函数实例从 Function.prototype 继承 constructor，
+    // 所以同时摘掉原型上的 constructor，并在 native 层把动态编译入口本身改为抛错。
     JS_SetPropertyStr(context, global, "Function", JS_UNDEFINED);
     JS_FreeValue(context, global);
+    JSValue functionProto = JS_GetFunctionPrototype(context);
+    if (!JS_IsException(functionProto)) {
+        JSAtom constructorAtom = JS_NewAtom(context, "constructor");
+        JS_DeleteProperty(context, functionProto, constructorAtom, 0);
+        JS_FreeAtom(context, constructorAtom);
+        JS_FreeValue(context, functionProto);
+    }
     JS_AddIntrinsicStringNormalize(context);
     JS_AddIntrinsicRegExpCompiler(context);
     JS_AddIntrinsicRegExp(context);
@@ -418,7 +426,8 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
             message ? jsonEscape(message, messageLen, MAX_OUTPUT_BYTES) : std::string("");
         if (message) JS_FreeCString(context, message);
         JS_FreeValue(context, error);
-        const char* kind = limits.interrupted ? "timeout" : "error";
+        const bool outOfMemory = !limits.interrupted && escaped.find("out of memory") != std::string::npos;
+        const char* kind = limits.interrupted ? "timeout" : (outOfMemory ? "oom" : "error");
         resultJson = std::string("{\"ok\":false,\"kind\":\"") + kind +
                      "\",\"error\":\"" + escaped + "\"}";
     } else {

@@ -33,6 +33,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.CapabilityBootstrap
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
+import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
@@ -51,7 +52,6 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okio.Path.Companion.toPath
@@ -74,16 +74,7 @@ class MainApplication :
          * 后台补齐缩略图、命名迁移、后台删除等都在这个作用域里跑，
          * 任何一处漏掉的异常都会变成用户看到的闪退。
          */
-        val applicationScope =
-            CoroutineScope(
-                SupervisorJob() +
-                    Dispatchers.IO +
-                    CoroutineExceptionHandler { _, throwable ->
-                        // 记录后吞掉：后台任务失败不应该带走整个应用。
-                        // PjmLogger 未初始化时内部会安全跳过（业务日志文件为 null）。
-                        PjmLogger.e("AppScope", "后台任务未捕获异常（已拦截）: ${throwable.javaClass.name}", throwable)
-                    },
-            )
+        val applicationScope: CoroutineScope get() = AppBackgroundScope.scope
 
         /** 是否开启 7z 兼容层支持 */
         const val IS_SEVEN_ZIP_ENABLED: Boolean = true

@@ -2209,6 +2209,11 @@ JSValue JS_GetClassProto(JSContext *ctx, JSClassID class_id)
     return JS_DupValue(ctx, ctx->class_proto[class_id]);
 }
 
+JSValue JS_GetFunctionPrototype(JSContext *ctx)
+{
+    return JS_DupValue(ctx, ctx->function_proto);
+}
+
 typedef enum JSFreeModuleEnum {
     JS_FREE_MODULE_ALL,
     JS_FREE_MODULE_NOT_RESOLVED,
@@ -38193,6 +38198,10 @@ static JSValue js_function_constructor(JSContext *ctx, JSValueConst new_target,
     JSValue s, proto, obj = JS_UNDEFINED;
     StringBuffer b_s, *b = &b_s;
 
+    /* PJM sandbox hardening: Function/GeneratorFunction constructors compile
+       attacker-controlled strings into code. The sandbox never needs them. */
+    return JS_ThrowTypeError(ctx, "dynamic code generation is disabled");
+
     string_buffer_init(ctx, b, 0);
     string_buffer_putc8(b, '(');
     
@@ -43709,6 +43718,21 @@ BOOL lre_check_stack_overflow(void *opaque, size_t alloca_size)
     return js_check_stack_overflow(ctx->rt, alloca_size);
 }
 
+int lre_check_interrupt(void *opaque)
+{
+    JSContext *ctx = opaque;
+    JSRuntime *rt;
+    if (!ctx)
+        return 0;
+    rt = ctx->rt;
+    if (!rt->interrupt_handler)
+        return 0;
+    if (--ctx->interrupt_counter > 0)
+        return 0;
+    ctx->interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
+    return rt->interrupt_handler(rt, rt->interrupt_opaque) ? 1 : 0;
+}
+
 void *lre_realloc(void *opaque, void *ptr, size_t size)
 {
     JSContext *ctx = opaque;
@@ -43776,7 +43800,12 @@ static JSValue js_regexp_exec(JSContext *ctx, JSValueConst this_val,
                     goto fail;
             }
         } else {
-            JS_ThrowInternalError(ctx, "out of memory in regexp execution");
+            if (lre_check_interrupt(ctx)) {
+                JS_ThrowInternalError(ctx, "interrupted");
+                JS_SetUncatchableError(ctx, ctx->rt->current_exception, TRUE);
+            } else {
+                JS_ThrowInternalError(ctx, "out of memory in regexp execution");
+            }
             goto fail;
         }
     } else {
@@ -43972,7 +44001,12 @@ static JSValue JS_RegExpDelete(JSContext *ctx, JSValueConst this_val, JSValueCon
                         goto fail;
                 }
             } else {
-                JS_ThrowInternalError(ctx, "out of memory in regexp execution");
+                if (lre_check_interrupt(ctx)) {
+                    JS_ThrowInternalError(ctx, "interrupted");
+                    JS_SetUncatchableError(ctx, ctx->rt->current_exception, TRUE);
+                } else {
+                    JS_ThrowInternalError(ctx, "out of memory in regexp execution");
+                }
                 goto fail;
             }
             break;

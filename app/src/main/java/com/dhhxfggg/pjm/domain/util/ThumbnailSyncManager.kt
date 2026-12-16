@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
-import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.data.db.FileDao
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +61,7 @@ class ThumbnailSyncManager
 
         init {
             // 库变化后重新调度；refreshSignal 高频触发时由防抖合并
-            MainApplication.applicationScope.launch {
+            AppBackgroundScope.scope.launch {
                 CabinetManager.refreshSignal.collect {
                     scheduleSync(initialDelayMs = 2500)
                 }
@@ -87,7 +86,7 @@ class ThumbnailSyncManager
             // 会一直循环 syncOnce() 反复解码视频帧（耗电、抢 IO）。
             synchronized(scheduleLock) {
                 if (syncJob?.isActive == true) return
-                syncJob = MainApplication.applicationScope.launch { runSyncLoop(initialDelayMs) }
+                syncJob = AppBackgroundScope.scope.launch { runSyncLoop(initialDelayMs) }
             }
         }
 

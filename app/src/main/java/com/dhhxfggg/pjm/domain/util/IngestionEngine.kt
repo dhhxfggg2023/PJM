@@ -563,13 +563,23 @@ object IngestionEngine {
      *
      * @return true 表示行确实写进库了；false 表示写库失败（调用方负责回滚副本）
      */
-    private suspend fun commitEntities(
+    internal suspend fun commitEntities(
         context: Context,
         fileDao: FileDao,
         entities: List<FileEntity>,
-    ): Boolean =
-        try {
-            fileDao.upsertAllLocked(entities)
+    ): Boolean {
+        // 提交前先检查取消：一旦进入提交段，就不能再用回滚副本处理取消。
+        if (!currentCoroutineContext().isActive || CabinetManager.isTaskCancelled(TASK_STORE)) return false
+        return try {
+            // 提交阶段不可取消：Room 的挂起写可能在事务已经提交之后才抛 CancellationException，
+            // 调用方无法区分「没写进去」和「已经提交」，会把已提交的副本 shred 成幽灵条目。
+            // 因此「发布锁 + 数据库提交」整体放进 NonCancellable；发布锁内同时完成正式文件发布
+            // 与索引写入，与全量重建的目录列举互斥，不留下中途窗口。
+            withContext(NonCancellable) {
+                CabinetManager.withPublishLock {
+                    fileDao.upsertAll(entities)
+                }
+            }
             // 预先算好图片感知指纹：只计算、不比对，不触发查重。
             // 放在入库之后：即使预热失败（OOM、解码失败），文件本身也已经可用。
             FingerprintWarmer.warm(context, entities)
@@ -577,11 +587,15 @@ object IngestionEngine {
             CabinetManager.triggerRefresh()
             true
         } catch (e: CancellationException) {
-            throw e
+            // 进入 NonCancellable 提交段后，Room 可能在事务已经提交之后才抛出取消；
+            // 此时副本与索引已经落定，必须按已提交处理，绝不能回滚副本。
+            PjmLogger.i(TAG, "提交段收到取消，按已提交处理以避免误删副本")
+            true
         } catch (e: Exception) {
             PjmLogger.e(TAG, "写库失败（" + entities.size + " 个条目）: " + e.javaClass.simpleName, e)
             false
         }
+    }
 
     /** 分卷集合里的一组成员：按卷序排好的「卷号 → URI」 */
     private class SplitUnit(

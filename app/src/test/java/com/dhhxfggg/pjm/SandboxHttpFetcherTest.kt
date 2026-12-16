@@ -159,6 +159,7 @@ class SandboxHttpFetcherTest {
                 policy = policy(localHosts()),
                 credentials = creds,
                 credentialScope = localHosts(),
+                credentialTransportGuard = { true },
             )
         runBlocking {
             f.fetch(
@@ -188,6 +189,7 @@ class SandboxHttpFetcherTest {
                 policy = policy(localHosts()),
                 credentials = creds,
                 credentialScope = localHosts(),
+                credentialTransportGuard = { true },
             )
         val smuggled = "x" + SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER + "y"
         runBlocking { f.fetch(url("/x"), headers = mapOf("Authorization" to smuggled)) }
@@ -234,6 +236,7 @@ class SandboxHttpFetcherTest {
                 credentials = creds,
                 // 刻意留空：能访问，但不许用凭据
                 credentialScope = emptySet(),
+                credentialTransportGuard = { true },
             )
         runBlocking {
             f.fetch(
@@ -248,6 +251,67 @@ class SandboxHttpFetcherTest {
             SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER,
             recorded.getHeader("Authorization"),
         )
+    }
+
+    /** 凭据绝不允许走明文 HTTP：默认生产守卫必须拒绝，且请求不能到达服务端。 */
+    @Test
+    fun credentialIsNeverSentOverPlainHttpByDefault() {
+        val creds =
+            object : com.dhhxfggg.pjm.domain.sandbox.CredentialSource {
+                override fun reveal(host: String): String? = "REAL-SECRET"
+            }
+        val f =
+            SandboxHttpFetcher(
+                policy = policy(localHosts()),
+                credentials = creds,
+                credentialScope = localHosts(),
+            )
+        val outcome =
+            runBlocking {
+                f.fetch(
+                    url("/x"),
+                    headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
+                )
+            }
+        assertTrue("明文携带凭据必须被拒，实际 $outcome", outcome is SandboxHttpFetcher.Outcome.Failed)
+        assertEquals("被拒绝的明文凭据请求不得离开宿主", 0, server.requestCount)
+    }
+
+    /** HTTPS 请求被重定向到 HTTP 同主机时，下一跳带凭据的请求必须被拦截，且真实凭据不落地明文连接。 */
+    @Test
+    fun credentialIsNotForwardedAcrossHttpsToHttpRedirect() {
+        val creds =
+            object : com.dhhxfggg.pjm.domain.sandbox.CredentialSource {
+                override fun reveal(host: String): String? = "REAL-SECRET"
+            }
+        // MockWebServer 只监听明文回环：用仅测试可见的传输改写把 https 换成到本地
+        // MockWebServer 的 http 传输。策略层与传输守卫看到的仍是原始 https URL。
+        val f =
+            SandboxHttpFetcher(
+                policy = policy(localHosts()),
+                credentials = creds,
+                credentialScope = localHosts(),
+                credentialTransportGuard = { url -> url.isHttps },
+                transportOverrideForTest = { url -> url.newBuilder().scheme("http").build() },
+            )
+        val first = url("/start").replace("http://", "https://")
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .setHeader("Location", url("/downgrade")),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("should not be reached"))
+        val outcome =
+            runBlocking {
+                f.fetch(
+                    first,
+                    headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
+                )
+            }
+        assertTrue("HTTPS→HTTP 降级必须被拒绝，实际 $outcome", outcome is SandboxHttpFetcher.Outcome.Failed)
+        assertEquals("降级后的明文请求不得到达服务端", 1, server.requestCount)
+        val firstHop = server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("首跳 HTTPS 正常注入凭据", "REAL-SECRET", firstHop?.getHeader("Authorization"))
     }
 
     /**

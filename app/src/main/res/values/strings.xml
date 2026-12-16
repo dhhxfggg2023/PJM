@@ -200,6 +200,7 @@
     <string name="settings_title_bili_auto_delete">导入后自动删除源文件</string>
     <string name="settings_desc_bili_auto_delete">B站视频导入成功后，物理删除原始缓存/源文件</string>
     <string name="toast_operation_in_progress">操作进行中，请稍候</string>
+    <string name="toast_operation_cancelled">操作已取消，已完成的文件仍保留在资源柜</string>
     <string name="settings_title_clean_duplicates">清理重复内容</string>
     <string name="settings_desc_clean_duplicates">扫描并移除库内完全一致的冗余文件</string>
     <string name="settings_title_integrity_check">完整性校验</string>

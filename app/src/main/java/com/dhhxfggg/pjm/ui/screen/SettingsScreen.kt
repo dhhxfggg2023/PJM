@@ -102,21 +102,14 @@ fun SettingsScreen(
                     SettingsAppEntryPoint::class.java,
                 ).aiProviderStore()
         }
-    var aiSummary by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        aiSummary =
-            runCatching {
-                val active = aiProviderStore.loadActive()
-                if (active != null) {
-                    // 优先用服务端给的**好看名字**（`label`），退回落请求里那份 id。
-                    // 网关的 id 常是 `codearts/deepseek-v4.1-flash-1017` 这种带前缀的长串，
-                    // 直接摆在设置列表里会把这一行的说明撑得很长、读不出重点。
-                    "${active.displayName} · ${active.currentModel?.label ?: active.currentModelName}"
-                } else {
-                    null
-                }
-            }.getOrNull()
-    }
+    // 摘要订阅 store 的 active 流：切换当前模型/服务后，即使设置首页仍在组合中，
+    // 返回列表时显示的也是新值，不再依赖 LaunchedEffect(Unit) 的一次性快照。
+    val activeAiProfile by aiProviderStore.active.collectAsStateWithLifecycle(initialValue = null)
+    val aiSummary: String? =
+        activeAiProfile?.let { active ->
+            // 优先用服务端给的**好看名字**（`label`），退回落请求里那份 id。
+            "${active.displayName} · ${active.currentModel?.label ?: active.currentModelName}"
+        }
     var currentPage by remember { mutableStateOf<SettingsPage?>(null) }
 
     // 模型服务页的层内导航（列表 → 某份档案详情）。

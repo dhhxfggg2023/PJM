@@ -16,7 +16,6 @@ import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.domain.util.CryptoUtils
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
-import com.dhhxfggg.pjm.domain.util.upsertLocked
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -598,10 +597,6 @@ class TransferViewModel
                 part.delete()
                 throw e
             }
-            // 先写库再改名：**反过来做会留下孤儿**。
-            // 先 rename 再 upsertLocked 的话，写库抛异常时文件已在正式目录、库里没有行，
-            // 成为孤儿（要等下一次全量同步才捡回来），而本次仍计入 done（#161）。
-            // 所以先写库：写库失败就删掉临时文件，不改名、不计数。
             val stamp = folderDateMillis(date) ?: System.currentTimeMillis()
             val entity =
                 FileEntity(
@@ -619,18 +614,24 @@ class TransferViewModel
                     // 取回的文件按电脑上的日期目录回填入库日，热力图才不会把老文件堆到今天
                     importedDay = FileEntity.importedDayOf(stamp, stamp),
                 )
-            try {
-                fileDao.upsertLocked(entity)
-            } catch (e: Exception) {
-                // 写库失败：临时文件删掉，正式名不建，避免出现「有文件、无索引行」的孤儿
-                part.delete()
-                throw e
-            }
-            if (!part.renameTo(final)) {
-                // 写库成功但改名失败：把刚写的索引行撤掉，否则索引指向一个不存在的路径
-                runCatching { fileDao.deleteByRelativePath(entity.relativePath) }
-                part.delete()
-                error(context.getString(R.string.transfer_write_cabinet_failed))
+            // 崩溃安全的发布顺序：完整临时文件 → 原子改名到正式路径 → 写索引。
+            // 先写库再改名会在两者之间留下「有行无文件」的幽灵条目，且临时文件会被清理。
+            // 若改名后写库失败：先尝试删掉刚发布的正式文件；删除失败则保留正式文件，
+            // 让下一次全量同步把它认领为正式资产，绝不把完整内容留在会被冷启动清理的临时名下。
+            CabinetManager.withPublishLock {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    if (!part.renameTo(final)) {
+                        part.delete()
+                        error(context.getString(R.string.transfer_write_cabinet_failed))
+                    }
+                    try {
+                        fileDao.upsert(entity)
+                    } catch (e: Exception) {
+                        // 尽力补偿：删掉无索引的正式文件；删不掉时保留它等待全量同步收养。
+                        runCatching { final.delete() }
+                        throw e
+                    }
+                }
             }
             // 取回的文件没有内容指纹：跨设备查重与完整性抽查都要等下一次扫描才覆盖到这批文件（#162）。
             // 这里补算一次 MD5，异步进行、不阻塞导入进度。

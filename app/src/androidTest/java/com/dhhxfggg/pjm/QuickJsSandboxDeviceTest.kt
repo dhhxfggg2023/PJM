@@ -78,6 +78,38 @@ class QuickJsSandboxDeviceTest {
         val source = "var a = []; while (true) { a.push(new Array(10000).join('x')); }"
         val result = QuickJsEngine.evaluate(source, timeoutMs = 5000, memoryLimitMb = 2)
         assertTrue("result=$result", result is QuickJsEngine.Result.Failure)
+        assertEquals(
+            "内存上限触发必须归类为 OOM，而不是普通脚本错误",
+            QuickJsEngine.Result.Kind.OOM,
+            (result as QuickJsEngine.Result.Failure).kind,
+        )
+    }
+
+    /** 删除全局 Function 不够：原型链上的 constructor 也是动态代码入口，必须不可用。 */
+    @Test
+    fun functionPrototypeConstructorCannotCompileCode() {
+        val probes =
+            listOf(
+                "(function(){}).constructor('return 1+1')()",
+                "(function(){}).constructor === Function",
+                "(function(){}).__proto__.constructor('return 1+1')()",
+            )
+        probes.forEach { source ->
+            val result = QuickJsEngine.evaluate(source)
+            assertTrue("动态编译入口仍可用：$source -> $result", result !is QuickJsEngine.Result.Ok || (result.value != "2" && result.value != "true"))
+        }
+        assertEquals("undefined", (QuickJsEngine.evaluate("typeof (function(){}).constructor") as QuickJsEngine.Result.Ok).value)
+    }
+
+    /** 灾难性回溯正则必须被墙钟中断，而不是长期占住求值线程。 */
+    @Test
+    fun catastrophicRegexIsInterruptedByDeadline() {
+        val started = System.currentTimeMillis()
+        val result = QuickJsEngine.evaluate("/(a+)+\$/.test('a'.repeat(30000) + 'b')", timeoutMs = 300)
+        val elapsed = System.currentTimeMillis() - started
+        assertTrue("result=$result", result is QuickJsEngine.Result.Failure)
+        assertEquals(QuickJsEngine.Result.Kind.TIMEOUT, (result as QuickJsEngine.Result.Failure).kind)
+        assertTrue("正则超时必须及时返回，实际 " + elapsed + "ms", elapsed < 5000)
     }
 
     @Test

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -79,6 +80,16 @@ class AiProviderStore
             return all.firstOrNull { it.id == id && it.enabled && it.isComplete }
                 ?: all.firstOrNull { it.enabled && it.isComplete }
         }
+
+        /**
+         * 当前生效档案的可观察流：与 [loadActive] 同一判据，但随 DataStore 变化持续更新。
+         * 设置首页摘要等只读消费者订阅它，不再各自缓存一次性快照。
+         */
+        val active: Flow<AiProviderProfile?> =
+            combine(profiles, activeId) { all, id ->
+                all.firstOrNull { it.id == id && it.enabled && it.isComplete }
+                    ?: all.firstOrNull { it.enabled && it.isComplete }
+            }
 
         /**
          * 是否有可用的服务配置。

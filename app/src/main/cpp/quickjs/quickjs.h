@@ -358,6 +358,7 @@ void JS_SetContextOpaque(JSContext *ctx, void *opaque);
 JSRuntime *JS_GetRuntime(JSContext *ctx);
 void JS_SetClassProto(JSContext *ctx, JSClassID class_id, JSValue obj);
 JSValue JS_GetClassProto(JSContext *ctx, JSClassID class_id);
+JSValue JS_GetFunctionPrototype(JSContext *ctx);
 
 /* the following functions are used to select the intrinsic object to
    save memory */

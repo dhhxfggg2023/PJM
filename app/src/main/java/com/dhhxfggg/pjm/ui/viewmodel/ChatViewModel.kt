@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 /**
@@ -105,6 +106,18 @@ class ChatViewModel
         /** 当前这次请求的协程，取消生成靠它 */
         private var sendJob: Job? = null
 
+        /** 当前会话回读协程；切换/新建会话时取消旧的，防止迟到结果覆盖新会话。 */
+        private var sessionLoadJob: Job? = null
+
+        /** 会话回读代次：每次切换/新建/删除/清空递增，挂起返回后据此丢弃过期结果。 */
+        private val sessionLoadToken = AtomicLong(0L)
+
+        private fun cancelSessionLoad(): Long {
+            sessionLoadJob?.cancel()
+            sessionLoadJob = null
+            return sessionLoadToken.incrementAndGet()
+        }
+
         /**
          * 当前轮次的标识。
          *
@@ -157,7 +170,9 @@ class ChatViewModel
                 val book = personaStore.load()
                 val sessionId = _state.value.sessionId
                 val overrideId = sessionId?.let { chatService.sessionPersonaId(it) }
+                val token = sessionLoadToken.get()
                 _state.update {
+                    if (sessionLoadToken.get() != token) return@update it
                     it.copy(
                         configured = active != null,
                         modelLabel = active?.currentModel?.label ?: active?.currentModelName.orEmpty(),
@@ -168,8 +183,10 @@ class ChatViewModel
                         // 发图入口要跟着消失，而不是让用户点了才收到 400。
                         supportsVision = active?.currentModel?.supportsVision,
                         personaBook = book,
-                        sessionPersonaId = overrideId,
-                        personaLabel = personaLabelOf(book, overrideId),
+                        // 还没有会话时，用户已选的人格只暂存在状态里；数据库里没有行可读，
+                        // 不能用 overrideId=null 覆盖它。
+                        sessionPersonaId = if (sessionId == null) it.sessionPersonaId else overrideId,
+                        personaLabel = personaLabelOf(book, if (sessionId == null) it.sessionPersonaId else overrideId),
                     )
                 }
             }
@@ -221,55 +238,56 @@ class ChatViewModel
             // 切会话先结束正在生成的那一轮：否则旧会话的增量会显示在新会话里，
             // 旧轮结束时还会把新会话的消息列表覆盖回旧会话。
             abortRoundForSessionSwitch()
-            viewModelScope.launch {
-                val messages = chatService.messages(sessionId)
-                // 会话自己的人格要一起读出来：顶栏与切换弹窗都靠它。
-                val overrideId = chatService.sessionPersonaId(sessionId)
-                val book = personaStore.load()
-                // 「上一次用量」要从历史里恢复，不能只留在内存里。
-                //
-                // 它驱动输入框下方那行的「上下文占用」——只靠 send 之后的实时值的话，
-                // 用户切走再切回来（或重启应用）这一项就凭空消失，
-                // 而那恰恰是他最想确认「还能聊多久」的时刻。
-                // 取最后一条**带用量**的助手消息：工具回执、用户消息都不带 token。
-                val lastUsageMsg =
-                    messages.lastOrNull {
-                        it.role == ROLE_ASSISTANT && (it.promptTokens > 0 || it.completionTokens > 0)
+            val token = cancelSessionLoad()
+            sessionLoadJob =
+                viewModelScope.launch {
+                    val messages = chatService.messages(sessionId)
+                    // 会话自己的人格要一起读出来：顶栏与切换弹窗都靠它。
+                    val overrideId = chatService.sessionPersonaId(sessionId)
+                    val book = personaStore.load()
+                    if (sessionLoadToken.get() != token) return@launch
+                    // 「上一次用量」要从历史里恢复，不能只留在内存里。
+                    // 取最后一条带用量的助手消息：工具回执、用户消息都不带 token。
+                    val lastUsageMsg =
+                        messages.lastOrNull {
+                            it.role == ROLE_ASSISTANT && (it.promptTokens > 0 || it.completionTokens > 0)
+                        }
+                    if (sessionLoadToken.get() != token) return@launch
+                    _state.update {
+                        it.copy(
+                            sessionId = sessionId,
+                            messages = messages,
+                            error = null,
+                            unavailable = null,
+                            endNote = null,
+                            personaBook = book,
+                            sessionPersonaId = overrideId,
+                            personaLabel = personaLabelOf(book, overrideId),
+                            lastUsage =
+                                lastUsageMsg?.let { m ->
+                                    AiTokenUsage(
+                                        // 占用量优先取单独那一列；早于这一列存在的旧消息
+                                        // 只能退回合计值 —— 那会偏大，但比显示 0 诚实。
+                                        promptTokens = m.contextTokens.takeIf { it > 0 } ?: m.promptTokens,
+                                        completionTokens = m.completionTokens,
+                                        reasoningTokens = m.reasoningTokens,
+                                        cachedTokens = m.cachedTokens,
+                                    )
+                                },
+                            lastRounds = lastUsageMsg?.requestRounds?.takeIf { r -> r > 0 } ?: 1,
+                            // 语气判断属于上一段对话：换会话后不能沿用
+                            detectedMood = null,
+                        )
                     }
-                _state.update {
-                    it.copy(
-                        sessionId = sessionId,
-                        messages = messages,
-                        error = null,
-                        unavailable = null,
-                        endNote = null,
-                        personaBook = book,
-                        sessionPersonaId = overrideId,
-                        personaLabel = personaLabelOf(book, overrideId),
-                        lastUsage =
-                            lastUsageMsg?.let { m ->
-                                AiTokenUsage(
-                                    // 占用量优先取单独那一列；早于这一列存在的旧消息
-                                    // 只能退回合计值 —— 那会偏大，但比显示 0 诚实。
-                                    promptTokens = m.contextTokens.takeIf { it > 0 } ?: m.promptTokens,
-                                    completionTokens = m.completionTokens,
-                                    reasoningTokens = m.reasoningTokens,
-                                    cachedTokens = m.cachedTokens,
-                                )
-                            },
-                        lastRounds = lastUsageMsg?.requestRounds?.takeIf { r -> r > 0 } ?: 1,
-                        // 语气判断属于上一段对话：换会话后不能沿用
-                        detectedMood = null,
-                    )
+                    refreshAttachments(sessionId)
+                    if (sessionLoadToken.get() == token) clearStreaming()
                 }
-                refreshAttachments(sessionId)
-                clearStreaming()
-            }
         }
 
         /** 新建会话并进入 */
         fun newSession() {
             abortRoundForSessionSwitch()
+            cancelSessionLoad()
             _state.update {
                 it.copy(
                     sessionId = null,
@@ -475,6 +493,7 @@ class ChatViewModel
          */
         private suspend fun refreshAttachments(sessionId: String) {
             val byMessage = chatService.attachmentsOf(sessionId)
+            if (_state.value.sessionId != sessionId) return
             if (byMessage.isEmpty()) {
                 _state.update { it.copy(attachments = emptyMap()) }
                 return

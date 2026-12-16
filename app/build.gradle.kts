@@ -146,6 +146,14 @@ android {
         }
     }
 
+    // 单测 JVM 堆与并发显式固定：此前 ToolApprovalFlowTest 在 Release 单测里
+    // 于 PKCS12KeyStore.engineLoad 处 OOM（默认堆过小 + 并发测试任务争抢），
+    // 表现为随机变红，不能靠本机偶然内存宽裕来通过。
+    tasks.withType<Test>().configureEach {
+        maxHeapSize = "2g"
+        maxParallelForks = 1
+    }
+
     // 单测**不再**按测试类 fork JVM。
     //
     // 原来的 `forkEvery = 1` 是为了绕开 Robolectric 里 `preferencesDataStore` 的
@@ -389,10 +397,20 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
             .get()
             .asFile
     // 只看主源码：测试代码、生成代码（BuildConfig / R）不计入
+    // AGP 9 把 Kotlin 编译产物放到 intermediates/built_in_kotlinc/<variant>/compile<Variant>Kotlin/classes，
+    // 不再有旧版 tmp/kotlin-classes；同时只统计 debug 主源码（release 是它的 minify 副本）。
     classDirectories.setFrom(
         files(
-            fileTree("$buildDir/tmp/kotlin-classes/debug"),
-            fileTree("$buildDir/tmp/kotlin-classes/release"),
+            fileTree("$buildDir/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes") {
+                exclude(
+                    "**/BuildConfig*.class",
+                    "**/R.class",
+                    "**/R$*.class",
+                    "**/Dagger*.class",
+                    "**/*_HiltComponents_*.class",
+                    "**/Hilt_*.class",
+                )
+            },
         ),
     )
     sourceDirectories.setFrom(files("src/main/java"))
@@ -404,6 +422,61 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
     )
     // 报告任务必须等单测跑完才有 .exec
     dependsOn(tasks.withType<Test>())
+    doLast {
+        val xml =
+            reports.xml.outputLocation
+                .get()
+                .asFile
+        require(xml.isFile && xml.length() > 1024) {
+            "jacocoTestReport 没有生成有效报告：${xml.absolutePath}（classDirectories 或 executionData 为空）"
+        }
+        // 覆盖率棘轮：行覆盖率只许上升。当前基线 11.3%，先锁在 11%。
+        val lineCounters = Regex("<counter type=\"LINE\" missed=\"(\\d+)\" covered=\"(\\d+)\"\\s*/>").findAll(xml.readText()).toList()
+        require(lineCounters.isNotEmpty()) { "jacoco 报告缺少 LINE 计数器" }
+        val lineMatch = lineCounters.last()
+        val missed = lineMatch.groupValues[1].toLong()
+        val covered = lineMatch.groupValues[2].toLong()
+        val ratio = covered.toDouble() / (missed + covered).coerceAtLeast(1L)
+        require(ratio >= 0.11) {
+            "行覆盖率低于基线 11%：实际 ${"%.2f".format(ratio * 100)}%（covered=$covered missed=$missed）"
+        }
+    }
+}
+
+tasks.register("checkArchitecture") {
+    group = "verification"
+    description = "守卫：domain/data 不得反向依赖 UI 或 Application 入口"
+    val root = layout.projectDirectory.dir("src/main/java/com/dhhxfggg/pjm")
+    inputs.dir(root)
+    doLast {
+        val sep = System.getProperty("file.separator")
+        val forbidden =
+            listOf(
+                Regex("^import com\\.dhhxfggg\\.pjm\\.ui\\."),
+                Regex("^import com\\.dhhxfggg\\.pjm\\.MainApplication\\b"),
+                Regex("^import com\\.dhhxfggg\\.pjm\\.MainActivity\\b"),
+            )
+        val violations = mutableListOf<String>()
+        root.asFile
+            .walkTopDown()
+            .filter {
+                it.isFile &&
+                    it.extension == "kt" &&
+                    ((it.path.contains("$sep" + "domain" + "$sep")) || (it.path.contains("$sep" + "data" + "$sep")))
+            }.forEach { file ->
+                file.readLines(Charsets.UTF_8).forEachIndexed { index, line ->
+                    if (forbidden.any { it.containsMatchIn(line) }) {
+                        violations += "${file.relativeTo(root.asFile).path}:${index + 1}: ${line.trim()}"
+                    }
+                }
+            }
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "分层守卫失败：domain/data 不得 import ui、MainApplication 或 MainActivity；请通过接口/作用域所有者注入。\n" +
+                    violations.joinToString("\n"),
+            )
+        }
+    }
 }
 
 // ktlint 静态检查（与 CI 一致）

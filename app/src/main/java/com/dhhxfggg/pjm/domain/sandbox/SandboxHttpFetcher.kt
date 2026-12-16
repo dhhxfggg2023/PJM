@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -64,6 +65,17 @@ internal class SandboxHttpFetcher(
      * 缺了这层，一个只需读公开接口的插件就能顺手拿走同域下的登录态。
      */
     private val credentialScope: Set<String> = emptySet(),
+    /**
+     * 凭据传输的协议闸门。生产默认只允许 HTTPS：凭据占位符只能走加密连接，
+     * 且重定向到明文 HTTP 必须在发出下一跳之前拒绝。测试用注入点与 [SandboxHttpPolicy] 的
+     * guard 同属一种模式（MockWebServer 只能监听本地明文回环）。
+     */
+    private val credentialTransportGuard: (HttpUrl) -> Boolean = { it.isHttps },
+    /**
+     * 仅测试可见的传输层改写：生产为空，按策略解析出的真实 URL 发请求。
+     * 用于在只能监听本地明文回环的 MockWebServer 上验证 HTTPS 凭据与重定向守卫。
+     */
+    private val transportOverrideForTest: ((HttpUrl) -> HttpUrl)? = null,
 ) : HttpFetcher {
     // 跳转由 fetch 手动跟，见类注释
     private val client: OkHttpClient = client.newBuilder().followRedirects(followRedirects = false).build()
@@ -105,12 +117,17 @@ internal class SandboxHttpFetcher(
                     val verdict = policy.authorize(current)
                     if (verdict is SandboxHttpPolicy.Verdict.Rejected) return@withContext Outcome.Failed(verdict.reason)
                     val target = (verdict as SandboxHttpPolicy.Verdict.Allowed).url
+                    val wantsCredential = headers.values.any { it == CREDENTIAL_PLACEHOLDER }
+                    if (wantsCredential && target.host.lowercase() in credentialScope && !credentialTransportGuard(target)) {
+                        return@withContext Outcome.Failed("凭据只能通过 HTTPS 发送，已拒绝明文请求或协议降级重定向")
+                    }
 
                     val request =
                         runCatching {
+                            val wireUrl = transportOverrideForTest?.invoke(target) ?: target
                             Request
                                 .Builder()
-                                .url(target)
+                                .url(wireUrl)
                                 .method(
                                     method.uppercase(),
                                     if (body == null) {

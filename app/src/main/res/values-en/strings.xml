@@ -180,6 +180,7 @@
     <string name="settings_title_bili_auto_delete">Delete source files after import</string>
     <string name="settings_desc_bili_auto_delete">Physically delete the original cache/source files after Bilibili videos are imported</string>
     <string name="toast_operation_in_progress">Operation in progress, please wait</string>
+    <string name="toast_operation_cancelled">Operation cancelled. Files already completed remain in the cabinet.</string>
     <string name="settings_title_clean_duplicates">Clean duplicate items</string>
     <string name="settings_desc_clean_duplicates">Remove identical copies via fingerprinting</string>
     <string name="settings_title_integrity_check">Cabinet integrity check</string>

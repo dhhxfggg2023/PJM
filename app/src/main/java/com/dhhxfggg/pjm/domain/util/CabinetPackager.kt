@@ -165,22 +165,28 @@ object CabinetPackager {
                 // 三个时间字段共用一次取值：分多次调用 currentTimeMillis 时若跨过午夜，
                 // importedAt 与 importedDay 会被算到不同日期
                 val now = System.currentTimeMillis()
-                fileDao.upsertLocked(
-                    FileEntity(
-                        relativePath = CabinetPaths.getRelativePath(context, volumeFile),
-                        name = volumeFile.name,
-                        size = volumeFile.length(),
-                        category = category,
-                        // lastModified 只有一个含义：磁盘上这个文件的真实 mtime。
-                        // 写导入时间会让「重建索引」把这一列改写成真实 mtime，缓存键随之漂移。
-                        lastModified = volumeFile.lastModified(),
-                        isImage = false,
-                        extension = "pjm",
-                        contentHash = null,
-                        importedAt = now,
-                        importedDay = FileEntity.importedDayOf(now, now),
-                    ),
-                )
+                try {
+                    fileDao.upsertLocked(
+                        FileEntity(
+                            relativePath = CabinetPaths.getRelativePath(context, volumeFile),
+                            name = volumeFile.name,
+                            size = volumeFile.length(),
+                            category = category,
+                            // lastModified 只有一个含义：磁盘上这个文件的真实 mtime。
+                            // 写导入时间会让「重建索引」把这一列改写成真实 mtime，缓存键随之漂移。
+                            lastModified = volumeFile.lastModified(),
+                            isImage = false,
+                            extension = "pjm",
+                            contentHash = null,
+                            importedAt = now,
+                            importedDay = FileEntity.importedDayOf(now, now),
+                        ),
+                    )
+                } catch (t: Throwable) {
+                    // 写库失败：刚生成的容器没有索引行，必须删除，否则成为磁盘孤儿。
+                    runCatching { CabinetManager.shredFile(volumeFile) }
+                    throw t
+                }
                 CabinetManager.triggerRefresh()
                 volumeFile
             }

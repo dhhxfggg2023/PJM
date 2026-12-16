@@ -19,10 +19,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
@@ -148,6 +151,9 @@ class CabinetService : Service() {
 
         val job =
             serviceScope.launch(start = CoroutineStart.LAZY) {
+                // 进度卡取消走 CabinetTasks.requestCancelTask：只有登记了 Job 才能真正取消
+                // 正在进行的写盘/解压，而不是等每个 URI 自己检查标志。
+                CabinetManager.registerTaskJob(taskId, currentCoroutineContext()[Job])
                 try {
                     when (action) {
                         ACTION_STORE -> {
@@ -159,21 +165,20 @@ class CabinetService : Service() {
                                     onProgress = { reportProgress(null, (it * 100).toInt(), taskId = taskId) },
                                     onUnsupported = { _, _ -> },
                                 )
-                            if (!CabinetManager.isTaskCancelled(taskId)) {
-                                CabinetManager.notifyResult(
-                                    OperationResult.Success(
-                                        action = ACTION_STORE,
-                                        // 只上报以普通文件入库的源 uri（用于“是否删除原件”询问）；
-                                        // pjm 容器只解密不落库，已被 IngestionEngine 排除在 deletableUris 之外。
-                                        // 再兜一层：一个都没入库成功时绝不上报可删原件 —— 否则库内副本
-                                        // （已在失败回滚时被 shred）和原件会一起消失。
-                                        uris = if (summary.imported > 0) summary.deletableUris else emptyList(),
-                                        imported = summary.imported,
-                                        skipped = summary.skipped,
-                                        failed = summary.failed,
-                                    ),
-                                )
-                            }
+                            // 无论取消与否都如实回执：被取消时 imported 是实际已提交的数量，
+                            // 界面据此显示实际结果，不能再静默吞掉。
+                            CabinetManager.notifyResult(
+                                OperationResult.Success(
+                                    action = ACTION_STORE,
+                                    // 只上报以普通文件入库的源 uri（用于“是否删除原件”询问）；
+                                    // pjm 容器只解密不落库，已被 IngestionEngine 排除在 deletableUris 之外。
+                                    // 取消时绝不询问删除原件；一个都没入库成功时也不上报。
+                                    uris = if (!CabinetManager.isTaskCancelled(taskId) && summary.imported > 0) summary.deletableUris else emptyList(),
+                                    imported = summary.imported,
+                                    skipped = summary.skipped,
+                                    failed = summary.failed,
+                                ),
+                            )
                         }
                         ACTION_ENCRYPT -> {
                             CabinetManager.updateProgress(0f, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
@@ -183,21 +188,24 @@ class CabinetService : Service() {
                                         reportProgress(getString(R.string.status_encrypting), (progress * 100).toInt(), taskId = taskId)
                                         CabinetManager.updateProgress(progress, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
                                     }.getOrThrow()
-                            if (!CabinetManager.isTaskCancelled(taskId)) {
-                                CabinetManager.updateProgress(1f, getString(R.string.status_encrypt_success), taskId = TASK_ENCRYPT)
-                                CabinetManager.notifyResult(
-                                    OperationResult.Success(
-                                        action = ACTION_ENCRYPT,
-                                        uris = uris,
-                                        volumes = volumes,
-                                    ),
-                                )
-                            }
+                            CabinetManager.updateProgress(1f, getString(R.string.status_encrypt_success), taskId = TASK_ENCRYPT)
+                            CabinetManager.notifyResult(
+                                OperationResult.Success(
+                                    action = ACTION_ENCRYPT,
+                                    uris = uris,
+                                    volumes = volumes,
+                                ),
+                            )
                         }
                     }
                     delay(500.milliseconds) // Brief delay to ensure UI consistency
                 } catch (e: CancellationException) {
                     PjmLogger.i("CabinetService", "Task cancelled: " + taskId)
+                    withContext(NonCancellable) {
+                        CabinetManager.notifyResult(
+                            OperationResult.Error(action, getString(R.string.toast_operation_cancelled)),
+                        )
+                    }
                 } catch (e: Exception) {
                     PjmLogger.e("CabinetService", "Task failed", e)
                     // 文案走资源：中文系统上不再混排英文（异常无 message 时退回通用「读取失败」）

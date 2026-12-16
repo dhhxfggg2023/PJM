@@ -90,6 +90,15 @@ object CabinetManager {
 
     internal suspend fun <T> withDbWriteLock(block: suspend () -> T): T = dbWriteMutex.withLock { block() }
 
+    /**
+     * 资源柜「发布」锁：先拿目录互斥（与全量重建、删除、迁移同一把），再拿数据库写锁。
+     *
+     * 锁序固定为 mutex → dbWriteMutex，与 deleteFile / fullSyncDatabase / 迁移一致。
+     * 增量入库的「文件落正式路径 → 写索引」必须在同一把锁内完成，否则全量重建
+     * 在列举目录之后、替换分类之前会把刚入库的行覆盖掉。
+     */
+    internal suspend fun <T> withPublishLock(block: suspend () -> T): T = mutex.withLock { dbWriteMutex.withLock { block() } }
+
     object PjmDispatchers {
         val IO = Executors.newFixedThreadPool(8).asCoroutineDispatcher()
 
@@ -339,16 +348,21 @@ object CabinetManager {
                     }
                     fos.channel.force(true)
                 }
-                if (!tempFile.renameTo(targetFile)) {
-                    // 回退复制必须用 use{} 包裹并显式 flush 与 fsync：内联创建且不关闭的输出流
-                    // 每次走到这里都会泄漏一个 fd，耗尽后整个入库流程失败
-                    FileOutputStream(targetFile).use { out ->
-                        tempFile.inputStream().use { input -> input.copyTo(out) }
-                        out.flush()
-                        out.fd.sync()
+                // 正式路径的发布（rename/回退复制）必须与全量重建的目录列举互斥：
+                // 调用方若已持有 withPublishLock，就只做发布；否则在这里短暂持有发布锁。
+                val publish: suspend () -> Unit = {
+                    if (!tempFile.renameTo(targetFile)) {
+                        // 回退复制必须用 use{} 包裹并显式 flush 与 fsync：内联创建且不关闭的输出流
+                        // 每次走到这里都会泄漏一个 fd，耗尽后整个入库流程失败
+                        FileOutputStream(targetFile).use { out ->
+                            tempFile.inputStream().use { input -> input.copyTo(out) }
+                            out.flush()
+                            out.fd.sync()
+                        }
+                        tempFile.delete()
                     }
-                    tempFile.delete()
                 }
+                withPublishLock { publish() }
 
                 // 不要调用 MediaScannerConnection.scanFile：资源柜在应用私有目录，媒体库不会收录，
                 // 每次回调都是 uri=null，每个文件白付一次跨进程扫描
@@ -530,13 +544,21 @@ object CabinetManager {
                         lastEntryError = failure.message
                         PjmLogger.e(TAG, "容器条目入库失败: " + name + " -> " + failure.message)
                     }.onSuccess {
-                        fileDao.upsertLocked(it)
-                        count++
-                        CabinetManager.updateProgress(
-                            0.1f + 0.8f * (count / 100f).coerceAtMost(1f),
-                            context.getString(R.string.status_extracting, entity.name),
-                            taskId = TASK_EXTRACT,
-                        )
+                        try {
+                            fileDao.upsertLocked(it)
+                            count++
+                            CabinetManager.updateProgress(
+                                0.1f + 0.8f * (count / 100f).coerceAtMost(1f),
+                                context.getString(R.string.status_extracting, entity.name),
+                                taskId = TASK_EXTRACT,
+                            )
+                        } catch (e: Exception) {
+                            // 写库失败时刚生成的明文文件没有索引行，必须清掉，否则成为永久孤儿。
+                            runCatching { shredFile(getFileFromEntity(context, it)) }
+                            failedEntries++
+                            lastEntryError = e.message ?: e.javaClass.simpleName
+                            PjmLogger.e(TAG, "容器条目写库失败，已清理副本: " + name, e)
+                        }
                     }
             }
         } catch (e: Exception) {
@@ -1060,6 +1082,6 @@ data class DuplicateGroup(
  * 带全局写锁的 upsert 扩展：与全量同步的按分类替换串行，
  * 避免「删分类到插入」之间的窗口把刚入库的行删掉。
  */
-internal suspend fun FileDao.upsertLocked(entity: FileEntity) = CabinetManager.withDbWriteLock { upsert(entity) }
+internal suspend fun FileDao.upsertLocked(entity: FileEntity) = CabinetManager.withPublishLock { upsert(entity) }
 
-internal suspend fun FileDao.upsertAllLocked(entities: List<FileEntity>) = CabinetManager.withDbWriteLock { upsertAll(entities) }
+internal suspend fun FileDao.upsertAllLocked(entities: List<FileEntity>) = CabinetManager.withPublishLock { upsertAll(entities) }

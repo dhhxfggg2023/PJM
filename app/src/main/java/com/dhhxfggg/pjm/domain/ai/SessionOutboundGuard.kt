@@ -8,10 +8,12 @@ package com.dhhxfggg.pjm.domain.ai
  * 片段如果只活在一次 ask 内，第二次搜索时列表已经空了 ——
  * 文件内容照样能到第三方，而单轮测试看不出来。
  *
- * ### 为什么必须设上限
- * 这是常驻进程的会话级状态：不设上限时，用户聊得越久、读的文件越多，
- * 内存只增不减。上限按「最近读到的片段」保留；会话被删除/清空时由
- * ChatService 调 [forget]/[clear] 精确清理。
+ * ### 为什么按字符预算而不是条数设上限
+ * 这是常驻进程的会话级状态，不设上限时内存只增不减。但片段条数上限过小
+ * 会带来安全问题：模型只要先读几个大文件，就能把先前文件的受保护片段挤出
+ * 表外，再外发早先读过的正文。因此每个会话按字符预算保留完整正文，
+ * 只有预算真正耗尽时才淘汰最旧内容；会话被删除/清空时由 ChatService
+ * 调 [forget]/[clear] 精确清理。
  *
  * 淘汰最老会话不会造成越权，只是那一轮之后不再做跨轮比对；
  * 真正要保证的是「同一个会话的近期内容不会被下一次搜索带走」。
@@ -35,8 +37,10 @@ internal class SessionOutboundGuard {
         if (fragment.isBlank()) return
         val list = bySession.getOrPut(sessionId) { mutableListOf() }
         if (fragment in list) return
-        if (list.size >= MAX_FRAGMENTS) list.removeAt(0)
         list.add(fragment)
+        while (list.size > 1 && list.sumOf { it.length } > MAX_CHARS_PER_SESSION) {
+            list.removeAt(0)
+        }
     }
 
     /** 会话被删除时调用 */
@@ -53,6 +57,8 @@ internal class SessionOutboundGuard {
 
     private companion object {
         const val MAX_SESSIONS = 64
-        const val MAX_FRAGMENTS = 16
+
+        /** 每个会话保留的归一正文字符预算：足以覆盖多份长文档，又不会无限增长。 */
+        const val MAX_CHARS_PER_SESSION = 200_000
     }
 }

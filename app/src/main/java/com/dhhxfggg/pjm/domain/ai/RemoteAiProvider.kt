@@ -418,7 +418,7 @@ class RemoteAiProvider(
         // 流「正常关闭」有两种完全不同的含义：说完了（带 finish_reason）与
         // 被网关提前掐断（没说完）。只按「有没有内容」判定的话，第二种会被
         // 落库成完整回答 —— 历史里一条停在半句话的回答看起来与正常回答一模一样。
-        val sawFinishReason = AtomicBoolean(false)
+        val finishReason = AtomicReference<String?>(null)
 
         // 整轮结束才发布工具提议：半帧的参数不能拿去执行。
         // 工具提议随 [AiResult.Success] 一起返回 —— 不再挂在 Provider 的可变状态上
@@ -453,6 +453,25 @@ class RemoteAiProvider(
          *   （HTTP 状态码、网络异常）就传进来，免得统一文案盖掉真正的线索。
          */
         fun finishResult(emptyFailure: AiResult = AiResult.Failed(EMPTY_RESPONSE_MESSAGE)): AiResult = if (hasContent()) success() else emptyFailure
+
+        /**
+         * 服务端明确给出的结束原因里，只有这些代表「模型说完了」。
+         * length / content_filter / 未知值都意味着输出不完整，不能按正常完成落库。
+         * 工具调用只有在 finish_reason 为 tool_calls（或网关省略原因但已给出完整工具提议）时可用；
+         * length 截断在工具参数中间时绝不能把半截参数交给执行器。
+         */
+        fun streamCompleteResult(): AiResult {
+            if (!hasContent()) return finishResult()
+            val reason = finishReason.get()?.lowercase()
+            val complete =
+                when (reason) {
+                    null, "" -> false
+                    "stop", "end_turn" -> true
+                    "tool_calls", "function_call", "tool_use" -> finishCalls().isNotEmpty()
+                    else -> false
+                }
+            return if (complete) success() else success().copy(truncated = true)
+        }
 
         // 当前这条 SSE 连接。收到 `[DONE]` 后要主动 cancel()：服务端发完 `[DONE]`
         // 未必立刻断开，不关就一直挂到 readTimeout；服务端之后再推事件，
@@ -504,12 +523,7 @@ class RemoteAiProvider(
                                 // [DONE] 只是传输结束，不等于模型给出了 finish_reason。
                                 // 中转网关先吐正文再发 [DONE] 时，已收到的内容可能是半截；
                                 // 与 onClosed/onFailure 使用同一条截断判定。
-                                val result =
-                                    if (hasContent() && !sawFinishReason.get()) {
-                                        success().copy(truncated = true)
-                                    } else {
-                                        finishResult()
-                                    }
+                                val result = streamCompleteResult()
                                 resumeOnce(result)
                                 // 恢复之后再主动关连接：服务端发完 [DONE] 未必立刻断开，
                                 // 不关就一直挂到 readTimeout，之后推的事件还会落到已结束的会话上。
@@ -524,6 +538,14 @@ class RemoteAiProvider(
                             // 交给用户，二是让降级阶梯继续换请求形状重试。
                             // 当成空块跳过的话，整轮只剩「服务返回了空内容」。
                             if (chunk.error != null) {
+                                // 已经向界面发布过增量：这不是「请求尚未开始就被拒」，
+                                // 不能再降级重试，否则下一档会从头输出，把两次尝试拼在一起。
+                                if (collected.isNotEmpty() || reasoning.isNotEmpty()) {
+                                    PjmLogger.w(TAG, "流已输出部分内容后收到错误体，按截断收尾：${chunk.error}")
+                                    resumeOnce(success().copy(truncated = true))
+                                    activeSource?.cancel()
+                                    return
+                                }
                                 rejectedByBody.set(true)
                                 rejectDetail.set(chunk.error)
                                 PjmLogger.w(TAG, "流里返回错误体: ${chunk.error}")
@@ -535,7 +557,7 @@ class RemoteAiProvider(
                             }
                             // 用量必须**先**收下：带用量的 chunk 没有 choices，
                             // 也不会有正文/工具分片，走到下面任何一支都不会再处理它。
-                            if (chunk.finishReason != null) sawFinishReason.set(true)
+                            if (chunk.finishReason != null) finishReason.set(chunk.finishReason)
                             if (chunk.usage.hasData) usage.set(chunk.usage)
                             if (chunk.content.isNotEmpty()) {
                                 collected.append(chunk.content)
@@ -557,12 +579,7 @@ class RemoteAiProvider(
                             // 服务没发 [DONE] 就断开：已收到的内容仍然算结果，全空则按空响应处理。
                             // 但如果连 finish_reason 都没见过，这条流只是「被干净地掐断」——
                             // 内容必须标成截断，不能伪装成完整回答（见 sawFinishReason）。
-                            val result =
-                                if (hasContent() && !sawFinishReason.get()) {
-                                    success().copy(truncated = true)
-                                } else {
-                                    finishResult()
-                                }
+                            val result = streamCompleteResult()
                             resumeOnce(result)
                         }
 

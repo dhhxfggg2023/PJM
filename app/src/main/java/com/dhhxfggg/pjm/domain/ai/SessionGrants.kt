@@ -20,6 +20,23 @@ package com.dhhxfggg.pjm.domain.ai
 internal class SessionGrants {
     private val bySession = mutableMapOf<String, MutableSet<String>>()
 
+    /** 已观察到的策略代数；由 ChatService 在每轮开始时同步。 */
+    private var seenEpoch: Long = 0L
+
+    /**
+     * 观察到策略代数变化时清空全部旧授权。
+     *
+     * 停用后立刻重新启用不会恢复旧授权：代数在真正停用的写入里单调增加，
+     * 不依赖下一轮恰好看到 disabled 名单。
+     */
+    @Synchronized
+    fun syncPolicyEpoch(epoch: Long) {
+        if (epoch != seenEpoch) {
+            bySession.clear()
+            seenEpoch = epoch
+        }
+    }
+
     /** 记下「这个会话里允许了 [toolName]」；参数可能是 `工具名|路径` */
     @Synchronized
     fun grant(

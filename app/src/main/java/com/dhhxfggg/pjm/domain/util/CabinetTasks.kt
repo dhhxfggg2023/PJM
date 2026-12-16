@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.domain.util
 
-import com.dhhxfggg.pjm.MainApplication
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -187,7 +186,7 @@ object CabinetTasks {
                 list + task
             }
         }
-        val scope = MainApplication.applicationScope
+        val scope = AppBackgroundScope.scope
         if (progress >= 1f || isError || !isActive) {
             autoClearJobs[taskId]?.cancel()
             autoClearJobs[taskId] =

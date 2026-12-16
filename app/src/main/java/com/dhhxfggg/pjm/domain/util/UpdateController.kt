@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
-import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -101,7 +100,7 @@ object UpdateController {
         if (shown != null && shown.latestVersion == dismissedTag) return
         val appContext = context.applicationContext
         checkJob =
-            MainApplication.applicationScope.launch {
+            AppBackgroundScope.scope.launch {
                 // 延后检查，让首屏先稳定，避免抢占冷启动资源
                 delay(delayMs)
                 val result = UpdateChecker.checkForUpdate(appContext)
@@ -122,7 +121,7 @@ object UpdateController {
         _downloadProgress.value = 0f
         val block = downloadForTest
         downloadJob =
-            MainApplication.applicationScope.launch {
+            AppBackgroundScope.scope.launch {
                 try {
                     val result =
                         (block ?: { ctx, url, onProgress -> UpdateChecker.downloadApk(ctx, url, onProgress) })(

@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.sanitizeDelta
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -582,6 +583,20 @@ class AiProviderStoreTest {
             // 缺地址 → 不可用
             store.add(profile("a", baseUrl = ""))
             assertNull(store.loadActive())
+        }
+
+    /** 设置首页摘要订阅 active 流：切换当前档案后，已收集的流必须推送新档案，而非停留在首次快照。 */
+    @Test
+    fun activeFlowEmitsWhenCurrentProviderChanges() =
+        runBlocking {
+            clearStore()
+            store.add(profile("a", model = "model-a"))
+            store.add(profile("b", model = "model-b"))
+            store.setActive("a")
+            assertEquals("a", store.active.first()?.id)
+            store.setActive("b")
+            assertEquals("b", store.active.first()?.id)
+            assertEquals("model-b", store.active.first()?.currentModelId)
         }
 
     @Test

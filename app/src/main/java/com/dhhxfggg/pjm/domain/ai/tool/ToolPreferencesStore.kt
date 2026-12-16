@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.dhhxfggg.pjm.domain.util.contextScopedDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -55,6 +56,17 @@ class ToolPreferencesStore
         suspend fun loadDisabled(): Set<String> = disabled.first()
 
         /**
+         * 授权策略的单调代数：每次真正停用某个能力时 +1，并且持久化。
+         *
+         * ChatService 只在一轮开始时读停用名单，因此「停用 → 下一轮开始前又启用」
+         * 会绕过事后的撤销。代数让任何一次停用都留下不可撤销的痕迹：
+         * 下一轮看到代数变化就清空旧会话授权，即使能力已经重新启用。
+         */
+        val policyEpoch: Flow<Long> = dataStore.data.map { it[KEY_POLICY_EPOCH] ?: 0L }
+
+        suspend fun loadPolicyEpoch(): Long = policyEpoch.first()
+
+        /**
          * 改一个能力的开关。
          *
          * 在写事务里读最新值再改：连续快速点两个开关时，
@@ -68,6 +80,7 @@ class ToolPreferencesStore
             dataStore.edit { prefs ->
                 val current = prefs[KEY_DISABLED].orEmpty()
                 prefs[KEY_DISABLED] = if (enabled) current - name else current + name
+                if (!enabled) prefs[KEY_POLICY_EPOCH] = (prefs[KEY_POLICY_EPOCH] ?: 0L) + 1L
             }
         }
 
@@ -78,5 +91,6 @@ class ToolPreferencesStore
 
         private companion object {
             val KEY_DISABLED = stringSetPreferencesKey("disabled_tools")
+            val KEY_POLICY_EPOCH = longPreferencesKey("policy_epoch")
         }
     }

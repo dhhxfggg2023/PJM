@@ -4,8 +4,8 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
-import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.data.db.ManagedAppDao
+import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -127,7 +127,7 @@ object TakeoverStarter {
      */
     fun startIfEnabled(context: Context) {
         val appContext = context.applicationContext
-        MainApplication.applicationScope.launch {
+        AppBackgroundScope.scope.launch {
             runCatching {
                 val dao =
                     EntryPointAccessors

@@ -2021,6 +2021,10 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
     cbuf_end = s->cbuf_end;
 
     for(;;) {
+        /* Bound backtracking by the host deadline: a catastrophic regexp must
+           not pin the evaluation thread past its wall-clock budget. */
+        if (lre_check_interrupt(s->opaque))
+            return -1;
         //        printf("top=%p: pc=%d\n", th_list.top, (int)(pc - (bc_buf + RE_HEADER_LEN)));
         opcode = *pc++;
         switch(opcode) {

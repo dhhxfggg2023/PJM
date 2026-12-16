@@ -134,8 +134,8 @@ data class SandboxPlugin(
             硬规则：
             1. 只写纯 JS。没有 eval、Function、require、fetch、文件系统、进程；不能使用 Promise。
             2. 网络只能走 http.request(url, opts)。opts 可含 method、headers、body；返回对象有 ok/status/body/url，失败时有 error。
-            3. 访问 allow_hosts 之外的主机会被拒绝；没列进 credential_hosts 的主机不会带凭据。
-            4. 请求头值写 <pjm-credential> 表示使用这个主机已保存的凭据。不要拼接、不要改写到别处；你看不到明文。
+            3. 访问 allow_hosts 之外的主机会被拒绝；没列进 credential_hosts 的主机不会带凭据。带凭据的请求只能走 HTTPS，重定向到明文 HTTP 会被拒绝。
+            4. 请求头值写 <pjm-credential> 表示使用这个主机已保存的凭据（仅 HTTPS）。不要拼接、不要改写到别处；你看不到明文。
             5. 脚本在 ${SandboxHttpPolicy.RUN_TIMEOUT_MS / 1000} 秒内必须返回，内存上限 ${SandboxHttpPolicy.RUN_MEMORY_MB}MB，单响应 ${SandboxHttpPolicy.MAX_RESPONSE_BYTES / (1024L * 1024L)}MB、累计 ${SandboxHttpPolicy.MAX_TOTAL_BYTES / (1024L * 1024L)}MB、最多 ${SandboxHttpPolicy.MAX_REQUESTS} 次请求、${SandboxHttpPolicy.MAX_REDIRECTS} 跳重定向。
             6. 不要把凭据、Cookie、Token 写进返回值或日志。返回的只是给用户看的结果文本。
             完整示例（解析一个公开 JSON 接口）：

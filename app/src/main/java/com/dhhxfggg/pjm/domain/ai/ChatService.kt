@@ -845,6 +845,7 @@ class ChatService
             // 名单在**这一轮开始时**读一次并整轮沿用 —— 与策略快照同一个口径：
             // 同一轮里前后两次裁决必须一致，否则模型会看到「刚才还能用，现在不能」。
             val disabled = toolPreferences.loadDisabled()
+            sessionGrants.syncPolicyEpoch(toolPreferences.loadPolicyEpoch())
             // 被停用的能力，既有授权一并撤销。
             //
             // 否则「停用 → 重新启用」会变成一次**隐形的放行恢复**：
@@ -1221,7 +1222,7 @@ class ChatService
             // 用户批准一张被截断到 120 字的审批卡，不等于同意把文件正文发出去；
             // 本会话已授权也不能跳过这一道。检查放在批准之前：已经注定被拦的操作
             // 不该再打扰用户点一次「允许」。
-            val outboundLeak = outboundLeakReason(call, tool, outboundGuard.fragments(sessionId))
+            val outboundLeak = OutboundLeakDetector.blockReason(call, tool, outboundGuard.fragments(sessionId))
             if (outboundLeak != null) {
                 return ToolEnvelope.Denied(toolName = call.name, reason = outboundLeak)
             }
@@ -1230,7 +1231,7 @@ class ChatService
             // 忘记带上「读到的正文」或漏掉片段采集。
             suspend fun executeAndCollect(): ToolEnvelope {
                 val envelope = executeTool(call, tool)
-                collectReadFragments(tool, envelope).forEach { outboundGuard.remember(sessionId, it) }
+                OutboundLeakDetector.rememberableTexts(tool, envelope).forEach { outboundGuard.remember(sessionId, it) }
                 return envelope
             }
 
@@ -1262,87 +1263,6 @@ class ChatService
                         reason = decision.reason,
                     )
             }
-        }
-
-        /**
-         * 检查联网工具的外发载荷里是否含有本轮读到的文件内容。
-         *
-         * ### 为什么需要这道检查
-         *
-         * 动作类别 [AiActionClass.SEARCH] 说的是「让 AI 去外面查东西」，
-         * 发出去的是模型自己拟的**检索词**。但模型可以把用户文件里的内容
-         * 拼进检索词，或塞进 URL 的 query 里 ——
-         * 那样文件内容就到了第三方，而闸门只看得到「这是个搜索」。
-         *
-         * 所以这里比对：**外发载荷里出现了本轮读到的文件内容片段** → 拒绝。
-         *
-         * @return 拒绝理由；没有泄漏风险时返回 null
-         */
-        private fun outboundLeakReason(
-            call: AiToolCall,
-            tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
-            readFileFragments: List<String>,
-        ): String? {
-            if (readFileFragments.isEmpty()) return null
-            val outbound =
-                runCatching {
-                    val args = Json.parseToJsonElement(call.arguments).jsonObject.toMap()
-                    tool.outboundPayload(args)
-                }.getOrNull() ?: return null
-            if (outbound.isBlank()) return null
-            val hit =
-                readFileFragments.firstOrNull { fragment ->
-                    fragment.isNotBlank() && outbound.contains(fragment)
-                } ?: return null
-            return "这个操作会把资源柜里的文件内容发送出去，已阻止。" +
-                "请只发送你自己拟的关键词，不要包含文件正文。"
-        }
-
-        /**
-         * 从工具结果里收集「读到的用户文件内容片段」。
-         *
-         * 只收**读文件类**工具（[AiActionClass.READ_CONTENT]）的正文 ——
-         * 其它工具的输出（文件清单、日志行、搜索结果）不是用户文件正文，
-         * 收进来会误伤正常的检索词。
-         *
-         * 片段按行分块、**覆盖整篇正文**，而不是只取开头：只取开头的话，
-         * 模型抄正文中段就漏过比对了 —— 那正是「读了一整份合同，只发中间那段」
-         * 这种最容易发生也最该拦的情况。
-         *
-         * 每块都取较长连续片段（≥[MIN_FRAGMENT_LENGTH]），所以「碰巧提到一个词」
-         * 不会误伤，而「连着抄一段」会被抓住。分块数有上限，避免长正文把
-         * 会话的片段预算吃光。
-         *
-         * @return 新片段列表；不是正文读取、载荷没有正文、或正文太短时返回空
-         */
-        private fun collectReadFragments(
-            tool: com.dhhxfggg.pjm.domain.ai.tool.AiTool,
-            envelope: ToolEnvelope,
-        ): List<String> {
-            if (tool.actionClass != com.dhhxfggg.pjm.domain.ai.tool.AiActionClass.READ_CONTENT) return emptyList()
-            if (envelope !is ToolEnvelope.Ok) return emptyList()
-            // 从**载荷**里取正文，不是从信封文本。
-            //
-            // 信封文本是「边界标记 + 工具名 + JSON 载荷」，
-            // 载荷本身又是一个 JSON（`{name, path, content}`）——
-            // 从信封文本开头取到的是这些结构字符，不是文件正文，
-            // 与检索词比对毫无意义。
-            val payload = envelope.payload
-            val contentField = (payload as? JsonObject)?.get("content")
-            val body = contentField?.let { (it as? JsonPrimitive)?.content } ?: return emptyList()
-            if (body.length < MIN_FRAGMENT_LENGTH) return emptyList()
-            // 按「行」切块：行的边界是内容里天然的语义边界，
-            // 比按固定字数硬切更不容易把一句话劈成两半（那样比对会漏）。
-            return body
-                .lineSequence()
-                // 去掉行尾标点再比：模型抄正文时常把句号/逗号丢掉，
-                // 保留标点会让「内容一字不差、只少个句号」判成没抄。
-                .map { it.trim().trimEnd(*TRAILING_PUNCTUATION) }
-                .filter { it.length >= MIN_FRAGMENT_LENGTH }
-                .map { it.take(MAX_FRAGMENT_LENGTH) }
-                .distinct()
-                .take(MAX_FRAGMENTS_PER_READ)
-                .toList()
         }
 
         /** 真正执行一个已获准的工具调用 */
@@ -1496,53 +1416,6 @@ class ChatService
 
             /** 日志标签 */
             private const val TAG = "ChatService"
-
-            /**
-             * 出站审查用的片段长度下限。
-             *
-             * 太短的片段容易「偶然撞上」—— 检索词里出现一个常用词就误伤。
-             * 24 字符（约一二十个汉字）足够长，正常检索词不会包含它。
-             */
-            private const val MIN_FRAGMENT_LENGTH = 24
-
-            /** 出站审查用的片段长度上限：片段太长会误伤，只是为了「连着抄」这个行为被抓住 */
-            private const val MAX_FRAGMENT_LENGTH = 120
-
-            /**
-             * 单次读文件最多记多少条片段。
-             *
-             * 有上限的理由：一份长文档可能有上千行，全记会把这个会话的
-             * 片段预算（[SessionOutboundGuard.MAX_FRAGMENTS]）瞬间吃光，
-             * 反而让后面读的文件完全没有保护。取前若干条覆盖开头与主体，
-             * 已足以抓住「连着抄一段」这类外发。
-             */
-            private const val MAX_FRAGMENTS_PER_READ = 8
-
-            /** 比较前从片段尾部去掉的标点：复制正文时这些字符最容易被顺手丢掉 */
-            private val TRAILING_PUNCTUATION =
-                charArrayOf(
-                    '。',
-                    '，',
-                    '、',
-                    '；',
-                    '：',
-                    '！',
-                    '？',
-                    '…',
-                    '·',
-                    '.',
-                    ',',
-                    ';',
-                    ':',
-                    '!',
-                    '?',
-                    '”',
-                    '’',
-                    '"',
-                    '\'',
-                    ')',
-                    '）',
-                )
 
             private const val TITLE_MAX = 20
 

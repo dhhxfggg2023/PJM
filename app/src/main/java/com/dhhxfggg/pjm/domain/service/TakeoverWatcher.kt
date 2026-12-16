@@ -7,10 +7,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ManagedAppDao
 import com.dhhxfggg.pjm.data.db.TakeoverJobDao
+import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -104,7 +104,7 @@ object TakeoverWatcher {
             // 这个已结束的 Job 又会被写回来，此后 start 在 watchJob != null 处
             // 永久早退，观察者再也起不来。
             val job =
-                MainApplication.applicationScope.launch {
+                AppBackgroundScope.scope.launch {
                     PjmLogger.i(TAG, "接管观察者启动（进程内，无系统通知）")
                     // 1) 启动即补扫一轮（含目录深扫）：进程不在时保存的文件要捡回来
                     if (!runScan(app, doSweep = true)) {

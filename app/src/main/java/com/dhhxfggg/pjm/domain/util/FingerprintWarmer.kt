@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
-import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.data.model.FileEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -36,7 +35,7 @@ object FingerprintWarmer {
         val images = entities.filter { it.isImage && FileUtils.isImageFile(it.name) }
         if (images.isEmpty()) return
         val appContext = context.applicationContext
-        MainApplication.applicationScope.launch {
+        AppBackgroundScope.scope.launch {
             // 必须真的并发，否则 Semaphore(2) 形同虚设（#76）：
             // 用 images.forEach { ... semaphore.withPermit { ... } } 是不行的，
             // forEach 本身串行 —— 同一时刻只有 1 个任务在跑，信号量的许可数毫无意义。

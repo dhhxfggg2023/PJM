@@ -5,7 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.*
 import com.dhhxfggg.pjm.data.model.Settings
-import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
 import java.io.IOException
@@ -168,7 +167,9 @@ class SettingsManager
                             discoveryDefaultMode = preferences.read(KEY_DISCOVERY_DEFAULT_MODE) ?: "bili_videos",
                             coverEnabled = preferences.read(KEY_COVER_ENABLED) ?: true,
                             coverRefresh = preferences.read(KEY_COVER_REFRESH) ?: "each",
-                            hiddenNavTabs = NavTabPolicy.sanitize(hiddenTabs),
+                            // 只做数据层的结构收敛（去空串）；页签 ID 的合法性与钉死规则归 UI 导航层，
+                            // 由读取方 NavTabPolicy.visibleTabs / fallbackRoute 解释，domain 不反向依赖 ui。
+                            hiddenNavTabs = hiddenTabs.filterTo(LinkedHashSet()) { it.isNotBlank() },
                         )
                     }
         }

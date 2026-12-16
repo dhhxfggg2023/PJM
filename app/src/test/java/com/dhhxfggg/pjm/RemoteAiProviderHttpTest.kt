@@ -273,6 +273,66 @@ class RemoteAiProviderHttpTest {
         assertTrue("给了 finish_reason 就是完整回答", !result.truncated)
     }
 
+    /** finish_reason=length 表示服务端因长度上限截断，绝不能按完整回答落库。 */
+    @Test
+    fun finishReasonLengthIsMarkedTruncated() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"这是一段被长度上限截断的回答\"},\"finish_reason\":\"length\"}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+        )
+        runBlocking { pointProviderAtServer() }
+
+        val result = ask()
+
+        assertTrue("内容必须保留，实际：$result", result is AiResult.Success)
+        result as AiResult.Success
+        assertEquals("这是一段被长度上限截断的回答", result.text)
+        assertTrue("finish_reason=length 必须标成截断", result.truncated)
+    }
+
+    /** 流已吐出正文后再收到流内 error：不降级重试，不把两次尝试拼起来，按截断收尾。 */
+    @Test
+    fun errorAfterVisibleOutputIsTruncatedAndNotRetried() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"先发出来的一段\"}}]}\n\n" +
+                        "data: {\"error\":{\"message\":\"upstream broke\"}}\n\n",
+                ),
+        )
+        // 若实现错误地继续降级重试，这一档会返回第二段正文。
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"choices\":[{\"message\":{\"content\":\"第二次尝试\"}}]}"),
+        )
+        runBlocking { pointProviderAtServer() }
+        val deltas = StringBuilder()
+        val result =
+            runBlocking {
+                provider().generateStreaming(
+                    request = AiRequest(task = AiTask.QA, prompt = "你好"),
+                    onDelta = { deltas.append(it) },
+                    toolsJson = null,
+                )
+            }
+
+        assertTrue("已输出内容时按成功但截断收尾，实际：$result", result is AiResult.Success)
+        result as AiResult.Success
+        assertTrue("部分输出后收到 error 必须标成截断", result.truncated)
+        assertEquals("先发出来的一段", result.text)
+        assertEquals("界面增量不应出现第二次尝试", "先发出来的一段", deltas.toString())
+        assertEquals("已发布增量后不得再降级重试", 1, server.requestCount)
+    }
+
     /**
      * 流中途被掐断：已经收到的内容要留下，但必须标成**截断**。
      *

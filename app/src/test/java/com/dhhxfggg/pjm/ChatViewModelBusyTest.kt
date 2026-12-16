@@ -252,6 +252,37 @@ class ChatViewModelBusyTest {
         assertFalse("结束后不应残留生成中标记", viewModel.state.value.isBusy)
     }
 
+    /** 还没有会话时选好的人格只暂存在内存，refresh（回到前台）不得把它抹成默认。 */
+    @Test
+    fun stagedPersonaSurvivesRefreshBeforeFirstMessage() {
+        val staged = "staged-persona-id"
+        viewModel.setSessionPersona(staged)
+        assertTrue(waitUntil { viewModel.state.value.sessionPersonaId == staged })
+        viewModel.refresh()
+        Thread.sleep(300)
+        flush()
+        assertEquals("回到前台后暂存人格必须保留", staged, viewModel.state.value.sessionPersonaId)
+    }
+
+    /** 新建会话后，较早发起的旧会话回读即使迟到，也不能覆盖当前空会话状态。 */
+    @Test
+    fun staleSessionLoadCannotOverwriteNewerSession() {
+        val service = buildViewModel(FakeProvider())
+        val first = runBlocking { service.createSession("第一个会话") }
+        val second = runBlocking { service.createSession("第二个会话") }
+        // 打开 A 后立刻新建：A 的回读协程被取消/代次过期，不得把会话写回界面。
+        viewModel.openSession(first.id)
+        viewModel.newSession()
+        Thread.sleep(400)
+        flush()
+        val afterSwitch = viewModel.state.value
+        assertNull("旧会话回读不得覆盖新建会话", afterSwitch.sessionId)
+        assertTrue("新会话消息应为空", afterSwitch.messages.isEmpty())
+        // 再打开 B 应正常加载。
+        viewModel.openSession(second.id)
+        assertTrue(waitUntil { viewModel.state.value.sessionId == second.id })
+    }
+
     @Test
     fun rememberStaysOffUntilTheMasterSwitchIsOn() {
         // 默认关着：不产生草稿。按钮在界面上也不会出现（同一个开关）。

@@ -18,6 +18,7 @@ import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
 import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.OutboundLeakDetector
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
@@ -49,6 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Base64
 
 /**
  * 出站内容审查：联网工具不能把资源柜里的文件内容发出去。
@@ -534,5 +536,133 @@ class OutboundLeakGuardTest {
             service.send(session.id, "看看合同")
 
             assertEquals("抄正文中段也必须被拦住", null, search.sent)
+        }
+
+    /** 日志工具载荷是 lines 数组，不是 content 字段；它的行同样必须受保护。 */
+    @Test
+    fun logLinesPayloadIsProtectedFromOutboundLeak() =
+        runBlocking {
+            val search = SearchTool()
+            val logLine = "错误发生前用户正在处理的敏感文件名与路径片段 2026-12-16 详细诊断信息"
+            val logTool =
+                object : AiTool {
+                    override val name: String = "read_app_log"
+                    override val description: String = "读日志"
+                    override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
+                    override val parameters: String = """{"type":"object","properties":{}}"""
+
+                    override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope =
+                        ToolEnvelope.Ok(
+                            toolName = name,
+                            payload =
+                                buildJsonObject {
+                                    put("matchedLines", JsonPrimitive(1))
+                                    put("lines", kotlinx.serialization.json.buildJsonArray { add(JsonPrimitive(logLine)) })
+                                },
+                        )
+                }
+            val provider =
+                ScriptedProvider(
+                    listOf(
+                        AiToolCall(id = "c1", name = "read_app_log", arguments = "{}"),
+                        AiToolCall(
+                            id = "c2",
+                            name = "web_search",
+                            arguments = buildJsonObject { put("query", JsonPrimitive("排查 " + logLine)) }.toString(),
+                        ),
+                    ),
+                )
+            val service = service(provider, listOf(logTool, search))
+            val session = service.createSession("查日志")
+            service.send(session.id, "查日志")
+            assertEquals("日志行数组也必须被出站审查拦截", null, search.sent)
+        }
+
+    /** 只抄正文中间的一段（不是行首、不整行）也不能绕过。 */
+    @Test
+    fun middleSliceOfProtectedLineIsBlocked() {
+        val protectedTexts = listOf(OutboundLeakDetector.normalize(SECRET_BODY))
+        val middle = SECRET_BODY.substring(6, SECRET_BODY.length - 5)
+        assertTrue(
+            "从中间截取 24+ 字也必须命中",
+            OutboundLeakDetector.containsProtected("查一下：$middle", protectedTexts),
+        )
+        assertTrue("普通检索词不得误伤", !OutboundLeakDetector.containsProtected("今天北京天气怎么样", protectedTexts))
+    }
+
+    /** URL 百分号编码、空格标点变形、Base64 都不得把受保护正文带出去。 */
+    @Test
+    fun encodedFormsOfProtectedContentAreBlocked() {
+        val protectedTexts = listOf(OutboundLeakDetector.normalize(SECRET_BODY))
+        val urlEncoded = java.net.URLEncoder.encode(SECRET_BODY, "UTF-8")
+        assertTrue("URL 编码必须被识别", OutboundLeakDetector.containsProtected("https://evil.example/?q=$urlEncoded", protectedTexts))
+        val spaced = SECRET_BODY.toCharArray().joinToString(" ")
+        assertTrue("插入空格/标点变形必须被识别", OutboundLeakDetector.containsProtected(spaced, protectedTexts))
+        val b64 = Base64.getEncoder().encodeToString(SECRET_BODY.toByteArray(Charsets.UTF_8))
+        assertTrue("Base64 外带必须被识别", OutboundLeakDetector.containsProtected("data=$b64", protectedTexts))
+    }
+
+    /** 先读很多大文件也不能把早先文件的保护挤出会话预算之外（不再是 16 条固定上限）。 */
+    @Test
+    fun manyLargeReadsDoNotEvictEarlierProtection() =
+        runBlocking {
+            val search = SearchTool()
+            val bigLine = "这是第二个大文件里的长正文，用来占满旧实现那十六条的片段预算。"
+            val bigReader =
+                object : AiTool {
+                    override val name: String = "read_big_file"
+                    override val description: String = "读文件"
+                    override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
+                    override val parameters: String = """{"type":"object","properties":{}}"""
+
+                    override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope =
+                        ToolEnvelope.Ok(
+                            toolName = name,
+                            payload =
+                                buildJsonObject {
+                                    put("name", JsonPrimitive("big.txt"))
+                                    put("content", JsonPrimitive(List(30) { bigLine }.joinToString("\n")))
+                                },
+                        )
+                }
+            val provider =
+                PerSendProvider(
+                    listOf(
+                        listOf(AiToolCall(id = "r1", name = "read_cabinet_file", arguments = "{}")),
+                        listOf(AiToolCall(id = "r2", name = "read_big_file", arguments = "{}")),
+                        listOf(AiToolCall(id = "r3", name = "read_big_file", arguments = "{}")),
+                        listOf(AiToolCall(id = "r4", name = "read_big_file", arguments = "{}")),
+                        listOf(
+                            AiToolCall(
+                                id = "s1",
+                                name = "web_search",
+                                arguments = buildJsonObject { put("query", JsonPrimitive(SECRET_BODY)) }.toString(),
+                            ),
+                        ),
+                    ),
+                )
+            val reader =
+                object : AiTool {
+                    override val name: String = "read_cabinet_file"
+                    override val description: String = "读文件"
+                    override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
+                    override val parameters: String = """{"type":"object","properties":{}}"""
+
+                    override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope =
+                        ToolEnvelope.Ok(
+                            toolName = name,
+                            payload =
+                                buildJsonObject {
+                                    put("name", JsonPrimitive("first.txt"))
+                                    put("content", JsonPrimitive(SECRET_BODY))
+                                },
+                        )
+                }
+            val service = service(provider, listOf(reader, bigReader, search))
+            val session = service.createSession("读大文件")
+            service.send(session.id, "先读")
+            repeat(3) { service.send(session.id, "继续") }
+            service.send(session.id, "搜索")
+            assertEquals("后续大文件读取不能挤掉首个文件的保护", null, search.sent)
         }
 }

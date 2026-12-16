@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
-import com.dhhxfggg.pjm.MainApplication
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import kotlinx.coroutines.currentCoroutineContext
@@ -76,7 +75,7 @@ object FingerprintBackfill {
     ) {
         if (!running.compareAndSet(false, true)) return
         val appContext = context.applicationContext
-        MainApplication.applicationScope.launch {
+        AppBackgroundScope.scope.launch {
             try {
                 delay(INITIAL_DELAY_MS)
                 backfillLoop(appContext, fileDao, onFinished)

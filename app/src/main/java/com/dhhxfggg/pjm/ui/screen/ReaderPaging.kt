@@ -104,6 +104,7 @@ internal fun paginateRange(
     measureCacheKey: String,
     cachedBodyLines: IntArray?,
     isFullBook: Boolean,
+    isActive: () -> Boolean = { true },
 ): PaginatedLayout {
     if (range.isEmpty() || paragraphs.isEmpty()) {
         return PaginatedLayout(
@@ -144,6 +145,9 @@ internal fun paginateRange(
     val displayHeights = ArrayList<Float>(count)
 
     for (index in range) {
+        // 协程取消是协作式的：连续拖字号/行距会重启分页，旧任务必须尽快让出 CPU，
+        // 否则会在后台与新一轮排版并发抢核。每 16 段检查一次，开销可忽略。
+        if (((index - range.first) and 15) == 0 && !isActive()) break
         val text = paragraphs[index]
         val isHeading = index in headingIndices
         if (isHeading) {

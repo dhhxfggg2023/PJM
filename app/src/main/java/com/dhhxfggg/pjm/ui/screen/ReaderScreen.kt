@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.ui.screen
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.exponentialDecay
@@ -87,8 +88,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -297,6 +301,18 @@ fun ReaderScreen(
     }
 
     val currentBook = book
+    // 阅读器面板是层内页面栈：系统返回必须先关最上层的一个面板，
+    // 而不是直接 pop 整个阅读器路由（从聊天附件打开时会直接关闭全屏窗口）。
+    // 优先级与视觉叠放一致：搜索/目录最上，设置次之。
+    BackHandler(
+        enabled = (showSearch && currentBook != null) || (showToc && currentBook != null) || showSettings,
+    ) {
+        when {
+            showSearch && currentBook != null -> showSearch = false
+            showToc && currentBook != null -> showToc = false
+            showSettings -> showSettings = false
+        }
+    }
     val headingIndices = remember(currentBook) { currentBook?.let { detectHeadingIndices(it) }.orEmpty() }
 
     val baseBodyStyle =
@@ -486,8 +502,10 @@ fun ReaderScreen(
                     measureCacheKey = measureCacheKey,
                     cachedBodyLines = cachedLines,
                     isFullBook = phase1IsFull,
+                    isActive = { coroutineContext.isActive },
                 )
             }
+        currentCoroutineContext().ensureActive()
         layout = phase1Layout
         anchorRequest = null
         withFrameNanos { }
@@ -532,12 +550,15 @@ fun ReaderScreen(
                                     val estimator =
                                         ReaderLineEstimator(paint, measureWidth, lineCache, measureCacheKey, firstLineIndentPx)
                                     for (i in from until to) {
+                                        // 旧排版被新设置取消时，后台分片估算也必须尽快停下。
+                                        if (!currentCoroutineContext().isActive) return@async
                                         lines[i] = estimator.measure(paragraphs[i])
                                     }
                                 }
                             }
                         }.awaitAll()
                 }
+                currentCoroutineContext().ensureActive()
                 lineCache.store(measureCacheKey, lines)
                 lines
             }
@@ -564,9 +585,11 @@ fun ReaderScreen(
                     measureCacheKey = measureCacheKey,
                     cachedBodyLines = allLines,
                     isFullBook = true,
+                    isActive = { coroutineContext.isActive },
                 )
             }
 
+        currentCoroutineContext().ensureActive()
         val liveAnchor = (anchorRequest ?: currentParagraph).coerceIn(0, paragraphs.lastIndex.coerceAtLeast(0))
         layout = fullLayout
         anchorRequest = null

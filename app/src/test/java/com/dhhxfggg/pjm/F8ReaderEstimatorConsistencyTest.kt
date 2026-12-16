@@ -180,4 +180,41 @@ class F8ReaderEstimatorConsistencyTest {
         assertEquals("章节标题应被标记为 heading", true, layout.displayIsHeading.first())
         assertTrue("超长段切分后最后一小段应能与后面的短句同页，不该强制独占整页", layout.starts.last() < layout.displayParagraphs.size - 1)
     }
+
+    /** 旧分页任务收到取消后必须尽快让出 CPU：只排一小段前缀就停，不能把整本书量完。 */
+    @Test
+    fun cancelledPaginationStopsEarlyInsteadOfFinishingWholeBook() {
+        val paragraphs = List(4000) { "第${it}段足够长的中文正文，用来触发真实断行测量并让取消检查点被执行。" }
+        val cache = ReaderLineCache()
+        var checks = 0
+        val layout =
+            paginateRange(
+                paragraphs = paragraphs,
+                range = paragraphs.indices,
+                headingIndices = emptySet(),
+                measureWidth = 320,
+                pageHeight = 640f,
+                bodyTypeface = Typeface.SERIF,
+                bodySizePx = 28f,
+                firstLineIndentPx = 0,
+                oneLineHeight = 32,
+                lineStepPx = 48,
+                paragraphGapPx = 8f,
+                headingSizePx = 36f,
+                headingOneLineHeight = 42,
+                headingLineStepPx = 50,
+                headingExtraPadPx = 20f,
+                lineCache = cache,
+                measureCacheKey = "cancel_check",
+                cachedBodyLines = null,
+                isFullBook = true,
+                isActive = {
+                    checks++
+                    // 第一次检查放行；之后取消。
+                    checks <= 1
+                },
+            )
+        assertTrue("取消后必须提前停止，不能排完全书", layout.displayParagraphs.size < paragraphs.size)
+        assertTrue("取消后仍应产出已排出的前缀而不是空布局", layout.displayParagraphs.isNotEmpty())
+    }
 }
