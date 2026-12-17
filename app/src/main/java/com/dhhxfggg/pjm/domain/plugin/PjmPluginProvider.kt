@@ -158,6 +158,51 @@ class PjmPluginProvider(
         }
     }
 
+    /** 账号池：列出插件已登录的全部账号与当前生效账号 */
+    suspend fun accounts(): Pair<List<PjmPluginWireCodec.PluginAccount>?, String?> =
+        withContext(Dispatchers.IO) {
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_AUTH_ACCOUNTS, "{}")
+                } catch (e: Exception) {
+                    return@withContext null to (e.message ?: e.javaClass.simpleName)
+                }
+            PjmPluginWireCodec.decodeAccounts(raw)
+        }
+
+    /** 账号池：切换当前生效账号（token 变化后由调用方刷新模型） */
+    suspend fun selectAccount(id: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            val args = buildJsonObject { put("id", JsonPrimitive(id)) }.toString()
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_AUTH_SELECT, args)
+                } catch (e: Exception) {
+                    return@withContext false to (e.message ?: e.javaClass.simpleName)
+                }
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+            val error = if (ok) "" else (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            ok to error
+        }
+
+    /** 账号池：移除一个账号；空 id 或失败都返回 false + 原因 */
+    suspend fun removeAccount(id: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            if (id.isBlank()) return@withContext false to "账号 id 不能为空"
+            val args = buildJsonObject { put("id", JsonPrimitive(id)) }.toString()
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_AUTH_REMOVE, args)
+                } catch (e: Exception) {
+                    return@withContext false to (e.message ?: e.javaClass.simpleName)
+                }
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+            val error = if (ok) "" else (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            ok to error
+        }
+
     /** 拉取模型目录 */
     suspend fun fetchModels(): Pair<List<com.dhhxfggg.pjm.domain.ai.AiModelEntry>?, String?> =
         withContext(Dispatchers.IO) {

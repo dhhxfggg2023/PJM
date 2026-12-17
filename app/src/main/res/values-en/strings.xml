@@ -1166,6 +1166,11 @@
     <string name="ai_plugin_login">Sign in to plugin account</string>
     <string name="ai_plugin_logout">Sign out</string>
     <string name="ai_plugin_refresh_models">Refresh model list</string>
+    <string name="ai_plugin_accounts_title">Accounts</string>
+    <string name="ai_plugin_account_remove">Remove</string>
+    <string name="ai_plugin_account_switch">Switch</string>
+    <string name="ai_plugin_accounts_hint">Multiple accounts supported; tap to switch the active one</string>
+    <string name="ai_plugin_account_current">Current</string>
     <string name="pjm_plugin_section_title">Model service plugins</string>
     <string name="pjm_plugin_section_desc">Import general plugin packages (.pjmplugin) to add chat model services provided by plugins. Plugins live only in the app\'s private storage and can be disabled or uninstalled at any time.</string>
     <string name="pjm_plugin_import">Import plugin package</string>

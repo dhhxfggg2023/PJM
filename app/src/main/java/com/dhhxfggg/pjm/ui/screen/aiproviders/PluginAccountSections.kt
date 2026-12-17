@@ -47,6 +47,10 @@ internal fun PluginAccountSection(
     onCancelLogin: () -> Unit,
     onLogout: () -> Unit,
     onRefreshModels: () -> Unit,
+    accounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
+    activeId: String? = null,
+    onSelectAccount: (String) -> Unit = {},
+    onRemoveAccount: (String) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -138,6 +142,13 @@ internal fun PluginAccountSection(
                     onClick = { openBrowser(info.verificationUriComplete) },
                 )
             }
+            // 账号池：插件提供多个账号时列出，点击非当前账号即切换
+            PluginAccountList(
+                accounts = accounts,
+                activeId = activeId,
+                onSelectAccount = onSelectAccount,
+                onRemoveAccount = onRemoveAccount,
+            )
             Spacer(Modifier.height(PjmSpacing.Normal))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when {

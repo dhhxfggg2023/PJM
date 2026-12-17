@@ -144,6 +144,15 @@ object PjmPluginProtocol {
     const val PLUGIN_AUTH_BEGIN = "auth.begin"
     const val PLUGIN_AUTH_POLL = "auth.poll"
     const val PLUGIN_AUTH_LOGOUT = "auth.logout"
+
+    /** 账号池：列出已登录账号及当前生效账号 */
+    const val PLUGIN_AUTH_ACCOUNTS = "auth.accounts"
+
+    /** 账号池：切换当前生效账号 */
+    const val PLUGIN_AUTH_SELECT = "auth.select"
+
+    /** 账号池：移除一个账号 */
+    const val PLUGIN_AUTH_REMOVE = "auth.remove"
     const val PLUGIN_MODELS_FETCH = "models.fetch"
     const val PLUGIN_CHAT = "chat.stream"
     const val PLUGIN_TEST = "chat.test"

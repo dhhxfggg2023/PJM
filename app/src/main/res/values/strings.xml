@@ -1177,6 +1177,11 @@
     <string name="ai_plugin_login">登录插件账号</string>
     <string name="ai_plugin_logout">退出登录</string>
     <string name="ai_plugin_refresh_models">刷新模型列表</string>
+    <string name="ai_plugin_accounts_title">账号池</string>
+    <string name="ai_plugin_account_remove">移除</string>
+    <string name="ai_plugin_account_switch">切换</string>
+    <string name="ai_plugin_accounts_hint">可登录多个账号，点击切换当前使用的账号</string>
+    <string name="ai_plugin_account_current">当前</string>
     <string name="pjm_plugin_section_title">模型服务插件</string>
     <string name="pjm_plugin_section_desc">导入通用插件包（.pjmplugin），可为 PJM 增加由插件提供的聊天模型服务。插件只放在本机应用私有目录，可随时停用或卸载。</string>
     <string name="pjm_plugin_import">导入插件包</string>

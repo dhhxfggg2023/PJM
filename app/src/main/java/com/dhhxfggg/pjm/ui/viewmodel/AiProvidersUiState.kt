@@ -30,6 +30,10 @@ data class AiProvidersUiState(
     val loaded: Boolean = false,
     /** 插件档案的登录状态 */
     val pluginAuth: PjmPluginWireCodec.AuthStatus = PjmPluginWireCodec.AuthStatus(false, null, null),
+    /** 插件账号池；null 列表表示读取失败（错误原因见 pluginAccountError） */
+    val pluginAccounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
+    val pluginActiveId: String? = null,
+    val pluginAccountError: String? = null,
     /** 正在等待用户授权的设备码信息；null = 没有进行中的登录 */
     val pendingDeviceAuth: PjmPluginWireCodec.DeviceAuth? = null,
 ) {

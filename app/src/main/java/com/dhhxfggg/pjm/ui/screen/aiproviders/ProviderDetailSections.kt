@@ -101,6 +101,10 @@ internal fun ProviderDetailPage(
     onPluginCancelLogin: () -> Unit = {},
     onPluginLogout: () -> Unit = {},
     onPluginRefreshModels: () -> Unit = {},
+    pluginAccounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
+    pluginActiveId: String? = null,
+    onSelectPluginAccount: (String) -> Unit = {},
+    onRemovePluginAccount: (String) -> Unit = {},
 ) {
     var showKeyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -132,6 +136,10 @@ internal fun ProviderDetailPage(
                 onCancelLogin = onPluginCancelLogin,
                 onLogout = onPluginLogout,
                 onRefreshModels = onPluginRefreshModels,
+                accounts = pluginAccounts,
+                activeId = pluginActiveId,
+                onSelectAccount = onSelectPluginAccount,
+                onRemoveAccount = onRemovePluginAccount,
             )
         }
         ModelsSection(

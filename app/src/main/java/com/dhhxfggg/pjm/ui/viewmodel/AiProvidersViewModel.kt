@@ -479,7 +479,7 @@ class AiProvidersViewModel
         }
 
         // ---- 插件档案的登录：委托给 PluginProviderAuth ----
-        private val pluginAuth by lazy {
+        internal val pluginAuth by lazy {
             PluginProviderAuth(viewModelScope, providerStore, pluginManager, _state) { id -> providerStore.load().firstOrNull { it.id == id }?.let { detectModels(it, applyToStore = true) } }
         }
 

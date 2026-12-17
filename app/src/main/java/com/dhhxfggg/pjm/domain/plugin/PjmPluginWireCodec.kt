@@ -176,6 +176,37 @@ object PjmPluginWireCodec {
         )
     }
 
+    /** 插件账号池里的一条账号记录（由插件持有凭据，宿主只拿展示信息） */
+    data class PluginAccount(
+        val id: String,
+        val label: String,
+        val active: Boolean,
+    )
+
+    /**
+     * 插件 `auth.accounts` 的返回：账号列表 + 当前生效账号 id。
+     * 坏 JSON / ok=false 一律返回 (null, null)，让界面按空列表提示错误，不把异常抛进调用方。
+     */
+    fun decodeAccounts(raw: String): Pair<List<PluginAccount>?, String?> {
+        val obj =
+            runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null to null
+        val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
+        if (!ok) return null to null
+        val accounts =
+            (obj["accounts"] as? JsonArray)
+                ?.mapNotNull { element ->
+                    val item = element as? JsonObject ?: return@mapNotNull null
+                    val id = item["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    PluginAccount(
+                        id = id,
+                        label = item["label"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: id,
+                        active = item["active"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    )
+                }.orEmpty()
+        val activeId = obj["activeId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        return accounts to activeId
+    }
+
     /** 插件 `auth.begin` 的返回：设备码展示信息 */
     data class DeviceAuth(
         val userCode: String,

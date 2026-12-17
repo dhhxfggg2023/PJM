@@ -28,6 +28,8 @@ import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiProvidersViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.removePluginAccount
+import com.dhhxfggg.pjm.ui.viewmodel.selectPluginAccount
 
 /**
  * 模型服务页的**层内导航状态**，由设置页持有。
@@ -137,11 +139,15 @@ internal fun AiProvidersScreen(
             balanceLoading = state.balanceLoadingFor == detail.id,
             onRefreshBalance = { viewModel.refreshBalance(detail) },
             pluginAuth = if (detail.isPluginProfile) state.pluginAuth else null,
-            pendingDeviceAuth = state.pendingDeviceAuth,
+            pendingDeviceAuth = if (detail.isPluginProfile) state.pendingDeviceAuth else null,
             onPluginLogin = { viewModel.beginPluginLogin(detail.id) },
             onPluginCancelLogin = { viewModel.cancelPluginLogin() },
             onPluginLogout = { viewModel.logoutPlugin(detail.id) },
             onPluginRefreshModels = { viewModel.detectModels(detail) },
+            pluginAccounts = if (detail.isPluginProfile) state.pluginAccounts else emptyList(),
+            pluginActiveId = state.pluginActiveId,
+            onSelectPluginAccount = { viewModel.selectPluginAccount(detail.id, it) },
+            onRemovePluginAccount = { viewModel.removePluginAccount(detail.id, it) },
         )
     } else {
         ProviderListPage(
