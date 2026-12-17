@@ -16,6 +16,8 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderTester
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.isChatModelId
+import com.dhhxfggg.pjm.domain.plugin.ModelRefresh
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -54,9 +56,10 @@ class AiProvidersViewModel
         private val modelCatalog: AiModelCatalog,
         private val tester: AiProviderTester,
         private val balanceQuery: AiBalanceQuery,
+        private val pluginManager: PjmPluginManager,
     ) : ViewModel() {
-        private val _state = MutableStateFlow(UiState())
-        val state: StateFlow<UiState> = _state.asStateFlow()
+        private val _state = MutableStateFlow(AiProvidersUiState())
+        val state: StateFlow<AiProvidersUiState> = _state.asStateFlow()
 
         init {
             refresh()
@@ -75,7 +78,7 @@ class AiProvidersViewModel
             val hasKeyOf =
                 withContext(Dispatchers.IO) {
                     profiles.associate { profile ->
-                        profile.id to AiCredentialStore.hasKeyForProfile(context.applicationContext, profile.id)
+                        profile.id to if (profile.isPluginProfile) false else AiCredentialStore.hasKeyForProfile(context.applicationContext, profile.id)
                     }
                 }
             _state.update {
@@ -176,6 +179,17 @@ class AiProvidersViewModel
             applyToStore: Boolean,
         ) {
             _state.update { it.copy(detectingFor = profile.id, detectFailure = null) }
+            if (profile.isPluginProfile) {
+                val outcome = pluginManager.refreshModels(profile.id)
+                _state.update {
+                    it.copy(
+                        detectingFor = null,
+                        detectFailure = (outcome as? ModelRefresh.Failed)?.let { ModelFetchResult.Unreachable(it.reason) },
+                    )
+                }
+                if (applyToStore) refresh()
+                return
+            }
             val apiKey = AiCredentialStore.loadForProfile(context.applicationContext, profile.id)
             val result = modelCatalog.fetch(profile.baseUrl, apiKey)
             val fetched = (result as? ModelFetchResult.Success)?.models.orEmpty()
@@ -438,6 +452,16 @@ class AiProvidersViewModel
         fun testConnection(profile: AiProviderProfile) {
             viewModelScope.launch {
                 _state.update { it.copy(testingId = profile.id, testResult = null) }
+                if (profile.isPluginProfile) {
+                    val outcome = pluginManager.testConnection(profile.id)
+                    _state.update {
+                        it.copy(
+                            testingId = null,
+                            testResult = if (outcome.ok) AiProviderTester.TestResult.Success(outcome.detail) else AiProviderTester.TestResult.Failed(outcome.detail),
+                        )
+                    }
+                    return@launch
+                }
                 val apiKey = AiCredentialStore.loadForProfile(context.applicationContext, profile.id)
                 val result = tester.test(profile.baseUrl, profile.currentModelName, apiKey)
                 _state.update {
@@ -454,35 +478,18 @@ class AiProvidersViewModel
             _state.update { it.copy(testResult = null) }
         }
 
-        /** 界面状态 */
-        data class UiState(
-            /** 全部档案 */
-            val profiles: List<AiProviderProfile> = emptyList(),
-            /** 当前选中的档案 id */
-            val activeId: String? = null,
-            /** 每个档案是否已保存 Key */
-            val hasKeyOf: Map<String, Boolean> = emptyMap(),
-            /** 正在识别模型的档案 id */
-            val detectingFor: String? = null,
-            /** 最近一次识别的失败原因；null = 成功或还没识别过 */
-            val detectFailure: ModelFetchResult? = null,
-            /** 正在自检的档案 id */
-            val testingId: String? = null,
-            /** 自检结果 */
-            val testResult: AiProviderTester.TestResult? = null,
-            /** 各档案的余额查询结果；键是档案 id，null 值表示查过但拿不到 */
-            val balanceOf: Map<String, AiBalanceQuery.Balance> = emptyMap(),
-            /** 正在查余额的档案 id */
-            val balanceLoadingFor: String? = null,
-            /** 是否已读完 */
-            val loaded: Boolean = false,
-        ) {
-            /** 当前生效的档案 */
-            val activeProfile: AiProviderProfile? get() = profiles.firstOrNull { it.id == activeId }
-
-            /** 按 id 找档案 */
-            fun profileOf(id: String): AiProviderProfile? = profiles.firstOrNull { it.id == id }
+        // ---- 插件档案的登录：委托给 PluginProviderAuth ----
+        private val pluginAuth by lazy {
+            PluginProviderAuth(viewModelScope, providerStore, pluginManager, _state) { id -> providerStore.load().firstOrNull { it.id == id }?.let { detectModels(it, applyToStore = true) } }
         }
+
+        fun refreshPluginAuth(profileId: String) = pluginAuth.refresh(profileId)
+
+        fun beginPluginLogin(profileId: String) = pluginAuth.begin(profileId)
+
+        fun cancelPluginLogin() = pluginAuth.cancel()
+
+        fun logoutPlugin(profileId: String) = pluginAuth.logout(profileId)
 
         companion object {
             private const val TAG = "AiProvidersVM"

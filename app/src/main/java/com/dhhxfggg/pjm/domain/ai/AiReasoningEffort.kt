@@ -47,6 +47,22 @@ enum class AiReasoningEffort(
     /** 超 maximum（少数厂商支持） */
     ULTRA("ultra"),
 
+    /**
+     * 开启思考（不指定强度）。
+     *
+     * 只有声明了该档位的模型（如插件提供的可开关思考模型）才会出现；
+     * 内置的 OpenAI 兼容服务不应收到这个值 —— 它们的「不指定」是 null。
+     */
+    ON("on"),
+
+    /**
+     * 厂商自己的「默认档位」。
+     *
+     * 与「不指定」（null）不同：这是厂商明确列出的一个取值，需要原样下发。
+     * 同样只对声明了该档位的模型可选。
+     */
+    DEFAULT_TIER("default"),
+
     ;
 
     companion object {
@@ -56,6 +72,15 @@ enum class AiReasoningEffort(
          * 不传时服务端用自己的默认值 —— 那是最不会出错的选择。
          */
         val DEFAULT: AiReasoningEffort? = null
+
+        /**
+         * 内置 OpenAI 兼容服务可用的通用档位表。
+         *
+         * [ON] / [DEFAULT_TIER] 是厂商/插件方言：服务端没有声明时不能拿它们
+         * 当兜底选项，否则用户选一个就会给不认识它们的服务发出非法取值。
+         */
+        val genericEntries: List<AiReasoningEffort> =
+            listOf(NONE, LOW, MEDIUM, HIGH, XHIGH, MAX, ULTRA)
 
         /** 按 wire 值解析；认不出就返回 null（等价于「不传」） */
         fun fromWire(value: String?): AiReasoningEffort? {

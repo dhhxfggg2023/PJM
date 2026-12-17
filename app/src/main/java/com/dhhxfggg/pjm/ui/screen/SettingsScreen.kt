@@ -558,7 +558,7 @@ fun SettingsScreen(
                     SettingsPage.AiTasks -> AiTaskSettings()
                     SettingsPage.AiSearch -> AiSearchSettings()
                     SettingsPage.AiPermissions -> AiPermissionSettings()
-                    SettingsPage.Plugins -> PluginsSettings()
+                    SettingsPage.Plugins -> PluginsSettings(onOpenProviderProfile = openPluginProviderProfile(aiProvidersNav) { currentPage = SettingsPage.AiProviders })
                     SettingsPage.AiMemoryList -> AiMemoryListScreen()
                     SettingsPage.AiKnowledgeList -> AiKnowledgeListScreen()
                     SettingsPage.Maintenance ->

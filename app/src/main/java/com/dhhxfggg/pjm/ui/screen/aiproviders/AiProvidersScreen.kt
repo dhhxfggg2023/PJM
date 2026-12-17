@@ -105,6 +105,10 @@ internal fun AiProvidersScreen(
     }
 
     if (detail != null) {
+        // 插件档案：进入详情时查询登录状态；普通档案不走这里。
+        if (detail.isPluginProfile) {
+            LaunchedEffect(detail.id) { viewModel.refreshPluginAuth(detail.id) }
+        }
         ProviderDetailPage(
             profile = detail,
             isActive = detail.id == state.activeId,
@@ -132,6 +136,12 @@ internal fun AiProvidersScreen(
             balance = state.balanceOf[detail.id],
             balanceLoading = state.balanceLoadingFor == detail.id,
             onRefreshBalance = { viewModel.refreshBalance(detail) },
+            pluginAuth = if (detail.isPluginProfile) state.pluginAuth else null,
+            pendingDeviceAuth = state.pendingDeviceAuth,
+            onPluginLogin = { viewModel.beginPluginLogin(detail.id) },
+            onPluginCancelLogin = { viewModel.cancelPluginLogin() },
+            onPluginLogout = { viewModel.logoutPlugin(detail.id) },
+            onPluginRefreshModels = { viewModel.detectModels(detail) },
         )
     } else {
         ProviderListPage(

@@ -121,7 +121,7 @@ internal fun ReasoningDialog(
                 // 只列 supportedEfforts 时，官方接口的 /models 只回 {"id":...} ——
                 // 于是对话框里永远只有「不指定」一项，用户以为这功能坏了。
                 // 代价是选到不支持的档位可能 400，所以下面那段提示必须说清楚。
-                val efforts = model.supportedEfforts.ifEmpty { AiReasoningEffort.entries }
+                val efforts = model.supportedEfforts.ifEmpty { AiReasoningEffort.genericEntries }
                 items(efforts, key = { it.wire }) { effort ->
                     ReasoningOption(
                         label = effortLabel(effort),

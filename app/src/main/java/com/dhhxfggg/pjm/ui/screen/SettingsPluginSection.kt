@@ -16,6 +16,7 @@ import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginStore
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCredentialDialog
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.screen.aiproviders.GeneralPluginsSection
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
 
@@ -28,7 +29,7 @@ import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
  * 所以「可访问」「可使用凭据」直接列在卡片上，空的时候明说「不访问网络」。
  */
 @Composable
-internal fun PluginsSettings() {
+internal fun PluginsSettings(onOpenProviderProfile: (String) -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SandboxPluginStore(context) }
     val credentials = remember { SandboxCredentialStore(context) }
@@ -41,6 +42,8 @@ internal fun PluginsSettings() {
     val failedMessage = stringResource(R.string.sandbox_credential_failed)
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // 通用插件（模型服务插件）：导入 / 启停 / 卸载 / 进入模型服务。
+        GeneralPluginsSection(onOpenProviderProfile = onOpenProviderProfile)
         if (plugins.isEmpty()) {
             SettingsCategory(title = stringResource(R.string.settings_title_plugins)) {
                 Column(modifier = Modifier.padding(PjmSpacing.Large)) {

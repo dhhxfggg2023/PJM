@@ -1,0 +1,206 @@
+package com.dhhxfggg.pjm.ui.screen.aiproviders
+
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginInstaller
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmEmptyState
+import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.TonalActionButton
+import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
+import com.dhhxfggg.pjm.ui.screen.SettingsCategory
+import com.dhhxfggg.pjm.ui.screen.SettingsSwitch
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.rememberIconPack
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.launch
+
+/**
+ * 通用插件（模型服务插件）管理区。
+ *
+ * 与下方 QuickJS 沙箱插件列表并列显示在设置 → AI 助手 → 插件页：
+ * 沙箱插件是给 AI 用的工具脚本；这里是能提供聊天模型服务的通用插件包。
+ * 导入入口只接受 `.pjmplugin`（本质是 zip），由宿主校验 manifest、主机白名单与 DEX。
+ */
+@Composable
+internal fun GeneralPluginsSection(
+    onOpenProviderProfile: (String) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val manager = remember(context) { obtainManager(context) }
+    val scope = rememberCoroutineScope()
+    val iconPack = rememberIconPack()
+    var revision by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var pendingUninstall by remember { mutableStateOf<PjmPluginManifest?>(null) }
+    val installed = remember(revision) { manager.installed() }
+    val importFailed = stringResource(R.string.pjm_plugin_import_failed)
+    val importSuccess = stringResource(R.string.pjm_plugin_import_success)
+    val openFailed = stringResource(R.string.pjm_plugin_open_failed)
+
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            scope.launch {
+                busy = true
+                val result =
+                    try {
+                        context.contentResolver.openInputStream(uri)?.use { stream -> manager.install(stream) }
+                            ?: PjmPluginInstaller.Result.Failed("无法读取所选文件")
+                    } catch (e: Exception) {
+                        PjmPluginInstaller.Result.Failed(e.message ?: "无法读取所选文件")
+                    }
+                busy = false
+                revision++
+                when (result) {
+                    is PjmPluginInstaller.Result.Ok -> AppNoticeBus.success(title = "$importSuccess：${result.manifest.name}")
+                    is PjmPluginInstaller.Result.Failed -> AppNoticeBus.warning(title = "$importFailed：${result.reason}")
+                }
+            }
+        }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsCategory(title = stringResource(R.string.pjm_plugin_section_title)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Normal)) {
+                Text(
+                    text = stringResource(R.string.pjm_plugin_section_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(PjmSpacing.Small))
+                TonalActionButton(
+                    text = stringResource(R.string.pjm_plugin_import),
+                    icon = iconPack.actionImport,
+                    enabled = !busy,
+                    onClick = { picker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
+                )
+            }
+        }
+        if (installed.isEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(PjmSpacing.ScreenGutter)) {
+                PjmEmptyState(
+                    icon = iconPack.actionListPlus,
+                    title = stringResource(R.string.pjm_plugin_empty_title),
+                    description = stringResource(R.string.pjm_plugin_empty_desc),
+                )
+            }
+        } else {
+            installed.forEach { manifest ->
+                SettingsCategory(title = manifest.name + "  v" + manifest.version) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Normal)) {
+                        Text(
+                            text = manifest.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(PjmSpacing.Tight))
+                        Text(
+                            text = stringResource(R.string.pjm_plugin_hosts) + "：" + manifest.allowHosts.joinToString("、"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        manager.lastError(manifest.id)?.let { error ->
+                            Spacer(Modifier.height(PjmSpacing.Tight))
+                            Text(
+                                text = stringResource(R.string.pjm_plugin_load_error) + "：" + error,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.height(PjmSpacing.Small))
+                        SettingsSwitch(
+                            icon = iconPack.actionCheck,
+                            title = stringResource(R.string.pjm_plugin_enabled),
+                            checked = manager.isEnabled(manifest.id),
+                            onCheckedChange = { enabled ->
+                                scope.launch {
+                                    manager.setEnabled(manifest.id, enabled)
+                                    revision++
+                                }
+                            },
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (manifest.providesAiProvider) {
+                                TextActionButton(
+                                    text = stringResource(R.string.pjm_plugin_use_in_models),
+                                    onClick = {
+                                        scope.launch {
+                                            val profile = manager.ensureProfile(manifest.id)
+                                            if (profile != null) {
+                                                revision++
+                                                onOpenProviderProfile(profile.id)
+                                            } else {
+                                                AppNoticeBus.warning(title = openFailed)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                            TextActionButton(
+                                text = stringResource(R.string.pjm_plugin_uninstall),
+                                onClick = { pendingUninstall = manifest },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        SettingsBottomSpacer()
+    }
+
+    pendingUninstall?.let { manifest ->
+        PjmAeroDialog(
+            onDismissRequest = { pendingUninstall = null },
+            title = stringResource(R.string.pjm_plugin_uninstall),
+            confirmButton = {
+                TextActionButton(
+                    text = stringResource(R.string.pjm_plugin_uninstall),
+                    onClick = {
+                        pendingUninstall = null
+                        scope.launch {
+                            manager.uninstall(manifest.id)
+                            revision++
+                        }
+                    },
+                )
+            },
+            dismissButton = {
+                TextActionButton(text = stringResource(R.string.ai_cancel), onClick = { pendingUninstall = null })
+            },
+        ) {
+            Text(stringResource(R.string.pjm_plugin_uninstall_confirm, manifest.name))
+        }
+    }
+}
+
+private fun obtainManager(context: Context): PjmPluginManager {
+    val entry =
+        EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            com.dhhxfggg.pjm.ui.screen.SettingsAppEntryPoint::class.java,
+        )
+    return entry.pjmPluginManager()
+}

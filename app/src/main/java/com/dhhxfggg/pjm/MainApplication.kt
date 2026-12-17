@@ -31,6 +31,7 @@ import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityBootstrap
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
@@ -121,6 +122,9 @@ class MainApplication :
         fun aiProviderRegistry(): AiProviderRegistry
 
         fun remoteAiProvider(): RemoteAiProvider
+
+        /** 通用插件宿主：启动时发现并加载本机插件，把模型服务注册进提供方注册表 */
+        fun pjmPluginManager(): PjmPluginManager
 
         fun capabilityBootstrap(): CapabilityBootstrap
 
@@ -238,6 +242,10 @@ class MainApplication :
                 // 注册远端 AI 提供方：注册表是运行期选提供方的唯一入口，
                 // 界面（走 AiEngine）与聊天编排（走注册表）看到的是同一份判断。
                 entry.aiProviderRegistry().register(entry.remoteAiProvider())
+                // 通用插件宿主：发现并加载本机插件（没有插件时是空操作）；
+                // 单个插件坏了只记录在该插件名下，不影响内置服务与其它插件。
+                runCatching { entry.pjmPluginManager().loadAll() }
+                    .onFailure { e -> PjmLogger.w("MainApplication", "插件加载失败（不影响内置服务）: ${e.message}", e) }
                 // 能力包必须早于任何一次对话：聊天装配请求时会枚举能力清单。
                 val failed = entry.capabilityBootstrap().install()
                 if (failed.isNotEmpty()) {

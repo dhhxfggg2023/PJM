@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
 
 // 设置页的页面标识与单例入口。
 //
@@ -25,6 +26,8 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 @dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
 internal interface SettingsAppEntryPoint {
     fun aiProviderStore(): AiProviderStore
+
+    fun pjmPluginManager(): PjmPluginManager
 }
 
 internal enum class SettingsPage {

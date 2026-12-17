@@ -6,12 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiBalanceQuery
@@ -35,12 +32,11 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
-import com.dhhxfggg.pjm.ui.component.PjmIconButton
-import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
 import com.dhhxfggg.pjm.ui.screen.SettingsCategory
@@ -98,6 +94,13 @@ internal fun ProviderDetailPage(
     balanceLoading: Boolean = false,
     supportsBalance: Boolean = false,
     onRefreshBalance: () -> Unit = {},
+    /** 插件档案的登录状态；普通档案为 null */
+    pluginAuth: PjmPluginWireCodec.AuthStatus? = null,
+    pendingDeviceAuth: PjmPluginWireCodec.DeviceAuth? = null,
+    onPluginLogin: () -> Unit = {},
+    onPluginCancelLogin: () -> Unit = {},
+    onPluginLogout: () -> Unit = {},
+    onPluginRefreshModels: () -> Unit = {},
 ) {
     var showKeyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -120,6 +123,17 @@ internal fun ProviderDetailPage(
             onRename = onRename,
             onChangeBaseUrl = onChangeBaseUrl,
         )
+        if (profile.isPluginProfile) {
+            PluginAccountSection(
+                pluginName = profile.displayName,
+                auth = pluginAuth,
+                pending = pendingDeviceAuth,
+                onLogin = onPluginLogin,
+                onCancelLogin = onPluginCancelLogin,
+                onLogout = onPluginLogout,
+                onRefreshModels = onPluginRefreshModels,
+            )
+        }
         ModelsSection(
             profile = profile,
             isDetecting = isDetecting,
@@ -130,15 +144,17 @@ internal fun ProviderDetailPage(
             onAddManualModel = { showModelDialog = true },
             onReasoning = { showReasoningSheet = it },
         )
-        CredentialSection(
-            profile = profile,
-            hasKey = hasKey,
-            balance = balance,
-            balanceLoading = balanceLoading,
-            supportsBalance = supportsBalance,
-            onRefreshBalance = onRefreshBalance,
-            onEditKey = { showKeyDialog = true },
-        )
+        if (!profile.isPluginProfile) {
+            CredentialSection(
+                profile = profile,
+                hasKey = hasKey,
+                balance = balance,
+                balanceLoading = balanceLoading,
+                supportsBalance = supportsBalance,
+                onRefreshBalance = onRefreshBalance,
+                onEditKey = { showKeyDialog = true },
+            )
+        }
         ActionsSection(
             profile = profile,
             isActive = isActive,
@@ -223,59 +239,6 @@ internal fun ProviderDetailPage(
     }
 }
 
-/** 1. 基本信息：名字 + 地址 */
-@Composable
-private fun BasicSection(
-    profile: AiProviderProfile,
-    onRename: (String) -> Unit,
-    onChangeBaseUrl: (String) -> Unit,
-) {
-    val iconPack = rememberIconPack()
-    SettingsCategory(title = stringResource(R.string.ai_providers_section_basic)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro)) {
-            // 名字与地址都用**本地状态 + 手动提交**：
-            // 每敲一个字符就写一次 DataStore，输入法联想时会把光标顶掉。
-            var name by remember(profile.id, profile.name) { mutableStateOf(profile.name) }
-            var baseUrl by remember(profile.id, profile.baseUrl) { mutableStateOf(profile.baseUrl) }
-            PjmTextField(
-                value = name,
-                onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = stringResource(R.string.ai_providers_label_name),
-                singleLine = true,
-                trailingIcon = {
-                    if (name != profile.name) {
-                        PjmIconButton(
-                            icon = iconPack.actionCheck,
-                            contentDescription = stringResource(R.string.action_save),
-                            onClick = { onRename(name.trim()) },
-                        )
-                    }
-                },
-            )
-            Spacer(Modifier.height(PjmSpacing.Compact))
-            PjmTextField(
-                value = baseUrl,
-                onValueChange = { baseUrl = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = stringResource(R.string.ai_label_base_url),
-                supportingText = stringResource(R.string.ai_desc_base_url),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                trailingIcon = {
-                    if (baseUrl.trim() != profile.baseUrl) {
-                        PjmIconButton(
-                            icon = iconPack.actionCheck,
-                            contentDescription = stringResource(R.string.action_save),
-                            onClick = { onChangeBaseUrl(baseUrl) },
-                        )
-                    }
-                },
-            )
-        }
-    }
-}
-
 /**
  * 2. 模型区：自动识别出来的列表。
  *
@@ -314,7 +277,8 @@ private fun ModelsSection(
     // 需要 Key 的服务在没有 Key 的情况下不可能拉到模型 —— 这是一个持久事实，
     // 比「本次会话里识别失败过」可靠（后者切页面就忘了）。
     // 不需要 Key 的服务（本机 Ollama / LM Studio）不适用这条。
-    val requiresKey = AiProviderPresets.byId(profile.presetId)?.requiresApiKey ?: true
+    // 插件档案没有 API Key：登录由插件账号区负责，模型目录也由插件自己拉取。
+    val requiresKey = if (profile.isPluginProfile) false else (AiProviderPresets.byId(profile.presetId)?.requiresApiKey ?: true)
     val modelsVerified = hasKey || !requiresKey
     val waitingForKey = requiresKey && !hasKey && !isDetecting
 
@@ -378,7 +342,7 @@ private fun ModelsSection(
                             ),
                         icon = iconPack.actionListPlus,
                         onClick = onDetect,
-                        enabled = profile.baseUrl.isNotBlank() && !waitingForKey,
+                        enabled = (profile.isPluginProfile || profile.baseUrl.isNotBlank()) && !waitingForKey,
                     )
                 }
             }

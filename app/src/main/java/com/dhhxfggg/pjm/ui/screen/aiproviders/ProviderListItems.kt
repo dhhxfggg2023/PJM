@@ -62,7 +62,9 @@ internal fun ProviderCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val iconPack = rememberIconPack()
-    val needsKey = AiProviderPresets.byId(profile.presetId)?.requiresApiKey ?: true
+    // 插件档案没有 baseUrl / API Key：登录由插件自己的设备码流程负责，
+    // 不能按内置预设的「缺 Key」口径提示（会显示成「未配置服务地址」「未保存 Key」）。
+    val needsKey = if (profile.isPluginProfile) false else (AiProviderPresets.byId(profile.presetId)?.requiresApiKey ?: true)
     val alpha = if (profile.enabled) 1f else 0.55f
 
     Card(
@@ -135,6 +137,15 @@ internal fun ProviderCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (profile.isPluginProfile) {
+                    Text(
+                        text = stringResource(R.string.ai_plugin_profile_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.62f * alpha),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 rowWarning(profile, needsKey, hasKey)?.let {
                     Spacer(Modifier.height(PjmSpacing.Hair))
                     Text(text = it, style = MaterialTheme.typography.labelSmall, color = scheme.error)
@@ -431,5 +442,7 @@ internal fun effortLabel(effort: AiReasoningEffort): String =
             AiReasoningEffort.XHIGH -> R.string.ai_reasoning_xhigh
             AiReasoningEffort.MAX -> R.string.ai_reasoning_max
             AiReasoningEffort.ULTRA -> R.string.ai_reasoning_ultra
+            AiReasoningEffort.ON -> R.string.ai_reasoning_on
+            AiReasoningEffort.DEFAULT_TIER -> R.string.ai_reasoning_default
         },
     )

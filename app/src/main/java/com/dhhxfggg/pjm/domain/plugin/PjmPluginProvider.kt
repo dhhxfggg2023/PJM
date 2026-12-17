@@ -1,0 +1,228 @@
+package com.dhhxfggg.pjm.domain.plugin
+
+import com.dhhxfggg.pjm.domain.ai.AiAvailability
+import com.dhhxfggg.pjm.domain.ai.AiCapabilities
+import com.dhhxfggg.pjm.domain.ai.AiProvider
+import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
+import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
+import com.dhhxfggg.pjm.domain.ai.AiRequest
+import com.dhhxfggg.pjm.domain.ai.AiResult
+import com.dhhxfggg.pjm.domain.ai.AiToolCall
+import com.dhhxfggg.pjm.domain.util.PjmLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * 把通用插件桥接成宿主 [AiProvider]。
+ *
+ * 它只认协议方法名（`auth.status` / `models.fetch` / `chat.stream` / `chat.test`），
+ * 不认任何具体厂商：换一个插件包，只要实现同一份协议就能接入。
+ *
+ * @property pluginId 插件 id（来自 manifest）
+ * @property displayName 插件显示名
+ * @property instance 已加载的插件实例（[PjmPlugin.call]）
+ * @property host 宿主上下文（HTTP / 私有存储 / 日志）
+ * @property profileLookup 按档案 id 取当前档案（决定模型与思考档位）
+ */
+class PjmPluginProvider(
+    val pluginId: String,
+    val displayName: String,
+    private val instance: PjmPlugin,
+    private val host: PjmPluginHost,
+    private val profileLookup: suspend () -> AiProviderProfile?,
+) : AiProvider {
+    override val id: String = AiProviderRegistry.PLUGIN_PROVIDER_PREFIX + pluginId
+
+    /** 解析当前生效的插件档案（只认属于本插件的档案） */
+    private suspend fun activeProfile(): AiProviderProfile? = profileLookup()?.takeIf { it.pluginId == pluginId }
+
+    override suspend fun capabilities(): AiCapabilities =
+        withContext(Dispatchers.IO) {
+            val profile =
+                activeProfile()
+                    ?: return@withContext AiCapabilities(reason = "尚未启用这个插件的模型服务")
+            if (profile.currentModelName.isBlank()) {
+                return@withContext AiCapabilities(reason = "尚未为这个插件选择模型")
+            }
+            val status =
+                try {
+                    PjmPluginWireCodec.decodeAuthStatus(callPlugin(PjmPluginProtocol.PLUGIN_AUTH_STATUS, "{}"))
+                } catch (e: Exception) {
+                    return@withContext AiCapabilities(reason = "插件状态读取失败：${e.message ?: e.javaClass.simpleName}")
+                }
+            if (status.error != null) {
+                return@withContext AiCapabilities(reason = status.error)
+            }
+            if (!status.loggedIn) {
+                return@withContext AiCapabilities(reason = "插件尚未登录")
+            }
+            AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
+        }
+
+    override suspend fun generate(
+        request: AiRequest,
+        toolsJson: String?,
+    ): AiResult =
+        withContext(Dispatchers.IO) {
+            val profile = activeProfile() ?: return@withContext AiResult.Unavailable("尚未启用这个插件的模型服务")
+            val args = PjmPluginWireCodec.encodeChatArgs(profile.currentModelName, profile.currentModel?.reasoningEffort, request, toolsJson)
+            try {
+                PjmPluginWireCodec.decodeChatResult(callPlugin(PjmPluginProtocol.PLUGIN_CHAT, args), id)
+            } catch (e: Exception) {
+                AiResult.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+
+    override suspend fun generateStreaming(
+        request: AiRequest,
+        onDelta: (String) -> Unit,
+        toolsJson: String?,
+    ): AiResult =
+        withContext(Dispatchers.IO) {
+            val profile = activeProfile() ?: return@withContext AiResult.Unavailable("尚未启用这个插件的模型服务")
+            val args = PjmPluginWireCodec.encodeChatArgs(profile.currentModelName, profile.currentModel?.reasoningEffort, request, toolsJson)
+            val sink = AtomicReference<(String) -> Unit>(onDelta)
+            // 流式返回的 toolCalls 可能没带 arguments（插件只在 emit 里发增量分片）：
+            // 这里把分片按 id 拼起来，最终结果缺少 arguments 时用它补齐。
+            val argumentDeltas = java.util.concurrent.ConcurrentHashMap<String, StringBuilder>()
+            host.beginStream { eventJson ->
+                val forward = sink.get() ?: return@beginStream
+                val obj = runCatching { Json.parseToJsonElement(eventJson) as? JsonObject }.getOrNull() ?: return@beginStream
+                when (obj["type"]?.let { (it as? JsonPrimitive)?.contentOrNull }) {
+                    "text" -> {
+                        val text = obj["text"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                        if (text.isNotEmpty()) forward(text)
+                    }
+                    "tool_delta" -> {
+                        val callId = obj["id"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                        val delta = obj["argumentsDelta"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                        if (callId.isNotEmpty() && delta.isNotEmpty()) {
+                            argumentDeltas.computeIfAbsent(callId) { StringBuilder() }.append(delta)
+                        }
+                    }
+                    "reasoning" -> Unit
+                    else -> Unit
+                }
+            }
+            try {
+                fillArguments(PjmPluginWireCodec.decodeChatResult(callPlugin(PjmPluginProtocol.PLUGIN_CHAT, args), id), argumentDeltas)
+            } catch (e: Exception) {
+                AiResult.Failed(e.message ?: e.javaClass.simpleName)
+            } finally {
+                // 先撤掉转发再结束流：结束瞬间迟到的回调不会漏进上一轮。
+                sink.set(null)
+                host.endStream()
+            }
+        }
+
+    /** 取一次登录状态（给设置页用） */
+    suspend fun authStatus(): PjmPluginWireCodec.AuthStatus =
+        withContext(Dispatchers.IO) {
+            PjmPluginWireCodec.decodeAuthStatus(callPlugin(PjmPluginProtocol.PLUGIN_AUTH_STATUS, "{}"))
+        }
+
+    /** 申请设备码（给设置页展示与轮询） */
+    suspend fun beginDeviceAuth(): Pair<PjmPluginWireCodec.DeviceAuth?, String?> =
+        withContext(Dispatchers.IO) {
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_AUTH_BEGIN, "{}")
+                } catch (e: Exception) {
+                    return@withContext null to (e.message ?: e.javaClass.simpleName)
+                }
+            PjmPluginWireCodec.decodeDeviceAuth(raw)
+        }
+
+    /** 轮询一次令牌 */
+    suspend fun pollDeviceAuth(): PjmPluginWireCodec.PollResult =
+        withContext(Dispatchers.IO) {
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_AUTH_POLL, "{}")
+                } catch (e: Exception) {
+                    return@withContext PjmPluginWireCodec.PollResult("error", e.message ?: e.javaClass.simpleName)
+                }
+            PjmPluginWireCodec.decodePoll(raw)
+        }
+
+    /** 退出登录（清掉插件私有存储里的凭据） */
+    suspend fun logout() {
+        withContext(Dispatchers.IO) {
+            runCatching { callPlugin(PjmPluginProtocol.PLUGIN_AUTH_LOGOUT, "{}") }
+        }
+    }
+
+    /** 拉取模型目录 */
+    suspend fun fetchModels(): Pair<List<com.dhhxfggg.pjm.domain.ai.AiModelEntry>?, String?> =
+        withContext(Dispatchers.IO) {
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_MODELS_FETCH, "{}")
+                } catch (e: Exception) {
+                    return@withContext null to (e.message ?: e.javaClass.simpleName)
+                }
+            PjmPluginWireCodec.decodeModels(raw)
+        }
+
+    /** 连通性自检 */
+    suspend fun test(
+        model: String,
+        effort: String?,
+    ): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            val args =
+                buildJsonObject {
+                    put("model", JsonPrimitive(model))
+                    effort?.let { put("effort", JsonPrimitive(it)) }
+                }.toString()
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_TEST, args)
+                } catch (e: Exception) {
+                    return@withContext false to (e.message ?: e.javaClass.simpleName)
+                }
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+            val detail = (obj?.get(if (ok) "reply" else "error") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            ok to detail
+        }
+
+    private fun callPlugin(
+        method: String,
+        argsJson: String,
+    ): String {
+        val result = instance.call(method, argsJson)
+        return result.ifBlank { throw IllegalStateException("插件返回了空结果") }
+    }
+
+    private fun fillArguments(
+        result: AiResult,
+        deltas: Map<String, StringBuilder>,
+    ): AiResult {
+        if (result !is AiResult.Success || result.toolCalls.isEmpty() || deltas.isEmpty()) return result
+        val filled =
+            result.toolCalls.map { call ->
+                if (call.arguments.isBlank()) {
+                    val streamed = deltas[call.id]?.toString()
+                    if (streamed.isNullOrBlank()) call else AiToolCall(call.id, call.name, streamed)
+                } else {
+                    call
+                }
+            }
+        return result.copy(toolCalls = filled)
+    }
+
+    fun closeQuietly() {
+        runCatching { instance.close() }.onFailure { PjmLogger.w(TAG, "插件关闭失败：${it.message}") }
+    }
+
+    private companion object {
+        const val TAG = "PjmPluginProvider"
+    }
+}

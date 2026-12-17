@@ -69,3 +69,22 @@
 
 # [Android System / Support]
 -keep class androidx.core.content.FileProvider { *; }
+
+# [PJM Generic Plugin Host] 动态插件（DEX，经 DexClassLoader 加载）只认这里的字符串/JSON 边界。
+# 插件按源码类名实现 PjmPluginEntry / PjmPlugin / PjmPluginContext / PjmStreamSink，
+# 并通过反射调用入口类的 public static create(PjmPluginContext)。
+# 接口与方法名一旦被 R8 改名，release 版插件加载会直接 NoClassDefFoundError / NoSuchMethodException。
+-keep interface com.dhhxfggg.pjm.domain.plugin.PjmPluginEntry { *; }
+-keep interface com.dhhxfggg.pjm.domain.plugin.PjmPlugin { *; }
+-keep interface com.dhhxfggg.pjm.domain.plugin.PjmPluginContext { *; }
+-keep interface com.dhhxfggg.pjm.domain.plugin.PjmStreamSink { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginEntry { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmPlugin { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginContext { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmStreamSink { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginHost { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginLoader { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginProtocol { *; }
+# PjmPluginHost 实现了 PjmPluginContext；调用方（插件）只通过接口引用它，
+# 但 R8 可能因只见到接口而裁掉具体实现的方法体，所以整类保留。
+-keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginHost { *; }

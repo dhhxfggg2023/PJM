@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,6 +55,23 @@ class AiProviderRegistry
     constructor() {
         private val providers = java.util.concurrent.CopyOnWriteArrayList<AiProvider>()
 
+        /**
+         * 当前活动档案的来源；null = 未绑定（单测/纯注册表用法，保持「第一个可用即选中」）。
+         *
+         * 真实 App 由插件管理器在启动时绑定到 [AiProviderStore.loadActive]。
+         */
+        private val profileRoute = AtomicReference<(suspend () -> AiProviderProfile?)?>(null)
+
+        /**
+         * 绑定「当前活动档案」来源，使 [select] 按档案路由而不是「第一个可用即选中」。
+         *
+         * 同时注册内置远端提供方与多个插件提供方时，只有按活动档案的 presetId 选，
+         * 才不会因为注册顺序让别的提供方抢走请求。
+         */
+        fun bindProfileRoute(source: suspend () -> AiProviderProfile?) {
+            profileRoute.set(source)
+        }
+
         /** 注册一个提供方；同 id 的先移除再添加，避免注册两次就调用两次 */
         fun register(provider: AiProvider) {
             providers.removeAll { it.id == provider.id }
@@ -89,6 +107,59 @@ class AiProviderRegistry
                     capabilities = AiCapabilities(reason = "未注册任何 AI 提供方"),
                 )
             }
+            val route = profileRoute.get()
+            if (route != null) {
+                val active =
+                    try {
+                        route.invoke()
+                    } catch (e: Throwable) {
+                        null
+                    }
+                if (active == null) {
+                    // 没有生效档案：只报原因，不擅自选一个插件或远端顶上。
+                    var reason: String? = null
+                    for (provider in list) {
+                        val caps =
+                            try {
+                                provider.capabilities()
+                            } catch (e: Throwable) {
+                                null
+                            }
+                        if (caps != null && !caps.isAvailable) {
+                            reason = caps.reason
+                            break
+                        }
+                    }
+                    return Selection(provider = null, capabilities = AiCapabilities(reason = reason ?: "尚未配置 AI 服务"))
+                }
+                val targetId =
+                    if (active.isPluginProfile) {
+                        PLUGIN_PROVIDER_PREFIX + active.pluginId
+                    } else {
+                        RemoteAiProvider.ID
+                    }
+                val target =
+                    list.firstOrNull { it.id == targetId }
+                        ?: return Selection(
+                            provider = null,
+                            capabilities =
+                                AiCapabilities(
+                                    reason =
+                                        if (active.isPluginProfile) {
+                                            "插件未启用或已卸载"
+                                        } else {
+                                            "AI 提供方尚未就绪"
+                                        },
+                                ),
+                        )
+                val caps =
+                    try {
+                        target.capabilities()
+                    } catch (e: Throwable) {
+                        return Selection(provider = null, capabilities = AiCapabilities(reason = "AI 提供方状态读取失败"))
+                    }
+                return Selection(provider = if (caps.isAvailable) target else null, capabilities = caps)
+            }
             var firstReason: String? = null
             for (provider in list) {
                 val caps = runCatching { provider.capabilities() }.getOrNull() ?: continue
@@ -106,4 +177,9 @@ class AiProviderRegistry
             val provider: AiProvider?,
             val capabilities: AiCapabilities,
         )
+
+        companion object {
+            /** 插件提供方在注册表里的 id 前缀；后接插件 id */
+            const val PLUGIN_PROVIDER_PREFIX = "plugin:"
+        }
     }

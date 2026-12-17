@@ -171,11 +171,35 @@ data class AiProviderProfile(
     /** 是否有地址（能去拉模型列表） */
     val hasBaseUrl: Boolean get() = baseUrl.isNotBlank()
 
-    /** 是否配置完整 —— 缺地址或没选模型就不能用 */
-    val isComplete: Boolean get() = hasBaseUrl && currentModelName.isNotBlank()
+    /**
+     * 这份档案由哪个宿主插件提供；不是插件档案时为 null。
+     *
+     * 插件档案用 `presetId = "plugin:<插件 id>"` 标记，没有 baseUrl / API Key ——
+     * 登录、续期、模型目录都由插件自己负责。
+     */
+    val pluginId: String?
+        get() =
+            presetId
+                .takeIf { it.startsWith(PLUGIN_PRESET_PREFIX) }
+                ?.removePrefix(PLUGIN_PRESET_PREFIX)
+                ?.takeIf { it.isNotBlank() }
+
+    /** 是否由宿主插件提供（登录与模型目录走插件协议，而不是 OpenAI 兼容 HTTP） */
+    val isPluginProfile: Boolean get() = pluginId != null
+
+    /**
+     * 是否配置完整 —— 普通档案缺地址或没选模型就不能用；
+     * 插件档案没有服务地址，只要有可用模型就完整。
+     */
+    val isComplete: Boolean get() = (hasBaseUrl || isPluginProfile) && currentModelName.isNotBlank()
 
     /** 显示用的名字；用户没起名时退回预设名，再退回 id */
     val displayName: String get() = name.ifBlank { presetId.ifBlank { id } }
+
+    companion object {
+        /** 插件档案的 presetId 前缀；后接插件 id */
+        const val PLUGIN_PRESET_PREFIX = "plugin:"
+    }
 }
 
 /**

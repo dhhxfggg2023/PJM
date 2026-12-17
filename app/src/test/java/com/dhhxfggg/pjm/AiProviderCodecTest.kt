@@ -297,7 +297,7 @@ class AiReasoningEffortTest {
     fun wireValues_matchKnownOptionList() {
         // 固定的取值表：改动它等于改协议，会送错参数给服务端。
         assertEquals(
-            listOf("none", "low", "medium", "high", "xhigh", "max", "ultra"),
+            listOf("none", "low", "medium", "high", "xhigh", "max", "ultra", "on", "default"),
             AiReasoningEffort.entries.map { it.wire },
         )
     }
