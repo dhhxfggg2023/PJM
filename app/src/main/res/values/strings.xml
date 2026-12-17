@@ -1171,6 +1171,9 @@
     <string name="ai_plugin_login_waiting">等待授权…</string>
     <string name="ai_plugin_device_hint">在浏览器打开下面的链接并输入设备码，完成后会自动继续（%1$s 不会读取你的浏览器或系统账号）：</string>
     <string name="ai_plugin_device_expiry">设备码约 %1$d 分钟内有效；过期后请重新开始登录。</string>
+    <string name="ai_plugin_device_done_hint">在浏览器完成授权后，本页会自动变为「已登录」，无需回到浏览器确认。</string>
+    <string name="ai_plugin_reopen_browser">重新打开浏览器</string>
+    <string name="ai_plugin_open_browser_failed">无法打开浏览器，请手动复制上面的链接</string>
     <string name="ai_plugin_login">登录插件账号</string>
     <string name="ai_plugin_logout">退出登录</string>
     <string name="ai_plugin_refresh_models">刷新模型列表</string>

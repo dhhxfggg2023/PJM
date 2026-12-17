@@ -1160,6 +1160,9 @@
     <string name="ai_plugin_login_waiting">Waiting for authorization…</string>
     <string name="ai_plugin_device_hint">Open the link below in your browser and enter the device code. Sign-in continues automatically once you finish (%1$s does not read your browser or system account):</string>
     <string name="ai_plugin_device_expiry">The code is valid for about %1$d minutes; start sign-in again if it expires.</string>
+    <string name="ai_plugin_device_done_hint">After you finish authorizing in the browser, this page automatically changes to “Signed in” — no need to return to the browser.</string>
+    <string name="ai_plugin_reopen_browser">Reopen browser</string>
+    <string name="ai_plugin_open_browser_failed">Cannot open the browser; copy the link above manually</string>
     <string name="ai_plugin_login">Sign in to plugin account</string>
     <string name="ai_plugin_logout">Sign out</string>
     <string name="ai_plugin_refresh_models">Refresh model list</string>

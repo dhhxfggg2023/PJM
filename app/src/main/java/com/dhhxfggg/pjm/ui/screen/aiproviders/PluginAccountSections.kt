@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.ui.screen.aiproviders
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,13 +13,16 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -44,6 +49,18 @@ internal fun PluginAccountSection(
     onRefreshModels: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val cannotOpenMsg = stringResource(R.string.ai_plugin_open_browser_failed)
+    // 设备码到手就用系统浏览器打开授权页：用户不必手抄链接。
+    // key 用 verificationUriComplete，正好带上 user_code，打开即完成输入。
+    val openBrowser: (String) -> Unit = { url ->
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { AppNoticeBus.warning(title = cannotOpenMsg) }
+    }
+    // 每次拿到一个新的设备码只自动打开一次；重复组合（切页面返回）不再打断用户。
+    LaunchedEffect(pending?.verificationUriComplete) {
+        pending?.verificationUriComplete?.let(openBrowser)
+    }
     SettingsCategory(title = stringResource(R.string.ai_plugin_account_section)) {
         Column(modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Large)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -109,6 +126,16 @@ internal fun PluginAccountSection(
                     text = stringResource(R.string.ai_plugin_device_expiry, info.expiresInSec / 60),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(PjmSpacing.Hair))
+                Text(
+                    text = stringResource(R.string.ai_plugin_device_done_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                TonalActionButton(
+                    text = stringResource(R.string.ai_plugin_reopen_browser),
+                    onClick = { openBrowser(info.verificationUriComplete) },
                 )
             }
             Spacer(Modifier.height(PjmSpacing.Normal))
