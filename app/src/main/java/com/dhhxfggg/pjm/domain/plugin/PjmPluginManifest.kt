@@ -17,7 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
  * @property name 显示名
  * @property description 给用户看的说明
  * @property version 插件版本（展示与诊断用）
- * @property entryClass 实现 [PjmPluginEntry] 的入口类全名
+ * @property entryClass 提供静态 create(PjmPluginContext) 工厂的入口类全名
  * @property dexFiles 包内 DEX 文件名列表（按加载顺序）
  * @property allowHosts 插件可访问的主机白名单（精确匹配，不支持通配符）
  * @property capabilities 声明提供的能力，目前只认 [CAPABILITY_AI_PROVIDER]

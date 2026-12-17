@@ -8,9 +8,10 @@ import java.lang.reflect.InvocationTargetException
 /**
  * 从磁盘加载一个已安装的插件：DEX → [DexClassLoader] → 反射入口 → [PjmPlugin] 实例。
  *
- * 入口类由 manifest `entryClass` 指定，必须实现 [PjmPluginEntry]，并提供
- * `public static PjmPlugin create(PjmPluginContext)`（Kotlin 的 `object` 实现接口 + `@JvmStatic` 即可）。
- * 入口类、接口与方法名都被 `proguard-rules.pro` 精确保留，R8 改名不影响反射查找。
+ * 入口类由 manifest `entryClass` 指定，须提供 `public static PjmPlugin create(PjmPluginContext)`。
+ * 注意 create 必须是**静态方法**，因此入口类不实现 [PjmPluginEntry] ——
+ * 接口方法天生是实例方法，实现了反而会让反射以 null receiver 调用失败。
+ * 入口类与方法名都被 `proguard-rules.pro` 精确保留，R8 改名不影响反射查找。
  */
 class PjmPluginLoader(
     private val installer: PjmPluginInstaller,
@@ -22,18 +23,21 @@ class PjmPluginLoader(
         val dir = installer.dirOf(manifest.id)
         val dexFiles = manifest.dexFiles.map { File(dir, it) }
         if (dexFiles.any { !it.isFile }) return Loaded.Failed("插件文件不完整（DEX 缺失）")
+        // ART（Android 10+）拒绝从带写权限的 dex 加载；插件代码落地后必须只读。
+        // 升级替换后的新 dex 仍是 0644，每次加载前重新收紧。
+        val readonlyError = makeDexReadOnly(dexFiles)
+        if (readonlyError != null) return Loaded.Failed(readonlyError)
         return try {
             val parent = PjmPluginEntry::class.java.classLoader
             // optimizedDirectory 在 API 26+ 已废弃但仍接受；放 cacheDir 子目录供旧系统释放 dexopt 产物。
             val loader = DexClassLoader(dexFiles.joinToString(File.pathSeparator) { it.absolutePath }, null, null, parent)
             val entryClass = Class.forName(manifest.entryClass, true, loader)
-            if (!PjmPluginEntry::class.java.isAssignableFrom(entryClass)) {
-                return Loaded.Failed("入口类没有实现 PjmPluginEntry：${manifest.entryClass}")
-            }
+            // 契约见 PjmPluginApi：入口提供 public static PjmPlugin create(PjmPluginContext)。
+            // create 必须是静态方法，因此入口类**不**实现 PjmPluginEntry（接口方法天生是实例方法）。
+            // 反射直接拿静态工厂的返回值作为 PjmPlugin，不再二次调用。
             val factory = entryClass.getMethod(PjmPluginProtocol.ENTRY_FACTORY, PjmPluginContext::class.java)
             val host = PjmPluginHost(manifest, http, secureStore)
-            val entry = factory.invoke(null, host) as? PjmPluginEntry ?: return Loaded.Failed("入口工厂没有返回实例")
-            val instance = entry.create(host)
+            val instance = factory.invoke(null, host) as? PjmPlugin ?: return Loaded.Failed("入口工厂没有返回 PjmPlugin 实例")
             Loaded.Ok(instance, host)
         } catch (e: InvocationTargetException) {
             val cause = e.targetException ?: e
@@ -45,6 +49,16 @@ class PjmPluginLoader(
             PjmLogger.w(TAG, "插件加载失败：${manifest.id}", e)
             Loaded.Failed("插件加载失败：${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /** 把 dex 收紧为只读；返回 null 表示全部成功，否则返回可读原因。internal 供回归测试覆盖。 */
+    internal fun makeDexReadOnly(dexFiles: List<File>): String? {
+        for (dex in dexFiles) {
+            if (dex.canWrite() && !dex.setWritable(false)) {
+                return "无法将插件 DEX 设为只读（ART 拒载可写 dex）：${dex.name}"
+            }
+        }
+        return null
     }
 
     sealed interface Loaded {
