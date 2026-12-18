@@ -7,7 +7,6 @@ import com.github.junrar.Archive
 import com.github.junrar.rarfile.FileHeader
 import kotlinx.coroutines.ensureActive
 import org.apache.commons.compress.PasswordRequiredException
-import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException
 import org.apache.commons.compress.archivers.zip.ZipFile
 import org.apache.commons.compress.archivers.zip.ZipSplitReadOnlySeekableByteChannel
@@ -225,13 +224,22 @@ object SevenZipUtils {
                 // 预检必须带上密码：头部加密的 7z 没有密码读不到条目表，
                 // 而读不到条目表时预检会报「需要密码」（而不是空间不足）。
                 try {
-                    ArchiveSpacePrecheck.precheckSevenZ(context, probeUri, archiveSize, password)
+                    // 与真正的解压共用同一个 SevenZFile 实例做预检，避免头部加密/超大条目表的 7z
+                    // 被完整打开并解析两遍（预检一遍、解压又一遍）。
+                    val s7f = ArchiveSpacePrecheck.openSevenZ(channel, password)
+                    var handedOff = false
+                    try {
+                        ArchiveSpacePrecheck.precheckSevenZFile(context, s7f, archiveSize)
+                        handedOff = true
+                        SevenZipEntryExtractor.extract(context, s7f, password, fileName, onStatus, onProgress, onEntry)
+                    } finally {
+                        if (!handedOff) s7f.close()
+                    }
                 } catch (e: SevenZipUtils.EncryptedArchiveException) {
                     // 预检只知道「这个包需要密码」，不知道它叫什么；
                     // 补上真实文件名再抛，界面弹的密码框才是这个包的名字。
                     throw EncryptedArchiveException(fileName)
                 }
-                extract7z(context, channel, password, fileName, onStatus, onProgress, onEntry)
             }
             ArchiveFormat.RAR -> {
                 val file = rarFile ?: throw NotAnArchiveException("RAR 需要先落临时文件: $fileName")
@@ -559,94 +567,8 @@ object SevenZipUtils {
         }
     }
 
-    private suspend fun extract7z(
-        context: Context,
-        channel: FileChannel,
-        password: CharArray?,
-        fileName: String,
-        onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
-        onEntry: suspend (String, InputStream) -> Unit,
-    ) {
-        // 是否遇到过加密条目。密码错误与「内容真损坏」在中下层抛的是同一族异常，
-        // 只有加密包才可能由密码引起，靠这个标记把两者分开。
-        var sawEncryptedEntry = false
-        try {
-            val builder = SevenZFile.builder().setSeekableByteChannel(channel)
-            password?.let { builder.setPassword(it) }
-            builder.get().use { s7f ->
-                var entry = s7f.nextEntry
-                while (entry != null) {
-                    coroutineContext.ensureActive()
-                    if (!entry.isDirectory) {
-                        // 条目头里声明了 AES256SHA256 就是「有密码才解得开」，与是否已给密码无关。
-                        // 7z 的加密只覆盖内容流、条目头照常可读，所以必须在这里主动拦下。
-                        // 只在还没有密码时拦下：已给密码就继续读，密码对不对由下面的
-                        // 内容损坏判据决定（否则正确密码也会被反复要求输入）。
-                        if (isSevenZEntryEncrypted(entry)) {
-                            sawEncryptedEntry = true
-                            if (password == null) throw EncryptedArchiveException(fileName)
-                        }
-                        onStatus(context.getString(R.string.status_extracting, entry.name))
-                        val entryStream = s7f.getInputStream(entry)
-                        val progressStream = BatchProgressInputStream(entryStream, onProgress)
-                        // 统计实际解出的字节数：7z 的 AES 解密不校验密码，密码错误时
-                        // 会解出一段长度不符的乱码而不是报错。调用方读干后比对声明大小，
-                        // 是唯一不依赖下游抛异常的判据。
-                        val counter = ByteCounter(progressStream)
-                        counter.use { onEntry(entry.name ?: "unk", it) }
-                        // 调用方可能没读到 EOF（例如只取前若干字节），这里补齐并结算
-                        val sink = ByteArray(DEFAULT_SINK_SIZE)
-                        while (counter.read(sink, 0, sink.size) != -1) { }
-                        // 声明了大小才比对：流式 7z 的 size 可能为 -1（未知）
-                        if (password != null && sawEncryptedEntry && entry.size >= 0 && counter.count != entry.size) {
-                            throw EncryptedArchiveException(fileName)
-                        }
-                    }
-                    entry = s7f.nextEntry
-                }
-            }
-        } catch (e: Exception) {
-            if (e is EncryptedArchiveException) throw e
-            // 密码错误时 7z 不报「密码错」，而是把解密出的乱码喂给 LZMA2，
-            // 抛出 org.tukaani.xz.CorruptedInputException("Compressed data is corrupt")。
-            // 已提供密码却出现内容损坏，只能是密码不对：必须回到密码框重试，
-            // 不能报「解压失败」把加密包按原文件入库。
-            if (password != null && sawEncryptedEntry && isSevenZContentCorruption(e)) throw EncryptedArchiveException(fileName)
-            if (isPasswordError(e)) throw EncryptedArchiveException(fileName)
-            throw e
-        }
-    }
-
-    /**
-     * 条目是否被 7z 的 AES256SHA256 加密。
-     *
-     * 7z 把加密记录在条目内容方法链里（AES256SHA256 作为最后一道），条目头本身不加密，
-     * 因此 SevenZFile 能正常枚举条目、正常调用 getInputStream，只有在真正读内容时才失败。
-     */
-    private fun isSevenZEntryEncrypted(entry: org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry): Boolean =
-        entry.contentMethods?.any {
-            it.method == org.apache.commons.compress.archivers.sevenz.SevenZMethod.AES256SHA256
-        } == true
-
-    /**
-     * 7z 密码错误的表现：解密出乱码后交给压缩解码器，抛出内容损坏类异常。
-     *
-     * 错误密码多数得到 org.tukaani.xz.CorruptedInputException: Compressed data is corrupt，
-     * 少数乱码恰好骗过 LZMA2，改由条目的校验和把关，抛
-     * IOException("Checksum verification failed.")（commons-compress 的
-     * ChecksumVerifyingInputStream）。两种消息都没有 password/decrypt，
-     * 只按旧措辞会漏掉后者，把加密包判成「解压失败」按原文件入库。
-     */
-    internal fun isSevenZContentCorruption(e: Exception): Boolean {
-        if (e.javaClass.name.startsWith("org.tukaani.xz.")) return true
-        val msg = e.message.orEmpty()
-        return msg.contains("Compressed data is corrupt", ignoreCase = true) ||
-            msg.contains("Corrupted", ignoreCase = true) ||
-            msg.contains("range coder", ignoreCase = true) ||
-            msg.contains("RangeCoder", ignoreCase = true) ||
-            msg.contains("Checksum verification failed", ignoreCase = true)
-    }
+    /** 7z 密码错误的表现，见 [SevenZipEntryExtractor.isContentCorruption] */
+    internal fun isSevenZContentCorruption(e: Exception): Boolean = SevenZipEntryExtractor.isContentCorruption(e)
 
     /**
      * ZIP 解压：普通包走 commons-compress（保留它对损坏/非 zip 内容的健壮分类），
@@ -901,39 +823,9 @@ object SevenZipUtils {
             (e.message?.contains("decrypt", ignoreCase = true) == true)
 
     /**
-     * 统计已读字节数的包装流。
-     *
-     * 用于校验 7z 加密条目是否被正确解开：AES 解密本身不校验密码，
-     * 密码错误时会解出一段长度不符的乱码。比对实际读出的字节数与条目声明的大小，
-     * 是唯一不依赖下游解码器抛异常的判据。
-     */
-    private class ByteCounter(
-        input: InputStream,
-    ) : java.io.FilterInputStream(input) {
-        var count: Long = 0L
-            private set
-
-        override fun read(): Int {
-            val b = super.read()
-            if (b >= 0) count++
-            return b
-        }
-
-        override fun read(
-            b: ByteArray,
-            off: Int,
-            len: Int,
-        ): Int {
-            val n = super.read(b, off, len)
-            if (n > 0) count += n
-            return n
-        }
-    }
-
-    /**
      * 每 64KB 汇报一次进度，降低回调开销
      */
-    private class BatchProgressInputStream(
+    internal class BatchProgressInputStream(
         val input: InputStream,
         val onProgress: (Long) -> Unit,
     ) : InputStream() {

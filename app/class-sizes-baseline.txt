@@ -5,13 +5,13 @@
 # 每行格式：相对 app/src/main/java 的路径=允许的最大行数。
 # 新文件超过阈值会直接失败；基线内文件只许减少，拆小后请重新生成基线并提交。
 # 不要为了让新增代码通过而调高这里的数字 —— 请拆到新文件/协作者。
-com/dhhxfggg/pjm/domain/util/SevenZipUtils.kt=969
 com/dhhxfggg/pjm/domain/service/TakeoverScanEngine.kt=956
 com/dhhxfggg/pjm/domain/util/FileUtils.kt=925
 com/dhhxfggg/pjm/ui/viewmodel/AiSettingsViewModel.kt=921
 com/dhhxfggg/pjm/ui/viewmodel/ChatViewModel.kt=912
-com/dhhxfggg/pjm/domain/util/IngestionEngine.kt=895
+com/dhhxfggg/pjm/domain/util/IngestionEngine.kt=892
 com/dhhxfggg/pjm/domain/util/BiliBridge.kt=856
+com/dhhxfggg/pjm/domain/util/SevenZipUtils.kt=855
 com/dhhxfggg/pjm/ui/screen/ReaderScreen.kt=854
 com/dhhxfggg/pjm/ui/screen/MediaAudioViewer.kt=852
 com/dhhxfggg/pjm/domain/util/CabinetScanner.kt=848
@@ -35,12 +35,11 @@ com/dhhxfggg/pjm/ui/screen/chat/ChatMessageItems.kt=622
 com/dhhxfggg/pjm/domain/util/CryptoUtils.kt=598
 com/dhhxfggg/pjm/data/db/AppDatabase.kt=597
 com/dhhxfggg/pjm/ui/viewmodel/DiscoveryViewModel.kt=596
-com/dhhxfggg/pjm/ui/screen/aiproviders/ProviderDetailSections.kt=577
 com/dhhxfggg/pjm/data/db/FileDao.kt=566
-com/dhhxfggg/pjm/ui/screen/viewer/ArchiveBrowserScreen.kt=564
 com/dhhxfggg/pjm/ui/component/MainOverlays.kt=563
-com/dhhxfggg/pjm/domain/util/UpdateChecker.kt=562
+com/dhhxfggg/pjm/domain/util/UpdateChecker.kt=560
 com/dhhxfggg/pjm/domain/transfer/PcLinkClient.kt=557
+com/dhhxfggg/pjm/ui/screen/aiproviders/ProviderDetailSections.kt=551
 com/dhhxfggg/pjm/domain/shizuku/EmbeddedPrivilegedIo.kt=543
 com/dhhxfggg/pjm/ui/screen/MediaImageVideoViewers.kt=540
 com/dhhxfggg/pjm/ui/screen/aiproviders/ProviderDialogs.kt=539

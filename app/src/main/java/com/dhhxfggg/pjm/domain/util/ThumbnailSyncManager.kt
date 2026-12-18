@@ -124,23 +124,30 @@ class ThumbnailSyncManager
         private suspend fun syncOnce(): Boolean {
             if (CabinetManager.isOperationActive) return false
 
-            // 缩略图只对视频有意义：图片由 Coil 直接解码并走它自己的磁盘缓存，
-            // ThumbnailCache 生成的图片缩略图没有读取方。逐条 stat 全库与生成图片缩略图都是纯 IO 浪费。
+            // 图片与视频都要持久缩略图：图片以前由 Coil 直接解码原图且禁用磁盘缓存，
+            // 巨图每次冷启动/内存淘汰后都要重新解码。SVG 等矢量格式排除，交给 Coil。
+            val images =
+                try {
+                    fileDao.getFilesByCategoryOnce(CabinetManager.CAT_IMAGES).filter { ThumbnailCache.canGenerateThumbnail(it) }
+                } catch (_: Exception) {
+                    emptyList()
+                }
             val videos =
                 try {
                     fileDao.getFilesByCategoryOnce(CabinetManager.CAT_VIDEOS) +
                         fileDao.getFilesByCategoryOnce(CabinetManager.CAT_BILI_VIDEOS)
                 } catch (_: Exception) {
-                    return false
+                    emptyList()
                 }
+            val targets = images + videos
 
             // 1) 列一次目录，同时得到「哪些缩略图存在」与「哪些是孤儿」。
             //
             // 孤儿清理与「判缺失」本来都在目录清单里，没必要分开算：
             // 判缺失曾经走逐条 hasThumbnail（每条一次 stat），视频上千条时
             // 就是上千次多余的系统调用，而这个后台任务的目标恰恰是降低 IO。
-            val thumbNames = videos.mapTo(HashSet(videos.size * 2)) { ThumbnailCache.thumbName(it) }
-            val existingNames = HashSet<String>(videos.size * 2)
+            val thumbNames = targets.mapTo(HashSet(targets.size * 2)) { ThumbnailCache.thumbName(it) }
+            val existingNames = HashSet<String>(targets.size * 2)
             // 目录列举失败时退回逐条判：漏判会让已有的缩略图被当成缺失重新生成一遍
             // （解码成本远高于一次 stat），所以宁可多 stat 也不能误判。
             var listed = false
@@ -193,13 +200,13 @@ class ThumbnailSyncManager
             // 判据来自上面那次目录清单，不再逐条 stat；列举失败时退回逐条判。
             val missing =
                 if (listed) {
-                    videos.filter { ThumbnailCache.thumbName(it) !in existingNames }
+                    targets.filter { ThumbnailCache.thumbName(it) !in existingNames }
                 } else {
-                    videos.filter { !ThumbnailCache.hasThumbnail(context, it) }
+                    targets.filter { !ThumbnailCache.hasThumbnail(context, it) }
                 }
             if (missing.isEmpty()) {
                 // 全部对齐：顺手清掉不再相关的失败计数，避免进程内无界增长
-                failedAttempts.keys.retainAll(videos.mapTo(HashSet()) { it.relativePath })
+                failedAttempts.keys.retainAll(targets.mapTo(HashSet()) { it.relativePath })
                 return false
             }
 
@@ -231,7 +238,13 @@ class ThumbnailSyncManager
                             decodeSemaphore.withPermit {
                                 withContext(Dispatchers.IO) {
                                     try {
-                                        if (ThumbnailCache.generateVideoThumbnail(context, entity) != null) {
+                                        val generatedThumb =
+                                            if (FileUtils.isVideoFile(entity.name)) {
+                                                ThumbnailCache.generateVideoThumbnail(context, entity)
+                                            } else {
+                                                ImageThumbnailGenerator.generate(context, entity)
+                                            }
+                                        if (generatedThumb != null) {
                                             generated.incrementAndGet()
                                             // 这个视频能出缩略图，把它从失败计数里清掉
                                             failedAttempts.remove(entity.relativePath)

@@ -8,29 +8,33 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * 视频缩略图的持久缓存。
+ * 图片与视频缩略图的持久缓存。
  *
  * 实时解码视频帧的成本是解码图片的数十倍，因此首次生成后落盘为 JPEG，
  * 之后界面直接加载该小图；源文件不删除则缓存一直有效。
  *
- * ### 只管视频，不管图片
- * 图片由 Coil 直接解码并走它自己的磁盘缓存，这里生成的图片缩略图**没有读取方**。
- * 曾经有过一条图片缩略图生成路径，实际上无人调用、也无人读取 ——
- * 保留它只会让后来的人误以为「图片缩略图走这里」而改错地方。
+ * ### 图片同样落盘，不再每次解码原图
+ * 以前图片由 Coil 直接解码源文件且禁用磁盘缓存：几十 MP 的巨图每次冷启动/内存缓存淘汰后
+ * 都要重新整张解码，慢且把 native 内存顶满。现在图片与视频共用同一套持久缩略图：
+ * 首次展示/后台补齐时采样解码出小图写盘，之后列表只加载这张小 JPEG；源文件删除或替换时
+ * 由 [delete] 与后台孤儿清扫清理，不会永久占空间。SVG 是矢量格式，仍交给 Coil 的矢量解码器。
  *
  * 目录布局：filesDir/thumbnails/<CacheKeys 生成的 128 位键>.jpg
  */
 object ThumbnailCache {
     private const val DIR_NAME = "thumbnails"
-    private const val MAX_WIDTH = 640
+    internal const val MAX_WIDTH = 640
 
     /** 缩略图高度上限：超长图（长截图、拼接图）不能按原高度存，否则一张就几 MB（#84） */
-    private const val MAX_HEIGHT = 1600
+    internal const val MAX_HEIGHT = 1600
 
-    private const val JPEG_QUALITY = 72
+    internal const val JPEG_QUALITY = 72
 
     /** 缩略图目录（公开给后台同步管理器做孤儿清理） */
     fun thumbDir(context: Context): File = File(context.filesDir, DIR_NAME).apply { if (!exists()) mkdirs() }
+
+    /** 是否是可落盘缩略图的对象：视频，或可采样解码的栅格图片（SVG 是矢量图，不经过这里） */
+    fun canGenerateThumbnail(entity: FileEntity): Boolean = FileUtils.isVideoFile(entity.name) || ImageThumbnailGenerator.isEligible(entity)
 
     /**
      * 缩略图文件名：基于 [CacheKeys] 的 128 位稳定键，键不变则文件名不变；供后台同步管理器比对
@@ -114,7 +118,7 @@ object ThumbnailCache {
      * 不能先 delete 目标再直接写：并发生成（后台同步与入库后立即生成）会互删互写，
      * 进程被杀还会留下被 hasThumbnail 当成有效缓存的截断 JPEG。
      */
-    private fun writeAtomic(
+    internal fun writeAtomic(
         target: File,
         write: (java.io.OutputStream) -> Unit,
     ) {
@@ -147,7 +151,7 @@ object ThumbnailCache {
      * scaleDown 在尺寸已满足时会原样返回入参，重复 recycle 会抛
      * 「trying to use a recycled bitmap」异常。
      */
-    private fun recycleIfDistinct(
+    internal fun recycleIfDistinct(
         candidate: Bitmap?,
         owner: Bitmap?,
     ) {
@@ -182,7 +186,7 @@ object ThumbnailCache {
      * 宽度已经达标就直接原样返回，高度一点没降 ——
      * 缩略图文件仍是 20000 像素高，几 MB 一张，列表滚动时解码它直接 OOM（#84）。
      */
-    private fun scaleDown(
+    internal fun scaleDown(
         bmp: Bitmap,
         maxWidth: Int,
         maxHeight: Int = MAX_HEIGHT,

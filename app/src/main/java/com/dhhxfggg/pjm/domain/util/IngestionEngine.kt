@@ -580,9 +580,6 @@ object IngestionEngine {
                     fileDao.upsertAll(entities)
                 }
             }
-            // 预先算好图片感知指纹：只计算、不比对，不触发查重。
-            // 放在入库之后：即使预热失败（OOM、解码失败），文件本身也已经可用。
-            FingerprintWarmer.warm(context, entities)
             // 每落库一个单元就通知一次列表刷新：界面据此把新文件立刻画出来
             CabinetManager.triggerRefresh()
             true

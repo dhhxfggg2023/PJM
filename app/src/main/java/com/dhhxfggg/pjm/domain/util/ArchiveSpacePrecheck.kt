@@ -139,14 +139,7 @@ internal object ArchiveSpacePrecheck {
         password: CharArray? = null,
     ) {
         when (val probe = probeSevenZ(context, probeUri, password)) {
-            is Probe.Declared -> {
-                val required = requiredSpaceFor(probe.total, archiveSize)
-                if (required == null) {
-                    PjmLogger.w(TAG, "压缩包声明展开体积异常，已拒绝: declared=" + probe.total + " archive=" + archiveSize)
-                    throw SevenZipUtils.InsufficientStorageException(context)
-                }
-                CabinetManager.ensureDiskSpace(context, required)
-            }
+            is Probe.Declared -> enforceDeclaredSpace(context, probe.total, archiveSize)
             // 头部加密：唯一正确的动作是问密码。
             // 抛空间异常会让用户永远看不到密码框 —— 那正是这个缺陷最初的症状。
             Probe.NeedsPassword -> throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
@@ -154,6 +147,73 @@ internal object ArchiveSpacePrecheck {
             // 不要假装成「需要密码」（用户会以为包是好的，只是没输对密码）。
             Probe.Unreadable -> throw SevenZipUtils.NotAnArchiveException("7z 条目头无法解析")
         }
+    }
+
+    /**
+     * 对**已经打开**的 SevenZFile 做空间预检，供解压通道复用同一个实例。
+     *
+     * 以前 7z 通道先打开一次读条目表做预检，close 后再打开一次真正解压：
+     * 头部加密或条目表很大的 7z 等于被完整解析两遍，白白多耗时间与内存。
+     * 现在由解压通道打开一次，预检与解压共用它（`getEntries()` 是只读快照，不移动迭代游标）。
+     */
+    fun precheckSevenZFile(
+        context: Context,
+        sevenZ: SevenZFile,
+        archiveSize: Long,
+    ) {
+        val declared =
+            try {
+                sevenZ.entries.filter { !it.isDirectory && it.size > 0 }.sumOf { it.size }
+            } catch (e: Exception) {
+                if (e is PasswordRequiredException || isHeaderChecksumFailure(e)) {
+                    PjmLogger.i(TAG, "7z 条目表需要密码（预检复用）")
+                    throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
+                }
+                PjmLogger.w(TAG, "读取 7z 条目表失败", e)
+                throw SevenZipUtils.NotAnArchiveException("7z 条目头无法解析")
+            }
+        enforceDeclaredSpace(context, declared, archiveSize)
+    }
+
+    /**
+     * 打开 7z 并返回可用的 [SevenZFile]：把打开阶段的异常翻译成调用方能识别的语义。
+     *
+     * 头部加密的 7z 在 `builder.get()` 阶段就读不到条目表（PasswordRequiredException），
+     * 若不在这里翻译，异常会逃到外层的通用分类逻辑里被误判成「解压失败」按普通文件入库，
+     * 而不是回到密码框。密码错误导致的头部校验和失败与「头部损坏」同形，下一步动作也相同：
+     * 让用户重新输入密码。
+     */
+    fun openSevenZ(
+        channel: java.nio.channels.SeekableByteChannel,
+        password: CharArray?,
+    ): SevenZFile =
+        try {
+            val builder = SevenZFile.builder().setSeekableByteChannel(channel)
+            password?.let { builder.setPassword(it) }
+            builder.get()
+        } catch (e: PasswordRequiredException) {
+            PjmLogger.i(TAG, "7z 头部加密，需要密码才能读取条目表")
+            throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
+        } catch (e: Exception) {
+            if (isHeaderChecksumFailure(e)) {
+                PjmLogger.i(TAG, "7z 条目表校验失败（可能是密码不对）")
+                throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
+            }
+            PjmLogger.w(TAG, "读取 7z 条目表失败", e)
+            throw SevenZipUtils.NotAnArchiveException("7z 条目头无法解析")
+        }
+
+    private fun enforceDeclaredSpace(
+        context: Context,
+        declaredTotal: Long,
+        archiveSize: Long,
+    ) {
+        val required = requiredSpaceFor(declaredTotal, archiveSize)
+        if (required == null) {
+            PjmLogger.w(TAG, "压缩包声明展开体积异常，已拒绝: declared=" + declaredTotal + " archive=" + archiveSize)
+            throw SevenZipUtils.InsufficientStorageException(context)
+        }
+        CabinetManager.ensureDiskSpace(context, required)
     }
 
     /**

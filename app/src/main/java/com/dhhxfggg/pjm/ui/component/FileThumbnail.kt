@@ -16,6 +16,7 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CacheKeys
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.domain.util.ImageThumbnailGenerator
 import com.dhhxfggg.pjm.domain.util.ThumbnailCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,9 +39,13 @@ internal fun thumbnailSizeFor(gridSpanCount: Int): Int =
  * 文件缩略图层，由 [FileCard] 与 [SelectableFileCard] 共用。
  *
  * 加载优先级：
- *  1. 视频持久化缩略图 jpg（ThumbnailCache）→ Coil 解码小图，秒开。
- *  2. 图片原文件 → Coil 采样解码（diskCacheKey = 指纹，跨会话命中）。
- *  3. 视频原文件 → VideoFrameDecoder 抽帧（diskCacheKey = 指纹，仅首次慢，之后落盘持久缩略图）。
+ *  1. 图片/视频持久化缩略图 jpg（ThumbnailCache）→ Coil 解码小图，秒开；
+ *     图片缺失时在 IO 线程按需采样生成（并发受限），视频由后台补齐。
+ *  2. 缩略图尚未生成或生成不出（如 SVG）时才回退加载原文件；
+ *     视频原文件走 VideoFrameDecoder 抽帧，仅作兜底。
+ *
+ * 以前图片直接加载原文件且禁用磁盘缓存，每次冷启动/内存淘汰都要重新解码几十 MP 的巨图；
+ * 现在图片也和视频一样只加载持久化的小图。
  *
  * 非图片/视频（文档、压缩包、apk 等）不绘制缩略图层，由外层图标兜底。
  * 内存管理：不接受已解码的 Bitmap，统一由 Coil 的缓存按需加载，
@@ -65,17 +70,25 @@ internal fun FileThumbnail(
     // 滚动时每个新项都做一次会拖慢主线程。文件缺失时 Coil 走 error 分支，
     // 露出卡片底色即可。
 
-    // 视频优先加载半持久化缩略图 jpg（首次由 ViewModel 异步生成）。
-    // 解析缩略图路径要 stat 两次，不能在组合期做成同步 IO —— 挪到 IO 线程异步取。
-    val diskThumb by
-        produceState<File?>(initialValue = null, fileEntity.relativePath) {
+    // 先查持久化缩略图，图片缺失时在 IO 线程按需采样生成。
+    // 解析缩略图路径要 stat，不能在组合期做成同步 IO —— 挪到 IO 线程异步取。
+    // Loading 期间不发起原图请求：否则首次展示会先把几十 MP 的原图完整解码一遍，
+    // 白白占内存又拖慢首帧（这正是之前图片慢、native 内存飙高的原因）。
+    val thumbState by
+        produceState<ThumbState>(initialValue = ThumbState.Loading, fileEntity.relativePath) {
             value =
-                if (FileUtils.isVideoFile(fileEntity.name)) {
-                    withContext(Dispatchers.IO) { ThumbnailCache.getThumbnailFile(context, fileEntity) }
-                } else {
-                    null
+                withContext(Dispatchers.IO) {
+                    if (FileUtils.isVideoFile(fileEntity.name)) {
+                        ThumbnailCache.getThumbnailFile(context, fileEntity).let { ThumbState.Ready(it) }
+                    } else if (ImageThumbnailGenerator.isEligible(fileEntity)) {
+                        ThumbState.Ready(ImageThumbnailGenerator.ensure(context, fileEntity))
+                    } else {
+                        ThumbState.Ready(null)
+                    }
                 }
         }
+    val diskThumb = (thumbState as? ThumbState.Ready)?.file
+    if (thumbState is ThumbState.Loading) return
     val cacheKey =
         remember(fileEntity.relativePath, fileEntity.size, fileEntity.lastModified) {
             CacheKeys.of(fileEntity)
@@ -119,4 +132,13 @@ internal fun FileThumbnail(
         modifier = modifier,
         contentScale = contentScale,
     )
+}
+
+/** 缩略图解析状态：Loading 期间不请求原图；Ready(null) 表示生成不出，回退加载原文件 */
+private sealed interface ThumbState {
+    data object Loading : ThumbState
+
+    data class Ready(
+        val file: File?,
+    ) : ThumbState
 }
