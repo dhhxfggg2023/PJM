@@ -17,12 +17,22 @@ internal object IngestionSkipPolicy {
     /**
      * 账本里已有该路径时，本次分享导入是否应当跳过。
      *
-     * - `IMPORTED`：已入库且原文件已删/已进回收站 → 跳过（源文件多半已不在，再导会误报失败）
-     * - `PENDING`：刚登记、接管服务仍在处理的跳过；超过 [STALE_PENDING_MS] 的崩溃残留不跳过，
-     *   否则源文件既进不了库也删不掉，用户再分享多少次都是「成功 0 · 跳过 1」
-     * - `IMPORT_FAILED`：接管入库失败，文件仍在 → 由接管通道重试，分享侧跳过不重复记失败
-     * - `DELETE_FAILED`：**不跳过** —— 已入库但原文件还在，用户主动再导入说明他要这份文件；
-     *   库内文件按 UUID 命名，重复导入不会覆盖既有条目
+     * ### 为什么只拦「正在处理中」的那一种
+     *
+     * 库内文件按 UUID 命名，重复导入**不会覆盖既有条目**；
+     * 库里还有「清除重复内容」与内容指纹查重负责去重。
+     * 换句话说：**重复导入本身是安全的**，没有理由为它拦下用户的请求。
+     *
+     * 旧实现对 `IMPORTED` / `IMPORT_FAILED` 一律跳过，于是：
+     *
+     * - 用户在 PJM 里删掉了某个文件（删的是库内副本，**账本行原封不动**），
+     *   再从同一个路径导入同一份文件 → 账本还是 `IMPORTED` → 被跳过 → 导不进去；
+     * - 源文件其实还在（`DELETE_FAILED` 那一类），用户明确要这份文件，却被静默吞掉。
+     *
+     * 只有一种状态必须拦：**接管服务正在处理这个文件**（`PENDING`）。
+     * 那时两条通道会同时写同一个文件，必须只让一条走。
+     * 但 `PENDING` 超过 [STALE_PENDING_MS] 就是进程被杀留下的残留，此时源文件
+     * 既进不了库也删不掉，用户再分享多少次都是「成功 0 · 跳过 1」—— 也不能拦。
      *
      * @param createdAt 账本行的登记时间；调用方拿不到时传 null，PENDING 按保守口径跳过。
      */
@@ -32,10 +42,12 @@ internal object IngestionSkipPolicy {
         now: Long = System.currentTimeMillis(),
     ): Boolean {
         if (status == null) return false
-        if (status == TakeoverStatus.DELETE_FAILED) return false
-        if (status == TakeoverStatus.PENDING && createdAt != null) {
-            return now - createdAt <= STALE_PENDING_MS
-        }
-        return true
+        // 只拦「接管服务正在处理」这一种：两条通道同时写同一个文件必须避免。
+        if (status != TakeoverStatus.PENDING) return false
+        if (createdAt == null) return true
+        if (now - createdAt <= STALE_PENDING_MS) return true
+        // 崩溃残留的 PENDING：源文件既没进库也没被删，用户重新分享它时
+        // 必须重新走完整入库流程，否则这次导入永远进不去。
+        return false
     }
 }

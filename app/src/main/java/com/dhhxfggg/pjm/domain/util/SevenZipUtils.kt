@@ -25,9 +25,6 @@ import kotlin.coroutines.coroutineContext
 object SevenZipUtils {
     private const val TAG = "SevenZipUtils"
 
-    /** 解压总体积相对压缩包体积的上限倍数，用于压缩炸弹防护 */
-    private const val MAX_EXPANSION_RATIO = 50L
-
     /** CRC 校验前把流读干用的缓冲区大小；内容已被调用方处理，这里只求读得快 */
     private const val DEFAULT_SINK_SIZE = 8192
 
@@ -148,6 +145,7 @@ object SevenZipUtils {
                                 format,
                                 localPassword,
                                 fileName,
+                                null,
                                 onStatus,
                                 onProgress,
                                 countingEntry,
@@ -162,6 +160,7 @@ object SevenZipUtils {
                             format,
                             localPassword,
                             fileName,
+                            uri,
                             onStatus,
                             onProgress,
                             countingEntry,
@@ -203,6 +202,7 @@ object SevenZipUtils {
      *
      * @param archiveSize 压缩包总体积（rar 传临时文件长度），用于空间/膨胀比预检
      * @param rarFile rar 通道必须拿得到落盘的整包；其它格式传 null
+     * @param probeUri 供预检单独打开一个流读取条目表；为 null 表示没有独立来源
      */
     private suspend fun dispatch(
         context: Context,
@@ -212,6 +212,7 @@ object SevenZipUtils {
         format: ArchiveFormat,
         password: CharArray?,
         fileName: String,
+        probeUri: Uri?,
         onStatus: (String) -> Unit,
         onProgress: (Long) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
@@ -221,12 +222,12 @@ object SevenZipUtils {
                 // 7z 也要做空间预检（#47）：
                 // 只有 zip 有 precheckZip（膨胀比 + 空间），
                 // 一个高压缩比的 7z 可以把 filesDir 写满。
-                precheckExpansionRatio(context, archiveSize)
+                ArchiveSpacePrecheck.precheckSevenZ(context, probeUri, archiveSize)
                 extract7z(context, channel, password, fileName, onStatus, onProgress, onEntry)
             }
             ArchiveFormat.RAR -> {
                 val file = rarFile ?: throw NotAnArchiveException("RAR 需要先落临时文件: $fileName")
-                precheckExpansionRatio(context, file.length())
+                ArchiveSpacePrecheck.precheckExpansionRatio(context, file.length())
                 extractRar(context, file, password, fileName, onStatus, onEntry)
             }
             ArchiveFormat.ZIP -> extractZip(context, channel, password, fileName, onStatus, onProgress, onEntry)
@@ -267,6 +268,8 @@ object SevenZipUtils {
                     format,
                     localPassword,
                     displayName,
+                    // 本地文件同样能给预检提供独立的探测来源（另开一个流读条目表）
+                    Uri.fromFile(file),
                     onStatus,
                     onProgress,
                     countingEntry,
@@ -325,7 +328,7 @@ object SevenZipUtils {
                     stream.channel
                 }
             val channel = ZipSplitReadOnlySeekableByteChannel(channels)
-            precheckExpansionRatio(appContext, channel.size())
+            ArchiveSpacePrecheck.precheckExpansionRatio(appContext, channel.size())
             ZipFile(channel, null, null, true).use { zipFile ->
                 readZipEntries(appContext, zipFile, onStatus, onProgress, countingEntry)
             }
@@ -503,30 +506,11 @@ object SevenZipUtils {
             val entry = entries.nextElement()
             if (!entry.isDirectory && entry.size > 0) declaredTotal += entry.size
         }
-        if (archiveSize > 0 && declaredTotal > archiveSize * MAX_EXPANSION_RATIO) {
-            throw InsufficientStorageException(context)
-        }
-        CabinetManager.ensureDiskSpace(context, declaredTotal)
-    }
-
-    /**
-     * 压缩包解压前的**空间预检**（7z / rar）。
-     *
-     * 只有 zip 有 precheckZip（膨胀比 + 空间），7z 与 rar 解压前不做任何检查，
-     * 一个高压缩比的包可以把 filesDir 写满 —— 表现为「系统级故障」（别的应用也写不进去），
-     * 而不是一次干净的失败（#47）。
-     *
-     * 这里做保守估计：按压缩包体积乘以允许的最大膨胀比预留空间。
-     * 拿不到准确展开体积（7z/rar 的条目头要完整解析才能得到）时，
-     * 用这个上限值做保守预留，宁可早一点拒绝也不能把盘写满。
-     */
-    private fun precheckExpansionRatio(
-        context: Context,
-        archiveSize: Long,
-    ) {
-        if (archiveSize <= 0) return
-        val declaredTotal = archiveSize * MAX_EXPANSION_RATIO
-        CabinetManager.ensureDiskSpace(context, declaredTotal)
+        // 膨胀比与绝对上限的判定统一由 ArchiveSpacePrecheck 持有，
+        // 免得 zip 与 7z 两处各判一次、口径迟早漂移。
+        val required = ArchiveSpacePrecheck.requiredSpaceFor(declaredTotal, archiveSize)
+        if (required == null) throw InsufficientStorageException(context)
+        CabinetManager.ensureDiskSpace(context, required)
     }
 
     /**
