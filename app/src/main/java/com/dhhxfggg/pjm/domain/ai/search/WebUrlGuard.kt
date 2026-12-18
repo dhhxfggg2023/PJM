@@ -59,7 +59,35 @@ object WebUrlGuard {
         QUERY_TOO_LONG,
     }
 
-    fun check(raw: String): Verdict {
+    fun check(raw: String): Verdict = checkInternal(raw, enforceQueryLimit = true)
+
+    /**
+     * 下载场景的判定：与 [check] 的区别只有**不限制 query 长度**。
+     *
+     * ### 为什么下载要另开一条
+     *
+     * query 长度限制防的是「把内容塞进 URL 外发」——
+     * `?data=<文件正文>` 能把内容送到任意主机。这条规则的适用前提是
+     * **地址来自用户或模型**。
+     *
+     * 下载安装包恰好相反：
+     *  - 地址是本应用自己发布的 Release，走固定域名白名单；
+     *  - 下载内容是 APK 本体，不是用户文件正文；
+     *  - **query 里的长参数是必要的**：GitHub Release 的下载直链会 302 到
+     *    `release-assets.githubusercontent.com/...`，query 里带着 800 多字符的
+     *    签名参数（`sig` / `jwt` / `sp` / `sv` 等）。按 512 字符的阈值去卡，
+     *    **每一次下载更新都会被拦下**，报「下载地址不可信，已阻止」——
+     *    而那恰恰是 GitHub 链接的正常形态。
+     *
+     * 其余防护（scheme、凭据、内网/回环、URL 总长度）**全部保留**：
+     * 放宽的只是长度，不是安全边界。
+     */
+    fun checkDownload(raw: String): Verdict = checkInternal(raw, enforceQueryLimit = false)
+
+    private fun checkInternal(
+        raw: String,
+        enforceQueryLimit: Boolean,
+    ): Verdict {
         // toHttpUrlOrNull 对非 http/https 的 scheme 返回 null，
         // 所以这一处同时挡住了 file: / content: / javascript: / intent: 等。
         val parsed = raw.trim().toHttpUrlOrNull() ?: return Verdict.Rejected(Reason.SCHEME)
@@ -69,8 +97,10 @@ object WebUrlGuard {
         val normalized = parsed.toString()
         if (normalized.length > MAX_URL_CHARS) return Verdict.Rejected(Reason.TOO_LONG)
         if (isPrivateHost(parsed.host)) return Verdict.Rejected(Reason.PRIVATE_HOST, parsed.host)
-        val payloadLength = parsed.query.orEmpty().length + parsed.fragment.orEmpty().length
-        if (payloadLength > MAX_QUERY_CHARS) return Verdict.Rejected(Reason.QUERY_TOO_LONG)
+        if (enforceQueryLimit) {
+            val payloadLength = parsed.query.orEmpty().length + parsed.fragment.orEmpty().length
+            if (payloadLength > MAX_QUERY_CHARS) return Verdict.Rejected(Reason.QUERY_TOO_LONG)
+        }
         return Verdict.Ok(parsed)
     }
 

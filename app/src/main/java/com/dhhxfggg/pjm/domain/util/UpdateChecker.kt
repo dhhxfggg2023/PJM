@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.net.DownloadFailure
 import com.dhhxfggg.pjm.domain.net.DownloadRequest
 import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
@@ -70,6 +71,8 @@ object UpdateChecker {
      */
     private val downloader by lazy {
         SegmentedDownloader(
+            // 必须用 checkDownload：GitHub 的重定向 URL 带 800 多字符签名参数，用 check 会被拦下。
+            guard = WebUrlGuard::checkDownload,
             allowUrl = { raw -> isTrustedUrl(raw) },
         )
     }
@@ -186,9 +189,7 @@ object UpdateChecker {
                     if (latestTag.isEmpty()) {
                         return@withContext CheckResult.Failed("远程版本信息为空")
                     }
-                    // 版本号解析失败必须报失败态：把不可解析的版本按 0 处理时，
-                    // 本地版本无法解析（如 versionName 为空）会让远程永远被判定为更新，界面持续提示有更新。
-                    // 因此先校验两侧都能解析。
+                    // 版本号解析失败必须报失败态：本地版本无法解析时远程会永远被判为「有更新」。
                     if (parseVersion(latestTag) == null) {
                         return@withContext CheckResult.Failed("远程版本号格式无法解析: $latestTag")
                     }
@@ -197,10 +198,7 @@ object UpdateChecker {
                     }
                     // 版本比较按段进行数字比较，支持 1.8.7 与 1.10.0 这类形式
                     return@withContext if (isNewer(latestTag, current)) {
-                        // 从 assets 中找第一个 .apk 的直链与体积。
-                        // 体积取 Release asset 自己声明的 `size`：安装包大小每版都变，
-                        // 界面上写死「约 4~5 MB」必然过期，而它又正好是用户决定要不要
-                        // 现在下载的依据之一。
+                        // 直链与体积取自 Release asset 声明的字段（理由见 findApkAsset）。
                         val apk = findApkAsset(json)
                         if (apk == null) {
                             CheckResult.Failed("远程未找到 APK 安装包")
