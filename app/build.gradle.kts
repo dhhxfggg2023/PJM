@@ -370,7 +370,7 @@ tasks.withType<KotlinCompile>().configureEach {
 // 只统计主源码（domain / data / ui 的 Kotlin 代码），不统计测试代码本身。
 // Android 生成的 R / BuildConfig 类天然测不到，排除掉免得拉低数字。
 jacoco {
-    // 与 Gradle 9.6.1 内置的默认版本一致，省掉一次版本解析
+    // 与 Gradle 9.9.4 内置的默认版本一致，省掉一次版本解析
     toolVersion = "0.8.14"
 }
 
