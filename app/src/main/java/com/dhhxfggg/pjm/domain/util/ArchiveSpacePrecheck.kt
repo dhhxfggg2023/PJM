@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
 import android.net.Uri
+import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import java.io.File
 
@@ -29,6 +30,25 @@ import java.io.File
  *    接近 5000 倍）完全正常，按 50 倍去卡会把好包误杀。
  * 3. **绝对上限**：声明体积超过 [MAX_DECLARED_BYTES] 一律拒绝。
  *    膨胀比再合理，「声明 1 TB」的包也必须挡住 —— 这一条不依赖压缩包大小。
+ *
+ * ### 拿不到条目表时**不许**用膨胀比上限去撑空间
+ *
+ * 读条目表失败只剩两种可能：
+ *  - **头部加密**（条目表本身被加密，没有密码读不出来）；
+ *  - 条目头损坏。
+ *
+ * 第一种是绝大多数：7z 的「加密文件名」模式下整个头部都被加密，
+ * 没有密码时连「里面有什么」都读不到。此时**唯一正确的动作是问密码**，
+ * 而不是「按最坏情况预留空间」。
+ *
+ * 曾经在这里退回「压缩包体积 × [MAX_EXPANSION_RATIO]」的保守估算，
+ * 而 [MAX_EXPANSION_RATIO] 是为「拦截谎报体积」设的上限（十万倍），
+ * 拿它当「预计展开体积」用，等于要求 4 MB 的包预留 400 GB 空间 ——
+ * 手机上永远是「空间不足」，于是预检抛空间异常，
+ * 而这个异常发生在**密码框之前**：用户根本没机会输密码，
+ * 加密包被当成普通文件入库。症状与最初要修的 bug 一模一样。
+ *
+ * 所以读不到条目表时**只做一件事**：把「需要密码」这件事如实报出去。
  */
 internal object ArchiveSpacePrecheck {
     private const val TAG = "ArchiveSpacePrecheck"
@@ -57,6 +77,36 @@ internal object ArchiveSpacePrecheck {
     internal const val MAX_DECLARED_BYTES = 64L * 1024 * 1024 * 1024
 
     /**
+     * 预检读不到条目表时的结论。
+     *
+     * 必须区分三件事，混在一起就会让用户反复弹密码框或者误判成坏包：
+     *  - [Probe.NeedsPassword]：条目表被加密（或被密码保护），**问密码**是对的；
+     *  - [Probe.Unreadable]：条目头真的坏了，**当坏包**是对的；
+     *  - [Probe.Declared]：读到了，按声明体积算空间。
+     *
+     * ### 为什么「密码错误」也算 NeedsPassword
+     *
+     * 头部加密的 7z，**错误密码**读条目表抛的是
+     * `IOException("Checksum verification failed.")` —— 与「条目头损坏」同形。
+     * 但从调用方的视角，这两者的下一步动作**完全一样**：
+     * 都该让用户再输一次密码（密码错了要重来，包坏了也要重来）。
+     * 把它判成「包坏了」会让用户看着一个完好无损的包反复失败；
+     * 把它判成「包没坏」也不对 —— 那只是同样的输入换个说法。
+     */
+    sealed interface Probe {
+        /** 读到了条目表：值是各条目声明大小之和 */
+        data class Declared(
+            val total: Long,
+        ) : Probe
+
+        /** 头部加密（或密码不对）：需要问密码 */
+        data object NeedsPassword : Probe
+
+        /** 条目头真的坏了：这个包解不开 */
+        data object Unreadable : Probe
+    }
+
+    /**
      * 计算解压需要预留的空间。
      *
      * @param declaredTotal 条目表里声明的真实展开体积
@@ -79,99 +129,181 @@ internal object ArchiveSpacePrecheck {
      *
      * @param probeUri 用来**另开一个流**读条目表的来源；为 null 表示读不到
      * @param archiveSize 压缩包体积
+     * @param password 已知密码（可能有）。带上它才能读**头部加密**包的条目表；
+     *   不带时头部加密包读不到条目表，只能如实报「需要密码」。
      */
     fun precheckSevenZ(
         context: Context,
         probeUri: Uri?,
         archiveSize: Long,
+        password: CharArray? = null,
     ) {
-        val declaredTotal = declaredSevenZSize(context, probeUri)
-        if (declaredTotal == null) {
-            // 条目表读不到（加密头包没密码、条目头损坏）：退回保守估算。
-            precheckExpansionRatio(context, archiveSize)
-            return
+        when (val probe = probeSevenZ(context, probeUri, password)) {
+            is Probe.Declared -> {
+                val required = requiredSpaceFor(probe.total, archiveSize)
+                if (required == null) {
+                    PjmLogger.w(TAG, "压缩包声明展开体积异常，已拒绝: declared=" + probe.total + " archive=" + archiveSize)
+                    throw SevenZipUtils.InsufficientStorageException(context)
+                }
+                CabinetManager.ensureDiskSpace(context, required)
+            }
+            // 头部加密：唯一正确的动作是问密码。
+            // 抛空间异常会让用户永远看不到密码框 —— 那正是这个缺陷最初的症状。
+            Probe.NeedsPassword -> throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
+            // 条目头坏了：这是「这个包解不开」，让调用方按普通文件入库并报错，
+            // 不要假装成「需要密码」（用户会以为包是好的，只是没输对密码）。
+            Probe.Unreadable -> throw SevenZipUtils.NotAnArchiveException("7z 条目头无法解析")
         }
-        val required = requiredSpaceFor(declaredTotal, archiveSize)
-        if (required == null) {
-            PjmLogger.w(TAG, "压缩包声明展开体积异常，已拒绝: declared=$declaredTotal archive=$archiveSize")
-            throw SevenZipUtils.InsufficientStorageException(context)
-        }
-        CabinetManager.ensureDiskSpace(context, required)
     }
 
     /**
-     * 读 7z 条目表，累加各条目的声明大小。
+     * 读 7z 条目表并给出结论。
      *
-     * 读不到时返回 null（调用方退回保守估算），**不抛异常**：
-     * 这里只是预检的一部分，拿不到精确值不等于这个包有问题。
-     *
-     * ### 为什么必须开**独立的流**
-     *
-     * `SevenZFile.close()` 会把底层 channel 一并关掉。
-     * 如果这里复用解压要用的那个 channel，读完条目表后 channel 就已经关闭，
-     * 后面的解压再拿同一个 channel 读就会抛 `ClosedChannelException`——
-     * 表现为「7z 明明是好的却解压失败」。
-     *
-     * 所以这里**另开一个流**读条目表，与解压用的流完全隔离。
-     * 多一次打开流的开销，换来「预检不影响解压」这个硬保证。
+     * @param password 已知密码；头部加密的包必须带上它才读得到条目表
      */
-    fun declaredSevenZSize(
+    fun probeSevenZ(
         context: Context,
         probeUri: Uri?,
-    ): Long? {
-        if (probeUri == null) return null
-        return runCatching {
+        password: CharArray? = null,
+    ): Probe {
+        if (probeUri == null) return Probe.Unreadable
+        return try {
             // 必须用 FileInputStream：7z 要的是 SeekableByteChannel，
             // Channels.newChannel(input) 给的是 ReadableByteChannel，不能随机定位。
             context.contentResolver.openFileDescriptor(probeUri, "r")?.use { pfd ->
                 java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
-                    SevenZFile
-                        .builder()
-                        .setSeekableByteChannel(fis.channel)
+                    val builder = SevenZFile.builder().setSeekableByteChannel(fis.channel)
+                    password?.let { builder.setPassword(it) }
+                    builder
                         .get()
                         .use { sevenZ ->
-                            sevenZ.entries
-                                .filter { !it.isDirectory && it.size > 0 }
-                                .sumOf { it.size }
+                            Probe.Declared(
+                                sevenZ.entries
+                                    .filter { !it.isDirectory && it.size > 0 }
+                                    .sumOf { it.size },
+                            )
                         }
                 }
+            } ?: Probe.Unreadable
+        } catch (e: PasswordRequiredException) {
+            // 头部加密：没密码读不出条目表 —— 这是「需要密码」，不是空间问题。
+            PjmLogger.i(TAG, "7z 头部加密，需要密码才能读取条目表")
+            Probe.NeedsPassword
+        } catch (e: Exception) {
+            if (isHeaderChecksumFailure(e)) {
+                // 头部加密 + 密码错误：条目表的解密校验和对不上。
+                // 与「条目头损坏」同形，但下一步动作相同（再问一次密码）。
+                PjmLogger.i(TAG, "7z 条目表校验失败（可能是密码不对）")
+                Probe.NeedsPassword
+            } else {
+                PjmLogger.w(TAG, "读取 7z 条目表失败", e)
+                Probe.Unreadable
             }
-        }.getOrElse {
-            PjmLogger.w(TAG, "读取 7z 条目表失败，退回保守估算", it)
-            null
         }
+    }
+
+    /**
+     * 条目表校验和失败。
+     *
+     * 头部加密的 7z 读条目表时，解密出来的头部要过 CRC；
+     * 密码不对时这个 CRC 必然对不上，commons-compress 抛
+     * `IOException("Checksum verification failed.")`。
+     *
+     * 注意它与「条目头真的损坏」无法从异常形态区分 ——
+     * 但两者的下一步动作相同（让用户重来），所以按「需要密码」处理。
+     */
+    internal fun isHeaderChecksumFailure(e: Throwable): Boolean {
+        val text = (e.javaClass.simpleName + " " + (e.message ?: "")).lowercase()
+        return text.contains("checksum verification failed") ||
+            text.contains("nextheader crc-32 mismatch")
     }
 
     /**
      * 读一个已落盘 7z 文件的条目表（供分卷拼接后的文件用）。
      */
-    fun declaredSevenZSizeOfFile(file: File): Long? =
-        runCatching {
-            SevenZFile
-                .builder()
-                .setFile(file)
+    fun declaredSevenZSizeOfFile(
+        file: File,
+        password: CharArray? = null,
+    ): Long? =
+        when (val probe = probeSevenZFile(file, password)) {
+            is Probe.Declared -> probe.total
+            Probe.NeedsPassword -> null
+            Probe.Unreadable -> null
+        }
+
+    /** 读一个已落盘 7z 文件的条目表并给出结论。 */
+    fun probeSevenZFile(
+        file: File,
+        password: CharArray? = null,
+    ): Probe =
+        try {
+            val builder = SevenZFile.builder().setFile(file)
+            password?.let { builder.setPassword(it) }
+            builder
                 .get()
                 .use { sevenZ ->
-                    sevenZ.entries
-                        .filter { !it.isDirectory && it.size > 0 }
-                        .sumOf { it.size }
+                    Probe.Declared(
+                        sevenZ.entries
+                            .filter { !it.isDirectory && it.size > 0 }
+                            .sumOf { it.size },
+                    )
                 }
-        }.getOrElse {
-            PjmLogger.w(TAG, "读取 7z 条目表失败（本地文件）", it)
+        } catch (e: PasswordRequiredException) {
+            PjmLogger.i(TAG, "7z 头部加密，需要密码才能读取条目表（本地文件）")
+            Probe.NeedsPassword
+        } catch (e: Exception) {
+            if (isHeaderChecksumFailure(e)) {
+                PjmLogger.i(TAG, "7z 条目表校验失败（可能是密码不对）（本地文件）")
+                Probe.NeedsPassword
+            } else {
+                PjmLogger.w(TAG, "读取 7z 条目表失败（本地文件）", e)
+                Probe.Unreadable
+            }
+        }
+
+    /**
+     * 按**已知**的声明展开体积做空间预检。
+     *
+     * @param declaredTotal 声明展开体积；null 或 0 表示拿不到，跳过预检
+     *
+     * 拿不到就跳过，而不是按上限撑空间：撑空间会把「本来能解开的包」
+     * 变成「空间不足」——真实设备上等于全部失败。
+     * 真正写盘时还有 [CabinetManager.digestFileToEntity] 那道按实际大小的检查兜底。
+     */
+    fun precheckDeclared(
+        context: Context,
+        declaredTotal: Long?,
+    ) {
+        if (declaredTotal == null || declaredTotal <= 0L) return
+        if (declaredTotal > MAX_DECLARED_BYTES) {
+            PjmLogger.w(TAG, "压缩包声明展开体积异常，已拒绝: declared=" + declaredTotal)
+            throw SevenZipUtils.InsufficientStorageException(context)
+        }
+        CabinetManager.ensureDiskSpace(context, declaredTotal)
+    }
+
+    /**
+     * RAR 的声明展开体积：文件头里直接写着每个条目的原始大小。
+     *
+     * 读不到（加密头的 RAR、文件头损坏）时返回 null，交给调用方跳过预检。
+     */
+    fun declaredRarSize(file: File): Long? =
+        runCatching {
+            com.github.junrar.Archive(file).use { archive ->
+                archive.fileHeaders
+                    .filter { !it.isDirectory }
+                    .sumOf { it.fullUnpackSize }
+            }
+        }.getOrElse { e ->
+            PjmLogger.w(TAG, "读取 RAR 文件头失败，跳过空间预检", e)
             null
         }
 
     /**
-     * 拿不到真实展开体积时的保守估算：按压缩包体积乘以允许的最大膨胀比预留空间。
+     * 预检时用来报告「这个包需要密码」的文件名占位。
      *
-     * 宁可早一点拒绝也不能把盘写满 —— 写满的后果是「系统级故障」（别的应用也写不进去）。
+     * 真实文件名由调用方在收到 [SevenZipUtils.EncryptedArchiveException] 后补上，
+     * 这里只需要一个非空标记让异常能构造出来。
      */
-    fun precheckExpansionRatio(
-        context: Context,
-        archiveSize: Long,
-    ) {
-        if (archiveSize <= 0) return
-        val declaredTotal = archiveSize * MAX_EXPANSION_RATIO
-        CabinetManager.ensureDiskSpace(context, declaredTotal)
-    }
+    internal const val PRECHECK_NEEDS_PASSWORD = "(需要密码)"
 }

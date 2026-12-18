@@ -222,12 +222,21 @@ object SevenZipUtils {
                 // 7z 也要做空间预检（#47）：
                 // 只有 zip 有 precheckZip（膨胀比 + 空间），
                 // 一个高压缩比的 7z 可以把 filesDir 写满。
-                ArchiveSpacePrecheck.precheckSevenZ(context, probeUri, archiveSize)
+                // 预检必须带上密码：头部加密的 7z 没有密码读不到条目表，
+                // 而读不到条目表时预检会报「需要密码」（而不是空间不足）。
+                try {
+                    ArchiveSpacePrecheck.precheckSevenZ(context, probeUri, archiveSize, password)
+                } catch (e: SevenZipUtils.EncryptedArchiveException) {
+                    // 预检只知道「这个包需要密码」，不知道它叫什么；
+                    // 补上真实文件名再抛，界面弹的密码框才是这个包的名字。
+                    throw EncryptedArchiveException(fileName)
+                }
                 extract7z(context, channel, password, fileName, onStatus, onProgress, onEntry)
             }
             ArchiveFormat.RAR -> {
                 val file = rarFile ?: throw NotAnArchiveException("RAR 需要先落临时文件: $fileName")
-                ArchiveSpacePrecheck.precheckExpansionRatio(context, file.length())
+                // RAR 的展开体积由文件头声明，直接读；读不到就跳过预检（真正写盘时还有一道）。
+                ArchiveSpacePrecheck.precheckDeclared(context, ArchiveSpacePrecheck.declaredRarSize(file))
                 extractRar(context, file, password, fileName, onStatus, onEntry)
             }
             ArchiveFormat.ZIP -> extractZip(context, channel, password, fileName, onStatus, onProgress, onEntry)
@@ -328,8 +337,9 @@ object SevenZipUtils {
                     stream.channel
                 }
             val channel = ZipSplitReadOnlySeekableByteChannel(channels)
-            ArchiveSpacePrecheck.precheckExpansionRatio(appContext, channel.size())
             ZipFile(channel, null, null, true).use { zipFile ->
+                // 分卷 zip 与普通 zip 用同一套预检口径：按条目表声明的真实展开体积。
+                precheckZip(appContext, zipFile, channel.size())
                 readZipEntries(appContext, zipFile, onStatus, onProgress, countingEntry)
             }
             ExtractOutcome.EXTRACTED
