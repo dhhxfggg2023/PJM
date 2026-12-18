@@ -1164,6 +1164,7 @@
     <string name="ai_plugin_reopen_browser">Reopen browser</string>
     <string name="ai_plugin_open_browser_failed">Cannot open the browser; copy the link above manually</string>
     <string name="ai_plugin_login">Sign in to plugin account</string>
+    <string name="ai_plugin_login_another">Sign in another account</string>
     <string name="ai_plugin_logout">Sign out</string>
     <string name="ai_plugin_refresh_models">Refresh model list</string>
     <string name="ai_plugin_accounts_title">Accounts</string>

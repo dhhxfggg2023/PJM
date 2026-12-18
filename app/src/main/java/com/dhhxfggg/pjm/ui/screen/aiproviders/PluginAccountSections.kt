@@ -49,6 +49,7 @@ internal fun PluginAccountSection(
     onRefreshModels: () -> Unit,
     accounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
     activeId: String? = null,
+    accountError: String? = null,
     onSelectAccount: (String) -> Unit = {},
     onRemoveAccount: (String) -> Unit = {},
 ) {
@@ -149,21 +150,40 @@ internal fun PluginAccountSection(
                 onSelectAccount = onSelectAccount,
                 onRemoveAccount = onRemoveAccount,
             )
+            accountError?.takeIf { it.isNotBlank() }?.let { error ->
+                Spacer(Modifier.height(PjmSpacing.Hair))
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.error,
+                )
+            }
             Spacer(Modifier.height(PjmSpacing.Normal))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                when {
-                    pending != null -> {
+            when {
+                pending != null -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         TextActionButton(text = stringResource(R.string.ai_cancel), onClick = onCancelLogin)
-                    }
-                    auth?.loggedIn == true -> {
-                        TextActionButton(text = stringResource(R.string.ai_plugin_logout), onClick = onLogout)
-                    }
-                    else -> {
-                        PrimaryActionButton(text = stringResource(R.string.ai_plugin_login), onClick = onLogin)
+                        Spacer(Modifier.width(PjmSpacing.Normal))
+                        TonalActionButton(text = stringResource(R.string.ai_plugin_refresh_models), onClick = onRefreshModels)
                     }
                 }
-                Spacer(Modifier.width(PjmSpacing.Normal))
-                TonalActionButton(text = stringResource(R.string.ai_plugin_refresh_models), onClick = onRefreshModels)
+                auth?.loggedIn == true -> {
+                    // 已登录时仍要能再登一个账号：账号池的核心入口。
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TonalActionButton(text = stringResource(R.string.ai_plugin_login_another), onClick = onLogin)
+                        Spacer(Modifier.width(PjmSpacing.Normal))
+                        TonalActionButton(text = stringResource(R.string.ai_plugin_refresh_models), onClick = onRefreshModels)
+                    }
+                    Spacer(Modifier.height(PjmSpacing.Small))
+                    TextActionButton(text = stringResource(R.string.ai_plugin_logout), onClick = onLogout)
+                }
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PrimaryActionButton(text = stringResource(R.string.ai_plugin_login), onClick = onLogin)
+                        Spacer(Modifier.width(PjmSpacing.Normal))
+                        TonalActionButton(text = stringResource(R.string.ai_plugin_refresh_models), onClick = onRefreshModels)
+                    }
+                }
             }
         }
     }

@@ -146,6 +146,7 @@ internal fun AiProvidersScreen(
             onPluginRefreshModels = { viewModel.detectModels(detail) },
             pluginAccounts = if (detail.isPluginProfile) state.pluginAccounts else emptyList(),
             pluginActiveId = state.pluginActiveId,
+            pluginAccountError = if (detail.isPluginProfile) state.pluginAccountError else null,
             onSelectPluginAccount = { viewModel.selectPluginAccount(detail.id, it) },
             onRemovePluginAccount = { viewModel.removePluginAccount(detail.id, it) },
         )

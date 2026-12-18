@@ -1175,6 +1175,7 @@
     <string name="ai_plugin_reopen_browser">重新打开浏览器</string>
     <string name="ai_plugin_open_browser_failed">无法打开浏览器，请手动复制上面的链接</string>
     <string name="ai_plugin_login">登录插件账号</string>
+    <string name="ai_plugin_login_another">登录其他账号</string>
     <string name="ai_plugin_logout">退出登录</string>
     <string name="ai_plugin_refresh_models">刷新模型列表</string>
     <string name="ai_plugin_accounts_title">账号池</string>

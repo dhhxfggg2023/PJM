@@ -103,6 +103,7 @@ internal fun ProviderDetailPage(
     onPluginRefreshModels: () -> Unit = {},
     pluginAccounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
     pluginActiveId: String? = null,
+    pluginAccountError: String? = null,
     onSelectPluginAccount: (String) -> Unit = {},
     onRemovePluginAccount: (String) -> Unit = {},
 ) {
@@ -138,6 +139,7 @@ internal fun ProviderDetailPage(
                 onRefreshModels = onPluginRefreshModels,
                 accounts = pluginAccounts,
                 activeId = pluginActiveId,
+                accountError = pluginAccountError,
                 onSelectAccount = onSelectPluginAccount,
                 onRemoveAccount = onRemovePluginAccount,
             )
