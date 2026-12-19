@@ -70,7 +70,7 @@ internal fun buildLogBatch(
 ): String {
     val batch = StringBuilder()
     if (dropped > 0) {
-        batch.append("[PjmLogger] 队列已满，此前丢弃了 ").append(dropped).append(" 条 I/T 日志\n")
+        batch.append("[PjmLogger] 队列已满，此前丢弃了 ").append(dropped).append(" 条日志\n")
     }
     batch.append(first)
     var remaining = budget

@@ -104,6 +104,10 @@ class CabinetService : Service() {
                     action = ACTION_STORE
                     putParcelableArrayListExtra(EXTRA_URIS, ArrayList(uris))
                     putExtra(EXTRA_PASSWORD, password)
+                    // 补授 URI 读权限：来源 Activity 结束后权限可能失效，
+                    // Service 长任务中途读会 SecurityException。物化副本后虽不再依赖 provider，
+                    // 但拷贝发生在 Service 里，这一步仍需权限。
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             context.startService(intent)
         }
@@ -119,6 +123,7 @@ class CabinetService : Service() {
                 Intent(context, CabinetService::class.java).apply {
                     action = ACTION_ENCRYPT
                     putParcelableArrayListExtra(EXTRA_URIS, ArrayList(uris))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             context.startService(intent)
         }

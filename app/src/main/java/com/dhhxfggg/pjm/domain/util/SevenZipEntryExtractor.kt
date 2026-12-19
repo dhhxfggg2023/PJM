@@ -32,9 +32,8 @@ internal object SevenZipEntryExtractor {
      * 而记住的密码可能是好几个，逐个全量试代价极高。这里只打开（头部加密在打开时就要过
      * 条目表 CRC，错密码当场失败），再读第一个条目的前 8KB：
      * - 头部加密 / 压缩包损坏：打开或读取时抛异常 → 判定不对；
-     * - 内容加密：AES 不校验密码，错密码解出的乱码可能被 LZMA2 当普通块暂时接受，只有读到
-     *   条目末尾的校验和/长度才会暴露。这里把第一个条目读完丢弃（不解整包也不写盘），
-     *   错密码会在校验和失败或字节数与声明不符时被拒；
+     * - 内容加密：只读开头有限字节，错密码多数在 LZMA2 头/校验和处暴露；极少数蒙混过关的
+     *   由正式解压的 size 校验 + 回滚兜底，不再为每个候选完整解码整个首条目；
      * - 未加密（或没有 AES 条目）：返回 true，交给真正的解压去决定。
      *
      * 结论只是「值得继续试」而不是最终裁决：未压缩的 AES 包错误密码读开头不会报错，
@@ -57,20 +56,20 @@ internal object SevenZipEntryExtractor {
                         while (entry != null) {
                             if (!entry.isDirectory && entry.size > 0) {
                                 if (!isEntryEncrypted(entry)) return true
-                                // 内容加密：AES 不校验密码，错密码要读完这个条目的校验和才暴露。
-                                // 整条丢进缓冲读干（只读一个条目、不写盘），错密码会在 LZMA2 头
-                                // 或校验和/字节数不符时被拒；随后再交给正式解压完整写盘。
-                                var total = 0L
+                                // 只读开头有限字节：头部加密的错密码在 open 阶段已失败；
+                                // 内容加密的错密码多数在 LZMA2 头/校验和处暴露。
+                                // 极少数蒙混过关的由正式解压的 size 校验 + 回滚兜底，
+                                // 不再为每个候选完整解码整个首条目（大条目上代价极高）。
                                 sevenZ.getInputStream(entry).use { stream ->
                                     val buffer = ByteArray(PASSWORD_PROBE_BYTES)
-                                    while (true) {
-                                        val n = stream.read(buffer)
+                                    var remaining = PASSWORD_PROBE_BYTES
+                                    while (remaining > 0) {
+                                        val n = stream.read(buffer, 0, remaining)
                                         if (n < 0) break
-                                        total += n
+                                        remaining -= n
                                     }
                                 }
-                                // 与 extract 同一判据：解出的字节数不等于条目声明大小，就是错密码产出的乱码
-                                return entry.size < 0 || total == entry.size
+                                return true
                             }
                             entry = sevenZ.nextEntry
                         }

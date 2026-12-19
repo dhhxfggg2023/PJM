@@ -58,6 +58,13 @@ class CabinetMaintenanceController(
      */
     fun scanForDuplicates() {
         scope.launch(CabinetManager.PjmDispatchers.IO) {
+            // 导入/删除等重活在跑时不与之抢 IO：查重要读全库文件算指纹+比对，
+            // 与压缩包导入同时跑会让两边都慢数倍。放在自己占位之前，避免挡住自己。
+            if (CabinetManager.isOperationActive) {
+                PjmLogger.i("CabinetMaintenance", "查重让位于进行中的操作")
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
+                return@launch
+            }
             // 同一任务防连点，不同任务（如删除）可并行；整个查重跑在 IO 线程池，避免阻塞主线程
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_DUPLICATES)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
@@ -141,6 +148,14 @@ class CabinetMaintenanceController(
      */
     fun syncDatabase(onFinished: (Boolean) -> Unit = {}) {
         scope.launch {
+            // 与查重/完整性检查同一规则：导入等重活在跑时不与之抢 IO。
+            // 放在自己占位之前，避免把自己也挡住。
+            if (CabinetManager.isOperationActive) {
+                PjmLogger.i("CabinetMaintenance", "重建索引让位于进行中的操作")
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
+                onFinished(false)
+                return@launch
+            }
             // 同一任务防连点，不同任务可并行
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_SYNC)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
@@ -184,6 +199,11 @@ class CabinetMaintenanceController(
     fun performDeleteDuplicates(entities: List<FileEntity>) {
         _duplicateFiles.value = null
         scope.launch {
+            if (CabinetManager.isOperationActive) {
+                PjmLogger.i("CabinetMaintenance", "清理重复让位于进行中的操作")
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
+                return@launch
+            }
             // 同一任务（删除）防连点，不同任务（如查重）可并行
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_DELETE)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
@@ -224,6 +244,13 @@ class CabinetMaintenanceController(
      */
     fun checkIntegrity(onResult: (IntegrityReport?) -> Unit) {
         scope.launch {
+            // 与查重同理：导入期间不跑全库哈希校验，避免抢 IO 拖慢导入。
+            if (CabinetManager.isOperationActive) {
+                PjmLogger.i("CabinetMaintenance", "完整性检查让位于进行中的操作")
+                AppNoticeBus.info(title = app.getString(R.string.toast_operation_in_progress))
+                onResult(null)
+                return@launch
+            }
             // 同一任务防连点，不同任务可并行
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_INTEGRITY)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
@@ -325,6 +352,12 @@ class CabinetMaintenanceController(
      */
     fun computeMissingHashes(onDone: (ok: Int, failed: Int) -> Unit) {
         scope.launch {
+            if (CabinetManager.isOperationActive) {
+                PjmLogger.i("CabinetMaintenance", "补建指纹让位于进行中的操作")
+                AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
+                onDone(0, 0)
+                return@launch
+            }
             if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_SYNC)) {
                 AppNoticeBus.warning(title = app.getString(R.string.toast_operation_in_progress))
                 onDone(0, 0)

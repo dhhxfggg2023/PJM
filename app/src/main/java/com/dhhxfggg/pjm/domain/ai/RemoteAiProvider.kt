@@ -52,8 +52,8 @@ class RemoteAiProvider(
         OkHttpClient
             .Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            // 流式要长：模型生成可能超过一分钟
-            .readTimeout(120, TimeUnit.SECONDS)
+            // 超长推理可能超过 2 分钟：120s 会掐断连接；事件驱动 SSE 靠主动 close 收尾，放宽安全。
+            .readTimeout(10, TimeUnit.MINUTES)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build(),
 ) : AiProvider {

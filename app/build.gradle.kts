@@ -58,8 +58,8 @@ android {
         applicationId = "com.dhhxfggg.pjm"
         minSdk = 24
         targetSdk = 35
-        versionCode = 74
-        versionName = "2.2.13"
+        versionCode = 75
+        versionName = "2.2.14"
 
         // ABI 过滤放在 buildTypes 里（见下方 debug / release）：
         // 之前写在 defaultConfig，导致 debug 包也不含 x86_64 原生库，模拟器上

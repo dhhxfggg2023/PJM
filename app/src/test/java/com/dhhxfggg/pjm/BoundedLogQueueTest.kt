@@ -81,4 +81,23 @@ class BoundedLogQueueTest {
     fun memorySnapshotReportsUsedOutOfTotal() {
         assertEquals("Memory: 30MB / 100MB", formatMemorySnapshot(totalMb = 100, freeMb = 70))
     }
+
+    @Test
+    fun warningLogsAreBatchedNotSyncedPerLine() {
+        // 批量导入中每个失败条目/警告都会打 W，若每条都 fd.sync 就成了新的同步 IO 热点。
+        // 源码级守卫：W 必须走异步队列，只有 E 保留同步落盘（崩溃处理器不能丢）。
+        val source = java.io.File("src/main/java/com/dhhxfggg/pjm/domain/util/PjmLogger.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "W/E 不得再每条同步 fsync 落盘",
+            !source.contains("\"W\", \"E\" -> writeToDisk(businessLogFile"),
+        )
+        assertTrue(
+            "W 必须和 I/T 一样进入批量队列",
+            source.contains("\"W\", \"I\", \"T\" -> pendingLines.offer(logLine)"),
+        )
+        assertTrue(
+            "E 级仍必须同步落盘（崩溃处理器依赖它）",
+            source.contains("\"E\" -> writeToDisk(businessLogFile, logLine, isCritical = true)"),
+        )
+    }
 }

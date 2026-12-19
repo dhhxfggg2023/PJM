@@ -306,7 +306,7 @@ internal fun ChatSessionDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
             ) {
-                items(sessions, key = { it.id }) { session ->
+                items(sessions, key = { it.id }, contentType = { "session" }) { session ->
                     SessionRow(
                         title = session.title,
                         updatedAt = session.updatedAt,

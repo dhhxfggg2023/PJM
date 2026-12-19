@@ -146,7 +146,10 @@ internal fun Context.grantPersistableRead(uris: List<Uri>) {
             if (uri.authority != "$packageName.fileprovider") {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // 权限没拿到时后续导入才会失败（常见：ACTION_SEND 的 URI 本就不可持久化）。
+            // 记一笔 authority，排查「导入突然失败」时才知道是权限链路断了。
+            PjmLogger.i("MainActivityIntentHandler", "持久化读权限失败: " + uri.authority + " (" + e.javaClass.simpleName + ")")
         }
     }
 }

@@ -344,7 +344,7 @@ object CabinetManager {
                     if (expectedSize > 0 && written < expectedSize) {
                         fos.channel.truncate(written)
                     }
-                    fos.channel.force(true)
+                    // 不逐文件 fsync：close + rename 已保证进程存活期数据完整，断电才可能丢末尾文件。
                 }
                 // 正式路径的发布（rename/回退复制）必须与全量重建的目录列举互斥：
                 // 调用方若已持有 withPublishLock，就只做发布；否则在这里短暂持有发布锁。

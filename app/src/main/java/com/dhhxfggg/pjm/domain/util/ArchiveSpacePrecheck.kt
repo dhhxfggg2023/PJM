@@ -199,7 +199,7 @@ internal object ArchiveSpacePrecheck {
                 PjmLogger.i(TAG, "7z 条目表校验失败（可能是密码不对）")
                 throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
             }
-            PjmLogger.w(TAG, "读取 7z 条目表失败", e)
+            PjmLogger.i(TAG, "读取 7z 条目表失败: " + e.javaClass.simpleName)
             throw SevenZipUtils.NotAnArchiveException("7z 条目头无法解析")
         }
 
@@ -256,7 +256,7 @@ internal object ArchiveSpacePrecheck {
                 PjmLogger.i(TAG, "7z 条目表校验失败（可能是密码不对）")
                 Probe.NeedsPassword
             } else {
-                PjmLogger.w(TAG, "读取 7z 条目表失败", e)
+                PjmLogger.i(TAG, "读取 7z 条目表失败: " + e.javaClass.simpleName)
                 Probe.Unreadable
             }
         }
@@ -316,7 +316,7 @@ internal object ArchiveSpacePrecheck {
                 PjmLogger.i(TAG, "7z 条目表校验失败（可能是密码不对）（本地文件）")
                 Probe.NeedsPassword
             } else {
-                PjmLogger.w(TAG, "读取 7z 条目表失败（本地文件）", e)
+                PjmLogger.i(TAG, "读取 7z 条目表失败（本地文件）: " + e.javaClass.simpleName)
                 Probe.Unreadable
             }
         }

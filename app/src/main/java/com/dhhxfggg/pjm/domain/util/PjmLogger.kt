@@ -96,11 +96,12 @@ object PjmLogger {
             }
         }
 
-        // 2. 持久化：只有 W/E 值得为可靠性阻塞调用线程（fsync）；
-        // I/T 交给后台线程批量落盘，慢帧统计在 Choreographer 回调里也绝不卡帧。
+        // 2. 持久化：只有 E 级为可靠性阻塞调用线程同步落盘（崩溃处理器走 e()，不能丢）；
+        // W/I/T 一律后台批量落盘 —— 批量导入中每个失败条目/警告都会打 W，
+        // 若每条都 open/write/fd.sync 一次，去掉逐文件 fsync 后它就成了新的同步 IO 热点。
         when (level) {
-            "W", "E" -> writeToDisk(businessLogFile, logLine, isCritical = true)
-            "I", "T" -> pendingLines.offer(logLine)
+            "E" -> writeToDisk(businessLogFile, logLine, isCritical = true)
+            "W", "I", "T" -> pendingLines.offer(logLine)
             else -> Unit
         }
 

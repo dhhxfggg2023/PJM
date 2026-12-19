@@ -267,14 +267,11 @@ class ChatService
         ) {
             val doomed = chatDao.messages(sessionId).filter { it.id >= fromMessageId }
             doomed.forEach { it.imagePath?.let(imageStore::delete) }
-            // 附件的本地字节同样要清：消息删了、文件留下就是永久占着磁盘
-            doomed
-                .flatMap { row -> chatDao.attachmentsOfMessage(row.id) }
-                .mapNotNull { it.localName }
-                .forEach { name ->
-                    attachmentStore.delete(name)
-                    imageStore.delete(name)
-                }
+            val doomedIds = doomed.map { it.id }.toHashSet() // 一次 join 取全会话附件，避免逐条查 N+1
+            chatDao.attachmentsOfSession(sessionId).filter { it.messageId in doomedIds }.mapNotNull { it.localName }.forEach { name ->
+                attachmentStore.delete(name)
+                imageStore.delete(name)
+            }
             chatDao.deleteMessagesFrom(sessionId, fromMessageId)
         }
 

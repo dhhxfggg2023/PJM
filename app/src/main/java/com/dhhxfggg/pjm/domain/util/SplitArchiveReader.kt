@@ -24,7 +24,7 @@ import java.io.InputStream
  * 在 cacheDir 里等于双倍占用，而解压产物最终要写进 filesDir（#50）。
  *
  * ### 失败一律走「不是压缩包」
- * 拼接/解压失败时返回 [SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE]，
+ * 拼接/落盘/格式识别失败一律返回 [SevenZipUtils.ExtractOutcome.FAILED]，
  * 由调用方回退成「按普通文件入库」—— 用户选中的几卷至少还在库里，
  * 而不是既解不开、又什么都没留下。
  */
@@ -83,13 +83,16 @@ internal object SplitArchiveReader {
             }
         } catch (e: Exception) {
             PjmLogger.e(TAG, "分卷拼接失败: " + group.base, e)
-            return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
+            // 拼接 IO 失败 = 解压失败，不能降级成「不是压缩包」按普通文件入库，
+            // 否则用户选的分卷被当成普通文件收进去、还以为解压成功。
+            return SevenZipUtils.ExtractOutcome.FAILED
         }
         // 内层扩展名认得出就按它分派；认不出（`X.001`）按首卷魔数判
         val format =
             group.format
                 ?: SevenZipUtils.sniffFormatOfFile(target)
-                ?: return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
+                // 分卷拼接成功却认不出内层格式 = 坏卷，按失败上报，不能按普通文件入库。
+                ?: return SevenZipUtils.ExtractOutcome.FAILED
         return SevenZipUtils.extractArchiveFile(
             context = context,
             file = target,
@@ -123,11 +126,11 @@ internal object SplitArchiveReader {
                 }
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "分卷落盘失败: " + group.base, e)
-                return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
+                return SevenZipUtils.ExtractOutcome.FAILED
             }
         // 通道要求末卷是 .zip：规划阶段已保证，这里再挡一次，
         // 否则拿到的是「卷序错了」的通道，读出来的内容全错却不会报错
-        if (!segments.last().name.endsWith(".zip")) return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
+        if (!segments.last().name.endsWith(".zip")) return SevenZipUtils.ExtractOutcome.FAILED
         return SevenZipUtils.extractZipSegments(
             context = context,
             segments = segments,
@@ -160,7 +163,7 @@ internal object SplitArchiveReader {
                 files.first()
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "分卷落盘失败: " + group.base, e)
-                return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
+                return SevenZipUtils.ExtractOutcome.FAILED
             }
         return SevenZipUtils.extractArchiveFile(
             context = context,

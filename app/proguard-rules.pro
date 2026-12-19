@@ -82,7 +82,6 @@
 -keep class com.dhhxfggg.pjm.domain.plugin.PjmPlugin { *; }
 -keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginContext { *; }
 -keep class com.dhhxfggg.pjm.domain.plugin.PjmStreamSink { *; }
--keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginHost { *; }
 -keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginLoader { *; }
 -keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginProtocol { *; }
 # PjmPluginHost 实现了 PjmPluginContext；调用方（插件）只通过接口引用它，

@@ -15,6 +15,13 @@ internal object IngestionSkipPolicy {
     private const val STALE_PENDING_MS = 10L * 60 * 1000
 
     /**
+     * 本进程首次加载本类时的墙钟时刻。账本行的 createdAt 也是墙钟，两者同基准可比。
+     * 早于这个时刻的 PENDING 一定是**上次进程残留**（本进程不可能在加载前登记过），
+     * 必须自愈，否则被杀后 10 分钟内重分享同一文件会被静默跳过（用户只看到「跳过 1」）。
+     */
+    private val processStartedWallClock: Long = System.currentTimeMillis()
+
+    /**
      * 账本里已有该路径时，本次分享导入是否应当跳过。
      *
      * ### 为什么只拦「正在处理中」的那一种
@@ -34,17 +41,23 @@ internal object IngestionSkipPolicy {
      * 但 `PENDING` 超过 [STALE_PENDING_MS] 就是进程被杀留下的残留，此时源文件
      * 既进不了库也删不掉，用户再分享多少次都是「成功 0 · 跳过 1」—— 也不能拦。
      *
-     * @param createdAt 账本行的登记时间；调用方拿不到时传 null，PENDING 按保守口径跳过。
+     * @param createdAt 账本行的登记时间（墙钟）；调用方拿不到时传 null，PENDING 按保守口径跳过。
+     * @param processStartedAt 本进程首次加载时刻（墙钟），用于区分「本进程登记的 PENDING」
+     *   与「上次进程残留的 PENDING」；测试可传入固定值。
      */
     fun shouldSkip(
         status: String?,
         createdAt: Long? = null,
         now: Long = System.currentTimeMillis(),
+        processStartedAt: Long = processStartedWallClock,
     ): Boolean {
         if (status == null) return false
         // 只拦「接管服务正在处理」这一种：两条通道同时写同一个文件必须避免。
         if (status != TakeoverStatus.PENDING) return false
         if (createdAt == null) return true
+        // 早于本进程加载时刻的 PENDING 必是上次进程残留（本进程不可能在加载前登记过）：
+        // 立即自愈，不必等满 10 分钟。晚于它的才是本进程正在处理的，继续拦。
+        if (createdAt < processStartedAt) return false
         if (now - createdAt <= STALE_PENDING_MS) return true
         // 崩溃残留的 PENDING：源文件既没进库也没被删，用户重新分享它时
         // 必须重新走完整入库流程，否则这次导入永远进不去。

@@ -42,6 +42,8 @@ class IngestionSkipPolicyTest {
                 status = TakeoverStatus.PENDING,
                 createdAt = now - 60_000L,
                 now = now,
+                // 进程 5 分钟前启动，这条 PENDING 是本进程 1 分钟前登记的 → 正在处理，跳过
+                processStartedAt = now - 5 * 60_000L,
             ),
         )
     }
@@ -55,6 +57,23 @@ class IngestionSkipPolicyTest {
                 status = TakeoverStatus.PENDING,
                 createdAt = now - 11 * 60_000L,
                 now = now,
+                processStartedAt = now - 12 * 60_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun pendingFromPreviousProcess_isNotSkippedImmediately() {
+        // 核心新场景：进程被杀后 30 秒就重启，账本里的 PENDING 是**上次进程**登记的
+        // （createdAt 早于本进程启动时刻）。必须立即自愈，不能因为「还不到 10 分钟」静默跳过。
+        val now = System.currentTimeMillis()
+        assertFalse(
+            "上次进程残留的 PENDING 即使很新也必须自愈，不能让用户看到『跳过 1』",
+            IngestionSkipPolicy.shouldSkip(
+                status = TakeoverStatus.PENDING,
+                createdAt = now - 30_000L,
+                now = now,
+                processStartedAt = now - 5_000L, // 本进程 5 秒前才启动，这条 PENDING 早于它
             ),
         )
     }

@@ -105,17 +105,13 @@ object SevenZipUtils {
     ): ExtractOutcome {
         val appContext = context.applicationContext
         val fileName = FileUtils.getFileName(appContext, uri)
-        // password 是调用方在多个并发任务间共享的数组，各任务必须只操作自己的副本：
-        // 否则先结束的任务在 finally 里清零，会把其余任务正在读的密码抹成 '0'，
-        // 表现为密码正确却报需要密码
+        // 只有第三方 content URI 才物化；file:// 直接走原路径，避免递归。
+        if (uri.scheme == "content") return ArchiveUriMaterializer.materializeAndExtract(appContext, uri, fileName, password, onStatus, onProgress, onEntry)
         val localPassword = password?.copyOf()
 
-        // 是否已经成功解出过至少一个条目。
-        // 判定「不是压缩包」时唯一可靠的信号是「一个条目都没解出来过」：
         // 截断的 zip、CRC 错、不支持的压缩方法都会在中途抛 ZipException/EOFException/
         // IllegalArgumentException，把这些异常一律归类为 NOT_AN_ARCHIVE 是不行的：
-        // 调用方会随即把半成品回滚并「按普通文件入库」，失败计数不增加 ——
-        // 用户以为解压成功了，库里躺着的却是一个打不开的坏压缩包，而且完全不可发现。
+        // 只有一个条目都没解出来过才可判「不是压缩包」；截断/坏 CRC 都算解压失败。
         var extractedEntries = 0
         val countingEntry: suspend (String, InputStream) -> Unit = { name, stream ->
             onEntry(name, stream)
@@ -135,7 +131,7 @@ object SevenZipUtils {
                         // 但**临时文件要放在 filesDir 而不是 cacheDir**（#50）：
                         // cacheDir 与 filesDir 在同一卷上，2GB 的包等于双倍磁盘占用，
                         // 而 filesDir 是资源柜所在目录、必然有足够空间装下这个包。
-                        processWithTempFile(appContext, uri, fileName, inCabinetDir = true) { tempFile ->
+                        materializeToTempFile(appContext, uri, fileName, inCabinetDir = true) { tempFile ->
                             dispatch(
                                 appContext,
                                 channel,
@@ -538,7 +534,7 @@ object SevenZipUtils {
      * 2GB 的 RAR 包在 cacheDir 里等于双倍磁盘占用 ——
      * 解压产物最终也要写进 filesDir，放在同一卷上才不会出现「解压到一半空间不够」（#50）。
      */
-    private suspend fun processWithTempFile(
+    internal suspend fun materializeToTempFile(
         context: Context,
         uri: Uri,
         fileName: String,
@@ -823,7 +819,7 @@ object SevenZipUtils {
             (e.message?.contains("decrypt", ignoreCase = true) == true)
 
     /**
-     * 每 64KB 汇报一次进度，降低回调开销
+     * 每 1MB 汇报一次进度，降低回调开销
      */
     internal class BatchProgressInputStream(
         val input: InputStream,
@@ -841,7 +837,7 @@ object SevenZipUtils {
 
         private fun report(n: Long) {
             bytesReadSinceLastReport += n
-            if (bytesReadSinceLastReport >= 65536) {
+            if (bytesReadSinceLastReport >= 1024 * 1024) {
                 onProgress(bytesReadSinceLastReport)
                 bytesReadSinceLastReport = 0
             }
