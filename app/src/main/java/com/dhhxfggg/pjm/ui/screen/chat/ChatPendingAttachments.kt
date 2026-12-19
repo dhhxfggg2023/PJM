@@ -30,7 +30,9 @@ import coil3.compose.AsyncImage
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.ai.ChatAttachment
+import com.dhhxfggg.pjm.domain.ai.MAX_LOCAL_ATTACHMENT_BYTES
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
+import com.dhhxfggg.pjm.domain.ai.readBytesCapped
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.ImageBytes
 import com.dhhxfggg.pjm.ui.component.FileThumbnail
@@ -69,15 +71,6 @@ internal data class PendingAttachment(
     val isCabinet: Boolean get() = cabinetEntity != null
 }
 
-/**
- * 单个本地附件的大小上限。
- *
- * 超过就不复制：聊天目录是应用私有空间，把几百 MB 的视频搬一份进去
- * 等于让用户的手机凭空少一块容量 —— 而库里的大文件本来就不需要复制
- * （引用即可）。这类文件应该从「资源柜」发。
- */
-internal const val MAX_LOCAL_ATTACHMENT_BYTES = 32L * 1024L * 1024L
-
 /** 读一个 URI 的展示名与大小（系统选择器给的 URI 拿不到文件路径，只能查这几列） */
 internal suspend fun readPickedFileMeta(
     context: Context,
@@ -103,14 +96,20 @@ internal suspend fun readPickedFileMeta(
         }.getOrNull()
     }
 
-/** 把一个 URI 读成字节；失败返回 null */
+/**
+ * 把一个 URI 读成字节；失败或超过 [MAX_LOCAL_ATTACHMENT_BYTES] 返回 null。
+ *
+ * 不能直接 `readBytes()`：系统选择器不保证先查过大小，相册入口更是没做大小校验 ——
+ * 一个几百 MB 的文件或几十 MB 的原图会被整块塞进堆直接 OOM。
+ * 这里边读边计数，超限立刻放弃（provider 报的元数据大小可能为 0 或过期，不能只信它）。
+ */
 internal suspend fun readPickedBytes(
     context: Context,
     uri: Uri,
 ): ByteArray? =
     withContext(Dispatchers.IO) {
         runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            context.contentResolver.openInputStream(uri)?.use { it.readBytesCapped() }
         }.getOrNull()
     }
 
@@ -140,7 +139,8 @@ internal suspend fun resolvePending(
             return@forEach
         }
         val bytes = item.bytes ?: item.uri?.let { readPickedBytes(context, it) }
-        if (bytes == null || bytes.isEmpty()) {
+        // 读不出来、超过上限、或超出大小上限的字节都不发：直接拒掉这一份，别把几百 MB 的 base64 顶给模型。
+        if (bytes == null || bytes.isEmpty() || bytes.size.toLong() > MAX_LOCAL_ATTACHMENT_BYTES) {
             failed++
         } else {
             // 图片要缩：原图直接 base64 进请求会顶爆体积上限，而模型看图
@@ -151,6 +151,38 @@ internal suspend fun resolvePending(
         }
     }
     return out to failed
+}
+
+/** 待发送附件的本地唯一键（同一份文件可以被选两次，键不能按名字生成） */
+internal fun nextPendingKey(): Long = PENDING_KEY_SEQUENCE.incrementAndGet()
+
+private val PENDING_KEY_SEQUENCE =
+    java.util.concurrent.atomic
+        .AtomicLong(0)
+
+/** 把相册选出来的 URI 变成待发送附件：读元信息、挡掉超过上限的原图（OOM 防线）。 */
+internal suspend fun resolveAlbumPicks(
+    context: Context,
+    uris: List<Uri>,
+): Pair<List<PendingAttachment>, Int> {
+    var tooLarge = 0
+    val added =
+        uris.mapNotNull { uri ->
+            val meta = readPickedFileMeta(context, uri) ?: return@mapNotNull null
+            if (meta.second > MAX_LOCAL_ATTACHMENT_BYTES) {
+                tooLarge++
+                return@mapNotNull null
+            }
+            PendingAttachment(
+                key = nextPendingKey(),
+                name = meta.first,
+                kind = ChatAttachment.Kind.of(meta.first, meta.third),
+                size = meta.second,
+                mime = meta.third,
+                uri = uri,
+            )
+        }
+    return added to tooLarge
 }
 
 /** 输入框上方那排待发送的附件，每个右上角带一个移除按钮 */

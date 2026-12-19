@@ -380,9 +380,11 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
     JS_FreeValue(context, global);
     JSValue functionProto = JS_GetFunctionPrototype(context);
     if (!JS_IsException(functionProto)) {
-        JSAtom constructorAtom = JS_NewAtom(context, "constructor");
-        JS_DeleteProperty(context, functionProto, constructorAtom, 0);
-        JS_FreeAtom(context, constructorAtom);
+        // 注意：只删掉自有 constructor 时，`(function(){}).constructor` 会沿原型链找到
+        // Object.prototype.constructor（仍是函数），typeof 得到 "function" 而不是 undefined。
+        // 要的是彻底不可见：保留自有属性但直接写成 undefined，原型链查找在自身上终止。
+        // native 侧 js_function_constructor 另有第二道拦截（恒抛 TypeError）。
+        JS_SetPropertyStr(context, functionProto, "constructor", JS_UNDEFINED);
         JS_FreeValue(context, functionProto);
     }
     JS_AddIntrinsicStringNormalize(context);

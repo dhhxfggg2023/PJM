@@ -168,10 +168,10 @@ internal class ChatAttachmentPreparer(
     /** 本地附件的字节（两个目录都查，见 [localAttachmentFile]） */
     private fun localBytesOf(row: ChatAttachmentEntity): ByteArray? = row.localName?.let { name -> attachmentStore.readBytes(name) ?: imageStore.load(name) }
 
-    /** 库内附件的字节 */
+    /** 库内附件的字节（超过 [MAX_LOCAL_ATTACHMENT_BYTES] 的整块读入一律返回 null，避免 OOM） */
     private suspend fun bytesOfCabinet(relativePath: String): ByteArray? =
         withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { cabinetFiles.locate(relativePath)?.readBytes() }.getOrNull()
+            runCatching { cabinetFiles.locate(relativePath)?.readBytesCapped() }.getOrNull()
         }
 
     /** 本地附件文件：附件目录优先，其次图片目录。 */
@@ -195,12 +195,12 @@ internal class ChatAttachmentPreparer(
         out: OutgoingAttachment,
     ): String? {
         if (!isTextish(row.name, row.mime)) return null
-        val bytes =
+        // 只需要前 TEXT_INLINE_BYTES 字节：不能为了截取 64KB 先把整个文件（可能几百 MB）读进内存。
+        val capped =
             when (out) {
-                is OutgoingAttachment.Bytes -> out.bytes
-                is OutgoingAttachment.Cabinet -> bytesOfCabinet(out.relativePath)
+                is OutgoingAttachment.Bytes -> if (out.bytes.size <= TEXT_INLINE_BYTES) out.bytes else out.bytes.copyOf(TEXT_INLINE_BYTES)
+                is OutgoingAttachment.Cabinet -> readCabinetHead(out.relativePath, TEXT_INLINE_BYTES.toLong())
             } ?: return null
-        val capped = if (bytes.size <= TEXT_INLINE_BYTES) bytes else bytes.copyOf(TEXT_INLINE_BYTES)
         val text =
             runCatching {
                 com.dhhxfggg.pjm.domain.reader.TextDecoding
@@ -208,8 +208,31 @@ internal class ChatAttachmentPreparer(
             }.getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return null
-        return if (bytes.size <= TEXT_INLINE_BYTES) text else text + TRUNCATED_MARK
+        return if (capped.size <= TEXT_INLINE_BYTES) text else text + TRUNCATED_MARK
     }
+
+    /** 只读文件开头最多 [limit] 字节（文本内联用，避免整本大书整个读入内存） */
+    private suspend fun readCabinetHead(
+        relativePath: String,
+        limit: Long,
+    ): ByteArray? =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val file = cabinetFiles.locate(relativePath) ?: return@runCatching null
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0L
+                file.inputStream().use { input ->
+                    while (total < limit) {
+                        val n = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total).toInt())
+                        if (n <= 0) break
+                        out.write(buffer, 0, n)
+                        total += n
+                    }
+                }
+                out.toByteArray()
+            }.getOrNull()
+        }
 
     /**
      * 把一份本地字节落盘，返回文件名；失败返回 null。

@@ -19,7 +19,100 @@ import kotlin.coroutines.coroutineContext
  * 不再重新打开一遍解析头部；本函数在 finally 里负责关闭它。
  */
 internal object SevenZipEntryExtractor {
+    private const val TAG = "SevenZipEntryExtractor"
     private const val DEFAULT_SINK_SIZE = 8192
+
+    /** 密码快速预检只读第一个条目的开头这么多字节：足以让错误密码在压缩流头/校验和处暴露 */
+    private const val PASSWORD_PROBE_BYTES = 8 * 1024
+
+    /**
+     * 用候选密码快速判断 7z 密码是否正确，避免把整包解成乱码、写到盘上再回滚。
+     *
+     * 7z 的 AES 不校验密码：错误密码会一路解出乱码，只有解压器/校验和读到最后才发现，
+     * 而记住的密码可能是好几个，逐个全量试代价极高。这里只打开（头部加密在打开时就要过
+     * 条目表 CRC，错密码当场失败），再读第一个条目的前 8KB：
+     * - 头部加密 / 压缩包损坏：打开或读取时抛异常 → 判定不对；
+     * - 内容加密：AES 不校验密码，错密码解出的乱码可能被 LZMA2 当普通块暂时接受，只有读到
+     *   条目末尾的校验和/长度才会暴露。这里把第一个条目读完丢弃（不解整包也不写盘），
+     *   错密码会在校验和失败或字节数与声明不符时被拒；
+     * - 未加密（或没有 AES 条目）：返回 true，交给真正的解压去决定。
+     *
+     * 结论只是「值得继续试」而不是最终裁决：未压缩的 AES 包错误密码读开头不会报错，
+     * 这种情况下仍由后续完整解压的损坏判定兜底。
+     */
+    fun passwordLikelyCorrect(
+        context: Context,
+        uri: android.net.Uri,
+        password: CharArray,
+    ): Boolean {
+        // 只读探针，不能把真实 URI 流留给调用方：独立打开、独立关闭。
+        return try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
+                    val sevenZ = ArchiveSpacePrecheck.openSevenZ(fis.channel, password)
+                    try {
+                        // 必须按 nextEntry 顺序枚举：getEntries() 返回的条目副本上 contentMethods 可能为 null，
+                        // 只有 getNextEntry 才会把本条目/所在 folder 的内容方法补全（加密标记就在里面）。
+                        var entry = sevenZ.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory && entry.size > 0) {
+                                if (!isEntryEncrypted(entry)) return true
+                                // 内容加密：AES 不校验密码，错密码要读完这个条目的校验和才暴露。
+                                // 整条丢进缓冲读干（只读一个条目、不写盘），错密码会在 LZMA2 头
+                                // 或校验和/字节数不符时被拒；随后再交给正式解压完整写盘。
+                                var total = 0L
+                                sevenZ.getInputStream(entry).use { stream ->
+                                    val buffer = ByteArray(PASSWORD_PROBE_BYTES)
+                                    while (true) {
+                                        val n = stream.read(buffer)
+                                        if (n < 0) break
+                                        total += n
+                                    }
+                                }
+                                // 与 extract 同一判据：解出的字节数不等于条目声明大小，就是错密码产出的乱码
+                                return entry.size < 0 || total == entry.size
+                            }
+                            entry = sevenZ.nextEntry
+                        }
+                        true
+                    } finally {
+                        runCatching { sevenZ.close() }
+                    }
+                }
+            } ?: false
+        } catch (e: Exception) {
+            // 打开阶段失败（头部加密的错密码/损坏）或读取开头即损坏：这个候选不对
+            PjmLogger.d(TAG, "候选密码探针未通过: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
+     * 多候选密码先用快速探针过滤（7z 才有必要）；全部被否掉时抛「需要密码」，
+     * 与逐个全量试完的结果一致。非 7z 或只有一个候选时原样返回，调用方照常试。
+     */
+    fun prefilterCandidates(
+        context: Context,
+        uri: android.net.Uri,
+        archiveName: String,
+        candidates: List<String>,
+    ): List<String> {
+        val filtered =
+            if (SevenZipUtils.formatOf(archiveName) == SevenZipUtils.ArchiveFormat.SEVEN_Z && candidates.size > 1) {
+                candidates.filter { candidate ->
+                    val chars = candidate.toCharArray()
+                    try {
+                        passwordLikelyCorrect(context, uri, chars)
+                    } finally {
+                        java.util.Arrays.fill(chars, '0')
+                    }
+                }
+            } else {
+                candidates
+            }
+        if (filtered.isEmpty()) throw SevenZipUtils.EncryptedArchiveException(archiveName)
+        return filtered
+    }
 
     suspend fun extract(
         context: Context,

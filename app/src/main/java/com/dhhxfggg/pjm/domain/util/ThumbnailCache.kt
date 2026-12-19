@@ -22,6 +22,7 @@ import java.io.FileOutputStream
  * 目录布局：filesDir/thumbnails/<CacheKeys 生成的 128 位键>.jpg
  */
 object ThumbnailCache {
+    private const val TAG = "ThumbnailCache"
     private const val DIR_NAME = "thumbnails"
     internal const val MAX_WIDTH = 640
 
@@ -65,6 +66,22 @@ object ThumbnailCache {
         context: Context,
         entity: FileEntity,
     ): File? = if (hasThumbnail(context, entity)) thumbFile(context, entity) else null
+
+    /**
+     * [FileThumbnail] 写入 Coil 内存缓存时用的键列表。
+     *
+     * 内存键不是源文件的绝对路径，而是 `CacheKeys.of(entity) + "@" + 解码尺寸`（尺寸见
+     * [com.dhhxfggg.pjm.ui.component.thumbnailSizeFor] 以及列表小图用的 256）。
+     * 以前删除时清的是 `MemoryCache.Key(absolutePath)`，对缩略图请求从未命中过，
+     * 删掉的图片的小图会一直留在内存里直到被自然淘汰。
+     */
+    fun memoryCacheKeys(entity: FileEntity): List<String> {
+        val base = CacheKeys.of(entity)
+        return MEMORY_CACHE_SIZES.map { "$base@$it" }
+    }
+
+    /** FileThumbnail 的请求尺寸：512/320/160（网格）+ 256（列表等小图） */
+    private val MEMORY_CACHE_SIZES = listOf(160, 256, 320, 512)
 
     /**
      * 用 MediaMetadataRetriever 取视频一帧生成缩略图并写盘。
@@ -160,7 +177,7 @@ object ThumbnailCache {
         runCatching { bmp.recycle() }
     }
 
-    /** 删除某个实体的缩略图；源文件删除时调用 */
+    /** 删除某个实体的缩略图（含 Coil 内存缓存里的各尺寸条目）；源文件删除时调用 */
     fun delete(
         context: Context,
         entity: FileEntity,
@@ -168,6 +185,21 @@ object ThumbnailCache {
         try {
             thumbFile(context, entity).delete()
         } catch (_: Exception) {
+            PjmLogger.w(TAG, "删除缩略图文件失败: ${entity.relativePath}")
+        }
+        // 磁盘小图删了，Coil 内存缓存里同键的条目也要清：否则删除后仍能命中旧缩略图直到被淘汰。
+        // 拿不到单例（未初始化/测试替身）时失败无妨：条目会随内存缓存正常淘汰。
+        evictMemoryCache(context.applicationContext, entity)
+    }
+
+    /** 从 Coil 内存缓存逐出该实体各尺寸的缩略图条目；拿不到单例时静默跳过（条目会自然淘汰） */
+    internal fun evictMemoryCache(
+        context: Context,
+        entity: FileEntity,
+    ) {
+        runCatching {
+            val memoryCache = coil3.SingletonImageLoader.get(context.applicationContext).memoryCache ?: return@runCatching
+            memoryCacheKeys(entity).forEach { memoryCache.remove(coil3.memory.MemoryCache.Key(it)) }
         }
     }
 

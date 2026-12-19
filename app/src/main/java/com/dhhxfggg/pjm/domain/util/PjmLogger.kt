@@ -29,7 +29,8 @@ object PjmLogger {
 
     // 异步落盘队列：I 级日志由单独线程批量写入，W/E 仍同步 fsync，保证崩溃前留下记录。
     // 每条日志都 open/write/close 一次文件，会在扫描与导入期间拖慢 IO 与主线程。
-    private val pendingLines = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    // 队列有界（见 BoundedLogQueue）：写盘跟不上时丢最旧日志，绝不无限涨内存。
+    private val pendingLines = BoundedLogQueue()
 
     @Volatile
     private var writerStarted = false
@@ -95,7 +96,7 @@ object PjmLogger {
         // I/T 交给后台线程批量落盘，慢帧统计在 Choreographer 回调里也绝不卡帧。
         when (level) {
             "W", "E" -> writeToDisk(businessLogFile, logLine, isCritical = true)
-            "I", "T" -> pendingLines.add(logLine)
+            "I", "T" -> pendingLines.offer(logLine)
             else -> Unit
         }
 
@@ -196,14 +197,8 @@ object PjmLogger {
                         // 否则 clear 清完队列后 writer 再用已 poll 出的旧批次重建日志文件。
                         synchronized(diskLock) {
                             val first = pendingLines.poll() ?: return@synchronized
-                            val batch = StringBuilder(first)
-                            var budget = 64 * 1024
-                            while (budget > 0) {
-                                val next = pendingLines.poll() ?: break
-                                batch.append(next)
-                                budget -= next.length
-                            }
-                            writeToDisk(businessLogFile, batch.toString(), isCritical = false)
+                            val batch = buildLogBatch(first, { pendingLines.poll() }, pendingLines.drainDropped())
+                            writeToDisk(businessLogFile, batch, isCritical = false)
                         }
                     } catch (_: InterruptedException) {
                         return@Thread

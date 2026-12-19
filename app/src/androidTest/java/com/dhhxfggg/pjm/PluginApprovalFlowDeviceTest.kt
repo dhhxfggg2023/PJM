@@ -5,10 +5,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
 import com.dhhxfggg.pjm.domain.ai.AiProvider
+import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
+import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginStore
 import dagger.hilt.android.EntryPointAccessors
@@ -61,12 +64,33 @@ class PluginApprovalFlowDeviceTest {
     fun cleanup() =
         runBlocking {
             entry.aiProviderRegistry().unregister(scripted)
+            // 恢复真实路由来源：测试期间临时把路由指向假档案，不清掉会让后续用例选不到真实提供方
+            entry.aiProviderRegistry().bindProfileRoute { AiProviderStore(context).loadActive() }
             val store = SandboxPluginStore(context)
             store.installed().forEach { store.uninstall(it.id) }
             // 策略与停用名单是持久化的：不清掉，后面的用例会继承这次的改动
             entry.agentPolicyStore().save(AgentPolicy())
             entry.toolPreferencesStore().enableAll()
         }
+
+    /**
+     * 注册假提供方并把注册表的档案路由指向一份可用档案。
+     *
+     * 引入通用插件宿主后，注册表按当前活动档案路由（见 AiProviderRegistry.bindProfileRoute）：
+     * 只 register 不配档案时，select() 会如实报告「尚未配置 AI 服务」，请求根本到不了工具闸门。
+     */
+    private fun registerScripted() {
+        entry.aiProviderRegistry().register(scripted)
+        entry.aiProviderRegistry().bindProfileRoute {
+            AiProviderProfile(
+                id = "approval-device-test-profile",
+                name = "审批链路测试",
+                presetId = "custom",
+                baseUrl = "http://127.0.0.1",
+                currentModelId = "scripted",
+            )
+        }
+    }
 
     /** 让 SYSTEM 档走到「需要批准」而不是「拒绝」；读档不用开。 */
     private suspend fun allowSystemTier() {
@@ -98,7 +122,7 @@ class PluginApprovalFlowDeviceTest {
         runBlocking {
             allowSystemTier()
             entry.capabilityBootstrap().install()
-            entry.aiProviderRegistry().register(scripted)
+            registerScripted()
             scripted.calls =
                 listOf(
                     AiToolCall(
@@ -145,7 +169,7 @@ class PluginApprovalFlowDeviceTest {
         runBlocking {
             allowSystemTier()
             entry.capabilityBootstrap().install()
-            entry.aiProviderRegistry().register(scripted)
+            registerScripted()
             scripted.calls =
                 listOf(
                     AiToolCall(
@@ -191,7 +215,9 @@ class PluginApprovalFlowDeviceTest {
 
         private var served = false
 
-        override val id: String = "scripted-approval-test"
+        // 必须用内置远端提供方的 id：注册表把非插件档案路由到 RemoteAiProvider.ID，
+        // 自定义 id 的替身永远选不中（见 registerScripted）。
+        override val id: String = RemoteAiProvider.ID
 
         override suspend fun capabilities(): AiCapabilities = AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
 

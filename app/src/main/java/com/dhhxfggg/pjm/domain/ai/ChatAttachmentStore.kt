@@ -52,8 +52,8 @@ class ChatAttachmentStore
         /** 附件的磁盘文件；不存在时返回 null（被清理过、或换了设备） */
         fun file(name: String): File? = runCatching { File(root, name).takeIf { it.isFile } }.getOrNull()
 
-        /** 读回一份附件的字节；不存在时返回 null */
-        fun readBytes(name: String): ByteArray? = file(name)?.let { runCatching { it.readBytes() }.getOrNull() }
+        /** 读回一份附件的字节；不存在或超过上限时返回 null（不把整份超大文件塞进堆） */
+        fun readBytes(name: String): ByteArray? = file(name)?.let { runCatching { it.readBytesCapped() }.getOrNull() }
 
         /** 删除一份附件；文件不在也算成功 */
         fun delete(name: String) {

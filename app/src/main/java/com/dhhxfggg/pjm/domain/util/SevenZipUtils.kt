@@ -345,7 +345,7 @@ object SevenZipUtils {
                     stream.channel
                 }
             val channel = ZipSplitReadOnlySeekableByteChannel(channels)
-            ZipFile(channel, null, null, true).use { zipFile ->
+            ZipFile.builder().setSeekableByteChannel(channel).setUseUnicodeExtraFields(true).get().use { zipFile ->
                 // 分卷 zip 与普通 zip 用同一套预检口径：按条目表声明的真实展开体积。
                 precheckZip(appContext, zipFile, channel.size())
                 readZipEntries(appContext, zipFile, onStatus, onProgress, countingEntry)
@@ -592,7 +592,7 @@ object SevenZipUtils {
             return
         }
         try {
-            ZipFile(channel, null, null, true).use { zipFile ->
+            ZipFile.builder().setSeekableByteChannel(channel).setUseUnicodeExtraFields(true).get().use { zipFile ->
                 precheckZip(context, zipFile, channel.size())
                 readZipEntries(context, zipFile, onStatus, onProgress, onEntry)
             }

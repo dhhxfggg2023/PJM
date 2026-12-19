@@ -49,8 +49,8 @@ class ChatImageStore
             }.onFailure { PjmLogger.w(TAG, "保存聊天附图失败", it) }
                 .getOrNull()
 
-        /** 读回一张图；文件不在时返回 null（被清理过、或换了设备） */
-        fun load(name: String): ByteArray? = runCatching { File(root, name).takeIf { it.isFile }?.readBytes() }.getOrNull()
+        /** 读回一张图；文件不在或超过上限时返回 null（被清理过、换了设备、或不是合法的聊天附图） */
+        fun load(name: String): ByteArray? = runCatching { File(root, name).takeIf { it.isFile }?.readBytesCapped() }.getOrNull()
 
         /**
          * 这张图的磁盘文件；不在时返回 null。

@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatAttachment
+import com.dhhxfggg.pjm.domain.ai.MAX_LOCAL_ATTACHMENT_BYTES
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.mood.MoodState
@@ -208,18 +209,9 @@ fun ChatScreen(
         ) { uris ->
             if (uris.isEmpty()) return@rememberLauncherForActivityResult
             scope.launch {
-                val added =
-                    uris.mapNotNull { uri ->
-                        val meta = readPickedFileMeta(context, uri) ?: return@mapNotNull null
-                        PendingAttachment(
-                            key = nextPendingKey(),
-                            name = meta.first,
-                            kind = ChatAttachment.Kind.of(meta.first, meta.third),
-                            size = meta.second,
-                            mime = meta.third,
-                            uri = uri,
-                        )
-                    }
+                // 相册入口同样要挡超大原图（逻辑收在 resolveAlbumPicks）。
+                val (added, tooLarge) = resolveAlbumPicks(context, uris)
+                if (tooLarge > 0) AppNoticeBus.warning(title = tooLargeMsg)
                 pending = pending + added
             }
         }
@@ -716,13 +708,6 @@ private const val MAX_ALBUM_PICKS = 9
  */
 private val AI_READABLE_MIME_TYPES =
     arrayOf("image/*", "application/pdf", "text/*", "application/json", "application/xml")
-
-/** 待发送附件的本地唯一键（同一份文件可以被选两次，键不能按名字生成） */
-private fun nextPendingKey(): Long = PENDING_KEY_SEQUENCE.incrementAndGet()
-
-private val PENDING_KEY_SEQUENCE =
-    java.util.concurrent.atomic
-        .AtomicLong(0)
 
 /**
  * 顶栏：标题 + 当前模型与人格 + 会话列表入口 + 新建会话。

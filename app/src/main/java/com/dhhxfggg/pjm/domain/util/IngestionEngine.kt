@@ -448,15 +448,14 @@ object IngestionEngine {
             return outcome
         }
         val candidates = ArchivePasswordStore.candidates(context)
-        if (candidates.isEmpty()) {
-            return SevenZipUtils.extractArchive(context, uri, null, onStatus, onProgress, onEntry)
-        }
-        // 先试记住的密码；第一个失败后不再重复检查「是不是压缩包」的判定逻辑，
-        // 由 extractArchive 自己保证每次调用互不影响。
+        if (candidates.isEmpty()) return SevenZipUtils.extractArchive(context, uri, null, onStatus, onProgress, onEntry)
+        // 先试记住的密码；7z 多候选先用快速探针过滤（AES 不校验密码，错密码要整包解成乱码
+        // 才知道不对，逐个全量试代价极高；探针只解第一个条目开头 8KB，见 SevenZipEntryExtractor）。
+        val effectiveCandidates = SevenZipEntryExtractor.prefilterCandidates(context, uri, archiveName, candidates)
         return tryPasswordCandidates(
             context = context,
             archiveName = archiveName,
-            candidates = candidates,
+            candidates = effectiveCandidates,
             entities = entities,
             onAutoPassword = onAutoPassword,
         ) { chars ->
@@ -837,7 +836,7 @@ object IngestionEngine {
                         depth,
                     )
                 }
-                ze = zais.nextZipEntry
+                ze = zais.nextEntry
             }
         }
     }

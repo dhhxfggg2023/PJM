@@ -114,6 +114,53 @@ class ImageThumbnailPersistenceTest {
     }
 
     @Test
+    fun deletingSourceEntityDropsCoilMemoryCacheEntriesForAllThumbnailSizes() {
+        // 真实地建一个 Coil 内存缓存，验证删除时按 FileThumbnail 实际使用的键把它清掉；
+        // 旧代码清的是 MemoryCache.Key(绝对路径)，对 cacheKey@size 键从未命中过。
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val memoryCache =
+            coil3.memory.MemoryCache
+                .Builder()
+                .maxSizeBytes(8L * 1024 * 1024)
+                .strongReferencesEnabled(true)
+                .build()
+        val loader =
+            coil3.ImageLoader
+                .Builder(app)
+                .memoryCache(memoryCache)
+                .build()
+        coil3.SingletonImageLoader.setUnsafe(loader)
+        try {
+            val entity = makeImageEntity("mem-delete.png")
+            val keys = ThumbnailCache.memoryCacheKeys(entity)
+            val base = CacheKeys.of(entity)
+            assertEquals("应覆盖 FileThumbnail 使用的全部尺寸", listOf(160, 256, 320, 512).map { base + "@" + it }, keys)
+            // 占位 Image：删除只关心键是否命中，不关心值内容
+            val placeholder =
+                object : coil3.Image {
+                    override val size: Long = 1L
+
+                    override val width: Int = 1
+
+                    override val height: Int = 1
+
+                    override val shareable: Boolean = false
+
+                    override fun draw(canvas: android.graphics.Canvas) = Unit
+                }
+            keys.forEach { memoryCache.set(coil3.memory.MemoryCache.Key(it), coil3.memory.MemoryCache.Value(placeholder)) }
+            assertTrue("前置条件：所有尺寸的键都已进入内存缓存", keys.all { memoryCache.get(coil3.memory.MemoryCache.Key(it)) != null })
+
+            ThumbnailCache.delete(app, entity)
+
+            assertTrue("删除源文件后，各尺寸的缩略图内存缓存条目都必须被清掉", keys.none { memoryCache.get(coil3.memory.MemoryCache.Key(it)) != null })
+        } finally {
+            loader.shutdown()
+            coil3.SingletonImageLoader.reset()
+        }
+    }
+
+    @Test
     fun svgAndGifKeepCoilDecodersInsteadOfStaticJpeg() {
         val svg =
             FileEntity(
