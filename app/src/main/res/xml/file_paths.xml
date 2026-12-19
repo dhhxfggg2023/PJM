@@ -4,7 +4,7 @@
     <files-path name="cabinet" path="pjm_vault/" />
     <files-path name="logs" path="logs/" />
 
-    <!-- 应用缓存目录：**只暴露确有分享需求的三类子目录**（#5） -->
+    <!-- 应用缓存目录：只暴露确有分享需求/接收方读取的已知子目录，不整目录暴露（#5） -->
     <!-- 规范名分享副本（分享时按显示名重建的文件） -->
     <cache-path name="named_share" path="pjm_named_share/" />
     <!-- 更新包（应用内下载的 apk） -->
@@ -13,6 +13,8 @@
     <cache-path name="reader_pages" path="reader_pages/" />
     <!-- AI 记忆包 / 知识包导出：写好后交给系统分享，接收方需要读 -->
     <cache-path name="ai_exports" path="ai_exports/" />
+    <!-- 诊断日志导出副本（业务日志 + 错误日志）：有限期保留，供接收方读取 -->
+    <cache-path name="log_exports" path="log_exports/" />
 
     <!-- 外部私有目录不交给 FileProvider：传输 token 与特权服务队列都落在那里，
          分享功能实际只用上面的 files-path / cache-path，不需要这一条暴露面。 -->

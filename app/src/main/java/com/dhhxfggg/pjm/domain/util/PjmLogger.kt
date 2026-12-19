@@ -24,6 +24,9 @@ object PjmLogger {
     private var businessLogFile: File? = null
     private var errorLogFile: File? = null
 
+    // 导出快照所在目录（cacheDir/log_exports）；init 时记录，清日志时一并清掉
+    private var exportDir: File? = null
+
     // W/E 同步写与 pjm-log-writer 异步写会操作同一文件，滚动和追加必须共用一把锁。
     private val diskLock = Any()
 
@@ -48,6 +51,7 @@ object PjmLogger {
         val logDir = File(context.filesDir, "logs").apply { if (!exists()) mkdirs() }
         businessLogFile = File(logDir, "pjm_business.log")
         errorLogFile = File(logDir, "pjm_error.log")
+        exportDir = File(context.cacheDir, EXPORT_DIR)
         startLogWriter()
 
         i(LOG_TAG, "==================== DIAGNOSTIC ENGINE INITIALIZED ====================")
@@ -279,15 +283,107 @@ object PjmLogger {
     /** 错误日志文件（导出诊断日志用） */
     fun getErrorLogFile(): File? = errorLogFile
 
-    /** 清空待写队列并删除日志文件与滚动备份 */
-    fun clear() {
+    /**
+     * 清空待写队列并删除日志文件与滚动备份。
+     *
+     * @return 实际删掉的字节数；删不掉的条目保留原样并计入 failedNames，调用方据此如实提示。
+     */
+    fun clear(): ClearResult =
         synchronized(diskLock) {
-            // 与 writer 的「poll 批次 → 落盘」共用一把锁：否则 writer 可能已经
+            // 与 writer 的「poll 批次 → 写入」共用一把锁：否则 writer 可能已经
             // poll 出旧批次，等 clear 删完文件后又把这批旧日志写回来。
             pendingLines.clear()
-            businessLogFile?.delete()
-            errorLogFile?.delete()
-            businessLogFile?.parentFile?.listFiles()?.forEach { if (it.name.endsWith(".old")) it.delete() }
+            val dir = businessLogFile?.parentFile
+            // 用有序集合去重：同一文件可能同时被「当前日志」与「目录枚举」两条路径看到；
+            // 重复处理会把已经删掉的文件误计成删除失败。
+            val targets = LinkedHashSet<File>()
+            businessLogFile?.takeIf { it.exists() }?.let(targets::add)
+            errorLogFile?.takeIf { it.exists() }?.let(targets::add)
+            // 滚动备份（*.old）以及旧版本/其它模块留在 logs 下的文件一并清掉；
+            // 只认普通文件与已知导出目录，不认识的子目录不动（不是日志）。
+            dir?.listFiles()?.forEach { f ->
+                if (f.isFile || f.name == EXPORT_DIR) targets.add(f)
+            }
+            // 导出快照写在 cacheDir/log_exports，同样属于日志产物：留在那里会让「清除日志」后
+            // 旧日志仍可被分享、占用也不归零。
+            exportDir?.takeIf { it.exists() }?.let(targets::add)
+            var freed = 0L
+            val failed = mutableListOf<String>()
+            for (target in targets) {
+                val before = sizeOf(target)
+                val removed = runCatching { target.deleteRecursively() }.getOrElse { false }
+                if (removed && !target.exists()) {
+                    freed += before
+                } else {
+                    failed += target.name
+                }
+            }
+            ClearResult(freedBytes = freed, failedNames = failed)
         }
+
+    private fun sizeOf(file: File): Long =
+        when {
+            !file.exists() -> 0L
+            file.isFile -> file.length()
+            else -> file.listFiles()?.sumOf(::sizeOf) ?: 0L
+        }
+
+    /** 清理日志的结果：释放的字节数与删除失败的条目名 */
+    data class ClearResult(
+        val freedBytes: Long,
+        val failedNames: List<String>,
+    )
+
+    /**
+     * 生成一份可分享的诊断日志副本（业务日志 + 错误日志各一份，都在同一次加锁内快照）。
+     *
+     * 为什么不直接把两个原文件交给分享面板：
+     * - 原文件随后可能被滚动（rename 成 .old）或清空，接收方读到半截；
+     * - 原日志在 filesDir/logs 下，外部应用只能通过 FileProvider 临时拿读权限；
+     * - 错误日志（E 级堆栈与崩溃上下文）过去从未被导出，只导出业务日志会漏掉排查闪退的关键信息。
+     *
+     * 副本写到 cacheDir/log_exports（已在 file_paths.xml 中声明），与 ai_exports 一样留 24 小时 TTL，
+     * 由 [clear] 的共享目录规则回收。
+     *
+     * @return 实际存在的副本文件列表（可能 0 个）；导出目录写不进去时返回空列表
+     */
+    fun exportSnapshot(
+        context: Context,
+        now: Long = System.currentTimeMillis(),
+    ): List<File> {
+        val outDir = File(context.cacheDir, EXPORT_DIR)
+        exportDir = outDir
+        if (!runCatching { outDir.mkdirs() || outDir.isDirectory }.getOrDefault(false)) return emptyList()
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).format(Date(now))
+        val exported = mutableListOf<File>()
+        synchronized(diskLock) {
+            for ((source, prefix) in listOf(businessLogFile to "pjm_business", errorLogFile to "pjm_error")) {
+                val file = source ?: continue
+                if (!file.isFile || file.length() == 0L) continue
+                val target = uniqueTarget(outDir, "$prefix-$stamp")
+                val ok =
+                    runCatching {
+                        file.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                    }.isSuccess
+                if (ok && target.length() > 0L) exported += target else target.delete()
+            }
+        }
+        return exported.distinct()
     }
+
+    /** 同一毫秒内并发/重复导出不能互相覆盖：已有同名文件时依次尝试 -2、-3…… */
+    private fun uniqueTarget(
+        outDir: File,
+        baseName: String,
+    ): File {
+        var target = File(outDir, "$baseName.log")
+        var n = 2
+        while (target.exists()) {
+            target = File(outDir, "$baseName-$n.log")
+            n++
+        }
+        return target
+    }
+
+    private const val EXPORT_DIR = "log_exports"
 }

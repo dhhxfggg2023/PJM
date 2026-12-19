@@ -29,6 +29,7 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CacheCleanup
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
@@ -375,6 +376,7 @@ fun SettingsScreen(
     var integrityFailureRes by remember { mutableStateOf<Int?>(null) }
     var showBiliAuthExplanation by remember { mutableStateOf(false) }
     var showFactoryResetConfirm by remember { mutableStateOf(false) }
+    var showClearLogsConfirm by remember { mutableStateOf(false) }
     var showRandomShareDialog by remember { mutableStateOf(false) }
 
     // 检查更新：同一个弹窗承担「检查中 → 结果」两个阶段（见下方弹窗）
@@ -598,63 +600,27 @@ fun SettingsScreen(
                                     // 同一任务防连点，不同任务可并发
                                     if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_CACHE)) return@launch
                                     try {
-                                        // 清缓存是**秒级短任务**，不该走进度卡：
-                                        // 进度卡是为「入库/查重/传输」这类长任务准备的，
-                                        // 它和提示条都挂在 TopCenter，短任务两边同时出现
-                                        // 就是用户看到的「两个重叠的通知」。
-                                        // 这里只留一条完成提示（下面的 AppNoticeBus）。
-                                        // 清缓存只清临时的 cacheDir 内容，绝不碰 filesDir 下的半永久缓存：
-                                        //   · thumbnails/（视频、图片缩略图）
-                                        //   · pjm_thumbnail_cache/（Coil 磁盘缓存）
-                                        //   · image_fingerprints/（感知指纹 .txt 与灰度 .g32）
-                                        // 这些数据生成代价高，删掉就要重新解码与计算。
-                                        //
-                                        // 不能 deleteRecursively() 整个 cacheDir：它同时是
-                                        // FileProvider 暴露的目录（file_paths.xml 的 cache-path），
-                                        // 分享中的规范名副本正在被外部应用读取，
-                                        // 整体删除会让对方读到半个文件（#222）。
-                                        // 改为按已知子目录逐个清理，未知文件保留。
-                                        //
-                                        // 但**规范名副本目录（pjm_named_share）不在清理范围内**：
-                                        // 分享刚发起时对方应用正在读这里的文件，
-                                        // 此刻删掉会让对方读到半个文件（#222）。
-                                        // 它的回收交给 FileUtils 里的 24 小时 TTL
-                                        // （cleanupOldNamedFiles）：副本最终会消失，
-                                        // 又不会打断正在进行的分享。
-                                        //
-                                        // 下面删的 reader_pages / pjm_updates 只是本应用自己的中间产物
-                                        // （阅读页图、下载好的安装包），外部应用不会在分享时读它们，
-                                        // 删掉不影响进行中的分享。
-                                        val cacheDir = context.cacheDir
-                                        // 阅读器分页缓存
-                                        File(cacheDir, "reader_pages").deleteRecursively()
-                                        // 更新包
-                                        File(cacheDir, "pjm_updates").deleteRecursively()
-                                        // 临时文件：合并音视频、解压索引、RAR 条目、摘要临时文件
-                                        cacheDir.listFiles()?.forEach { f ->
-                                            val n = f.name
-                                            if (n.startsWith("bili_merge_") ||
-                                                n.startsWith("bili_v_") ||
-                                                n.startsWith("bili_a_") ||
-                                                n.startsWith("ext_idx_") ||
-                                                n.startsWith("rar_entry_") ||
-                                                n.startsWith("digest_")
-                                            ) {
-                                                f.deleteRecursively()
-                                            }
-                                        }
-                                        // 磁盘目录删了不代表内存里没有：Coil 的内存缓存还留着旧缩略图，
-                                        // 不清掉的话列表看起来「清了缓存还是老样子」。
+                                        // 清缓存是秒级短任务，不挂进度卡（会与提示条在 TopCenter 重叠）。
+                                        // 清哪些、算多大都归 CacheCleanup：统计口径与清理清单是同一份，
+                                        // 不会出现「显示 80MB、清完还剩 60MB」。持久化缩略图
+                                        // （filesDir/thumbnails）与 Coil 磁盘缓存（filesDir/pjm_thumbnail_cache）
+                                        // 是半永久派生数据，不在清单里也不动；只清内存里的解码结果，
+                                        // 否则列表看起来「清了缓存还是老样子」。
+                                        // pjm_named_share 等正在被外部读取的分享副本也不动（各自走 24h TTL）。
+                                        val result =
+                                            runCatching { CacheCleanup.clear(context.cacheDir) }
+                                                .onFailure { PjmLogger.w("SettingsScreen", "清理缓存失败", it) }
+                                                .getOrNull()
                                         runCatching {
-                                            val loader = coil3.SingletonImageLoader.get(context)
-                                            loader.memoryCache?.clear()
-                                            loader.diskCache?.clear()
-                                        }
-                                        // 只发一条提示，不再同时挂进度卡（见上面第 571 行的说明）。
-                                        // maintenanceRefresh++ 触发诊断页重算占用 —— 必须放在
-                                        // 主线程上下文里，且要在缓存真正删完之后。
+                                            coil3.SingletonImageLoader
+                                                .get(context)
+                                                .memoryCache
+                                                ?.clear()
+                                        }.onFailure { PjmLogger.w("SettingsScreen", "清理图片内存缓存失败", it) }
+                                        result?.failedNames?.forEach { PjmLogger.w("SettingsScreen", "缓存条目未能删除: $it") }
+                                        // 清理已在 IO 线程同步完成，再递增 refreshToken，诊断页重算时读到的就是清理后的真实占用。
                                         withContext(Dispatchers.Main) {
-                                            AppNoticeBus.success(title = systemCleanedMsg)
+                                            notifyCacheCleanupResult(context, result, systemCleanedMsg)
                                             maintenanceRefresh++
                                         }
                                     } finally {
@@ -662,23 +628,8 @@ fun SettingsScreen(
                                     }
                                 }
                             },
-                            onClearLogs = {
-                                scope.launch(CabinetManager.PjmDispatchers.IO) {
-                                    // 同一任务防连点，不同任务可并发
-                                    if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_LOGS)) return@launch
-                                    try {
-                                        // 与清缓存同理：清日志也是秒级短任务，
-                                        // 只发一条提示，不挂进度卡（否则和提示条在 TopCenter 重叠）。
-                                        PjmLogger.clear()
-                                        withContext(Dispatchers.Main) {
-                                            AppNoticeBus.success(title = logsClearedMsg)
-                                            maintenanceRefresh++
-                                        }
-                                    } finally {
-                                        CabinetManager.endOperation(CabinetManager.TASK_CLEAR_LOGS)
-                                    }
-                                }
-                            },
+                            // 清日志是不可撤销的：先弹确认，避免误触丢掉当次问题现场。
+                            onClearLogs = { showClearLogsConfirm = true },
                             onFactoryReset = { showFactoryResetConfirm = true },
                             onRandomShare = { showRandomShareDialog = true },
                         )
@@ -744,6 +695,14 @@ fun SettingsScreen(
         onRequestSafMerged = { pkg ->
             pendingSafAction = if (pkg != null) "merged" else null
             launchSafAuth(pkg)
+        },
+    )
+    ClearLogsConfirmDialog(
+        visible = showClearLogsConfirm,
+        onDismiss = { showClearLogsConfirm = false },
+        onConfirm = {
+            showClearLogsConfirm = false
+            clearLogs(scope, context, logsClearedMsg) { maintenanceRefresh++ }
         },
     )
     FactoryResetConfirmDialog(

@@ -136,23 +136,35 @@ internal fun BiliMergedResultDialog(
     }
 }
 
+/**
+ * 导出诊断日志：业务日志 + 错误日志（E 级堆栈与崩溃上下文）各生成一份快照再一起分享。
+ *
+ * 旧实现只把业务日志原文件交给系统分享：错误日志里的崩溃堆栈恰恰是排查闪退最需要的，
+ * 却从未被导出；而且原文件在分享期间可能被滚动/清空，接收方会读到半截。
+ * 快照写到 FileProvider 暴露的 log_exports/，保留 24 小时后由缓存清理回收；
+ * 两份日志中只有一份存在时只分享存在的那份，一份都没有才提示"日志尚未生成"。
+ */
 internal fun exportPjmLogs(
     context: Context,
     chooserTitle: String,
     errorMsg: String,
 ) {
     try {
-        val logFile = PjmLogger.getLogFile()
-        if (logFile != null && logFile.exists() && logFile.length() > 0) {
-            val chooser = ShareUtils.createShareChooser(context, logFile, chooserTitle, "text/plain")
-            if (chooser == null) {
-                AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
-                return
-            }
-            context.startActivity(chooser.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-        } else {
-            AppNoticeBus.warning(title = context.getString(R.string.toast_log_not_generated))
+        val logs =
+            PjmLogger
+                .exportSnapshot(context)
+                .filter { it.isFile && it.length() > 0 }
+        if (logs.isEmpty()) {
+            val anySource = listOf(PjmLogger.getLogFile(), PjmLogger.getErrorLogFile()).any { it != null && it.exists() && it.length() > 0 }
+            AppNoticeBus.warning(title = context.getString(if (anySource) R.string.toast_log_export_failed else R.string.toast_log_not_generated))
+            return
         }
+        val chooser = ShareUtils.createShareChooserForFiles(context, logs, chooserTitle, "text/plain", multiple = logs.size > 1)
+        if (chooser == null) {
+            AppNoticeBus.warning(title = context.getString(R.string.toast_share_nothing_available))
+            return
+        }
+        context.startActivity(chooser.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
     } catch (
         e: Exception,
     ) {

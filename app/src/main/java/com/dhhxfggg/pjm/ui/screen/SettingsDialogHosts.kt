@@ -1,7 +1,9 @@
 package com.dhhxfggg.pjm.ui.screen
 
 import android.app.Activity
+import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,7 +19,10 @@ import com.composables.icons.lucide.ShieldAlert
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.CacheCleanup
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
+import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
@@ -34,8 +39,10 @@ import com.dhhxfggg.pjm.ui.viewmodel.RepairOutcome
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsUiState
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 设置页的全局对话框宿主：目录授权说明、文件夹选择器、恢复出厂确认、随机分享、
@@ -148,6 +155,95 @@ internal fun performFactoryReset(
         } finally {
             CabinetManager.endOperation(CabinetManager.TASK_RESET)
         }
+    }
+}
+
+/**
+ * 按清缓存的真实结果给出提示：有失败时如实说明释放了多少、多少项没删掉；什么都没删时
+ * 不冒充成功。资源文案在这里用 [Context.getString] 取（非 Composable 函数，不受
+ * LocalContext 配置感知限制；调用方仍应传主线程可用的 Context）。
+ */
+internal fun notifyCacheCleanupResult(
+    context: Context,
+    result: CacheCleanup.Result?,
+    systemCleanedMsg: String,
+) {
+    when {
+        result == null -> AppNoticeBus.warning(title = systemCleanedMsg)
+        result.failedNames.isNotEmpty() ->
+            AppNoticeBus.warning(
+                title =
+                    context.getString(
+                        R.string.toast_cache_cleanup_failed,
+                        FileUtils.formatFileSize(result.freedBytes),
+                        result.failedNames.size,
+                    ),
+            )
+        result.freedBytes == 0L -> AppNoticeBus.info(title = context.getString(R.string.toast_cache_nothing_to_clean))
+        else ->
+            AppNoticeBus.success(
+                title = context.getString(R.string.toast_cache_freed, FileUtils.formatFileSize(result.freedBytes)),
+            )
+    }
+}
+
+/**
+ * 真正执行清日志：在 IO 线程调用 [PjmLogger.clear]，按实际删除结果显示不同提示。
+ *
+ * 失败如实告知（不再无论成败都弹「日志已清除」），完成后通过 [onDone] 让诊断页重算占用。
+ */
+internal fun clearLogs(
+    scope: CoroutineScope,
+    context: Context,
+    clearedMsg: String,
+    onDone: () -> Unit,
+) {
+    scope.launch(CabinetManager.PjmDispatchers.IO) {
+        // 同一任务防连点，不同任务可并发
+        if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_CLEAR_LOGS)) return@launch
+        try {
+            // 清日志是秒级短任务，只发一条提示，不挂进度卡（否则和提示条在 TopCenter 重叠）。
+            // 失败只写 logcat，不走 PjmLogger：logger 本身就是被清对象，且刚清完又写回一条
+            // 会让占用看起来没有归零；用户侧由下面的 AppNoticeBus 如实告知结果。
+            val result = runCatching { PjmLogger.clear() }.getOrNull()
+            if (result == null) Log.e("SettingsScreen", "clear logs failed")
+            withContext(Dispatchers.Main) {
+                when {
+                    result == null -> AppNoticeBus.warning(title = context.getString(R.string.status_logs_clear_failed))
+                    result.failedNames.isNotEmpty() -> AppNoticeBus.warning(title = context.getString(R.string.status_logs_clear_failed))
+                    result.freedBytes == 0L -> AppNoticeBus.info(title = context.getString(R.string.status_logs_clear_nothing))
+                    else -> AppNoticeBus.success(title = clearedMsg)
+                }
+                onDone()
+            }
+        } finally {
+            CabinetManager.endOperation(CabinetManager.TASK_CLEAR_LOGS)
+        }
+    }
+}
+
+/**
+ * 清日志前的轻量确认：不阻止用户清，只避免误触丢掉当次现场，并提示可先导出。
+ */
+@Composable
+internal fun ClearLogsConfirmDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    if (!visible) return
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.dialog_title_clear_logs_confirm),
+        confirmButton = {
+            PrimaryActionButton(
+                text = stringResource(R.string.action_clear_logs_confirm),
+                onClick = onConfirm,
+            )
+        },
+        dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
+    ) {
+        Text(stringResource(R.string.dialog_msg_clear_logs_confirm), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

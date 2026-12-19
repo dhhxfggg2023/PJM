@@ -155,6 +155,63 @@ object ShareUtils {
         }
     }
 
+    /**
+     * 多份副本一起分享（如导出的业务日志 + 错误日志）。
+     *
+     * 与 [toShareUris] 不同，这里要求**全部**都能暴露给 FileProvider：少带一份错误日志，
+     * 用户拿到的"诊断日志"就缺了崩溃堆栈。任何一份失败直接返回 null 让调用方报错，
+     * 不静默少发。
+     *
+     * @return chooser Intent；[files] 为空或任一文件无法暴露时为 null
+     */
+    fun createShareChooserForFiles(
+        context: Context,
+        files: List<File>,
+        chooserTitle: String,
+        mimeType: String? = null,
+        multiple: Boolean = false,
+    ): Intent? {
+        if (files.isEmpty() || (multiple && files.size < 2)) return null
+        val uris = files.map { fileProviderUri(context, it) ?: return null }
+        return createShareChooserForUris(context, uris, chooserTitle, mimeType, multiple)
+    }
+
+    /**
+     * 由已解析好的 FileProvider URI 构造分享 Intent（与文件来源解耦，便于单测直接验证 Intent 结构）。
+     *
+     * - [multiple] 为 true 时用 ACTION_SEND_MULTIPLE，并把全部 URI 同时放进 EXTRA_STREAM 与 ClipData；
+     * - 为 false 时按单文件 ACTION_SEND 处理，类型缺省时按 [uris] 首个解析。
+     *
+     * @return chooser Intent；[uris] 为空或 [multiple] 时不足 2 项返回 null
+     */
+    fun createShareChooserForUris(
+        context: Context,
+        uris: List<Uri>,
+        chooserTitle: String,
+        mimeType: String? = null,
+        multiple: Boolean = false,
+    ): Intent? {
+        if (uris.isEmpty() || (multiple && uris.size < 2)) return null
+        val type = mimeType ?: resolveCommonMimeType(context, uris)
+        val target =
+            if (multiple) {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    this.type = type
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                }
+            } else {
+                Intent(Intent.ACTION_SEND).apply {
+                    this.type = type
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                }
+            }
+        target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        target.clipData = buildClipData(context, uris)
+        return Intent.createChooser(target, chooserTitle).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     private fun buildClipData(
         context: Context,
         uris: List<Uri>,

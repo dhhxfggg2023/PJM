@@ -1,4 +1,4 @@
-﻿package com.dhhxfggg.pjm.ui.screen
+package com.dhhxfggg.pjm.ui.screen
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,10 +11,10 @@ import androidx.compose.ui.res.stringResource
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.debug.DebugSeedEntry
+import com.dhhxfggg.pjm.domain.util.CacheCleanup
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -80,23 +80,17 @@ internal fun MaintenanceSettings(
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_diagnostics)) {
             val ctx = LocalContext.current
-            // 显示各自当前占用：缓存 = 临时文件 + 阅读器分页缓存；日志 = files/logs。
+            // 显示各自当前占用：缓存 = CacheCleanup 清单里的临时缓存；日志 = files/logs。
             // 只统计「点一下能被清掉」的部分；缩略图（filesDir/thumbnails、filesDir/pjm_thumbnail_cache）
             // 不在其列，也不会被「清除缓存」删除 —— 它们由 ThumbnailCache 跟随源文件，
             // 源文件删掉时同步删除，不需要用户手动清理。
             //
-            // ### 为什么用 LaunchedEffect 而不是 produceState(key)
-            // 旧实现是 `produceState(0L, refreshToken)`。清理完成后 refreshToken 确实变了，
-            // 但清理那一刻 Coil 的 diskCache.clear() 与 File.deleteRecursively 是异步生效的，
-            // 立刻统计会读到「还没删完」的旧大小，界面看起来没更新 —— 用户报的
-            // 「实际占用缓存并没有实时显示」就是这个。
-            // 现在：refreshToken 变化后先等一下让文件系统稳定，再算，并把结果写进 state。
+            // refreshToken 是**清理已经真正结束**的信号：清缓存 / 清日志都在 IO 完成后才递增它，
+            // 所以这里不再靠固定 delay 猜文件系统何时稳定，而是在 IO 线程按同一清单重算。
             var cacheBytes by remember { mutableStateOf(0L) }
             var logBytes by remember { mutableStateOf(0L) }
             LaunchedEffect(refreshToken) {
-                // 首次进入立刻算；清理后重算时多等一拍，避免读到删了一半的中间态。
-                if (refreshToken > 0) delay(150)
-                cacheBytes = withContext(Dispatchers.IO) { dirSizeBytes(ctx.cacheDir) }
+                cacheBytes = withContext(Dispatchers.IO) { CacheCleanup.clearableBytes(ctx.cacheDir) }
                 logBytes = withContext(Dispatchers.IO) { dirSizeBytes(File(ctx.filesDir, "logs")) }
             }
             // 清除缓存与清除日志是两个独立入口，互不牵连。

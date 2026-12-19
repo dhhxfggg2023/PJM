@@ -62,6 +62,11 @@
     <string name="status_logs_cleared">Logs cleared</string>
     <string name="settings_title_clear_logs">Clear logs</string>
     <string name="settings_desc_clear_logs">Delete run logs only; caches and files are untouched</string>
+    <string name="dialog_title_clear_logs_confirm">Clear logs?</string>
+    <string name="dialog_msg_clear_logs_confirm">This deletes the business log, error log and rolled backups to free space or leave no trace. It cannot be undone; export diagnostic logs first if you need them.</string>
+    <string name="action_clear_logs_confirm">Clear</string>
+    <string name="status_logs_clear_failed">Some logs could not be deleted; please try again later</string>
+    <string name="status_logs_clear_nothing">No logs to clear</string>
     <string name="status_shredding">Shredding securely…</string>
     <string name="status_delete_done">Deleted</string>
     <string name="status_searching_bili_cache">Searching Bili cache…</string>
@@ -741,6 +746,9 @@
     <string name="settings_title_check_update">Check for updates</string>
     <string name="settings_desc_check_update">Check GitHub for a newer release</string>
     <string name="settings_desc_clear_cache_only_tmp">Only clears temp cache, keeps thumbnails</string>
+    <string name="toast_cache_freed">Freed %1$s</string>
+    <string name="toast_cache_cleanup_failed">Freed %1$s; %2$d item(s) could not be deleted</string>
+    <string name="toast_cache_nothing_to_clean">No temporary cache to clean</string>
     <string name="toast_copied_to_clipboard">Command copied to clipboard</string>
     <string name="action_copy_command">Copy command</string>
     <string name="dialog_label_steps">Steps:</string>
@@ -781,6 +789,7 @@
     <string name="dialog_title_download_failed">Download incomplete</string>
     <string name="action_browser_download">Download in browser</string>
     <string name="toast_log_not_generated">Log file not generated or empty</string>
+    <string name="toast_log_export_failed">Unable to create log copies; check free storage</string>
     <string name="filebrowser_title">Browse directories</string>
     <string name="filebrowser_system_dir">System directory</string>
     <string name="filebrowser_search_hint">Search apps or folders…</string>
