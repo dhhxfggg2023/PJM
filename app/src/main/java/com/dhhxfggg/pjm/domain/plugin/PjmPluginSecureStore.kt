@@ -62,8 +62,19 @@ class PjmPluginSecureStore(
         key: String,
     ): String? {
         if (!isValidPluginId(pluginId) || !isValidKey(key)) return null
-        val stored = prefs.getString(prefsKey(pluginId, key), null) ?: return null
-        return backend.open(aliasOf(pluginId, key), stored)
+        val alias = aliasOf(pluginId, key)
+        val stored = prefs.getString(prefsKey(pluginId, key), null)
+        if (stored != null) return backend.open(alias, stored)
+        // 长度前缀引入前存的凭据仍在旧键下，直接读会全部「消失」（用户表现为插件登录态丢失）。
+        // 密钥别名从没变过，旧密文能用同一别名解开；解开后搬到新键并清掉旧键，完成无感迁移。
+        val legacyKey = legacyPrefsKey(pluginId, key)
+        val legacy = prefs.getString(legacyKey, null) ?: return null
+        val plain = backend.open(alias, legacy) ?: return null
+        prefs.edit {
+            putString(prefsKey(pluginId, key), legacy)
+            remove(legacyKey)
+        }
+        return plain
     }
 
     /** 写一个值；密钥库不可用时返回 false 且不落任何东西。 */
@@ -95,13 +106,17 @@ class PjmPluginSecureStore(
     fun contains(
         pluginId: String,
         key: String,
-    ): Boolean = isValidPluginId(pluginId) && isValidKey(key) && prefs.contains(prefsKey(pluginId, key))
+    ): Boolean =
+        isValidPluginId(pluginId) &&
+            isValidKey(key) &&
+            (prefs.contains(prefsKey(pluginId, key)) || prefs.contains(legacyPrefsKey(pluginId, key)))
 
     /** 清空一个插件的全部私有数据（卸载时调用） */
     fun clear(pluginId: String) {
         if (!isValidPluginId(pluginId)) return
         val prefix = prefsKeyPrefix(pluginId)
-        val doomed = prefs.all.keys.filter { it.startsWith(prefix) }
+        val legacyPrefix = "plugin.$pluginId."
+        val doomed = prefs.all.keys.filter { it.startsWith(prefix) || it.startsWith(legacyPrefix) }
         if (doomed.isEmpty()) return
         prefs.edit { doomed.forEach { remove(it) } }
     }
@@ -132,6 +147,12 @@ class PjmPluginSecureStore(
      * 用「长度 + 原始串」后两种边界都不可歧义。
      */
     private fun prefsKeyPrefix(pluginId: String): String = "plugin.${pluginId.length}:$pluginId."
+
+    /** 长度前缀引入前的旧键，仅用于把历史凭据迁移到 [prefsKey]。 */
+    private fun legacyPrefsKey(
+        pluginId: String,
+        key: String,
+    ): String = "plugin.$pluginId.$key"
 
     private fun isValidPluginId(pluginId: String): Boolean = PLUGIN_ID.matches(pluginId)
 

@@ -98,4 +98,21 @@ class PjmPluginSecureStoreTest {
         assertFalse(store.save("plugin.a", "", "x"))
         assertFalse(store.contains("../escape", "token"))
     }
+
+    @Test
+    fun credentialsSavedBeforeLengthPrefixAreMigratedOnRead() {
+        val store = PjmPluginSecureStore(context, FakeBackend())
+        val legacyKey = "plugin.plugin.a.token"
+        val alias = store.aliasOf("plugin.a", "token")
+        val prefs = context.getSharedPreferences("pjm_plugin_secrets", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString(legacyKey, FakeBackend().seal(alias, "old-secret")).commit()
+
+        assertEquals(
+            "长度前缀引入前存的凭据必须还能读到",
+            "old-secret",
+            store.load("plugin.a", "token"),
+        )
+        assertFalse("迁移成功后旧键应被清掉", prefs.contains(legacyKey))
+        assertTrue("迁移成功后数据应落在新键", prefs.contains(store.prefsKey("plugin.a", "token")))
+    }
 }
