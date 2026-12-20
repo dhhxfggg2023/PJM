@@ -722,7 +722,7 @@
     <string name="settings_title_appearance">Appearance &amp; Personalization</string>
     <string name="settings_desc_appearance_summary">Theme: %1$s, UI scale: %2$s</string>
     <string name="settings_title_auto_ingest">Auto-ingestion config</string>
-    <string name="settings_desc_auto_delete_grid">Auto-delete originals: %1$s, Grid: %2$d cols</string>
+    <string name="settings_desc_auto_delete_summary">Auto-delete originals: %1$s</string>
     <string name="settings_title_bili_scan_strategy">Offline video scan strategy</string>
     <string name="settings_desc_bili_auto_delete_summary">Delete cache after import: %1$s</string>
     <string name="settings_title_diag_maintenance">Diagnostics &amp; Maintenance</string>

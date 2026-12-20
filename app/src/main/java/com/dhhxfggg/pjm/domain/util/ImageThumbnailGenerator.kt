@@ -102,10 +102,26 @@ internal object ImageThumbnailGenerator {
                 raw = decoded
                 val rotated = applyExifOrientation(decoded, source.absolutePath)
                 oriented = rotated
+                // 同一张已解码的小图顺手派生感知数据（dHash / 32×32 灰度 / 64 宽签名）：
+                // 查重时直接命中缓存，不必为同一张图再打开原文件解码一次。
+                // 宽高取未旋转的原始 bounds，与 ImageFingerprintCache.computeBundle 口径一致。
+                val perceptual =
+                    if (ImageFingerprintCache.hasFingerprint(appContext, entity) &&
+                        ImageFingerprintCache.hasGray32(appContext, entity) &&
+                        ImageFingerprintCache.hasVerifySignature(appContext, entity)
+                    ) {
+                        null
+                    } else {
+                        PerceptualDerivation.fromBitmap(rotated, bounds.outWidth, bounds.outHeight)
+                    }
                 val small = ThumbnailCache.scaleDown(rotated, ThumbnailCache.MAX_WIDTH)
                 scaled = small
                 ThumbnailCache.writeAtomic(output) { fos ->
                     small.compress(Bitmap.CompressFormat.JPEG, ThumbnailCache.JPEG_QUALITY, fos)
+                }
+                if (output.length() > 0 && perceptual != null) {
+                    // 缩略图成功落盘后再写感知缓存；派生失败不影响缩略图本身。
+                    ImageFingerprintCache.saveBundle(appContext, entity, perceptual)
                 }
                 output.takeIf { it.length() > 0 }
             } catch (e: Throwable) {
@@ -118,6 +134,58 @@ internal object ImageThumbnailGenerator {
                 ThumbnailCache.recycleIfDistinct(oriented, raw)
                 val first = raw
                 if (first != null && !first.isRecycled) runCatching { first.recycle() }
+                permits.release()
+            }
+        }
+    }
+
+    /**
+     * 旧库/历史图片：已有落盘缩略图但缺感知数据时，从那张小 JPEG 解码并派生（不重开原图）。
+     *
+     * 与 [generate] 共用同一套按图锁与解码许可：同一张图不会被界面/后台并发解码两次。
+     * 感知数据已完整时直接返回 null（无需补齐）。
+     */
+    fun ensureFingerprintFromCachedThumbnail(
+        context: Context,
+        entity: FileEntity,
+    ): ImageFingerprintCache.PerceptualData? {
+        val appContext = context.applicationContext
+        if (!isEligible(entity)) return null
+        if (ImageFingerprintCache.hasFingerprint(appContext, entity) &&
+            ImageFingerprintCache.hasGray32(appContext, entity) &&
+            ImageFingerprintCache.hasVerifySignature(appContext, entity)
+        ) {
+            return null
+        }
+        val thumb = ThumbnailCache.getThumbnailFile(appContext, entity) ?: return null
+        // 与 generate 用同一把按图锁：界面正在生成缩略图时，回填等它写完再读那张小图。
+        val lock = keyLocks.computeIfAbsent(ThumbnailCache.thumbFile(appContext, entity).name) { ReentrantLock() }
+        return lock.withLock {
+            if (ImageFingerprintCache.hasFingerprint(appContext, entity) &&
+                ImageFingerprintCache.hasGray32(appContext, entity) &&
+                ImageFingerprintCache.hasVerifySignature(appContext, entity)
+            ) {
+                return@withLock null
+            }
+            permits.acquireUninterruptibly()
+            var bmp: Bitmap? = null
+            try {
+                // 小 JPEG 已经应用过 EXIF 旋转、宽高都在 640×1600 内；按原样解码。
+                // 旋转前原始分辨率优先取原图文件头 bounds（与 computeBundle 的指纹宽高口径一致）；
+                // 原图已不在时退回小图尺寸（仅旋转过的图片宽高可能互换，孤儿图不影响查重主流程）。
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                val source = CabinetManager.getFileFromEntity(appContext, entity)
+                if (source.exists()) BitmapFactory.decodeFile(source.absolutePath, bounds)
+                bmp = BitmapFactory.decodeFile(thumb.absolutePath) ?: return@withLock null
+                val ow = bounds.outWidth.takeIf { it > 0 } ?: bmp.width
+                val oh = bounds.outHeight.takeIf { it > 0 } ?: bmp.height
+                val data = PerceptualDerivation.fromBitmap(bmp, ow, oh) ?: return@withLock null
+                ImageFingerprintCache.saveBundle(appContext, entity, data)
+                data
+            } catch (_: Throwable) {
+                null
+            } finally {
+                bmp?.let { runCatching { it.recycle() } }
                 permits.release()
             }
         }

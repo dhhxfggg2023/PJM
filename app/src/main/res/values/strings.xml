@@ -752,7 +752,7 @@
     <string name="settings_title_appearance">外观与个性化</string>
     <string name="settings_desc_appearance_summary">当前主题: %1$s, UI 缩放: %2$s</string>
     <string name="settings_title_auto_ingest">自动化入库配置</string>
-    <string name="settings_desc_auto_delete_grid">自动删除原件: %1$s, 网格: %2$d 列</string>
+    <string name="settings_desc_auto_delete_summary">自动删除原件: %1$s</string>
     <string name="settings_title_bili_scan_strategy">离线视频扫描策略</string>
     <string name="settings_desc_bili_auto_delete_summary">导入后清理缓存: %1$s</string>
     <string name="settings_title_diag_maintenance">系统诊断与维护</string>

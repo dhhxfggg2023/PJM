@@ -147,9 +147,8 @@ internal fun MainCategoryList(
                 title = stringResource(R.string.settings_title_auto_ingest),
                 description =
                     stringResource(
-                        R.string.settings_desc_auto_delete_grid,
+                        R.string.settings_desc_auto_delete_summary,
                         if (settings.autoDeleteOriginal) stringResource(R.string.toggle_on) else stringResource(R.string.toggle_off),
-                        settings.gridSpanCount,
                     ),
                 onClick = { onNavigate(SettingsPage.Ingestion) },
                 accent = PresetForest,

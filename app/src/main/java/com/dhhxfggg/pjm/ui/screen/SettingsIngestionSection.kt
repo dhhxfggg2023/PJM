@@ -1,12 +1,10 @@
 package com.dhhxfggg.pjm.ui.screen
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -18,7 +16,6 @@ import com.dhhxfggg.pjm.domain.util.ArchivePasswordStore
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
-import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
@@ -34,24 +31,6 @@ internal fun IngestionSettings(
     settingsViewModel: SettingsViewModel,
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        SettingsCategory(title = stringResource(R.string.settings_cat_view_config)) {
-            SettingsOptionLabel(stringResource(R.string.settings_label_grid_columns))
-            Row(
-                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small).fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                listOf(1, 2, 3, 4, 6).forEach { count ->
-                    PjmChip(
-                        selected = settings.gridSpanCount == count,
-                        onClick = {
-                            settingsViewModel.updateSetting(Settings.KEY_GRID_SPAN_COUNT, count)
-                        },
-                        label = count.toString(),
-                    )
-                }
-            }
-        }
         SettingsCategory(title = stringResource(R.string.settings_cat_auto_rules)) {
             SettingsSwitch(
                 icon = Lucide.Trash2,

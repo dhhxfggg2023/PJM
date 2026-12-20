@@ -51,6 +51,9 @@ class ThumbnailSyncManager
 
             /** 同一视频连续解码失败多少次后，本进程内不再重试 */
             const val MAX_DECODE_ATTEMPTS = 3
+
+            /** 每轮最多从缩略图补齐多少张图的感知数据，避免一次占满解码线程 */
+            const val FINGERPRINT_BATCH = 120
         }
 
         /** 解码并发限制（避免与浏览列表解码抢 IO） */
@@ -207,7 +210,8 @@ class ThumbnailSyncManager
             if (missing.isEmpty()) {
                 // 全部对齐：顺手清掉不再相关的失败计数，避免进程内无界增长
                 failedAttempts.keys.retainAll(targets.mapTo(HashSet()) { it.relativePath })
-                return false
+                // 缩略图都齐了，但旧库可能还缺感知数据：从已落盘的小图回填；还有剩余就继续下一轮
+                return backfillMissingFingerprints(images)
             }
 
             // 3) 分批生成；期间用户操作抢占时让位，下一轮继续。
@@ -216,9 +220,8 @@ class ThumbnailSyncManager
             val missingPaths = missing.map { it.relativePath }
             val batchPaths = ThumbnailSyncPolicy.selectBatch(missingPaths, failedAttempts, BATCH_SIZE)
             if (batchPaths.isEmpty()) {
-                // 剩下全是解不出来的坏文件：本轮到此为止（返回 false 结束循环），
-                // 不再空转；用户下次真正删掉/替换这些文件后会重新进入候选。
-                return false
+                // 剩下全是解不出来的坏文件：缩略图到此为止，只继续回填仍缺的感知数据。
+                return backfillMissingFingerprints(images)
             }
             val batchByPath = missing.associateBy { it.relativePath }
             val batch = batchPaths.mapNotNull { batchByPath[it] }
@@ -265,9 +268,35 @@ class ThumbnailSyncManager
             }
             // 本轮真的产出了缩略图 → 重置退避；一个都没产出说明卡在坏文件上
             if (generated.get() > 0) idleRounds = 0
+            // 缩略图同步也负责补齐缺失的图片感知数据（dHash / 灰度 / 验证签名）：
+            // 新图在上面生成缩略图时已从同一次解码顺手派生；这里兜住旧库与历史上跳过的图，
+            // 从已落盘的小 JPEG 解码派生，不必重开原图。
+            val fingerprintsPending = backfillMissingFingerprints(images)
             // 从已经算好的 missing 派生，不要对全库视频再逐条 stat 一遍
             // （那是 O(N) 次磁盘 IO，恰好与本同步任务「降低后台 IO」的目标相反）。
-            return ThumbnailSyncPolicy.hasRemaining(missingPaths, failedAttempts)
+            return ThumbnailSyncPolicy.hasRemaining(missingPaths, failedAttempts) || fingerprintsPending
+        }
+
+        /**
+         * 补齐既有缩略图但感知数据不完整的图片（每轮最多 [FINGERPRINT_BATCH] 张，失败不阻断缩略图任务）。
+         *
+         * @return 是否仍有缺失（达到本批上限说明后面还有，需要下一轮继续）
+         */
+        private suspend fun backfillMissingFingerprints(images: List<com.dhhxfggg.pjm.data.model.FileEntity>): Boolean {
+            var processed = 0
+            for (e in images) {
+                if (!ImageThumbnailGenerator.isEligible(e)) continue
+                if (ImageFingerprintCache.hasFingerprint(context, e) &&
+                    ImageFingerprintCache.hasGray32(context, e) &&
+                    ImageFingerprintCache.hasVerifySignature(context, e)
+                ) {
+                    continue
+                }
+                if (processed >= FINGERPRINT_BATCH) return true
+                processed++
+                ImageThumbnailGenerator.ensureFingerprintFromCachedThumbnail(context, e)
+            }
+            return false
         }
     }
 

@@ -158,6 +158,25 @@ internal fun AppearanceSettings(
                 onCheckedChange = { settingsViewModel.updateSetting(Settings.KEY_PREDICTIVE_BACK, it) },
             )
         }
+        // 文件库的网格列数属于「看起来是什么样」，放在外观页而不是入库/自动化规则里。
+        SettingsCategory(title = stringResource(R.string.settings_cat_view_config)) {
+            SettingsOptionLabel(stringResource(R.string.settings_label_grid_columns))
+            Row(
+                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small).fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(1, 2, 3, 4, 6).forEach { count ->
+                    PjmChip(
+                        selected = settings.gridSpanCount == count,
+                        onClick = {
+                            settingsViewModel.updateSetting(Settings.KEY_GRID_SPAN_COUNT, count)
+                        },
+                        label = count.toString(),
+                    )
+                }
+            }
+        }
         SettingsCategory(title = stringResource(R.string.settings_cat_theme_colors)) {
             SettingsOptionLabel(stringResource(R.string.settings_label_theme))
             Row(
