@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.ai.embedding
 
 import android.content.Context
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.callAwait
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -98,7 +99,9 @@ class EmbeddingClient
                             .build()
                     try {
                         var failure: String? = null
-                        client.newCall(request).execute().use { response ->
+                        // callAwait：协程取消（离开向量页/停止建索引）时真正 cancel 连接，
+                        // 而不是让阻塞的 execute() 继续占着 IO 线程直到超时。
+                        client.callAwait(request).use { response ->
                             val raw = response.body?.string().orEmpty()
                             if (!response.isSuccessful) {
                                 PjmLogger.w(TAG, "向量失败：HTTP " + response.code + " " + raw.take(200))
@@ -133,33 +136,6 @@ class EmbeddingClient
                 EmbeddingOutcome.Success(all, dimension)
             }
 
-        /**
-         * 解析 data[].embedding。
-         *
-         * 有 index 时按它排序：协议允许服务端乱序返回，而「向量与文本对齐」
-         * 是这里唯一的正确性前提 —— 错一位，整库检索都会张冠李戴。
-         */
-        private fun parseVectors(raw: String): List<FloatArray>? =
-            runCatching {
-                val root = Json.parseToJsonElement(raw).jsonObject
-                val data = root["data"] as? JsonArray ?: return null
-                val indexed = ArrayList<Pair<Int, FloatArray>>(data.size)
-                data.forEachIndexed { fallbackIndex, element ->
-                    val obj = element.jsonObject
-                    val array = obj["embedding"] as? JsonArray ?: return null
-                    val vector = FloatArray(array.size)
-                    array.forEachIndexed { index, value ->
-                        vector[index] = (value as? JsonPrimitive)?.content?.toFloatOrNull() ?: return null
-                    }
-                    if (vector.isEmpty()) return null
-                    val index = (obj["index"] as? JsonPrimitive)?.content?.toIntOrNull() ?: fallbackIndex
-                    indexed.add(index to vector)
-                }
-                // 只有全部带 index 时才排序；否则按返回顺序（多数服务如此）
-                val allIndexed = data.all { (it as? JsonObject)?.get("index") != null }
-                if (allIndexed) indexed.sortedBy { it.first }.map { it.second } else indexed.map { it.second }
-            }.getOrNull()
-
         private companion object {
             const val TAG = "EmbeddingClient"
 
@@ -169,3 +145,38 @@ class EmbeddingClient
             val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         }
     }
+
+/**
+ * 解析 data[].embedding。
+ *
+ * 有 index 时按它排序：协议允许服务端乱序返回，而「向量与文本对齐」
+ * 是这里唯一的正确性前提 —— 错一位，整库检索都会张冠李戴。
+ */
+internal fun parseVectors(raw: String): List<FloatArray>? =
+    runCatching {
+        val root = Json.parseToJsonElement(raw).jsonObject
+        val data = root["data"] as? JsonArray ?: return null
+        val indexed = ArrayList<Pair<Int, FloatArray>>(data.size)
+        data.forEachIndexed { fallbackIndex, element ->
+            val obj = element.jsonObject
+            val array = obj["embedding"] as? JsonArray ?: return null
+            val vector = FloatArray(array.size)
+            array.forEachIndexed { index, value ->
+                vector[index] = (value as? JsonPrimitive)?.content?.toFloatOrNull() ?: return null
+            }
+            if (vector.isEmpty()) return null
+            val index = (obj["index"] as? JsonPrimitive)?.content?.toIntOrNull() ?: fallbackIndex
+            indexed.add(index to vector)
+        }
+        // 只有全部带 index 时才排序；否则按返回顺序（多数服务如此）
+        val allIndexed = data.all { (it as? JsonObject)?.get("index") != null }
+        if (allIndexed) {
+            // index 必须恰好是 0 until size 的一个排列：重复或越界都会让向量与文本错位，
+            // 错一位整库检索都会张冠李戴 —— 宁可整批判失败也不写入错位索引。
+            val sorted = indexed.sortedBy { it.first }
+            if (sorted.map { it.first } != data.indices.toList()) return null
+            sorted.map { it.second }
+        } else {
+            indexed.map { it.second }
+        }
+    }.getOrNull()

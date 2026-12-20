@@ -138,8 +138,19 @@ object ApkExporter {
                 }
             }
             val entity = entityFor(context, target, fileName, importedAt)
-            fileDao.upsertLocked(entity)
-            committed = true
+            try {
+                fileDao.upsertLocked(entity)
+                committed = true
+            } catch (cancel: CancellationException) {
+                // Room 的挂起写可能在事务已经提交之后才抛 CancellationException；
+                // 此时副本已是合法入库产物，若 committed 仍为 false，外层 catch 会把
+                // 已入库的文件 shred 掉，留下「有行、无文件」的幽灵条目。
+                // 回查索引确认行确实在库里，是「已提交」还是「未提交」的唯一可靠判据。
+                if (runCatching { fileDao.findByRelativePath(entity.relativePath) }.getOrNull() != null) {
+                    committed = true
+                }
+                throw cancel
+            }
             onBytes(label, loadedBytes, totalBytes)
             return AppBackupResult(packageName = packageName, label = label, entities = listOf(entity))
         } catch (cancel: CancellationException) {

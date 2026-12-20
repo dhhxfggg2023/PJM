@@ -49,13 +49,24 @@ class RequestBudgetTest {
         assertEquals(history.takeLast(2), kept)
     }
 
-    /** 最后一轮自己就超了（超长工具输出之类）：只留最后一条用户消息 */
+    /** 最后一轮自己就超了（超长工具输出之类）：只留最后一条用户消息，不能把 assistant 回答当成问题发出去 */
     @Test
     fun singleOversizedRoundKeepsOnlyLastUserMessage() {
         val history = listOf(msg("user", 40_000), msg("assistant", 40_000))
         val kept = RequestBudget.trim(prompt = "a".repeat(400), inputText = null, history = history, maxTokens = 1_000)
         assertEquals(1, kept.size)
-        assertEquals(history.last(), kept.single())
+        assertEquals("user", kept.single().role)
+        assertEquals(history.first(), kept.single())
+    }
+
+    /** 回归：历史最后一条是工具回执（本轮收尾请求）且整轮超限时，仍要保留那条用户提问 */
+    @Test
+    fun oversizedRoundEndingWithToolKeepsTheUserQuestion() {
+        val user = msg("user", 400)
+        val tool = AiMessage(role = "tool", content = "b".repeat(40_000), toolName = "list_cabinet", toolCallId = "c1")
+        val kept = RequestBudget.trim(prompt = "a".repeat(400), inputText = null, history = listOf(user, tool), maxTokens = 1_000)
+        assertEquals(1, kept.size)
+        assertEquals(user, kept.single())
     }
 
     /** 有窗口就按窗口，但没有窗口时不能拿猜的数字去裁，只能用绝对上限 */

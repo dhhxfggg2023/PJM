@@ -43,8 +43,13 @@ object UpdateController {
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
-    /** 用户主动 dismiss 掉的版本 tag：只为这一版跳过静默检查，之后发新版仍要提醒 */
-    private var dismissedTag: String? = null
+    /** 用户主动关闭横幅时持久化的版本 tag：只为这一版跳过静默检查，之后发新版仍要提醒。 */
+    private const val KEY_DISMISSED_TAG = "dismissed_tag"
+
+    /** 进程内已隐藏的版本 tag（含 8 秒自动淡出）：只在本进程内阻止重复展示，不落盘 */
+    private var hiddenTag: String? = null
+
+    private fun persistedDismissedTag(context: Context): String? = prefs(context).getString(KEY_DISMISSED_TAG, null)
 
     /**
      * 用户点过「跳过此次更新」的版本 tag（**持久化**）。
@@ -75,7 +80,6 @@ object UpdateController {
             .edit()
             .putString(KEY_SKIPPED_TAG, tag)
             .apply()
-        dismissedTag = tag
         _dismissed.value = true
         _available.value = null
     }
@@ -95,18 +99,20 @@ object UpdateController {
     ) {
         // 只跳过「已被关闭的同一版本」：若按 _available 是否为空判断，用户关掉横幅后
         // 即使发布了新版本，冷启动检查也再不会发起。新版本会重新检查并重置横幅。
-        val shown = _available.value
-        if (checkJob?.isActive == true || downloadJob?.isActive == true) return
-        if (shown != null && shown.latestVersion == dismissedTag) return
         val appContext = context.applicationContext
+        if (checkJob?.isActive == true || downloadJob?.isActive == true) return
+        val shown = _available.value
+        if (shown != null && shown.latestVersion == hiddenTag) return
         checkJob =
             AppBackgroundScope.scope.launch {
                 // 延后检查，让首屏先稳定，避免抢占冷启动资源
                 delay(delayMs)
                 val result = UpdateChecker.checkForUpdate(appContext)
                 if (result is UpdateChecker.CheckResult.UpdateAvailable) {
-                    // 用户点过「跳过此次更新」的那一版不再提示（只是这一版，见 skippedTag 的说明）
+                    // 用户点过「跳过此次更新」或手动关闭过横幅的那一版不再提示（只是这一版）。
+                    // 关闭记录持久化：只放内存的话杀进程后 dismissed 变回 null，每次冷启动又弹同一版。
                     if (result.latestVersion == skippedTag(appContext)) return@launch
+                    if (result.latestVersion == persistedDismissedTag(appContext)) return@launch
                     _available.value = result
                     _dismissed.value = false
                 }
@@ -170,16 +176,27 @@ object UpdateController {
         checkJob = null
         downloadJob = null
         downloadForTest = null
-        dismissedTag = null
+        hiddenTag = null
         _available.value = null
         _downloadProgress.value = null
         _dismissed.value = false
         _message.value = null
     }
 
-    /** 关闭横幅：记住被关掉的版本并清空 available，避免下次冷启动被旧结果挡住 */
+    /** 仅在本进程内隐藏横幅（8 秒自动淡出用）：不落盘，下次冷启动仍会提醒这一版 */
     fun dismiss() {
-        dismissedTag = _available.value?.latestVersion
+        hiddenTag = _available.value?.latestVersion
+        _dismissed.value = true
+        _available.value = null
+    }
+
+    /** 用户手动关闭横幅：持久记住被关掉的版本，下次冷启动不再提醒同一版（发新版仍提醒） */
+    fun dismissByUser(context: Context) {
+        val tag = _available.value?.latestVersion
+        if (tag != null) {
+            prefs(context).edit().putString(KEY_DISMISSED_TAG, tag).apply()
+        }
+        hiddenTag = tag
         _dismissed.value = true
         _available.value = null
     }

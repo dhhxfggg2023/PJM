@@ -551,6 +551,7 @@
     <string name="ai_memory_add">Add a memory</string>
     <string name="ai_memory_add_hint">e.g. The user is building an Android app called PJM</string>
     <string name="ai_memory_add_action">Add</string>
+    <string name="ai_memory_save_failed">This memory was not saved (it may already exist or storage is unavailable). The candidate was kept; you can try again.</string>
     <string name="ai_memory_pin">Pin</string>
     <string name="ai_memory_unpin">Unpin</string>
     <string name="ai_memory_delete">Delete</string>

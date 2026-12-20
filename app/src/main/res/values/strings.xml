@@ -576,6 +576,7 @@
     <string name="ai_memory_add">添加一条记忆</string>
     <string name="ai_memory_add_hint">例如：用户在做一款 Android 应用 PJM</string>
     <string name="ai_memory_add_action">添加</string>
+    <string name="ai_memory_save_failed">这条记忆没有保存成功（可能已存在或存储不可用），候选已保留，可重试。</string>
     <string name="ai_memory_pin">置顶</string>
     <string name="ai_memory_unpin">取消置顶</string>
     <string name="ai_memory_delete">删除</string>

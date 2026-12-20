@@ -69,8 +69,11 @@ object RequestBudget {
     ): List<AiMessage> {
         val fixed = estimateOf(prompt) + estimateOf(inputText)
         val historyBudget = maxTokens - fixed
+
+        /** 兜底：只保留最后一条用户消息（没有用户消息时返回空）。绝不能把 assistant/tool 行当成「最后一条用户消息」。 */
+        fun lastUserMessage(): List<AiMessage> = history.lastOrNull { it.role == ChatService.ROLE_USER }?.let { listOf(it) } ?: emptyList()
         // system 自己就超了：没有可裁的东西，交给服务端报错比静默丢消息好
-        if (historyBudget <= 0) return history.lastOrNull()?.let { listOf(it) } ?: emptyList()
+        if (historyBudget <= 0) return lastUserMessage()
         if (estimateHistory(history) <= historyBudget) return history
 
         val rounds = splitRounds(history)
@@ -80,8 +83,10 @@ object RequestBudget {
         }
         val kept = rounds.subList(start, rounds.size).flatten()
         if (estimateHistory(kept) <= historyBudget) return kept
-        // 最后一轮自己就超了（超长工具输出之类）：只留最后一条用户消息
-        return kept.lastOrNull()?.let { listOf(it) } ?: emptyList()
+        // 最后一轮自己就超了（超长工具输出之类）：只留最后一条用户消息。
+        // 用 lastOrNull { it.role == ROLE_USER } 而不是 lastOrNull()：本轮收尾请求的历史最后一条
+        // 可能是 tool / assistant，旧写法会把非用户消息当「用户的问题」发出去。
+        return lastUserMessage()
     }
 
     /** 按「用户消息开启新一轮」切分，与 [ContextManager.splitIntoRounds] 同口径 */

@@ -315,7 +315,10 @@ object FileServerMain {
                         val srcFile = File(src)
                         if (!isSharedStoragePath(src)) {
                             "ERR\tsource not allowed"
-                        } else if (!isInsidePath(dest, externalRoot)) {
+                        } else if (!isAllowedCopyDestination(dest, externalRoot)) {
+                            // 只做字符串判定挡不住符号链接：外部私有目录里预置一个指向 /data/... 的链接，
+                            // shell 身份写 dest 就会越界覆写白名单外的文件。与 AIDL 通道同一不变量：
+                            // 打开前用 canonicalPath 复检真实落点仍在应用 external-files 根内。
                             "ERR\tdestination not allowed"
                         } else if (!srcFile.exists() || !srcFile.isFile) {
                             "ERR\tsource not found"
@@ -411,4 +414,20 @@ object FileServerMain {
         path: String,
         root: File,
     ): Boolean = PrivilegedPaths.isInside(path, root)
+
+    /**
+     * copy 落点校验：字符串白名单 + 解析符号链接后的真实路径复检。
+     *
+     * 目录尚不存在时 canonicalPath 仍会把已存在的父目录链接展开，再拼上剩余段，
+     * 所以预置的链接目录同样会被识别。解析失败一律拒绝。
+     */
+    private fun isAllowedCopyDestination(
+        path: String,
+        root: File,
+    ): Boolean {
+        if (!isInsidePath(path, root)) return false
+        val rootReal = runCatching { root.canonicalPath }.getOrNull() ?: return false
+        val destReal = runCatching { File(path).canonicalPath }.getOrNull() ?: return false
+        return destReal.startsWith(rootReal + File.separator)
+    }
 }

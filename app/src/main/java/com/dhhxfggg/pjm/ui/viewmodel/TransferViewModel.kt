@@ -186,10 +186,8 @@ class TransferViewModel
          * 立即弹一条提示：按钮点下去必须有即时反馈，不能只更新页面底部的状态文本。
          */
         private fun toast(text: String) {
-            if (text.isBlank()) return
-            // 走应用内自绘提示条：系统 Toast 的字体与圆角不受主题控制，
-            // 在这套玻璃拟态界面里是唯一不符合风格的控件。
-            AppNoticeBus.info(title = text)
+            // 走应用内自绘提示条：系统 Toast 的字体与圆角不受主题控制。
+            if (text.isNotBlank()) AppNoticeBus.info(title = text)
         }
 
         /** 手动测试与电脑端的连通性（「测试连接」按钮） */
@@ -236,6 +234,7 @@ class TransferViewModel
         fun startPush(dates: List<String>) {
             val snapshot = _state.value
             if (snapshot.checking || snapshot.push?.active == true) return
+            if (snapshot.importing) return refuseWhileBusy(snapshot)
             // 先同步置门禁再 launch：否则慢网连点时两次调用都在协程里才置 checking，
             // 窗口期内会启动两个推送协程，同一批文件被上传两遍。
             _state.value = snapshot.copy(checking = true, message = context.getString(R.string.transfer_checking_pc))
@@ -400,15 +399,17 @@ class TransferViewModel
                 }.invokeOnCompletion { runtime.markActivity(false) }
         }
 
+        private fun refuseWhileBusy(snapshot: TransferUiState) {
+            _state.value = snapshot.copy(message = context.getString(R.string.transfer_stop_before_close))
+        }
+
         fun stopPush() {
-            if (_state.value.push?.active != true) return
-            pushCancel = true
+            if (_state.value.push?.active == true) pushCancel = true
         }
 
         /** 停止「从电脑取回」：当前文件写到一半就中断，已入库的文件保留 */
         fun stopImport() {
-            if (!_state.value.importing) return
-            importCancel = true
+            if (_state.value.importing) importCancel = true
         }
 
         fun toggleFolder(key: String) {
@@ -418,16 +419,15 @@ class TransferViewModel
 
         /** 批量勾选/取消（「取回」页按「分类 + 本月」一次勾一批） */
         fun toggleFolders(keys: List<String>) {
-            if (keys.isEmpty()) return
             val cur = _state.value.selected
             val target = keys.toSet()
-            val next = if (target.all { it in cur }) cur - target else cur + target
-            _state.value = _state.value.copy(selected = next)
+            _state.value = _state.value.copy(selected = if (target.all { it in cur }) cur - target else cur + target)
         }
 
         fun importSelected() {
             val cs = _state.value
             if (cs.importing) return
+            if (cs.push?.active == true) return refuseWhileBusy(cs)
             val chosen = cs.folders.filter { it.key in cs.selected }
             if (chosen.isEmpty()) {
                 _state.value = cs.copy(message = context.getString(R.string.transfer_no_folder))

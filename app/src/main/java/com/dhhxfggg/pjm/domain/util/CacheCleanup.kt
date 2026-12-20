@@ -19,7 +19,17 @@ import java.io.File
  */
 object CacheCleanup {
     /** 整目录清理：全是可以按需重建的临时产物 */
-    private val WHOLE_DIRS = listOf("reader_pages", "pjm_updates", "pjm_archive_preview")
+    private val WHOLE_DIRS = listOf("reader_pages", "pjm_archive_preview")
+
+    /**
+     * 应用内更新的下载目录。
+     *
+     * 正在下载时不能整目录删：UpdateChecker 的断点续传正往 `pjm_update.apk` 与 `.download` 写，
+     * 删掉后写入会落到已 unlink 的 inode，下载最终报空内容/失败，或续传断点丢失。
+     * 只在没有下载进行时清（由调用方通过 [canClearUpdates] 传入），
+     * 并且只清超过 [SHARED_TTL_MS] 的陈旧文件 —— 刚下载好的安装包可能正要交给系统安装器。
+     */
+    private const val UPDATE_DIR = "pjm_updates"
 
     /**
      * cacheDir 根下按前缀认领的临时文件/目录：
@@ -48,22 +58,25 @@ object CacheCleanup {
     fun clearableBytes(
         cacheDir: File,
         now: Long = System.currentTimeMillis(),
-    ): Long = targets(cacheDir, now).sumOf(::sizeOf)
+        updatesBusy: Boolean = false,
+    ): Long = targets(cacheDir, now, updatesBusy).sumOf(::sizeOf)
 
     /** 清理可清条目；删不掉的保留现场并如实记入 [Result.failedNames] */
     fun clear(
         cacheDir: File,
         now: Long = System.currentTimeMillis(),
-    ): Result = clear(cacheDir, now) { it.deleteRecursively() }
+        updatesBusy: Boolean = false,
+    ): Result = clear(cacheDir, now, updatesBusy) { it.deleteRecursively() }
 
     internal fun clear(
         cacheDir: File,
         now: Long,
+        updatesBusy: Boolean = false,
         remove: (File) -> Boolean,
     ): Result {
         var freed = 0L
         val failed = mutableListOf<String>()
-        for (target in targets(cacheDir, now)) {
+        for (target in targets(cacheDir, now, updatesBusy)) {
             val before = sizeOf(target)
             val removed = runCatching { remove(target) }.getOrElse { false }
             val after = sizeOf(target)
@@ -76,10 +89,19 @@ object CacheCleanup {
     private fun targets(
         cacheDir: File,
         now: Long,
+        updatesBusy: Boolean = false,
     ): List<File> {
         if (!cacheDir.isDirectory) return emptyList()
         val result = mutableListOf<File>()
         WHOLE_DIRS.forEach { name -> File(cacheDir, name).takeIf { it.exists() }?.let(result::add) }
+        // 更新下载目录：正在下载时整目录保留；空闲时只清陈旧文件（刚下好的安装包留给安装器）。
+        val updatesDir = File(cacheDir, UPDATE_DIR)
+        if (!updatesBusy && updatesDir.exists()) {
+            updatesDir.listFiles()?.forEach { child ->
+                val modified = child.lastModified()
+                if (modified > 0L && now - modified > SHARED_TTL_MS) result += child
+            }
+        }
         cacheDir.listFiles()?.forEach { child ->
             if (TEMP_PREFIXES.any { child.name.startsWith(it) }) result += child
         }

@@ -8,12 +8,18 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * [PjmPluginContext] 的宿主实现：把插件的字符串调用接到 HTTP 桥、私有安全存储与日志。
  *
  * 所有跨边界数据都是 JSON 文本；插件抛出的异常在这里被兜住并转成 `ok=false`，
  * 不让一个插件的缺陷冒成宿主的崩溃。
+ *
+ * ### 流式接收者按调用隔离
+ * 以前只有一个 `streamSink` 字段：同一插件的两次并发流式调用会互相覆盖，先结束的调用还会把
+ * 后者的 sink 清掉，增量串到别的回答里。现在每次 [beginStream] 注册一个独立的接收者，
+ * [emit] 广播给当前所有接收者，[endStream] 只移除自己注册的那一个。
  */
 class PjmPluginHost(
     private val manifest: PjmPluginManifest,
@@ -24,16 +30,27 @@ class PjmPluginHost(
 ) : PjmPluginContext {
     private val allowHosts: Set<String> = manifest.allowHosts.mapNotNull { PjmPluginManifest.normalizeHost(it) }.toSet()
 
-    /** 当前正在进行的流式输出接收者；由 [PjmPluginProvider] 在调用期间设置。 */
-    @Volatile
-    private var streamSink: ((String) -> Unit)? = null
+    class SinkRegistration internal constructor(
+        val sink: (String) -> Unit,
+    )
 
-    fun beginStream(sink: (String) -> Unit) {
-        streamSink = sink
+    private val sinks = CopyOnWriteArrayList<SinkRegistration>()
+
+    /** 注册一个流式接收者；返回的句柄交给 [endStream] 移除（只移除自己）。 */
+    fun beginStream(sink: (String) -> Unit): SinkRegistration {
+        val registration = SinkRegistration(sink)
+        sinks.add(registration)
+        return registration
     }
 
-    fun endStream() {
-        streamSink = null
+    /** 移除 [beginStream] 注册的那个接收者；未注册过的句柄无效果。 */
+    fun endStream(registration: SinkRegistration) {
+        sinks.remove(registration)
+    }
+
+    /** 兼容旧调用：清空全部流式接收者。新代码应使用 [endStream] 按句柄移除。 */
+    fun endAllStreams() {
+        sinks.clear()
     }
 
     override fun pluginId(): String = manifest.id
@@ -109,13 +126,19 @@ class PjmPluginHost(
     }
 
     override fun emit(eventJson: String): String {
-        val sink = streamSink ?: return "{\"ok\":false}"
-        return try {
-            sink(eventJson)
-            "{\"ok\":true}"
-        } catch (e: Exception) {
-            errorJson(e.message ?: e.javaClass.simpleName)
+        if (sinks.isEmpty()) return "{\"ok\":false}"
+        var anyOk = false
+        var lastError: String? = null
+        // 快照遍历：回调里可能再次触发注册/注销。
+        sinks.toList().forEach { registration ->
+            try {
+                registration.sink(eventJson)
+                anyOk = true
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+            }
         }
+        return if (lastError != null && !anyOk) errorJson(lastError) else "{\"ok\":true}"
     }
 
     private fun errorJson(message: String): String =

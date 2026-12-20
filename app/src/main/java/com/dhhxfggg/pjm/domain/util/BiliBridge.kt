@@ -296,6 +296,7 @@ object BiliBridge {
     suspend fun canDeleteMergedFolder(
         context: Context,
         items: List<MergedVideoItem>,
+        importedNames: Set<String> = emptySet(),
     ): Boolean =
         withContext(CabinetManager.PjmDispatchers.IO) {
             if (items.isEmpty()) return@withContext false
@@ -304,15 +305,14 @@ object BiliBridge {
             runCatching {
                 paths.all { path ->
                     val parent = path.substringBeforeLast('/')
-                    // 列目录失败必须 fail-closed：读不到时 orEmpty() 会让 all 对空集恒真，
-                    // 把含非媒体文件的目录误判成可整删。
+                    // 列目录失败必须 fail-closed：读不到时 orEmpty() 会让 all 对空集恒真。
                     val listed =
                         if (ShizukuBridge.isEmbeddedAvailable(context)) {
                             EmbeddedPrivilegedIo.listFiles(context, parent)?.map { it.name }
                         } else {
                             File(parent).listFiles()?.map { it.name }
                         } ?: return@all false
-                    listed.all { name -> name == path.substringAfterLast('/') || isMediaFileName(name) }
+                    BiliFolderGuard.canDeleteWholeFolder(listed, importedNames)
                 }
             }.getOrDefault(false)
         }

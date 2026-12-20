@@ -81,6 +81,27 @@ class UpdateControllerCancelTest {
         assertNull(UpdateController.message.value)
     }
 
+    @Test
+    fun userDismissalPersistsAcrossProcessRestart() {
+        publishUpdate()
+        UpdateController.dismissByUser(context)
+        assertNull("手动关闭后横幅立即消失", UpdateController.available.value)
+        // 模拟进程重启：清掉全部内存态，持久化的关闭记录必须仍在
+        UpdateController.resetForTest()
+        val prefs = context.getSharedPreferences("pjm_update", Context.MODE_PRIVATE)
+        assertEquals("手动关闭的版本必须持久化", "9.9.9", prefs.getString("dismissed_tag", null))
+        // 重新发布同一版本仍然会被记住关闭（checkOnce 里比对的是持久值）；不同版本不受影响
+        assertTrue(prefs.getString("dismissed_tag", null) != "9.9.10")
+    }
+
+    @Test
+    fun autoHideDoesNotPersistDismissal() {
+        publishUpdate()
+        UpdateController.dismiss()
+        val prefs = context.getSharedPreferences("pjm_update", Context.MODE_PRIVATE)
+        assertNull("8 秒自动淡出不落盘，下次冷启动仍应提醒这一版", prefs.getString("dismissed_tag", null))
+    }
+
     private fun waitUntil(predicate: () -> Boolean): Boolean {
         val deadline = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < deadline) {

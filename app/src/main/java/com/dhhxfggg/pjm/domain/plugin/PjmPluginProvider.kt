@@ -53,6 +53,8 @@ class PjmPluginProvider(
             val status =
                 try {
                     PjmPluginWireCodec.decodeAuthStatus(callPlugin(PjmPluginProtocol.PLUGIN_AUTH_STATUS, "{}"))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     return@withContext AiCapabilities(reason = "插件状态读取失败：${e.message ?: e.javaClass.simpleName}")
                 }
@@ -74,6 +76,10 @@ class PjmPluginProvider(
             val args = PjmPluginWireCodec.encodeChatArgs(profile.currentModelName, profile.currentModel?.reasoningEffort, request, toolsJson)
             try {
                 PjmPluginWireCodec.decodeChatResult(callPlugin(PjmPluginProtocol.PLUGIN_CHAT, args), id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 取消不是失败：转成 Failed 会让上层（ChatService.send）的取消回滚不执行，
+                // 已落库的提问与工具回执残留。必须原样抛出。
+                throw e
             } catch (e: Exception) {
                 AiResult.Failed(e.message ?: e.javaClass.simpleName)
             }
@@ -91,33 +97,38 @@ class PjmPluginProvider(
             // 流式返回的 toolCalls 可能没带 arguments（插件只在 emit 里发增量分片）：
             // 这里把分片按 id 拼起来，最终结果缺少 arguments 时用它补齐。
             val argumentDeltas = java.util.concurrent.ConcurrentHashMap<String, StringBuilder>()
-            host.beginStream { eventJson ->
-                val forward = sink.get() ?: return@beginStream
-                val obj = runCatching { Json.parseToJsonElement(eventJson) as? JsonObject }.getOrNull() ?: return@beginStream
-                when (obj["type"]?.let { (it as? JsonPrimitive)?.contentOrNull }) {
-                    "text" -> {
-                        val text = obj["text"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-                        if (text.isNotEmpty()) forward(text)
-                    }
-                    "tool_delta" -> {
-                        val callId = obj["id"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-                        val delta = obj["argumentsDelta"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-                        if (callId.isNotEmpty() && delta.isNotEmpty()) {
-                            argumentDeltas.computeIfAbsent(callId) { StringBuilder() }.append(delta)
+            // 每次调用注册独立的接收者句柄：并发调用互不覆盖，先结束者只撤掉自己的那一个。
+            val registration =
+                host.beginStream { eventJson ->
+                    val forward = sink.get() ?: return@beginStream
+                    val obj = runCatching { Json.parseToJsonElement(eventJson) as? JsonObject }.getOrNull() ?: return@beginStream
+                    when (obj["type"]?.let { (it as? JsonPrimitive)?.contentOrNull }) {
+                        "text" -> {
+                            val text = obj["text"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                            if (text.isNotEmpty()) forward(text)
                         }
+                        "tool_delta" -> {
+                            val callId = obj["id"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                            val delta = obj["argumentsDelta"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                            if (callId.isNotEmpty() && delta.isNotEmpty()) {
+                                argumentDeltas.computeIfAbsent(callId) { StringBuilder() }.append(delta)
+                            }
+                        }
+                        "reasoning" -> Unit
+                        else -> Unit
                     }
-                    "reasoning" -> Unit
-                    else -> Unit
                 }
-            }
             try {
                 fillArguments(PjmPluginWireCodec.decodeChatResult(callPlugin(PjmPluginProtocol.PLUGIN_CHAT, args), id), argumentDeltas)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AiResult.Failed(e.message ?: e.javaClass.simpleName)
             } finally {
-                // 先撤掉转发再结束流：结束瞬间迟到的回调不会漏进上一轮。
+                // 先撤掉自己的转发再结束流：结束瞬间迟到的回调不会漏进这一轮，
+                // 也不会动到其它并发调用的接收者。
                 sink.set(null)
-                host.endStream()
+                host.endStream(registration)
             }
         }
 

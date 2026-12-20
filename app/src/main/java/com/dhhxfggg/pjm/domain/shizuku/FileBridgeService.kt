@@ -25,7 +25,9 @@ class FileBridgeService : IFileBridgeService.Stub() {
     }
 
     override fun listFiles(path: String): Array<String> {
-        if (!PrivilegedPaths.isSharedStorage(path)) {
+        // 必须跟随符号链接再判一次（与 deletePath / copyFile 同一不变量）：
+        // 共享存储里指向 /data 的链接不能被当成普通目录枚举。
+        if (!PrivilegedPaths.isSharedStorageFollowingLinks(path)) {
             Log.e(TAG, "listFiles 拒绝非共享存储路径: $path")
             return emptyArray()
         }
@@ -63,7 +65,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
         // 由主进程传入真实根目录（多用户/双开下会变），再校验落点，避免硬编码路径失效。
         if (
             !PrivilegedPaths.isAllowedCopyRoot(allowedRoot) ||
-            !PrivilegedPaths.isSharedStorage(srcPath) ||
+            !PrivilegedPaths.isSharedStorageFollowingLinks(srcPath) ||
             !PrivilegedPaths.isAllowedCopyDestination(destPath, File(allowedRoot))
         ) {
             Log.e(TAG, "copyFile 拒绝非法根/路径: $allowedRoot / $srcPath -> $destPath")
@@ -74,6 +76,12 @@ class FileBridgeService : IFileBridgeService.Stub() {
         val destCanonical = runCatching { File(destPath).canonicalPath }.getOrNull() ?: return -1
         if (!destCanonical.startsWith(rootCanonical + File.separator)) {
             Log.e(TAG, "copyFile 拒绝越界落点: $destPath")
+            return -1
+        }
+        // 源路径也按解析后的真实位置再判一次：字符串检查已在上方做过，这里防符号链接。
+        val srcCanonical = runCatching { File(srcPath).canonicalPath }.getOrNull() ?: return -1
+        if (!PrivilegedPaths.isSharedStorage(srcCanonical)) {
+            Log.e(TAG, "copyFile 拒绝越界源: $srcPath -> $srcCanonical")
             return -1
         }
         var copied = 0L
@@ -130,7 +138,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
     }
 
     override fun exists(path: String): Boolean =
-        if (!PrivilegedPaths.isSharedStorage(path)) {
+        if (!PrivilegedPaths.isSharedStorageFollowingLinks(path)) {
             false
         } else {
             try {
@@ -141,7 +149,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
         }
 
     override fun readTextFile(path: String): String? {
-        if (!PrivilegedPaths.isSharedStorage(path)) {
+        if (!PrivilegedPaths.isSharedStorageFollowingLinks(path)) {
             Log.e(TAG, "readTextFile 拒绝非共享存储路径: $path")
             return null
         }

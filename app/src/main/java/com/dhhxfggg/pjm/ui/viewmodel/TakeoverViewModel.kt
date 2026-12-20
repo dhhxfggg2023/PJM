@@ -188,7 +188,14 @@ class TakeoverViewModel
                     // 自己拼字符串会在前缀与规范化上出错，导致回写命不中任何行。
                     val keys =
                         withContext(Dispatchers.IO) {
-                            uris.map { uri -> FileUtils.takeoverKey(app, uri) }
+                            // 账本键可能是 file:// 路径（媒体通道的 canonicalKey），也可能是原始 content:// 字符串。
+                            // 原文件被系统删除后 _data 往往查不到，takeoverKey 只会退回 content://，
+                            // 对不上以 file:// 登记的行 —— 所以两种形式都带上，命中的就是同一个文件。
+                            uris
+                                .flatMap { uri ->
+                                    val derived = FileUtils.takeoverKey(app, uri)
+                                    if (derived == uri.toString()) listOf(derived) else listOf(derived, uri.toString())
+                                }.distinct()
                         }
                     if (keys.isNotEmpty()) {
                         takeoverJobDao.updateStatusByUris(

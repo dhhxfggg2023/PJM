@@ -187,32 +187,27 @@ object ArchiveBrowser {
                 throw e
             }
         return sevenZ.use { archive ->
-            val headerEncrypted = false
-            val entries =
-                archive.entries
-                    .map { e ->
+            val entries = mutableListOf<ArchiveEntry>()
+            var anyEncrypted = false
+            // 必须按 nextEntry 顺序枚举：commons-compress 1.28 的 getEntries() 返回副本，
+            // 其 contentMethods 只有在 nextEntry 到达该条目后才会被填充（见 SevenZFile#getNextEntry），
+            // 用 entries 判断加密会把内容加密、文件名未加密的 7z 误标成明文。
+            var e = archive.nextEntry
+            while (e != null) {
+                val path = normalizePath(e.name ?: "")
+                if (path.isNotEmpty()) {
+                    entries.add(
                         ArchiveEntry(
-                            path = normalizePath(e.name ?: ""),
+                            path = path,
                             size = e.size.coerceAtLeast(0L),
                             isDirectory = e.isDirectory,
-                        )
-                    }.filter { it.path.isNotEmpty() }
-            // 7z 的加密标记挂在**条目**上（AES256SHA256 出现在 contentMethods 里）。
-            // 拿不到 methods 时退化成「整包判一次」：宁可多问一次密码，
-            // 也不能让用户点开一个加密条目后收到「解压失败」。
-            val anyEncrypted =
-                if (password.isNullOrEmpty()) {
-                    runCatching {
-                        SevenZFile.builder().setFile(file).get().use { probe ->
-                            probe.entries.any { e ->
-                                e.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true
-                            }
-                        }
-                    }.getOrElse { false }
-                } else {
-                    false
+                        ),
+                    )
                 }
-            Listing.Ok(entries, encrypted = anyEncrypted && !headerEncrypted)
+                if (!e.isDirectory && isEntryEncrypted(e)) anyEncrypted = true
+                e = archive.nextEntry
+            }
+            Listing.Ok(entries, encrypted = anyEncrypted)
         }
     }
 
@@ -254,13 +249,10 @@ object ArchiveBrowser {
      * 所以按关键字匹配，且**必须大小写不敏感** —— 否则 "Password" 首字母大写时漏判，
      * 用户会看到一个「压缩包已损坏」的提示，然后去删掉一个其实完好的包。
      */
-    private fun isPasswordFailure(e: Throwable): Boolean {
-        val text = (e.javaClass.simpleName + " " + (e.message ?: "")).lowercase()
-        return text.contains("password") ||
-            text.contains("encrypt") ||
-            text.contains("decrypt") ||
-            text.contains("aes")
-    }
+    private fun isPasswordFailure(e: Throwable): Boolean = ArchiveRarExtractor.isPasswordFailure(e)
+
+    /** 7z 条目是否被 AES256SHA256 加密（contentMethods 需在 nextEntry 之后读取） */
+    private fun isEntryEncrypted(entry: org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry): Boolean = entry.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true
 
     /**
      * 取 [currentDir] 这一层的**直接子项**，目录在前、文件在后，各自按名字排序。
@@ -455,18 +447,7 @@ object ArchiveBrowser {
         entryPath: String,
         target: File,
         password: String?,
-    ): Boolean {
-        val rar = if (password != null) Archive(archive, password) else Archive(archive)
-        rar.use { a ->
-            // junrar 8.x：先按 getFileName() 找到 header，再用 getInputStream 读
-            val headers = a.fileHeaders ?: return false
-            val realPath =
-                findEntryPath(headers.mapNotNull { it.fileName }, entryPath) ?: return false
-            val header = headers.firstOrNull { it.fileName == realPath } ?: return false
-            if (header.fullUnpackSize > MAX_ENTRY_BYTES) return false
-            a.getInputStream(header).use { input -> return copyBounded(input, target) }
-        }
-    }
+    ): Boolean = ArchiveRarExtractor.extract(archive, entryPath, target, password, MAX_ENTRY_BYTES, ::findEntryPath)
 
     /** 把 [input] 复制到 [target]，超过上限立即中止。正常读完返回 true */
     private fun copyBounded(

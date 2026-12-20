@@ -4,6 +4,7 @@ import android.content.Context
 import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -109,12 +110,19 @@ class SearchAccessResolver
             if (dedicated != null) {
                 return SearchAccess(SearchProvider.DEEPSEEK, dedicated)
             }
-            // 否则复用当前对话服务：同一个平台本来就不该要求两个 Key
+            // 否则复用当前对话服务：同一个平台本来就不该要求两个 Key。
+            // 只复用官方 DeepSeek 端点：自定义中转网关不保证实现 /tools/search，
+            // 把它的 Key 发到 gw.example/v1/tools/search 既可能 404，也扩大了凭据的暴露面。
             val profile = providerStore.loadActive() ?: return null
+            val base = profile.baseUrl.trim().trimEnd('/')
+            // 必须按解析后的主机名精确判断：字符串 startsWith 会把 api.deepseek.com.evil.example 也当成官方。
+            val host = base.toHttpUrlOrNull()?.host?.lowercase()
+            val officialDeepSeek = host == "api.deepseek.com" || host?.endsWith(".api.deepseek.com") == true
+            if (!officialDeepSeek) return null
             val key =
                 AiCredentialStore
                     .loadForProfile(context, profile.id)
                     .takeIf { it.isNotBlank() } ?: return null
-            return SearchAccess(SearchProvider.DEEPSEEK, key, profile.baseUrl.trimEnd('/'))
+            return SearchAccess(SearchProvider.DEEPSEEK, key, base)
         }
     }

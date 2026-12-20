@@ -55,6 +55,7 @@ class CacheCleanupTest {
         withCache {
             val reader = file("reader_pages/a.pag", 100)
             val update = file("pjm_updates/new.apk", 200)
+            val staleUpdate = file("pjm_updates/old.apk", 120, old)
             val preview = file("pjm_archive_preview/x/f.bin", 300)
             val biliMerge = file("bili_merge_123.mp4", 40)
             val digest = file("digest_abc.tmp", 50)
@@ -65,21 +66,24 @@ class CacheCleanupTest {
             val freshLogExport = file("log_exports/business.log", 400, now - 1000L)
             val unknown = file("something_else.bin", 600)
 
-            val expected = 100L + 200 + 300 + 40 + 50 + 60
+            // pjm_updates 只清超过 24 小时的陈旧文件：刚下载好的安装包可能正要交给系统安装器
+            val expected = 100L + 120 + 300 + 40 + 50 + 60
             assertEquals("显示的可清理大小必须等于真正会删掉的字节数", expected, CacheCleanup.clearableBytes(cacheDir, now))
-            assertTrue(reader.exists() && update.exists() && preview.exists() && biliMerge.exists() && digest.exists() && knowledge.exists())
+            assertTrue(reader.exists() && update.exists() && staleUpdate.exists() && preview.exists() && biliMerge.exists() && digest.exists() && knowledge.exists())
             assertTrue("只统计不删除", namedShare.exists() && freshExport.exists() && freshLogExport.exists() && unknown.exists())
         }
 
     @Test
     fun clearDeletesOnlyRegisteredTempCacheAndReportsFreedBytes() =
         withCache {
-            listOf("reader_pages/a.pag", "pjm_updates/new.apk", "pjm_archive_preview/x/f.bin", "bili_merge_123.mp4", "ext_idx_1", "rar_entry_2", "digest_abc.tmp", "knowledge_import_u.pdf")
+            listOf("reader_pages/a.pag", "pjm_archive_preview/x/f.bin", "bili_merge_123.mp4", "ext_idx_1", "rar_entry_2", "digest_abc.tmp", "knowledge_import_u.pdf")
                 .forEach { file(it, 64) }
+            // 刚下载好的更新安装包（新鲜）：保留，不计入可清理占用
+            val freshUpdate = file("pjm_updates/new.apk", 200)
             val namedShare = file("pjm_named_share/photo.jpg", 5000)
             val freshExport = file("ai_exports/fresh.json", 400, now - 1000L)
             val unknown = file("something_else.bin", 600)
-            val expected = 64L * 8
+            val expected = 64L * 7
 
             val result = CacheCleanup.clear(cacheDir, now)
 
@@ -89,6 +93,7 @@ class CacheCleanupTest {
             assertTrue("正在分享的规范名副本绝不能删", namedShare.exists())
             assertTrue("24 小时内的新导出副本可能仍被接收方读取，必须保留", freshExport.exists())
             assertTrue("未知文件不猜不删", unknown.exists())
+            assertTrue("刚下载好的更新安装包保留给安装器", freshUpdate.exists())
         }
 
     @Test
@@ -114,18 +119,31 @@ class CacheCleanupTest {
         }
 
     @Test
+    fun inProgressUpdateDownloadIsNeverTouchedEvenIfOld() =
+        withCache {
+            val apk = file("pjm_updates/pjm_update.apk", 300, old)
+            val meta = file("pjm_updates/pjm_update.apk.download", 50, old)
+            assertEquals("下载进行中：不计入可清理占用", 0L, CacheCleanup.clearableBytes(cacheDir, now, updatesBusy = true))
+            val result = CacheCleanup.clear(cacheDir, now, updatesBusy = true)
+            assertEquals(0L, result.freedBytes)
+            assertTrue("正在写入的安装包与断点元数据必须保留", apk.exists() && meta.exists())
+            // 下载结束后恢复可清理（超过 TTL 的陈旧文件）
+            assertEquals(350L, CacheCleanup.clearableBytes(cacheDir, now, updatesBusy = false))
+        }
+
+    @Test
     fun failedDeletesAreReportedInsteadOfClaimingSuccess() =
         withCache {
             file("reader_pages/a.pag", 100)
-            file("pjm_updates/new.apk", 200)
+            file("pjm_updates/old.apk", 200, old)
             val result =
                 CacheCleanup.clear(cacheDir, now) { f ->
-                    // 模拟 pjm_updates 被占用删不掉，其余正常删
-                    if (f.name == "pjm_updates") false else f.deleteRecursively()
+                    // 模拟陈旧的 pjm_updates/old.apk 被占用删不掉，其余正常删
+                    if (f.name == "old.apk") false else f.deleteRecursively()
                 }
             assertEquals("只计入真正释放的字节", 100L, result.freedBytes)
-            assertEquals(listOf("pjm_updates"), result.failedNames)
-            assertTrue(File(cacheDir, "pjm_updates/new.apk").exists())
+            assertEquals(listOf("old.apk"), result.failedNames)
+            assertTrue(File(cacheDir, "pjm_updates/old.apk").exists())
             assertEquals("删不掉的那份仍计入可清理占用，用户能再次点清理重试", 200L, CacheCleanup.clearableBytes(cacheDir, now))
         }
 
@@ -172,8 +190,8 @@ class CacheCleanupTest {
         fun read(path: String) = File("src/main/java/com/dhhxfggg/pjm/$path").readText(Charsets.UTF_8)
         val screen = read("ui/screen/SettingsScreen.kt")
         val maintenance = read("ui/screen/SettingsMaintenanceSection.kt")
-        assertTrue("清理入口必须走 CacheCleanup.clear", screen.contains("CacheCleanup.clear(context.cacheDir)"))
-        assertTrue("统计入口必须走 CacheCleanup.clearableBytes", maintenance.contains("CacheCleanup.clearableBytes(ctx.cacheDir)"))
+        assertTrue("清理入口必须走 CacheCleanup.clear", screen.contains("CacheCleanup.clear(context.cacheDir, updatesBusy = UpdateController.isDownloading())"))
+        assertTrue("统计入口必须走 CacheCleanup.clearableBytes", maintenance.contains("CacheCleanup.clearableBytes(ctx.cacheDir, updatesBusy = UpdateController.isDownloading())"))
         assertFalse("清缓存绝不能清 Coil 磁盘缩略图（与保留缩略图的文案相矛盾）", screen.contains("diskCache?.clear"))
         assertTrue("内存中的解码结果仍需清理", screen.contains("memoryCache"))
         assertFalse("统计不应再靠 delay 猜测异步删完", maintenance.contains("delay(150)"))

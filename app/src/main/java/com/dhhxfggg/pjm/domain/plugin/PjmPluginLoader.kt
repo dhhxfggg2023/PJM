@@ -51,6 +51,31 @@ class PjmPluginLoader(
         }
     }
 
+    /**
+     * 一个已安装插件的加载指纹：清单内容 + DEX 文件的大小与修改时间。
+     *
+     * 管理器据此判断已加载的提供方是否仍对应当前磁盘上的插件包。只比显示名不够：
+     * 同 id 同名的升级包（收窄 allowHosts、换 DEX、修 bug）会被当成「没变化」继续用旧实例。
+     */
+    fun signatureOf(manifest: PjmPluginManifest): String {
+        val dir = installer.dirOf(manifest.id)
+        val dexState =
+            manifest.dexFiles.joinToString("|") { name ->
+                val f = File(dir, name)
+                "$name:${f.length()}:${f.lastModified()}"
+            }
+        return listOf(
+            manifest.id,
+            manifest.version,
+            manifest.name,
+            manifest.entryClass,
+            manifest.allowHosts.joinToString(","),
+            manifest.capabilities.joinToString(","),
+            manifest.description,
+            dexState,
+        ).joinToString("\n")
+    }
+
     /** 把 dex 收紧为只读；返回 null 表示全部成功，否则返回可读原因。internal 供回归测试覆盖。 */
     internal fun makeDexReadOnly(dexFiles: List<File>): String? {
         for (dex in dexFiles) {

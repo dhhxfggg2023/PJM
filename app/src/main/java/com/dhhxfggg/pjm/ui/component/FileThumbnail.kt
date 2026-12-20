@@ -75,7 +75,9 @@ internal fun FileThumbnail(
     // Loading 期间不发起原图请求：否则首次展示会先把几十 MP 的原图完整解码一遍，
     // 白白占内存又拖慢首帧（这正是之前图片慢、native 内存飙高的原因）。
     val thumbState by
-        produceState<ThumbState>(initialValue = ThumbState.Loading, fileEntity.relativePath) {
+        // key 必须包含 size/lastModified：同一路径的实体被替换（重建索引、同步改写）后
+        // 只按 relativePath 记 key 会继续显示旧的持久缩略图。
+        produceState<ThumbState>(initialValue = ThumbState.Loading, fileEntity.relativePath, fileEntity.size, fileEntity.lastModified) {
             value =
                 withContext(Dispatchers.IO) {
                     if (FileUtils.isVideoFile(fileEntity.name)) {

@@ -48,6 +48,9 @@ class PjmPluginManager
         private val loader = PjmPluginLoader(installer, http, secureStore)
         private val prefs by lazy { appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
         private val providers = ConcurrentHashMap<String, PjmPluginProvider>()
+
+        /** 每个已加载提供方对应的 [PjmPluginLoader.signatureOf] 指纹，用于识别同 id 同名的升级包。 */
+        private val loadedSignatures = ConcurrentHashMap<String, String>()
         private val errors = ConcurrentHashMap<String, String>()
         private val lock = Any()
 
@@ -186,7 +189,10 @@ class PjmPluginManager
                     return@forEach
                 }
                 val current = providers[manifest.id]
-                if (current != null && current.displayName == manifest.name) return@forEach
+                val signature = loader.signatureOf(manifest)
+                // 必须比对加载指纹（清单 + DEX 大小/mtime），不能只看显示名：
+                // 同名升级包若被当成没变化，新 DEX 与收窄后的 allowHosts 永远不会生效。
+                if (current != null && loadedSignatures[manifest.id] == signature) return@forEach
                 unregisterLocked(manifest.id)
                 when (val loaded = loader.load(manifest)) {
                     is PjmPluginLoader.Loaded.Ok -> {
@@ -198,6 +204,7 @@ class PjmPluginManager
                                 host = loaded.host,
                             ) { providerStore.loadActive() }
                         providers[manifest.id] = provider
+                        loadedSignatures[manifest.id] = signature
                         errors.remove(manifest.id)
                         registry.register(provider)
                     }
@@ -210,6 +217,7 @@ class PjmPluginManager
         }
 
         private fun unregisterLocked(id: String) {
+            loadedSignatures.remove(id)
             val old = providers.remove(id) ?: return
             runCatching { registry.unregister(old) }
             old.closeQuietly()

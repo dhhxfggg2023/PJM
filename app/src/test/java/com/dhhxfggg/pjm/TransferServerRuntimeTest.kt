@@ -52,4 +52,26 @@ class TransferServerRuntimeTest {
             assertFalse("停止后 state.running 必须为 false", runtime.state.value.running)
             assertEquals(0, runtime.state.value.port)
         }
+
+    @Test
+    fun activityIsReferenceCountedSoOneFinishingTransferCannotUnlockStop() =
+        runBlocking {
+            assertNull(runtime.setEnabled(true))
+            // 推送与取回各持一份：先结束的一方释放后，另一方仍在传输，不能允许停服
+            runtime.markActivity(true)
+            runtime.markActivity(true)
+            runtime.markActivity(false)
+            val blocked = runtime.setEnabled(false)
+            assertTrue("还有一份传输活动时停服必须被拒绝", blocked != null)
+            assertTrue("被拒绝后服务必须仍在运行", runtime.state.value.running)
+            // 误多释放一次不能把计数减成负数导致永远放行
+            runtime.markActivity(false)
+            runtime.markActivity(false)
+            runtime.markActivity(true)
+            val stillBlocked = runtime.setEnabled(false)
+            assertTrue("计数不能为负：仍有一份活动时停服必须被拒绝", stillBlocked != null)
+            runtime.markActivity(false)
+            assertNull("全部释放后允许停服", runtime.setEnabled(false))
+            assertFalse(runtime.state.value.running)
+        }
 }

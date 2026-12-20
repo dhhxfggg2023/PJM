@@ -100,7 +100,9 @@ class MemoryStore
                 val (entries, overflow) = trimToCap(listOf(entry) + book.entries)
                 dropped = overflow
                 prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = entries))
-                created = entry
+                // 新条目若自己就被挤出热库（低重要度撞上满库），它已进冷库，不再作为「已保存到热库」返回；
+                // 否则调用方会以为它在热库里、列表里却找不到。
+                created = entry.takeIf { e -> entries.any { it.id == e.id } }
             }
             // 满出来的进冷库，不丢。放在 edit{} 之外：DataStore 的写事务里不做文件 IO
             MemoryArchive.append(context, dropped)
@@ -139,7 +141,7 @@ class MemoryStore
                 val (entries, overflow) = trimToCap(listOf(entry) + book.entries)
                 dropped = overflow
                 prefs[KEY_BOOK] = MemoryCodec.encode(book.copy(entries = entries))
-                created = entry
+                created = entry.takeIf { e -> entries.any { it.id == e.id } }
             }
             MemoryArchive.append(context, dropped)
             return created
@@ -217,23 +219,31 @@ class MemoryStore
             var dropped: List<MemoryEntry> = emptyList()
             dataStore.edit { prefs ->
                 val local = MemoryCodec.decode(prefs[KEY_BOOK])
-                val byText = local.entries.associateBy { it.text.trim() }.toMutableMap()
+                // 用 LinkedHashMap 保持确定性顺序：trimToCap 在同分时按输入顺序取舍，
+                // HashMap 的迭代顺序不确定，会让「哪些条目被挤进冷库」随每次运行漂移。
+                val merged = LinkedHashMap<String, MemoryEntry>()
+                local.entries.forEach { merged[it.text.trim()] = it }
                 imported.entries.forEach { entry ->
                     val key = entry.text.trim()
-                    val existing = byText[key]
-                    byText[key] =
+                    val existing = merged[key]
+                    merged[key] =
                         if (existing == null) {
                             entry
+                        } else if (existing.id == entry.id) {
+                            // 同 id：取较新的一份（createdAt 更新者），保留本地置顶状态。
+                            val newer = if (entry.createdAt >= existing.createdAt) entry else existing
+                            newer.copy(pinned = existing.pinned || entry.pinned)
                         } else {
                             existing.copy(
                                 importance = maxOf(existing.importance, entry.importance),
                                 pinned = existing.pinned || entry.pinned,
                                 useCount = existing.useCount + entry.useCount,
+                                lastUsedAt = maxOf(existing.lastUsedAt, entry.lastUsedAt),
                             )
                         }
                 }
                 val profile = if (local.profile.isBlank()) imported.profile else local.profile
-                val (kept, overflow) = trimToCap(byText.values.toList())
+                val (kept, overflow) = trimToCap(merged.values.toList())
                 dropped = overflow
                 prefs[KEY_BOOK] = MemoryCodec.encode(MemoryBook(profile = profile, entries = kept))
             }

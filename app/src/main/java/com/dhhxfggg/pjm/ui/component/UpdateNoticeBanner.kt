@@ -211,7 +211,7 @@ fun UpdateNoticeBanner(
                     PjmIconButton(
                         icon = Lucide.X,
                         contentDescription = stringResource(R.string.update_banner_close),
-                        onClick = { UpdateController.dismiss() },
+                        onClick = { UpdateController.dismissByUser(context) },
                         iconSize = PjmIconSize.Text,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )

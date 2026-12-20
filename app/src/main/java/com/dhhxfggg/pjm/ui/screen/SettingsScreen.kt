@@ -608,7 +608,7 @@ fun SettingsScreen(
                                         // 否则列表看起来「清了缓存还是老样子」。
                                         // pjm_named_share 等正在被外部读取的分享副本也不动（各自走 24h TTL）。
                                         val result =
-                                            runCatching { CacheCleanup.clear(context.cacheDir) }
+                                            runCatching { CacheCleanup.clear(context.cacheDir, updatesBusy = UpdateController.isDownloading()) }
                                                 .onFailure { PjmLogger.w("SettingsScreen", "清理缓存失败", it) }
                                                 .getOrNull()
                                         runCatching {

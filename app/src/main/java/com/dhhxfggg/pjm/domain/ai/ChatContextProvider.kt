@@ -4,6 +4,7 @@ import com.dhhxfggg.pjm.domain.ai.embedding.SemanticRetrieval
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgePrompt
 import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryPrompt
+import com.dhhxfggg.pjm.domain.ai.memory.MemoryRetriever
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 
 /**
@@ -27,13 +28,23 @@ internal class ChatContextProvider(
             val now = System.currentTimeMillis()
             // 语义可用时整条走语义；否则整条回退字面；两种分数不混排。
             val semantic = semanticRetrieval.rankMemory(book, question.orEmpty(), MemoryPrompt.MAX_RECALL, now)
-            val block =
+            val picked =
                 if (semantic != null) {
-                    MemoryPrompt.render(book.profile, semantic)
+                    semantic
                 } else {
-                    MemoryPrompt.blockFor(settings = settings, book = book, cue = question.orEmpty(), now = now)
+                    MemoryRetriever.select(book, question.orEmpty(), MemoryPrompt.MAX_RECALL, now)
                 }
-            block?.let { blocks.add(it) }
+            val rendered = MemoryPrompt.renderSelecting(book.profile, picked)
+            rendered.block?.let { blocks.add(it) }
+            // 只有真正进了注入块的记忆才算「被想起」：回写使用次数/最近使用时间，
+            // 让新近度加权与「已使用」筛选/排序有数据可用。失败不影响聊天主流程。
+            if (rendered.keptIds.isNotEmpty()) {
+                runCatching { memoryStore.recordUsage(rendered.keptIds, now) }
+                    .onFailure {
+                        com.dhhxfggg.pjm.domain.util.PjmLogger
+                            .w(TAG, "记录记忆使用失败", it as? Exception)
+                    }
+            }
         }
         if (settings.knowledgeEnabled && !question.isNullOrBlank()) {
             val hits =
@@ -45,6 +56,10 @@ internal class ChatContextProvider(
             KnowledgePrompt.render(hits)?.let { blocks.add(it) }
         }
         return blocks
+    }
+
+    private companion object {
+        const val TAG = "ChatContextProvider"
     }
 
     /** 把注入块插到本轮问题之前；有图时问题不在 history 里，只能追加到最后。 */

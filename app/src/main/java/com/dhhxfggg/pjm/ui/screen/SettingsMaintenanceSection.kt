@@ -13,6 +13,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.debug.DebugSeedEntry
 import com.dhhxfggg.pjm.domain.util.CacheCleanup
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.domain.util.UpdateController
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -90,7 +91,7 @@ internal fun MaintenanceSettings(
             var cacheBytes by remember { mutableStateOf(0L) }
             var logBytes by remember { mutableStateOf(0L) }
             LaunchedEffect(refreshToken) {
-                cacheBytes = withContext(Dispatchers.IO) { CacheCleanup.clearableBytes(ctx.cacheDir) }
+                cacheBytes = withContext(Dispatchers.IO) { CacheCleanup.clearableBytes(ctx.cacheDir, updatesBusy = UpdateController.isDownloading()) }
                 logBytes = withContext(Dispatchers.IO) { dirSizeBytes(File(ctx.filesDir, "logs")) }
             }
             // 清除缓存与清除日志是两个独立入口，互不牵连。

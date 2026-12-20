@@ -20,6 +20,9 @@ private const val SHORT_VALUE_CHARS = 120
 /** 审批卡摘要总长上限 */
 private const val MAX_TARGET_CHARS = 200
 
+/** 长参数在审批卡上保留的尾部字符数（主机/路径首段之外再露一段结尾） */
+private const val LONG_VALUE_TAIL_CHARS = 24
+
 /**
  * 工具审批的单一所有者：待批状态、会话校验、串行化、提议卡文案。
  *
@@ -154,13 +157,25 @@ internal class ChatApprovalCoordinator(
             args.entries
                 .filter { (key, _) -> key !in bodyKeys }
                 .mapNotNull { (key, value) ->
-                    (value as? JsonPrimitive)
-                        ?.content
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.let { key to it }
-                }.filter { (_, value) -> value.length <= SHORT_VALUE_CHARS }
-                .map { (key, value) -> key + "=" + value }
+                    val text =
+                        (value as? JsonPrimitive)
+                            ?.content
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: return@mapNotNull null
+                    // 长参数（URL / 检索词 / 插件输入）**不能整条消失**：以前 >120 字符直接过滤，
+                    // 审批卡只剩「AI 想联网查询」，用户看不到任何目标。
+                    // 现在保留主机/首段 + 省略号 + 尾部片段，让用户至少看清这次要发去哪里、带了什么。
+                    val shown =
+                        if (text.length <= SHORT_VALUE_CHARS) {
+                            text
+                        } else {
+                            val head = text.take(SHORT_VALUE_CHARS)
+                            val tail = text.takeLast(LONG_VALUE_TAIL_CHARS)
+                            head + "…（共" + text.length + "字符）…" + tail
+                        }
+                    key to shown
+                }.map { (key, value) -> key + "=" + value }
         if (parts.isEmpty()) return null
         // 多个参数按声明顺序展示；超长时截断，不把整串塞进卡片。
         return parts.joinToString("、").take(MAX_TARGET_CHARS).ifBlank { null }

@@ -90,8 +90,9 @@ class SessionDigestService
             providerId: String,
             modelId: String,
         ): DigestOutcome {
-            // 倒序取最近若干条，再翻成正序：摘要要按时间顺序读
-            val rows = chatDao.latestMessages(sessionId, HISTORY_LIMIT).asReversed()
+            // 正序取：旧实现用 latestMessages(200) 只拿最近 200 条，超长会话里第 201 条以前的
+            // 未覆盖区间永远不会进入摘要窗口（coveredThroughId 只推进到本轮末尾），成为不可达区间。
+            val rows = chatDao.messages(sessionId)
             if (rows.isEmpty()) return DigestOutcome.SKIPPED_TOO_SHORT
 
             val previous = store.load(sessionId)

@@ -90,7 +90,8 @@ class KnowledgeStore
                 val chunks = KnowledgeChunker.split(body)
                 if (chunks.isEmpty()) return@withContext null
                 val id = UUID.randomUUID().toString()
-                File(dir(), id + ".txt").writeText(body, Charsets.UTF_8)
+                val newFile = File(dir(), id + ".txt")
+                newFile.writeText(body, Charsets.UTF_8)
                 val doc =
                     KnowledgeDoc(
                         id = id,
@@ -101,9 +102,24 @@ class KnowledgeStore
                         createdAt = now,
                         truncated = truncated,
                     )
-                dataStore.edit { prefs ->
-                    val list = KnowledgeCodec.decode(prefs[KEY_DOCS])
-                    prefs[KEY_DOCS] = KnowledgeCodec.encode((listOf(doc) + list).take(MAX_DOCS))
+                val evicted = mutableListOf<String>()
+                try {
+                    dataStore.edit { prefs ->
+                        val list = KnowledgeCodec.decode(prefs[KEY_DOCS])
+                        val next = listOf(doc) + list
+                        // 超过上限被挤出的旧文档：元数据不再引用它，原文文件也必须一起删，
+                        // 否则文件永远留在私有目录里、界面无法管理或删除。
+                        evicted += next.drop(MAX_DOCS).map { it.id }
+                        prefs[KEY_DOCS] = KnowledgeCodec.encode(next.take(MAX_DOCS))
+                    }
+                } catch (e: Exception) {
+                    // 元数据没写成功：刚写的原文文件成了孤儿，清掉再上抛。
+                    runCatching { newFile.delete() }
+                    throw e
+                }
+                evicted.forEach { oldId ->
+                    runCatching { File(dir(), oldId + ".txt").delete() }
+                    chunkCache.remove(oldId)
                 }
                 chunkCache[id] = CachedChunks.from(chunks)
                 doc
@@ -179,16 +195,20 @@ class KnowledgeStore
             withContext(Dispatchers.IO) {
                 if (ids.isEmpty()) return@withContext
                 val targets = ids.toSet()
-                targets.forEach { id ->
-                    File(dir(), id + ".txt").delete()
-                    chunkCache.remove(id)
-                }
+                // 顺序：先提交元数据，成功后再删原文文件。旧实现先删文件再写元数据，
+                // DataStore 写失败（磁盘满/进程被杀）会留下指向不存在文件的文档 —— 列表里还在，
+                // 检索与导出却静默为空。元数据写失败时原文仍在，用户可重试删除。
                 dataStore.edit { prefs ->
                     prefs[KEY_DOCS] =
                         KnowledgeCodec.encode(
                             KnowledgeCodec.decode(prefs[KEY_DOCS]).filterNot { it.id in targets },
                         )
                 }
+                targets.forEach { id ->
+                    runCatching { File(dir(), id + ".txt").delete() }
+                }
+                // 元数据已提交成功才清块缓存；写失败时上面已抛出，缓存保持与元数据一致。
+                targets.forEach { id -> chunkCache.remove(id) }
             }
 
         suspend fun setEnabled(

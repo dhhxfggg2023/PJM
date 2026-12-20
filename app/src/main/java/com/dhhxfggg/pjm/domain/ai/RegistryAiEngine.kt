@@ -23,12 +23,17 @@ class RegistryAiEngine
             val provider =
                 selection.provider
                     ?: return AiResult.Unavailable(selection.capabilities.reason ?: "AI 不可用")
-            return runCatching { provider.generate(request) }
-                .getOrElse { error ->
-                    AiResult.Failed(
-                        message = error.message ?: error.javaClass.simpleName,
-                        cause = error,
-                    )
-                }
+            // 取消不是失败：runCatching 会把 CancellationException 一起接住并转成 Failed，
+            // 调用方（如 ChatService.send）就看不到取消，已落库的提问与工具回执不会回滚。
+            return try {
+                provider.generate(request)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (error: Throwable) {
+                AiResult.Failed(
+                    message = error.message ?: error.javaClass.simpleName,
+                    cause = error,
+                )
+            }
         }
     }

@@ -263,7 +263,7 @@ class BiliSettingsController(
         importedOk: Set<BiliBridge.MergedVideoItem> = emptySet(),
     ) {
         try {
-            if (!BiliBridge.canDeleteMergedFolder(context, folderItems)) {
+            if (!BiliBridge.canDeleteMergedFolder(context, folderItems, importedOk.map { it.name }.toSet())) {
                 folderItems.filter { it in importedOk }.forEach { deleteMergedSourceFile(context, it) }
                 return
             }

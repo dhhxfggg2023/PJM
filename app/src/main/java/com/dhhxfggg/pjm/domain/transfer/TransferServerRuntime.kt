@@ -79,8 +79,17 @@ class TransferServerRuntime
         @Volatile
         private var token: String? = null
 
-        @Volatile
-        private var activityActive = false
+        /**
+         * 正在进行的传输活动数（推送 / 取回各自持有自己的份额）。
+         *
+         * 以前是单个布尔：推送与取回可以同时开始，先结束的一方把标志清零后，
+         * AI 的 transfer.server 或其它入口就能在另一方仍在传输时停服并删掉令牌。
+         */
+        private val activityCount =
+            java.util.concurrent.atomic
+                .AtomicInteger(0)
+
+        private val activityActive: Boolean get() = activityCount.get() > 0
 
         private var pollJob: Job? = null
 
@@ -181,9 +190,14 @@ class TransferServerRuntime
             }
         }
 
-        /** 推送/取回进行中时置位，防止 AI/另外的入口把服务关掉 */
+        /** 推送/取回进行中时登记/释放一份活动份额，防止 AI/另外的入口把服务关掉。 */
         fun markActivity(active: Boolean) {
-            activityActive = active
+            if (active) {
+                activityCount.incrementAndGet()
+            } else {
+                // 防误用：不应减成负数（负数会让 activityActive 永远为 false）。
+                activityCount.updateAndGet { n -> (n - 1).coerceAtLeast(0) }
+            }
         }
 
         suspend fun refreshFiles() {

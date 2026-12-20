@@ -46,20 +46,36 @@ internal object OutboundLeakDetector {
 
         fun walk(node: JsonElement) {
             when (node) {
-                is JsonPrimitive -> if (node.isString) out.add(node.content)
+                // 不止 isString：数字/布尔/对象键名同样是可能被带出去的载荷文本。
+                is JsonPrimitive -> out.add(node.content)
                 is JsonArray -> node.forEach(::walk)
-                is JsonObject -> node.values.forEach(::walk)
+                is JsonObject ->
+                    node.forEach { (key, value) ->
+                        out.add(key)
+                        walk(value)
+                    }
             }
         }
         walk(element)
         return out
     }
 
-    /** 从载荷收集足够长的归一正文，供会话级比对。 */
+    /** 单行日志等短片段：归一化后达到这个长度即受保护（低于 24 的长窗口阈值）。 */
+    internal const val SHORT_LINE_MIN = 12
+
+    /**
+     * 从载荷收集受保护正文，供会话级比对。
+     *
+     * 两档：
+     *  - 长文本（归一化后 ≥ [MIN_WINDOW]）：整段入库，按任意连续窗口命中；
+     *  - 短行（[SHORT_LINE_MIN] ≤ 长度 < [MIN_WINDOW]）：逐行入库，外发文本按「行」切分后整行匹配。
+     *    旧实现把短于 24 的字段整个丢掉，多行短日志因此完全不受保护。
+     */
     fun protectedTexts(payload: JsonElement): List<String> =
         collectStrings(payload)
+            .flatMap { raw -> raw.lines() }
             .map(::normalize)
-            .filter { it.length >= MIN_WINDOW }
+            .filter { it.length >= SHORT_LINE_MIN }
             .distinct()
 
     /**
@@ -103,11 +119,30 @@ internal object OutboundLeakDetector {
         candidates += base64DecodedTexts(outbound)
         for (raw in candidates) {
             val normalized = normalize(raw)
-            if (normalized.length < MIN_WINDOW) continue
-            for (start in 0..normalized.length - MIN_WINDOW) {
-                val window = normalized.substring(start, start + MIN_WINDOW)
-                if (protectedTexts.any { it.contains(window) }) return true
+            // 长文本：任意连续 MIN_WINDOW 窗口命中。
+            if (normalized.length >= MIN_WINDOW) {
+                for (start in 0..normalized.length - MIN_WINDOW) {
+                    val window = normalized.substring(start, start + MIN_WINDOW)
+                    if (protectedTexts.any { it.contains(window) }) return true
+                }
             }
+            // 短行：把外发文本按非字母数字切段，任一段（归一化后）等于受保护短行即命中。
+            // 覆盖多行短日志被拼进 query、或换行/空格被 URL 编码掉的情形。
+            val separated =
+                String(
+                    CharArray(raw.length) { i ->
+                        val c = raw[i]
+                        if (c.isLetterOrDigit()) c else ' '
+                    },
+                )
+            val pieces = separated.split(' ')
+            for (piece in pieces) {
+                val p = normalize(piece)
+                if (p.length < SHORT_LINE_MIN) continue
+                if (protectedTexts.any { it == p }) return true
+            }
+            // 短行（长度 < MIN_WINDOW）：整段归一后的外发文本包含它就命中（如拼进更长的检索词）。
+            if (protectedTexts.any { it.length in SHORT_LINE_MIN until MIN_WINDOW && normalized.contains(it) }) return true
         }
         return false
     }

@@ -15,6 +15,12 @@ import javax.inject.Singleton
 private const val CREDENTIAL_PREFS = "ai_credential_store"
 private const val ARCHIVE_PASSWORD_PREFS = "archive_password_store"
 
+/** 通用插件宿主按主机保存的加密凭据（与 PjmPluginSecureStore.PREFS 同名） */
+internal const val PLUGIN_CREDENTIAL_PREFS = "pjm_plugin_secrets"
+
+/** QuickJS 沙箱插件按主机保存的加密凭据（与 SandboxCredentialStore.PREFS 同名） */
+internal const val SANDBOX_CREDENTIAL_PREFS = "sandbox_credentials"
+
 /**
  * 设置库。
  *
@@ -298,7 +304,15 @@ class SettingsManager
             // **凭据文件不能随个性化设置一起清**：API Key 与解压密码没有导出入口，
             // 清掉后无法恢复；而「恢复出厂设置」的文案只承诺重置个性化设置。
             // 需要删除凭据时，用户应到对应服务档案/密码记忆里单独清除。
-            val preserved = setOf(CREDENTIAL_PREFS, ARCHIVE_PASSWORD_PREFS)
+            // 插件/沙箱凭据与模型 Key、解压密码同属「没有导出入口、清掉无法恢复」的凭据，
+            // 同样不随个性化设置一起清。插件登录态文件 pjm_plugin_host 只存启停偏好，可以清。
+            val preserved =
+                setOf(
+                    CREDENTIAL_PREFS,
+                    ARCHIVE_PASSWORD_PREFS,
+                    PLUGIN_CREDENTIAL_PREFS,
+                    SANDBOX_CREDENTIAL_PREFS,
+                )
             runCatching {
                 val spDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
                 spDir

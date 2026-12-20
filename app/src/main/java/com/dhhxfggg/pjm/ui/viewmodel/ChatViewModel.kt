@@ -584,8 +584,9 @@ class ChatViewModel
                 }
 
                 is ChatService.ChatResult.Failed -> {
-                    // 失败时**保留**流式气泡：那是模型已经吐出来的半截内容，
-                    // 抹掉等于把用户已经看到的东西也抹了。
+                    // 失败时保留半截流式内容；缓冲已空（工具轮重置后失败）则清残留并刷新回库里的真实状态。
+                    if (_streaming.value.isEmpty()) clearStreaming()
+                    if (_streaming.value.isEmpty()) refreshMessages(sessionId)
                     _state.update { it.copy(error = result.message, unavailable = null, endNote = null) }
                 }
             }
@@ -757,15 +758,13 @@ class ChatViewModel
             _streaming.value = ""
         }
 
+        /** 停掉当前生成并等取消回滚真正退出（stop 只 cancel，不等收尾会与删库并发）。 */
+        private suspend fun stopAndAwait() = stop().also { sendJob?.join() }
+
         /** 删除会话 */
         fun deleteSession(sessionId: String) {
             viewModelScope.launch {
-                // 删的正是正在生成的那个会话：先停掉再删。
-                //
-                // 不停的话，请求结束时那条回答的插入会撞上已经被删掉的外键，
-                // 在协程里抛 `SQLiteConstraintException` —— 崩溃点离「点删除」
-                // 隔了几十秒，日志里完全看不出关联。
-                if (_state.value.sessionId == sessionId) stop()
+                if (_state.value.sessionId == sessionId || currentRoundSessionId == sessionId) stopAndAwait()
                 chatService.deleteSession(sessionId)
                 if (_state.value.sessionId == sessionId) newSession()
                 _sessions.value = chatService.sessions()
@@ -775,8 +774,7 @@ class ChatViewModel
         /** 清空全部聊天记录 */
         fun clearAll() {
             viewModelScope.launch {
-                // 同上：正在生成时清空，回答落库同样会撞外键。
-                stop()
+                stopAndAwait()
                 chatService.clearAll()
                 newSession()
                 _sessions.value = chatService.sessions()

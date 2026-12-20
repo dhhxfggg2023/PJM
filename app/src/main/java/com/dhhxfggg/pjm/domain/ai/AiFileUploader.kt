@@ -88,14 +88,21 @@ class AiFileUploader
                             file.asRequestBody(mime?.toMediaTypeOrNull()),
                         ).build()
                 val url = baseUrl.trimEnd('/') + "/files"
+                // 请求构建也在 runCatching 内：baseUrl 含全角字符/空格时 Request.Builder().url 会抛
+                // IllegalArgumentException，而契约是「失败返回 null，调用方降级为渲染成图片」。
                 val request =
-                    Request
-                        .Builder()
-                        .url(url)
-                        .post(body)
-                        .apply { if (apiKey.isNotEmpty()) header("Authorization", "Bearer $apiKey") }
-                        .build()
-                runCatching {
+                    runCatching {
+                        Request
+                            .Builder()
+                            .url(url)
+                            .post(body)
+                            .apply { if (apiKey.isNotEmpty()) header("Authorization", "Bearer $apiKey") }
+                            .build()
+                    }.getOrElse { e ->
+                        PjmLogger.w(TAG, "文件上传地址不合法: $url", e)
+                        return@withContext null
+                    }
+                try {
                     // 走 callAwait 而不是阻塞式 execute()：上传 + 服务端解析最长 150 秒，
                     // execute() 不读协程取消状态 —— 用户按「停止」之后它照样占着连接，
                     // 界面要等满 150 秒才算把这条消息收场。callAwait 在取消时
@@ -104,16 +111,17 @@ class AiFileUploader
                         val text = response.body?.string().orEmpty()
                         if (!response.isSuccessful) {
                             PjmLogger.w(TAG, "文件上传被拒 ${response.code}: $text")
-                            return@use null
+                            return@withContext null
                         }
                         parseFileId(text)
                     }
-                }.onFailure {
-                    // 取消不是「上传失败」：原样抛出去，由调用方按取消处理
-                    // （它已经删掉那条提问了，这里再吞掉就等于让取消变成一句日志）。
-                    if (it is CancellationException) throw it
-                    PjmLogger.w(TAG, "文件上传失败", it)
-                }.getOrNull()
+                } catch (e: CancellationException) {
+                    // 取消不是「上传失败」：原样抛出去，由调用方按取消处理。
+                    throw e
+                } catch (e: Exception) {
+                    PjmLogger.w(TAG, "文件上传失败", e)
+                    null
+                }
             }
 
         /** 从响应里取 `id`（OpenAI 与 DeepSeek 都是这个字段名） */

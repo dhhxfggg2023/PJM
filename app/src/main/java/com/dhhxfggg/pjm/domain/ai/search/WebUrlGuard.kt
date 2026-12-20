@@ -116,10 +116,13 @@ object WebUrlGuard {
                 .lowercase()
                 .removePrefix("[")
                 .removeSuffix("]")
-                .removeSuffix(".")
+                // 去掉全部尾点：`localhost..` 只去掉一个点还剩 `localhost.`，绕过后面的 localhost 判定。
+                .trimEnd('.')
         if (h == "localhost" || h.endsWith(".localhost")) return true
         if (h.contains(':')) {
-            val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return false
+            // 解析失败按内网拒绝（fail-closed）：畸形 IPv6（如带 zone id 的写法）解析不了，
+            // 但底层网络栈仍可能把它当回环/链路本地地址处理。
+            val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return true
             return isPrivateAddress(address)
         }
         val ipv4 = parseIpv4(h) ?: return false

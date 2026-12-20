@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.ui.viewmodel
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiModelCatalog
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
@@ -42,6 +43,7 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -723,21 +725,19 @@ class AiSettingsViewModel
         }
 
         /** 手动记住一条 */
-        fun addMemory(text: String) {
-            viewModelScope.launch { runCatching { memoryStore.addEntry(text) } }
-        }
+        fun addMemory(text: String) = viewModelScope.launch { runCatching { memoryStore.addEntry(text) } }
 
-        /**
-         * 采纳一条候选：先写记忆库，再移除候选。
-         *
-         * 顺序不能反。反过来的话，写库失败时候选已经没了 ——
-         * 用户点了「采纳」，结果两边都没有，而且没有任何提示。
-         */
+        /** 采纳一条候选：先写记忆库，成功才移除候选（顺序不能反，失败时两边都要保住）。 */
         fun approveMemoryCandidate(id: String) {
             val candidate = _state.value.memoryCandidates.firstOrNull { it.id == id } ?: return
             viewModelScope.launch {
-                runCatching { memoryStore.addUnique(candidate.text, candidate.importance) }
-                runCatching { memoryCandidates.remove(id) }
+                // 先写记忆库，成功（非 null）才移除候选；失败/重复时保留候选并提示，不再静默丢弃。
+                val added = runCatching { memoryStore.addUnique(candidate.text, candidate.importance) }.getOrNull()
+                if (added != null) {
+                    runCatching { memoryCandidates.remove(id) }
+                } else {
+                    AppNoticeBus.warning(title = appContext.getString(R.string.ai_memory_save_failed))
+                }
             }
         }
 

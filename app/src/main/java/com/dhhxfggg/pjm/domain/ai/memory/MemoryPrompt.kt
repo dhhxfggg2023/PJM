@@ -63,13 +63,33 @@ object MemoryPrompt {
         profile: String,
         entries: List<MemoryEntry>,
         maxTokens: Int = BLOCK_TOKEN_BUDGET,
-    ): String? {
+    ): String? = renderSelecting(profile, entries, maxTokens).block
+
+    /** 一次渲染的结果：注入块 + 真正被保留进块的记忆条目（按 id）。 */
+    data class Rendered(
+        val block: String?,
+        val keptIds: List<String>,
+    )
+
+    /**
+     * 与 [render] 同一套预算裁剪，但同时返回最终保留下来的条目 id。
+     *
+     * 调用方（ChatContextProvider）据此回写「本次真的被想起的记忆」——只有实际进了
+     * 注入块的条目才算使用过，被预算裁掉的不应计入。
+     */
+    fun renderSelecting(
+        profile: String,
+        entries: List<MemoryEntry>,
+        maxTokens: Int = BLOCK_TOKEN_BUDGET,
+    ): Rendered {
         val kept = entries.take(MAX_RECALL).toMutableList()
         while (true) {
             val body = listOfNotNull(profileBlock(profile), recallBlock(kept)).joinToString("\n")
-            if (body.isEmpty()) return null
+            if (body.isEmpty()) return Rendered(null, emptyList())
             val block = HEADER + "\n" + body
-            if (ContextManager.estimateTokens(block) <= maxTokens || kept.isEmpty()) return block
+            if (ContextManager.estimateTokens(block) <= maxTokens || kept.isEmpty()) {
+                return Rendered(block, kept.map { it.id })
+            }
             kept.removeAt(kept.lastIndex)
         }
     }

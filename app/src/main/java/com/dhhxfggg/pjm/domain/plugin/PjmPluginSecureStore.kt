@@ -123,7 +123,15 @@ class PjmPluginSecureStore(
         return ALIAS_PREFIX + digest.joinToString("") { "%02x".format(it) }.take(24)
     }
 
-    private fun prefsKeyPrefix(pluginId: String): String = "plugin.$pluginId."
+    /**
+     * prefs 键前缀。
+     *
+     * 必须带长度前缀：插件 id 与 key 都允许点号，`plugin.net.foo.` 会同时匹配
+     * `plugin.net.foo.bar.<key>` 的键（卸载 net.foo 清空 net.foo.bar 的登录态），
+     * 而 `("a", "b.c")` 与 `("a.b", "c")` 会拼出同一个键、却用不同的密钥库别名。
+     * 用「长度 + 原始串」后两种边界都不可歧义。
+     */
+    private fun prefsKeyPrefix(pluginId: String): String = "plugin.${pluginId.length}:$pluginId."
 
     private fun isValidPluginId(pluginId: String): Boolean = PLUGIN_ID.matches(pluginId)
 

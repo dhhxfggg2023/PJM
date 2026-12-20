@@ -44,7 +44,17 @@ internal class ChatAnswerStore(
         // endNote 只是这一次的提示（界面状态），重开会话就没了，
         // 而截断这件事必须跟着这条回答走 —— 否则历史里一条停在半句话的回答
         // 与正常回答完全一样。
-        val content = withTruncationMark(raw, endReason).trim()
+        // 网关把思考放在正文 <think>…</think> 里时，落库前就把思考段拆出来：
+        // 否则库里正文是含标签的整段原文，下一轮请求会把思考草稿当作正式回答回喂，
+        // 而纯思考无正文的回答也不会走下面的 REASONING_ONLY 分支。
+        val split = splitThinkTags(raw)
+        val visible = withTruncationMark(split.body, endReason).trim()
+        val mergedReasoning =
+            listOfNotNull(split.reasoning, reasoning?.trim()?.takeIf { it.isNotEmpty() })
+                .distinct()
+                .joinToString("\n\n")
+                .takeIf { it.isNotEmpty() }
+        val content = visible
         if (content.isNotEmpty()) {
             val replaced = replacedLocalFiles(sessionId, replaceFrom)
             chatDao.replaceMessagesFromWithAttachments(
@@ -58,7 +68,7 @@ internal class ChatAnswerStore(
                         createdAt = System.currentTimeMillis(),
                         // 推理过程单独存：它是模型的内部草稿，
                         // 界面上折叠显示，且**不回喂给模型**。
-                        reasoning = reasoning?.trim()?.takeIf { it.isNotEmpty() },
+                        reasoning = mergedReasoning,
                         // 用量整轮合计存下来：这是「这一问花了多少」的唯一答案。
                         // 只在服务端真给过数时才写（[AiTokenUsage.hasData]）——
                         // 全 0 与「没统计」在界面上要能区分开。
@@ -83,7 +93,7 @@ internal class ChatAnswerStore(
             // 这不是失败（服务端确实回了 200），也不能算完成。
             // 把思考过程落库并明确标记成「只想到一半」，
             // 让用户至少能看到模型想了什么，也知道该重试或换档位。
-            val draft = reasoning?.trim().orEmpty()
+            val draft = mergedReasoning.orEmpty()
             if (draft.isNotEmpty()) {
                 val replaced = replacedLocalFiles(sessionId, replaceFrom)
                 chatDao.replaceMessagesFrom(
