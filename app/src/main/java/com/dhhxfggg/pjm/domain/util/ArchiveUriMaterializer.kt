@@ -33,9 +33,22 @@ internal object ArchiveUriMaterializer {
         return try {
             var result: SevenZipUtils.ExtractOutcome? = null
             SevenZipUtils.materializeToTempFile(appContext, uri, fileName) { temp ->
-                // file:// 再进 extractArchive 时会被 scheme 守卫跳过物化，不会递归。
-                // 这里拿到的已经是 extractArchive 自己分类过的结果（EXTRACTED / FAILED / NOT_AN_ARCHIVE）。
-                result = SevenZipUtils.extractArchive(appContext, Uri.fromFile(temp), password, onStatus, onProgress, onEntry)
+                // 物化出的临时文件名是 ext_idx_<数字>.tmp_，没有原始扩展名。
+                // 不能再把 temp 包装成 file:// 丢回 extractArchive 让它按 ".tmp_" 猜格式：
+                // formatOf 对未知扩展名默认 ZIP，7z/RAR 会被当 ZIP 打开而必失败。
+                // 格式优先按落盘文件的魔数判定（改名/错后缀也认得出），否则按原始压缩包名。
+                val format = SevenZipUtils.sniffFormatOfFile(temp) ?: SevenZipUtils.formatOf(fileName)
+                result =
+                    SevenZipUtils.extractArchiveFile(
+                        context = appContext,
+                        file = temp,
+                        displayName = fileName,
+                        format = format,
+                        password = password,
+                        onStatus = onStatus,
+                        onProgress = onProgress,
+                        onEntry = onEntry,
+                    )
             }
             result ?: SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
         } catch (e: SevenZipUtils.EncryptedArchiveException) {

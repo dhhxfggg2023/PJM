@@ -38,6 +38,7 @@
     <string name="status_ingesting_file">Ingesting: %1$s</string>
     <string name="status_updating_index">Updating index…</string>
     <string name="status_all_tasks_complete">All tasks complete</string>
+    <string name="status_import_failed">Import finished: %1$d imported · %2$d failed</string>
     <string name="status_extracting">Extracting: %1$s</string>
     <string name="status_joining_volumes">Joining volumes: %1$s</string>
     <string name="status_extract_complete">Extraction complete: %1$d files stored</string>

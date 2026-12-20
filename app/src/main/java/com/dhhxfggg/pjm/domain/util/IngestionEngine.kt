@@ -396,10 +396,8 @@ object IngestionEngine {
             } finally {
                 passwordChars?.let { java.util.Arrays.fill(it, '0') }
                 if (!cancelled) {
-                    onStatus(context.getString(R.string.status_all_tasks_complete))
-                    onProgress(1f)
-                    // 顶部横幅完成提示
-                    CabinetManager.updateProgress(1f, context.getString(R.string.status_all_tasks_complete), taskId = TASK_STORE)
+                    // 有失败时绝不能再说「任务全部完成」：进度横幅与结果提示必须一致。
+                    IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress)
                 }
                 CabinetManager.triggerRefresh()
             }

@@ -186,7 +186,7 @@ object SevenZipUtils {
             //   - 魔数不命中且一个条目都没解出来 = 名字像压缩包、内容是别的东西，回退普通入库。
             // 也不能只看异常类型：commons-compress 把「EOCD 损坏」和「压根不是 zip」
             // 包成同一条 IOException，截断包会被误判成「不是压缩包」。
-            classifyFailure(extractedEntries, looksLikeArchive(appContext, uri))
+            classifyFailure(extractedEntries, ArchiveUriSniff.looksLikeArchive(appContext, uri))
         } finally {
             localPassword?.let { Arrays.fill(it, '0') }
         }
@@ -439,7 +439,7 @@ object SevenZipUtils {
     }
 
     /** 读 URI 头部若干字节，判断它是否具有某种压缩包格式的魔数 */
-    private fun looksLikeArchive(
+    internal fun looksLikeArchive(
         context: Context,
         uri: Uri,
     ): Boolean {
@@ -452,7 +452,7 @@ object SevenZipUtils {
     }
 
     /** 同上，用于已经落盘的压缩包 */
-    private fun looksLikeArchiveFile(file: File): Boolean {
+    internal fun looksLikeArchiveFile(file: File): Boolean {
         val (head, read) = readHead { java.io.FileInputStream(file) }
         if (read <= 0) return false
         return ARCHIVE_MAGIC_SIGNATURES.any { matchesSignature(head, read, it) }
