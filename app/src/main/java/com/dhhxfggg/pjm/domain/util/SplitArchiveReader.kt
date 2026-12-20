@@ -88,9 +88,10 @@ internal object SplitArchiveReader {
             return SevenZipUtils.ExtractOutcome.FAILED
         }
         // 内层扩展名认得出就按它分派；认不出（`X.001`）按首卷魔数判
+        // 魔数优先：内层扩展名可能缺失（X.001）或与实际不符（7z 被改名成 .zip.001）。
         val format =
-            group.format
-                ?: SevenZipUtils.sniffFormatOfFile(target)
+            SevenZipUtils.sniffFormatOfFile(target)
+                ?: group.format
                 // 分卷拼接成功却认不出内层格式 = 坏卷，按失败上报，不能按普通文件入库。
                 ?: return SevenZipUtils.ExtractOutcome.FAILED
         return SevenZipUtils.extractArchiveFile(

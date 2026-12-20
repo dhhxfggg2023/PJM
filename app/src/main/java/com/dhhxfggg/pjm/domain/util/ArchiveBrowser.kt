@@ -118,13 +118,13 @@ object ArchiveBrowser {
         password: String? = null,
     ): Listing {
         if (!file.exists() || !file.isFile) return Listing.Failed(REASON_FILE_MISSING)
-        val ext = file.extension.lowercase()
+        // 真实格式看魔数（改名/错后缀也认得出），认不出才退回扩展名。
+        val format = ArchiveFormatSniffer.sniffOrNull(file) ?: return Listing.Failed(REASON_UNSUPPORTED)
         return try {
-            when (ext) {
-                "zip" -> listZip(file, password)
-                "7z" -> list7z(file, password)
-                "rar" -> listRar(file, password)
-                else -> Listing.Failed(REASON_UNSUPPORTED)
+            when (format) {
+                SevenZipUtils.ArchiveFormat.ZIP -> listZip(file, password)
+                SevenZipUtils.ArchiveFormat.SEVEN_Z -> list7z(file, password)
+                SevenZipUtils.ArchiveFormat.RAR -> listRar(file, password)
             }
         } catch (e: Exception) {
             if (e is java.util.zip.ZipException || e.message?.contains("encrypt", ignoreCase = true) == true) {
@@ -372,12 +372,13 @@ object ArchiveBrowser {
     ): ExtractResult {
         if (!archive.exists()) return ExtractResult.Failed
         return try {
+            val format = ArchiveFormatSniffer.sniffOrNull(archive)
             val ok =
-                when (archive.extension.lowercase()) {
-                    "zip" -> extractZipEntry(archive, entryPath, target, password)
-                    "7z" -> extract7zEntry(archive, entryPath, target, password)
-                    "rar" -> extractRarEntry(archive, entryPath, target, password)
-                    else -> false
+                when (format) {
+                    SevenZipUtils.ArchiveFormat.ZIP -> extractZipEntry(archive, entryPath, target, password)
+                    SevenZipUtils.ArchiveFormat.SEVEN_Z -> extract7zEntry(archive, entryPath, target, password)
+                    SevenZipUtils.ArchiveFormat.RAR -> extractRarEntry(archive, entryPath, target, password)
+                    null -> false
                 }
             if (!ok) {
                 target.delete()

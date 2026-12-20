@@ -37,7 +37,7 @@ internal object ArchiveUriMaterializer {
                 // 不能再把 temp 包装成 file:// 丢回 extractArchive 让它按 ".tmp_" 猜格式：
                 // formatOf 对未知扩展名默认 ZIP，7z/RAR 会被当 ZIP 打开而必失败。
                 // 格式优先按落盘文件的魔数判定（改名/错后缀也认得出），否则按原始压缩包名。
-                val format = SevenZipUtils.sniffFormatOfFile(temp) ?: SevenZipUtils.formatOf(fileName)
+                val format = ArchiveFormatSniffer.resolve(temp, fileName)
                 result =
                     SevenZipUtils.extractArchiveFile(
                         context = appContext,

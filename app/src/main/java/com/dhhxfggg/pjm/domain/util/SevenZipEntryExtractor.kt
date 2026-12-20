@@ -96,8 +96,10 @@ internal object SevenZipEntryExtractor {
         archiveName: String,
         candidates: List<String>,
     ): List<String> {
+        // 格式按魔数优先判定：加密 7z 的头部同样以 7z 魔数开头，不受文件名/临时名影响。
+        val format = ArchiveFormatSniffer.resolve(context, uri, archiveName)
         val filtered =
-            if (SevenZipUtils.formatOf(archiveName) == SevenZipUtils.ArchiveFormat.SEVEN_Z && candidates.size > 1) {
+            if (format == SevenZipUtils.ArchiveFormat.SEVEN_Z && candidates.size > 1) {
                 candidates.filter { candidate ->
                     val chars = candidate.toCharArray()
                     try {

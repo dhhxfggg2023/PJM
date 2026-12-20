@@ -125,7 +125,7 @@ object SevenZipUtils {
                 // 关闭顺序固定：ZipFile 或 SevenZFile 先关 channel，再由 fis 自己关（幂等），最后 pfd 关 fd。
                 java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
                     val channel = fis.channel
-                    val format = formatOf(fileName)
+                    val format = ArchiveFormatSniffer.resolve(appContext, uri, fileName)
                     if (format == ArchiveFormat.RAR) {
                         // RAR 必须整包落临时文件（junrar 只接受 File），
                         // 但**临时文件要放在 filesDir 而不是 cacheDir**（#50）：
@@ -186,7 +186,7 @@ object SevenZipUtils {
             //   - 魔数不命中且一个条目都没解出来 = 名字像压缩包、内容是别的东西，回退普通入库。
             // 也不能只看异常类型：commons-compress 把「EOCD 损坏」和「压根不是 zip」
             // 包成同一条 IOException，截断包会被误判成「不是压缩包」。
-            classifyFailure(extractedEntries, ArchiveUriSniff.looksLikeArchive(appContext, uri))
+            classifyFailure(extractedEntries, ArchiveFormatSniffer.looksLikeArchive(appContext, uri))
         } finally {
             localPassword?.let { Arrays.fill(it, '0') }
         }
