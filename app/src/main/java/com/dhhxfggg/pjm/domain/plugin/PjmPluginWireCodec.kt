@@ -40,14 +40,6 @@ object PjmPluginWireCodec {
             effort?.let { put("effort", JsonPrimitive(it.wire)) }
             put("maxOutputChars", JsonPrimitive(request.maxOutputChars))
             put("prompt", JsonPrimitive(request.prompt))
-            // 同一条 system prompt 再显式发一份到 "system"。
-            //
-            // 插件是 Anthropic 协议，system 走**顶层字段**而不是 messages 里的一条。
-            // 只发 "prompt" 时字段名有歧义：宿主这边它指 system prompt，
-            // 插件那边却容易当成「用户这句话」。实测就是这样 —— system prompt
-            // （身份 + 工具安全约束）被整段丢掉，模型既不知道自己在 PJM 里，
-            // 也收不到工具信封的安全说明。显式发一份消掉这个歧义。
-            put("system", JsonPrimitive(request.prompt))
             put("inputText", request.inputText?.let(::JsonPrimitive) ?: kotlinx.serialization.json.JsonNull)
             put(
                 "inputImages",

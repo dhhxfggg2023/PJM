@@ -1,16 +1,9 @@
 package com.dhhxfggg.pjm
 
-import com.dhhxfggg.pjm.domain.ai.AiMessage
 import com.dhhxfggg.pjm.domain.ai.AiModelEntry
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
-import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
-import com.dhhxfggg.pjm.domain.ai.AiTask
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -40,32 +33,6 @@ class PjmPluginWireCodecTest {
         assertEquals(2, success.usage.reasoningTokens)
         assertEquals(3, success.usage.cachedTokens)
         assertTrue(success.truncated)
-    }
-
-    /**
-     * system prompt 必须同时以 "system" 字段下发。
-     *
-     * 宿主的 prompt 是 system prompt（身份 + 工具信封的安全约束），
-     * 而插件侧走 Anthropic 协议：system 是**顶层字段**，不从 messages 里读。
-     * 只发 "prompt" 时名字有歧义，插件会当成「用户这句话」直接丢弃 ——
-     * 实测就是这个后果：模型既不知道自己在 PJM 里，也收不到工具安全说明。
-     */
-    @Test
-    fun encodeChatArgsSendsSystemPromptUnderBothNames() {
-        val request =
-            AiRequest(
-                task = AiTask.QA,
-                prompt = "你是 PJM 资源柜的助手。",
-                history = listOf(AiMessage(role = "user", content = "你好")),
-            )
-        val args = Json.parseToJsonElement(PjmPluginWireCodec.encodeChatArgs("m1", null, request, null)).jsonObject
-        assertEquals("你是 PJM 资源柜的助手。", args["prompt"]?.jsonPrimitive?.content)
-        assertEquals(
-            "插件按 Anthropic 协议只读顶层 system，缺了它 system prompt 整段丢失",
-            "你是 PJM 资源柜的助手。",
-            args["system"]?.jsonPrimitive?.content,
-        )
-        assertEquals(4096, args["maxOutputChars"]?.jsonPrimitive?.int)
     }
 
     @Test
