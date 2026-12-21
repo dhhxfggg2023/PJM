@@ -1060,7 +1060,7 @@
     <string name="eq_tuning_reset">Reset tuning</string>
     <string name="eq_tuning_reset_done">Advanced tuning reset</string>
     <string name="eq_tuning_summary_on">%1$d advanced effect(s) active</string>
-    <string name="eq_tuning_summary_paused">%1$d advanced effect(s) configured (paused while master switch is off or bypassing)</string>
+    <string name="eq_tuning_summary_paused">%1$d advanced effect(s) configured (paused while bypass comparing)</string>
     <string name="eq_tuning_summary_on_eq_off">%1$d advanced effect(s) active (equalizer is off; tuning still processing)</string>
     <string name="eq_tuning_summary_off">No advanced effects active</string>
     <!-- Equalizer scope: in-app DSP vs system-wide AudioEffect -->

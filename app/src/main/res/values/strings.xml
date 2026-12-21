@@ -1068,7 +1068,7 @@
     <string name="eq_tuning_reset">重置高级音效</string>
     <string name="eq_tuning_reset_done">已重置高级音效</string>
     <string name="eq_tuning_summary_on">%1$d 项高级音效生效中</string>
-    <string name="eq_tuning_summary_paused">%1$d 项高级音效已设置（总开关关闭或旁路对比中，暂不生效）</string>
+    <string name="eq_tuning_summary_paused">%1$d 项高级音效已设置（旁路对比中，暂停生效）</string>
     <string name="eq_tuning_summary_on_eq_off">%1$d 项高级音效生效中（均衡器已关闭，高级音效仍会处理）</string>
     <string name="eq_tuning_summary_off">高级音效均未开启</string>
     <!-- Equalizer scope: in-app DSP vs system-wide AudioEffect -->

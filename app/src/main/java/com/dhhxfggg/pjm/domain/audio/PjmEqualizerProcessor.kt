@@ -6,7 +6,6 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.roundToInt
 
 /**
@@ -247,7 +246,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
         val thresholdDb = AudioTuningSpec.clampLimiterThreshold(snap.limiterThresholdDb)
         val limiterEnabled = snap.limiterEnabled
         val thresholdLinear = EqualizerSpec.dbToLinear(thresholdDb)
-        val release = exp(-1.0 / (AudioTuningSpec.clampLimiterRelease(snap.limiterReleaseMs) / 1000.0 * sampleRate))
+        val release = AudioTuningSpec.releaseCoefficient(snap.limiterReleaseMs, sampleRate)
         val balance = AudioTuningSpec.clampBalance(snap.balance)
         val balanceActive = channels >= 2 && abs(balance) > 1e-6
         val identity = stages.isEmpty() && !limiterEnabled && !balanceActive
