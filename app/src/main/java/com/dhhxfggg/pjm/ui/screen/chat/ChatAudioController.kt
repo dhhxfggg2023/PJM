@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import com.dhhxfggg.pjm.domain.audio.PjmPlayerFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -74,7 +75,8 @@ internal class ChatAudioController(
         release()
         val built =
             runCatching {
-                ExoPlayer.Builder(appContext).build().apply {
+                // 与后台音频/发现页同一个入口：经过应用内均衡器并应用应用内音量
+                PjmPlayerFactory.create(appContext, handleAudioBecomingNoisy = true).apply {
                     setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                     prepare()
                     playWhenReady = true

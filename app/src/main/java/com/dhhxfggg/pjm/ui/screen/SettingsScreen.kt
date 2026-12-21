@@ -27,7 +27,6 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
-import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CacheCleanup
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
@@ -106,16 +105,6 @@ fun SettingsScreen(
 
     // 人格库页的层内导航，同理。
     val aiPersonasNav = remember { AiPersonasNavState() }
-
-    // 均衡器的 5 段增益：音频播放页要显示摘要，均衡器页要改它。
-    // 两个二级页共用的状态放在共同的所有者这里，而不是各自去读一遍磁盘 ——
-    // 各自读会得到「调完返回，摘要还是旧的」。
-    val eqGains =
-        remember {
-            mutableStateListOf<Float>().apply {
-                AudioSettings.BAND_FREQS.indices.forEach { add(AudioSettings.bandGainDb(context, it)) }
-            }
-        }
 
     // 清理缓存/日志后让诊断页立刻重新算占用，不用退出再进来
     var maintenanceRefresh by remember { mutableIntStateOf(0) }
@@ -522,20 +511,9 @@ fun SettingsScreen(
                         TransferSettings()
                     SettingsPage.Audio ->
                         AudioPlaybackSettings(
-                            gains = eqGains,
                             onOpenEqualizer = { currentPage = SettingsPage.Equalizer },
                         )
-                    SettingsPage.Equalizer ->
-                        EqualizerPage(
-                            gains = eqGains,
-                            onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
-                            onReset = {
-                                for (index in eqGains.indices) {
-                                    eqGains[index] = 0f
-                                    AudioSettings.setBandGainDb(context, index, 0f)
-                                }
-                            },
-                        )
+                    SettingsPage.Equalizer -> EqualizerPage()
                     SettingsPage.Ai ->
                         AiSettings(
                             onOpenProviders = { currentPage = SettingsPage.AiProviders },

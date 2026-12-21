@@ -36,6 +36,7 @@ import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
@@ -198,6 +199,9 @@ class MainApplication :
         super.onCreate()
         // 显式初始化日志引擎，确保文件物理落盘
         PjmLogger.init(this)
+        // 音效设置必须在任何播放器创建前就绪：加载 10 段均衡配置、迁移旧版 5 段设置、
+        // 发布运行时快照（处理器在音频线程读它）
+        AudioSettings.init(this)
         // 单元测试（Robolectric）不跑冷启动维护任务：它们会对真实磁盘/偏好文件做读写，
         // 与同一 JVM 里并发的用例互相干扰（例如完整性抽查用真实时间写 last_run_at，
         // 会让「24 小时门控」这类用例变得不确定）。生产构建永远不满足该条件。

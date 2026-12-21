@@ -1,10 +1,9 @@
 package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.dhhxfggg.pjm.domain.audio.PjmPlayerFactory
 import java.util.ArrayDeque
 
 /**
@@ -35,18 +34,9 @@ object DiscoveryPlayerPool {
         val appContext = context.applicationContext ?: context
         val player =
             pool.pollFirst()
-                ?: ExoPlayer.Builder(appContext).build().apply {
-                    volume = AudioSettings.appVolume(appContext)
+                ?: PjmPlayerFactory.create(appContext, handleAudioBecomingNoisy = true).apply {
                     // 发现页要「播完自动连播下一项」：必须关掉单曲循环，否则永远不会回调 STATE_ENDED
                     repeatMode = Player.REPEAT_MODE_OFF
-                    setAudioAttributes(
-                        AudioAttributes
-                            .Builder()
-                            .setUsage(C.USAGE_MEDIA)
-                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                            .build(),
-                        true,
-                    )
                 }
         // 复用的旧实例不会走新建分支，因此音量必须在公共返回路径上按当前设置刷新，
         // 否则用户在设置里调整音量后，池中播放器会一直用旧值

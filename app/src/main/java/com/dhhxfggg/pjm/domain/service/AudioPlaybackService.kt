@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.dhhxfggg.pjm.domain.audio.PjmPlayerFactory
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SleepTimerController
@@ -66,16 +67,13 @@ class AudioPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        // 系统均衡器挂在全局输出上（session 0），这里初始化一次；失败会自己记日志
-        AudioSettings.applyEqualizer(this)
+        // 均衡器挂在播放器自己的音频输出上（PjmPlayerFactory 内的 AudioProcessor），
+        // 不再使用系统 session 0 的全局 Equalizer；创建时已统一应用应用内音量。
         player =
-            ExoPlayer.Builder(this).build().apply {
+            PjmPlayerFactory.create(this, handleAudioBecomingNoisy = true).apply {
                 repeatMode = Player.REPEAT_MODE_ONE
                 setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
-                // 拔耳机/断蓝牙自动暂停，避免突然外放
-                setHandleAudioBecomingNoisy(true)
             }
-        player.volume = AudioSettings.appVolume(this)
         lastMediaIndex = player.currentMediaItemIndex
         startVolumeSync()
         // 定时关闭由服务执行：页面只是设置与显示
@@ -152,9 +150,8 @@ class AudioPlaybackService : MediaSessionService() {
      * 播放中同步「应用内音量」。
      *
      * `player.volume` 原先只在 onCreate 读一次 —— 用户在设置页播放中调音量
-     * 要等 MediaSessionService 被重新创建才生效。AudioSettings 只提供同步读取接口
-     * （本轮改造范围不含 domain/util），因此只在【播放中】按 500ms 轮询：
-     * 读的是进程内 SharedPreferences 内存值，暂停/停止时完全空转，代价可忽略。
+     * 要等 MediaSessionService 被重新创建才生效。AudioSettings 是进程内状态，
+     * 这里只在【播放中】按 500ms 轮询：暂停/停止时完全空转，代价可忽略。
      */
     private fun startVolumeSync() {
         if (volumeSyncJob != null) return

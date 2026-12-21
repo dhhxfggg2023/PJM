@@ -9,175 +9,339 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.audio.AudioPreset
+import com.dhhxfggg.pjm.domain.audio.AudioPresets
+import com.dhhxfggg.pjm.domain.audio.EqualizerSpec
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.AudioSettings
+import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
-import kotlin.math.roundToInt
 
 // 音频播放设置页与它的均衡器页。
 //
-// 均衡器只在系统音频输出支持时才出现：设备不支持时摆一个无效的开关
-// 比不摆更糟。所有写入都走同一个设置仓库，页面自己不持有副本。
+// 设置状态只有一个所有者：AudioSettings.state（StateFlow）。本文件只订阅并转发操作，
+// 不持有任何副本 —— 摘要、曲线、推子、预设列表读到的永远是同一份值。
+// 均衡器挂在每个播放器自己的 AudioProcessor 上，不再依赖系统 session 0。
+// 子组件（推子行、自订预设行、删除确认、名称映射）在 EqualizerComponents.kt。
 
 /**
- * 均衡器：5 个频段各一行 —— 频率 · 横向推子 · 当前增益。
+ * 均衡器页：总开关、实时频响曲线、预设选择、10 段推子、前级与自动余量。
  *
- * ### 为什么不再用 5 根纵向推子
- * 那版看起来像调音台，实际是三处都难按：
- *  1. 纵向推子只分到屏宽的 1/5，轨道又细又长，49 dp 宽里只有中间 40 dp 能被点到；
- *  2. 它原来是嵌在可滚动设置页里的，竖向拖动同时被页面滚动抢走，
- *     推到一半就变成「页面在滚、推子没动」；
- *  3. 长度还跟滚动容器里的无限高度约束算，实际被夹到 420 dp —— 一屏塞不下，
- *     下面两个频段要滚动才看得见。
- *
- * 改成横向一行一根之后：整行 60 dp 高都能按，拖动方向与页面滚动垂直，
- * 五个频段在一屏内同时可见。
+ * 所有写入立即生效（播放中同样即时），不需要「保存」按钮；只有命名自订预设才弹窗。
+ * 旁路对比（A/B）只是页面内的临时状态：不改开关、不落盘、离开页面自动解除。
  */
 @Composable
-internal fun EqualizerPage(
-    gains: MutableList<Float>,
-    onCommit: (Int, Float) -> Unit,
-    onReset: () -> Unit,
-) {
+internal fun EqualizerPage() {
+    val context = LocalContext.current
+    val state by AudioSettings.state.collectAsStateWithLifecycle()
+    // 弹窗回调不是组合作用域：先在组合期取好文案，回调里只做纯数据操作
+    val savedTitleTemplate = stringResource(R.string.eq_preset_saved, "%s")
+    val saveFailedTitle = stringResource(R.string.eq_preset_save_failed)
+    val renameFailedTitle = stringResource(R.string.eq_preset_rename_failed)
+    val customPresets = state.customPresets
+    var nameDialog by remember { mutableStateOf<NameDialog?>(null) }
+    var pendingDelete by remember { mutableStateOf<AudioPreset?>(null) }
+    var bypassing by remember { mutableStateOf(false) }
+    val selectedPreset = AudioPresets.find(state.selectedPresetId, customPresets)
+    val effectivePreamp = state.effectivePreampDb
+
+    // 离开页面 / 关闭总开关时自动解除旁路，避免临时状态残留到其他播放场景
+    DisposableEffect(Unit) { onDispose { AudioSettings.setBypass(false) } }
+    LaunchedEffect(state.enabled) {
+        if (!state.enabled && bypassing) {
+            bypassing = false
+            AudioSettings.setBypass(false)
+        }
+    }
+
     Column(
         modifier =
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
     ) {
-        SettingsCategory(title = stringResource(R.string.eq_bands_title)) {
-            AudioSettings.BAND_FREQS.indices.forEach { index ->
-                BandSlider(
-                    label = AudioSettings.BAND_LABELS[index],
-                    value = gains[index],
-                    onValueChange = { gains[index] = it },
-                    onCommit = { onCommit(index, gains[index]) },
+        // ---- 总开关 ----
+        SettingsCategory(title = stringResource(R.string.eq_title)) {
+            SettingsSwitch(
+                icon = Lucide.SlidersHorizontal,
+                title = stringResource(R.string.audio_eq_enabled),
+                description = stringResource(R.string.audio_eq_hint),
+                checked = state.enabled,
+                onCheckedChange = { AudioSettings.setEqualizerEnabled(context, it) },
+                accent = PresetLavender,
+            )
+        }
+        // ---- 频响曲线 + 状态 ----
+        SettingsCategory(title = stringResource(R.string.eq_curve_title)) {
+            EqualizerResponseCurve(
+                gainsDb = state.gainsDb,
+                preampDb = effectivePreamp,
+                dimmed = !state.enabled || bypassing,
+                contentDescription = stringResource(R.string.eq_curve_description),
+                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Small),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text =
+                        when {
+                            bypassing -> stringResource(R.string.eq_status_bypass)
+                            !state.enabled -> stringResource(R.string.eq_status_off)
+                            else -> stringResource(R.string.eq_status_on)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (bypassing || !state.enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.eq_preamp_readout, formatSignedDb(effectivePreamp)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextActionButton(text = stringResource(R.string.eq_reset), onClick = onReset)
+        // ---- 预设 ----
+        SettingsCategory(title = stringResource(R.string.eq_presets_title)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
+                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
+            ) {
+                AudioPresets.BUILTINS.forEach { preset ->
+                    PjmChip(
+                        selected = state.selectedPresetId == preset.id,
+                        onClick = { AudioSettings.selectPreset(context, preset) },
+                        label = stringResource(builtinPresetLabelRes(preset.id)),
+                    )
+                }
+            }
+            if (customPresets.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.eq_custom_presets_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+                )
+                customPresets.forEach { preset ->
+                    CustomPresetRow(
+                        preset = preset,
+                        selected = state.selectedPresetId == preset.id,
+                        onSelect = { AudioSettings.selectPreset(context, preset) },
+                        onRename = { nameDialog = NameDialog.Rename(preset) },
+                        onDelete = { pendingDelete = preset },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text =
+                        when {
+                            selectedPreset == null -> stringResource(R.string.eq_preset_custom_draft)
+                            selectedPreset.builtin -> stringResource(R.string.eq_preset_builtin_current)
+                            else -> stringResource(R.string.eq_preset_custom_current, selectedPreset.name)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextActionButton(
+                    text = stringResource(R.string.eq_preset_save),
+                    onClick = { nameDialog = NameDialog.Save },
+                )
+            }
         }
-        Text(
-            text = stringResource(R.string.eq_band_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Hair),
-        )
+        // ---- 10 段推子 ----
+        SettingsCategory(title = stringResource(R.string.eq_bands_title)) {
+            state.gainsDb.forEachIndexed { index, gain ->
+                BandSlider(
+                    label = EqualizerSpec.label(index),
+                    value = gain.toFloat(),
+                    onValueChange = { AudioSettings.setBandGainDb(context, index, it.toDouble()) },
+                )
+            }
+            Text(
+                text = stringResource(R.string.eq_band_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            )
+        }
+        // ---- 前级 ----
+        SettingsCategory(title = stringResource(R.string.eq_preamp_title)) {
+            SettingsSwitch(
+                icon = Lucide.ShieldCheck,
+                title = stringResource(R.string.eq_auto_headroom_title),
+                description = stringResource(R.string.eq_auto_headroom_desc),
+                checked = state.autoHeadroom,
+                onCheckedChange = { AudioSettings.setAutoHeadroom(context, it) },
+            )
+            BandSlider(
+                label = stringResource(R.string.eq_preamp_manual_label),
+                value = state.preampDb.toFloat(),
+                onValueChange = { AudioSettings.setPreampDb(context, it.toDouble()) },
+                range = -EqualizerSpec.PREAMP_LIMIT_DB.toFloat()..EqualizerSpec.PREAMP_LIMIT_DB.toFloat(),
+            )
+            Text(
+                text = stringResource(R.string.eq_preamp_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            )
+        }
+        // ---- 底部动作：恢复默认 / A/B 旁路 ----
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextActionButton(
+                text = stringResource(R.string.eq_reset),
+                icon = Lucide.RotateCcw,
+                onClick = { AudioSettings.resetEqualizer(context) },
+            )
+            PjmChip(
+                selected = bypassing,
+                enabled = state.enabled,
+                onClick = {
+                    val next = !bypassing
+                    bypassing = next
+                    AudioSettings.setBypass(next)
+                },
+                label = stringResource(R.string.eq_bypass),
+            )
+        }
         SettingsBottomSpacer()
     }
-}
 
-/**
- * 一个频段：名字在左、推子占满中间、增益读数在右。
- *
- * 读数与圆点必须说同一件事，所以数值走 `roundToInt()` 而不是 `toInt()`：
- * 截断会让圆点停在中间偏右、读数却写着 0。
- */
-@Composable
-private fun BandSlider(
-    label: String,
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    onCommit: () -> Unit,
-) {
-    val db = value.roundToInt()
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(52.dp),
-        )
-        PjmSlider(
-            value = value,
-            valueRange = -12f..12f,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onCommit,
-            modifier = Modifier.weight(1f).padding(horizontal = PjmSpacing.Small),
-        )
-        Text(
-            text = if (db > 0) "+$db" else db.toString(),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(34.dp),
+    // ---- 弹窗：保存 / 重命名 / 删除确认 ----
+    nameDialog?.let { dialog ->
+        when (dialog) {
+            is NameDialog.Save ->
+                EqualizerPresetNameDialog(
+                    title = stringResource(R.string.eq_preset_save),
+                    hint = stringResource(R.string.eq_preset_save_hint),
+                    initialName = selectedPreset?.takeIf { !it.builtin }?.name.orEmpty(),
+                    onConfirm = { name ->
+                        val saved = AudioSettings.saveCustomPreset(context, name)
+                        nameDialog = null
+                        if (saved == null) {
+                            AppNoticeBus.warning(title = saveFailedTitle)
+                        } else {
+                            AppNoticeBus.success(title = savedTitleTemplate.replace("%s", saved.name))
+                        }
+                    },
+                    onDismiss = { nameDialog = null },
+                )
+            is NameDialog.Rename ->
+                EqualizerPresetNameDialog(
+                    title = stringResource(R.string.eq_preset_rename),
+                    hint = stringResource(R.string.eq_preset_rename_hint),
+                    initialName = dialog.preset.name,
+                    onConfirm = { name ->
+                        val ok = AudioSettings.renameCustomPreset(context, dialog.preset.id, name)
+                        nameDialog = null
+                        if (!ok) AppNoticeBus.warning(title = renameFailedTitle)
+                    },
+                    onDismiss = { nameDialog = null },
+                )
+        }
+    }
+    pendingDelete?.let { preset ->
+        PjmConfirmDeletePresetDialog(
+            preset = preset,
+            onConfirm = {
+                AudioSettings.deleteCustomPreset(context, preset.id)
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null },
         )
     }
 }
 
+/** 命名弹窗的两种用途 */
+private sealed interface NameDialog {
+    data object Save : NameDialog
+
+    data class Rename(
+        val preset: AudioPreset,
+    ) : NameDialog
+}
+
 /**
- * 音频播放设置：均衡器与应用内音量。
- * 两者都全局生效，后台播放同样走这套配置。
+ * 音频播放设置：均衡器摘要、应用内音量。
+ * 两者都全局生效（PJM 内所有播放器共享），后台播放同样走这套配置。
  *
- * @param gains 五段增益，由设置页持有 —— 摘要行与均衡器页读的必须是同一份，
- *              否则调完返回时摘要还显示旧值
  * @param onOpenEqualizer 打开均衡器页（三级页面，返回回到本页）
  */
 @Composable
-internal fun AudioPlaybackSettings(
-    gains: List<Float>,
-    onOpenEqualizer: () -> Unit,
-) {
+internal fun AudioPlaybackSettings(onOpenEqualizer: () -> Unit) {
     val context = LocalContext.current
-    var enabled by remember { mutableStateOf(AudioSettings.isEqualizerEnabled(context)) }
-    var volume by remember { mutableFloatStateOf(AudioSettings.appVolume(context)) }
+    val state by AudioSettings.state.collectAsStateWithLifecycle()
+    val selected = AudioPresets.find(state.selectedPresetId, state.customPresets)
+    val presetName =
+        when {
+            selected == null -> stringResource(R.string.eq_preset_custom_draft)
+            selected.builtin -> stringResource(builtinPresetLabelRes(selected.id))
+            else -> selected.name
+        }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SettingsCategory(title = stringResource(R.string.settings_cat_audio)) {
             SettingsSwitch(
                 icon = Lucide.SlidersHorizontal,
                 title = stringResource(R.string.audio_eq_enabled),
                 description = stringResource(R.string.audio_eq_hint),
-                checked = enabled,
-                onCheckedChange = {
-                    enabled = it
-                    AudioSettings.setEqualizerEnabled(context, it)
-                },
+                checked = state.enabled,
+                onCheckedChange = { AudioSettings.setEqualizerEnabled(context, it) },
                 accent = PresetLavender,
             )
-            // 摘要：五个频段的当前增益。点「调整」进均衡器页 ——
-            // 推子不再摊在设置列表里，列表滚动手势和推子拖动互不打架。
+            // 摘要：当前预设 + 实际前级 + 调整入口。数据直接来自 AudioSettings.state，
+            // 与均衡器页读同一份值，调完返回不会显示旧值。
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Micro),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text =
-                        AudioSettings.BAND_LABELS.indices.joinToString("  ") { index ->
-                            val db = gains.getOrNull(index)?.roundToInt() ?: 0
-                            AudioSettings.BAND_LABELS[index] + " " + if (db > 0) "+$db" else db.toString()
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.eq_summary_preset, presetName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.eq_summary_preamp, formatSignedDb(state.effectivePreampDb)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 TextActionButton(text = stringResource(R.string.eq_adjust), onClick = onOpenEqualizer)
             }
         }
         SettingsCategory(title = stringResource(R.string.settings_cat_volume)) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair)) {
                 Text(
-                    text = stringResource(R.string.audio_app_volume) + "  " + (volume * 100).toInt() + "%",
+                    text = stringResource(R.string.audio_app_volume) + "  " + (state.appVolume * 100).toInt() + "%",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 PjmSlider(
-                    value = volume,
+                    value = state.appVolume,
                     valueRange = 0f..1f,
-                    onValueChange = { volume = it },
-                    onValueChangeFinished = { AudioSettings.setAppVolume(context, volume) },
+                    onValueChange = { AudioSettings.setAppVolume(context, it) },
                 )
             }
         }
