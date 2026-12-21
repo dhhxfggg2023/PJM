@@ -33,39 +33,43 @@ object AudioSystemFx {
      */
     @Synchronized
     fun apply(
-        enabled: Boolean,
+        eqEnabled: Boolean,
         gainsDb: DoubleArray,
         preampDb: Double,
         autoHeadroom: Boolean,
         bassBoostDb: Double,
     ): Boolean {
-        if (!enabled) {
+        val bass = clampStrength(bassBoostDb)
+        if (!eqEnabled && bass == 0) {
             release()
             return false
         }
         return runCatching {
-            // 硬件均衡器能表达的范围有限：把合成的 10 段曲线（含前级）逐频段写入
-            val eq = equalizer ?: Equalizer(0, 0).also { equalizer = it }
-            eq.enabled = true
-            val levels = eq.bandLevelRange
-            val minLevel = levels[0].toInt().coerceAtMost(levels[1].toInt())
-            val maxLevel = levels[1].toInt().coerceAtLeast(levels[0].toInt())
-            val effectivePreamp = EqualizerSpec.effectivePreampDb(gainsDb, preampDb, autoHeadroom)
-            val bandCount = eq.numberOfBands.toInt().coerceAtLeast(0)
-            for (band in 0 until bandCount) {
-                val range = eq.getBandFreqRange(band.toShort())
-                val centerHz = if (range != null && range.size >= 2) (range[0].toLong() + range[1]) / 2000.0 else 0.0
-                val targetDb =
-                    if (centerHz > 0.0) {
-                        EqualizerSpec.responseDb(gainsDb, effectivePreamp, centerHz, SYSTEM_REFERENCE_RATE)
-                    } else {
-                        effectivePreamp
-                    }
-                // Equalizer 的 band level 单位是毫贝尔（1/100 dB）
-                val millibels = (targetDb * 100.0).toInt().coerceIn(minLevel, maxLevel)
-                runCatching { eq.setBandLevel(band.toShort(), millibels.toShort()) }
+            if (eqEnabled) {
+                // 硬件均衡器能表达的范围有限：把合成的 10 段曲线（含前级）逐频段写入
+                val eq = equalizer ?: Equalizer(0, 0).also { equalizer = it }
+                eq.enabled = true
+                val levels = eq.bandLevelRange
+                val minLevel = levels[0].toInt().coerceAtMost(levels[1].toInt())
+                val maxLevel = levels[1].toInt().coerceAtLeast(levels[0].toInt())
+                val effectivePreamp = EqualizerSpec.effectivePreampDb(gainsDb, preampDb, autoHeadroom)
+                val bandCount = eq.numberOfBands.toInt().coerceAtLeast(0)
+                for (band in 0 until bandCount) {
+                    val range = eq.getBandFreqRange(band.toShort())
+                    val centerHz = if (range != null && range.size >= 2) (range[0].toLong() + range[1]) / 2000.0 else 0.0
+                    val targetDb =
+                        if (centerHz > 0.0) {
+                            EqualizerSpec.responseDb(gainsDb, effectivePreamp, centerHz, SYSTEM_REFERENCE_RATE)
+                        } else {
+                            effectivePreamp
+                        }
+                    // Equalizer 的 band level 单位是毫贝尔（1/100 dB）
+                    val millibels = (targetDb * 100.0).toInt().coerceIn(minLevel, maxLevel)
+                    runCatching { eq.setBandLevel(band.toShort(), millibels.toShort()) }
+                }
+            } else {
+                equalizer?.let { runCatching { it.enabled = false } }
             }
-            val bass = clampStrength(bassBoostDb)
             if (bass > 0) {
                 val bb = bassBoost ?: BassBoost(0, 0).also { bassBoost = it }
                 bb.enabled = true

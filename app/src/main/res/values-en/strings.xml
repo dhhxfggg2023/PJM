@@ -1031,7 +1031,7 @@
     <string name="eq_auto_headroom_title">Automatic anti-clipping headroom</string>
     <string name="eq_auto_headroom_desc">Lowers the preamp as bands are boosted to prevent clipping; cuts only, never boosts</string>
     <string name="eq_preamp_manual_label">Manual</string>
-    <string name="eq_preamp_hint">Manual preamp is added on top of the automatic headroom to fine-tune the overall level (±12 dB).</string>
+    <string name="eq_preamp_hint">Manual preamp is added on top of the automatic headroom to fine-tune the overall level (±12 dB). With auto headroom on, positive manual preamp can only bring the total back up to 0 dB and never undoes clipping protection; turn auto headroom off first to raise the overall level.</string>
     <string name="eq_bypass">Bypass compare</string>
     <string name="eq_summary_preset">Preset: %1$s</string>
     <string name="eq_summary_preamp">Effective preamp: %1$s</string>
@@ -1052,7 +1052,7 @@
     <string name="eq_limiter_threshold_value">%1$s dBFS</string>
     <string name="eq_limiter_release_value">%1$d ms</string>
     <string name="eq_balance_title">Channel balance</string>
-    <string name="eq_balance_desc">Push left or right to attenuate the opposite channel; centered leaves both unchanged.</string>
+    <string name="eq_balance_desc">Push left or right to attenuate the opposite channel; centered leaves both unchanged. Stereo acts on left/right; multichannel is handled in adjacent channel pairs.</string>
     <string name="eq_balance_label">Balance</string>
     <string name="eq_balance_center">Center</string>
     <string name="eq_balance_left">Left %1$d%%</string>

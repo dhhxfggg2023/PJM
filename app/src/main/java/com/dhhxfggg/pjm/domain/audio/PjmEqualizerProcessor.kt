@@ -43,6 +43,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
     private var compiledRate: Int = 0
     private var compiledChannels: Int = 0
     private var compiledGlobal: Boolean = false
+    private var lastLimiterSignature: Int = 0
     private var compiled: Compiled? = null
 
     /** 一组已按当前采样率算好的处理参数与旁路标记 */
@@ -54,6 +55,8 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
         val balance: Double,
         val balanceActive: Boolean,
         val identity: Boolean,
+        /** 限幅器行为签名（开关/阈值/释放）：变化时清空包络，避免停用期间冻结的旧包络污染新设置 */
+        val limiterSignature: Int = 0,
     )
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -124,7 +127,9 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
             C.ENCODING_PCM_FLOAT -> {
                 for (f in 0 until frames) {
                     for (ch in 0 until channels) {
-                        frame[ch] = inputBuffer.getFloat().toDouble()
+                        val raw = inputBuffer.getFloat().toDouble()
+                        // 非有限值（NaN/Inf）进入 IIR 状态会污染后续整段音频，一律按静音处理
+                        frame[ch] = if (raw.isFinite()) raw else 0.0
                     }
                     processFrame(c, channels)
                     for (ch in 0 until channels) {
@@ -166,12 +171,17 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
                 frame[ch] = x
             }
         }
-        if (c.balanceActive && channels >= 2) {
-            // balance ∈ [-1, 1]：向右推衰减左声道，向左推衰减右声道，居中时两者均为 1
-            val left = if (c.balance > 0.0) 1.0 - c.balance else 1.0
-            val right = if (c.balance < 0.0) 1.0 + c.balance else 1.0
-            frame[0] *= left
-            frame[1] *= right
+        if (c.balanceActive) {
+            // balance ∈ [-1, 1]：向右推衰减左侧声道，向左推衰减右侧声道，居中时均为 1。
+            // 立体声按 L/R；多声道按常见布局（每对相邻声道为一组左右：FL/FR、FC/LFE、SL/SR…）
+            val leftGain = if (c.balance > 0.0) 1.0 - c.balance else 1.0
+            val rightGain = if (c.balance < 0.0) 1.0 + c.balance else 1.0
+            var ch = 0
+            while (ch < channels) {
+                val leftSide = ch % 2 == 0
+                frame[ch] *= if (leftSide) leftGain else rightGain
+                ch++
+            }
         }
         if (c.limiterEnabled) {
             var peak = 0.0
@@ -212,6 +222,11 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
             limiterEnvelope = 0.0
         }
         if (frame.size != channels) frame = DoubleArray(channels)
+        if (fresh.limiterSignature != lastLimiterSignature) {
+            // 开关、阈值或释放时间变了：丢弃旧包络，避免上一段爆音的包络拖累新设置
+            limiterEnvelope = 0.0
+            lastLimiterSignature = fresh.limiterSignature
+        }
         compiledSnapshot = snap
         compiledRate = sampleRate
         compiledChannels = channels
@@ -258,6 +273,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
             balance = balance,
             balanceActive = balanceActive,
             identity = identity,
+            limiterSignature = if (limiterEnabled) LIMITER_SIG_BASE + thresholdDb.hashCode() * 31 + snap.limiterReleaseMs.hashCode() else 0,
         )
     }
 
@@ -269,5 +285,6 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
 
     private companion object {
         const val PCM16_SCALE = 32768.0
+        const val LIMITER_SIG_BASE = 0x40000000
     }
 }

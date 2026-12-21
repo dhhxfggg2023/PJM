@@ -25,6 +25,25 @@ internal object AudioSettingsStore {
     /** 旧版均衡器开关（沿用，语义不变） */
     private const val KEY_ENABLED = "eq_enabled"
 
+    /** 打开设置偏好文件 */
+    fun prefs(context: android.content.Context): SharedPreferences = (context.applicationContext ?: context).getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE)
+
+    /** 只持久化均衡开关（音量和它同文件，由这里统一写，避免两处各写一个键） */
+    fun writeEnabled(
+        context: android.content.Context,
+        enabled: Boolean,
+    ) {
+        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    /** 只持久化应用内音量 */
+    fun writeVolume(
+        context: android.content.Context,
+        volume: Float,
+    ) {
+        prefs(context).edit().putFloat(KEY_VOLUME, volume).apply()
+    }
+
     private const val KEY_SCHEMA = "eq2_schema"
     private const val SCHEMA_VERSION = 3
     private const val KEY_GAINS = "eq2_gains"

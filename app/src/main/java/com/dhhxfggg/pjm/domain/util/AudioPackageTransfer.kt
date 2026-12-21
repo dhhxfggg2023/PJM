@@ -36,8 +36,10 @@ internal object AudioPackageTransfer {
         payload: AudioEqExport,
     ): Int {
         val normalized = List(EqualizerSpec.BAND_COUNT) { i -> EqualizerSpec.clampGain(payload.gainsDb.getOrElse(i) { 0.0 }) }
+        var written = 0
         AudioSettings.update(context) { current ->
-            val merged = mergePresets(current.customPresets, payload.presets)
+            written = 0
+            val merged = mergePresets(current.customPresets, payload.presets, onWritten = { written++ })
             current.copy(
                 enabled = payload.enableEq,
                 gainsDb = normalized,
@@ -53,12 +55,13 @@ internal object AudioPackageTransfer {
                 balance = AudioTuningSpec.clampBalance(payload.balance),
             )
         }
-        return payload.presets.size
+        return written
     }
 
     private fun mergePresets(
         existing: List<AudioPreset>,
         incoming: List<AudioEqExport.NamedCurve>,
+        onWritten: () -> Unit,
     ): List<AudioPreset> {
         val result = existing.toMutableList()
         for (curve in incoming) {
@@ -67,8 +70,10 @@ internal object AudioPackageTransfer {
             val hit = result.indexOfFirst { it.name.equals(name, ignoreCase = true) }
             if (hit >= 0) {
                 result[hit] = result[hit].copy(name = name, gainsDb = gains)
+                onWritten()
             } else if (result.size < AudioSettings.MAX_CUSTOM_PRESETS) {
                 result += AudioPreset(id = AudioPreset.CUSTOM_PREFIX + UUID.randomUUID().toString().take(8), name = name, gainsDb = gains, builtin = false)
+                onWritten()
             }
         }
         return result

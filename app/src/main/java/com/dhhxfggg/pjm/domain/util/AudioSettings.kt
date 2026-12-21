@@ -68,12 +68,9 @@ object AudioSettings {
         val isModified: Boolean
             get() = gainsDb.any { it != 0.0 } || preampDb != 0.0
 
-        /** 除均衡器外是否还有任何高级音效处于非中性状态 */
+        /** 除均衡器外是否还有任何高级音效处于非中性状态（判定口径见 AudioTuningSpec.activeCount） */
         val hasTuning: Boolean
-            get() =
-                bassBoostDb > 0.0 ||
-                    limiterEnabled ||
-                    balance != 0.0
+            get() = AudioTuningSpec.hasActiveTuning(bassBoostDb, limiterEnabled, balance)
     }
 
     private val _state = MutableStateFlow(State())
@@ -85,14 +82,10 @@ object AudioSettings {
     private var bypassed: Boolean = false
 
     private fun prefs(context: Context): SharedPreferences {
-        val app = context.applicationContext
+        val app = context.applicationContext ?: context
         lastContext = app
-        return app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return AudioSettingsStore.prefs(app)
     }
-
-    private const val FILE = "pjm_audio"
-    private const val KEY_ENABLED = "eq_enabled"
-    private const val KEY_VOLUME = "app_volume"
 
     /**
      * 进程启动时调用一次：读取配置、执行旧版迁移、发布第一份运行时快照。
@@ -116,7 +109,7 @@ object AudioSettings {
         context: Context,
         enabled: Boolean,
     ) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        AudioSettingsStore.writeEnabled(context, enabled)
         update(context) { it.copy(enabled = enabled) }
     }
 
@@ -129,7 +122,7 @@ object AudioSettings {
         volume: Float,
     ) {
         val clamped = volume.coerceIn(0f, 1f)
-        prefs(context).edit().putFloat(KEY_VOLUME, clamped).apply()
+        AudioSettingsStore.writeVolume(context, clamped)
         _state.value = _state.value.copy(appVolume = clamped)
     }
 
@@ -331,7 +324,7 @@ object AudioSettings {
     /** 导出当前声音形态为可交换包（不含应用内音量）。 */
     fun exportPackage(): AudioEqExport = AudioPackageTransfer.exportFrom(_state.value)
 
-    /** 导入声音包：覆盖曲线与高级设置，自订预设按名称合并，应用内音量不变；返回预设条数。 */
+    /** 导入声音包：覆盖曲线与高级设置，自订预设按名称合并，应用内音量不变；返回实际写入（新增或覆盖）的自订预设条数。 */
     fun importPackage(
         context: Context,
         payload: AudioEqExport,
@@ -392,13 +385,21 @@ object AudioSettings {
             AudioEqRuntime.globalActive = false
             return
         }
+        // 均衡与低音各自独立：均衡关但低音调谐仍开时，系统链仍需挂载低音增强（只禁用均衡段）
+        val eqWanted = state.enabled && !bypassed
+        val bassWanted = state.bassBoostDb > 0.0 && !bypassed
+        if (!eqWanted && !bassWanted) {
+            AudioSystemFx.release()
+            AudioEqRuntime.globalActive = false
+            return
+        }
         val attached =
             AudioSystemFx.apply(
-                enabled = state.enabled && !bypassed,
+                eqEnabled = eqWanted,
                 gainsDb = state.gainsDb.toDoubleArray(),
                 preampDb = state.preampDb,
                 autoHeadroom = state.autoHeadroom,
-                bassBoostDb = state.bassBoostDb,
+                bassBoostDb = if (bassWanted) state.bassBoostDb else 0.0,
             )
         AudioEqRuntime.globalActive = attached
     }

@@ -361,4 +361,103 @@ class AudioTuningProcessorTest {
         assertTrue("均衡关闭时平衡仍应生效：左声道静音", out.filterIndexed { i, _ -> i % 2 == 0 }.all { abs(it) < 1e-6f })
         assertTrue("右声道仍应有信号", out.filterIndexed { i, _ -> i % 2 == 1 }.any { abs(it) > 0.1f })
     }
+
+    @Test
+    fun nanAndInfSamplesAreSanitizedAndDoNotPoisonFilterState() {
+        val gains = DoubleArray(10)
+        gains[2] = 6.0
+        AudioEqRuntime.snapshot =
+            AudioEqSnapshot(
+                enabled = true,
+                gainsDb = gains,
+                preampDb = 0.0,
+                autoHeadroom = false,
+                limiterEnabled = true,
+                limiterThresholdDb = -1.0,
+            )
+        val p = processorFor(channels = 1, encoding = C.ENCODING_PCM_FLOAT)
+        val frames = 4096
+        val dirty =
+            FloatArray(frames) { i ->
+                if (i % 512 == 0) {
+                    Float.NaN
+                } else if (i % 512 == 1) {
+                    Float.POSITIVE_INFINITY
+                } else {
+                    0.3f
+                }
+            }
+        val out = run(p, dirty)
+        for (v in out) assertTrue("输出不得含 NaN/Inf：$v", v.isFinite())
+        // 污染帧之后滤波器状态应恢复，尾部仍接近 0.3 输入（经过 +6 dB 与限幅后确定性有限且有界）
+        val tail = out[frames - 16].toDouble()
+        assertTrue("尾部应已恢复为有限信号：$tail", tail.isFinite() && abs(tail) > 0.05)
+    }
+
+    @Test
+    fun balanceAppliesToAllChannelsOfMultichannelAudio() {
+        setSnapshot(balance = 1.0)
+        val p = processorFor(channels = 4)
+        val frames = 512
+        val quad = FloatArray(frames * 4) { i -> if (i % 4 == 1) 0.4f else 0.4f }
+        val out = run(p, quad)
+        // 4 声道：0/2 为左侧组、1/3 为右侧组，全右时左组衰减为 0、右组保留
+        for (f in 0 until frames) {
+            assertEquals("ch0 左组应静音", 0f, out[f * 4], 1e-7f)
+            assertEquals("ch1 右组应保留", 0.4f, out[f * 4 + 1], 1e-4f)
+            assertEquals("ch2 左组应静音", 0f, out[f * 4 + 2], 1e-7f)
+            assertEquals("ch3 右组应保留", 0.4f, out[f * 4 + 3], 1e-4f)
+        }
+    }
+
+    @Test
+    fun reenablingLimiterAfterLoudPeakDoesNotCarryStaleEnvelope() {
+        setSnapshot(limiterEnabled = true, limiterThresholdDb = -6.0, limiterReleaseMs = 500.0)
+        val p = processorFor(channels = 1)
+        // 先用 0.9 大幅值把包络推满（被压到约 0.5），随后关掉限幅器一段时间
+        val loud = FloatArray(2048) { i -> (0.9 * sin(2.0 * PI * 1000.0 * i / sampleRate)).toFloat() }
+        run(p, loud)
+        setSnapshot(limiterEnabled = false, limiterThresholdDb = -6.0, limiterReleaseMs = 500.0)
+        run(p, FloatArray(256) { 0.1f })
+        // 重新开启后直接给安静的 0.2 正弦：不应被上一段旧包络压低
+        setSnapshot(limiterEnabled = true, limiterThresholdDb = -6.0, limiterReleaseMs = 500.0)
+        val quiet = FloatArray(4096) { i -> (0.2 * sin(2.0 * PI * 1000.0 * i / sampleRate)).toFloat() }
+        val out = run(p, quiet)
+        val peak = out.maxOf { abs(it).toDouble() }
+        assertEquals("重新开启后安静信号不应被旧包络压低", 0.2, peak, 0.01)
+    }
+
+    @Test
+    fun tuningWorksOn16BitAnd44100HzPath() {
+        setSnapshot(bassBoostDb = 9.0, bassFreqHz = 100.0)
+        AudioEqRuntime.snapshot =
+            AudioEqSnapshot(
+                enabled = false,
+                gainsDb = DoubleArray(10),
+                preampDb = 0.0,
+                autoHeadroom = false,
+                bassBoostDb = 9.0,
+                bassFreqHz = 100.0,
+            )
+        val p = PjmEqualizerProcessor()
+        val rate = 44100
+        assertEquals(
+            AudioProcessor.AudioFormat(rate, 1, C.ENCODING_PCM_16BIT),
+            p.configure(AudioProcessor.AudioFormat(rate, 1, C.ENCODING_PCM_16BIT)),
+        )
+        p.flush()
+        val frames = 16384
+        val shorts = ShortArray(frames) { i -> (0.1 * 32768 * sin(2.0 * PI * 30.0 * i / rate)).toInt().toShort() }
+        val inBuf = ByteBuffer.allocateDirect(frames * 2).order(ByteOrder.nativeOrder())
+        inBuf.asShortBuffer().put(shorts)
+        p.queueInput(inBuf)
+        val outBuf = p.output.duplicate().order(ByteOrder.nativeOrder())
+        val outShorts = ShortArray(outBuf.remaining() / 2)
+        outBuf.asShortBuffer().get(outShorts)
+        // 30 Hz 在 44.1 kHz 16bit 下应被低架提升接近 +9 dB：幅度 0.1 → 约 0.28
+        val tail = outShorts.copyOfRange(frames - 4096, frames)
+        val rms = sqrt(tail.sumOf { it.toDouble() * it.toDouble() } / tail.size / (32768.0 * 32768.0))
+        val gain = 20.0 * log10(rms / (0.1 / sqrt(2.0)))
+        assertEquals("44.1 kHz/16bit 下低音调谐仍应生效", 9.0, gain, 0.8)
+    }
 }

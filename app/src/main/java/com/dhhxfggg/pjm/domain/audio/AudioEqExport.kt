@@ -77,7 +77,9 @@ data class AudioEqExport(
                 if (root.optString("format") != FORMAT) return@runCatching null
                 val version = root.optInt("version", -1)
                 if (version !in 1..VERSION) return@runCatching null
-                val gains = parseCurve(root.optJSONArray("gainsDb"))
+                // 顶层曲线是导入必填项：缺失、不是数组或不是 10 段一律拒绝，绝不用全平覆盖用户当前曲线
+                if (!root.has("gainsDb")) return@runCatching null
+                val gains = parseCurve(root.optJSONArray("gainsDb")) ?: return@runCatching null
                 val presets =
                     buildList {
                         val arr = root.optJSONArray("presets") ?: return@buildList
@@ -92,7 +94,7 @@ data class AudioEqExport(
                 val limiter = root.optJSONObject("limiter") ?: JSONObject()
                 AudioEqExport(
                     enableEq = root.optBoolean("enabled", false),
-                    gainsDb = gains ?: List(EqualizerSpec.BAND_COUNT) { 0.0 },
+                    gainsDb = gains,
                     preampDb = EqualizerSpec.clampPreamp(root.optDouble("preampDb", 0.0)),
                     autoHeadroom = root.optBoolean("autoHeadroom", true),
                     presets = presets,

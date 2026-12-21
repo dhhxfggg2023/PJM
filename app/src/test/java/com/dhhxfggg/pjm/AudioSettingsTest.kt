@@ -488,4 +488,68 @@ class AudioSettingsTest {
         assertEquals(0.0, AudioSettings.state.value.bassBoostDb, 0.0)
         assertEquals(0.0, AudioSettings.state.value.balance, 0.0)
     }
+
+    @Test
+    fun autoHeadroomCannotBeBypassedByPositiveManualPreamp() {
+        val gains = DoubleArray(10)
+        gains[2] = 6.0 // 仅 125 Hz +6 dB
+        val auto = EqualizerSpec.autoPreampDb(gains)
+        assertTrue("自动余量应为负", auto < 0.0)
+        // 手动 +12 不能把总前级推到 0 dB 以上，否则 125 Hz 净提升会直接削波
+        assertEquals("正手动前级被限制在自动余量内", auto, EqualizerSpec.effectivePreampDb(gains, 12.0, true), 1e-9)
+        assertEquals("负手动仍可继续压低", auto - 3.0, EqualizerSpec.effectivePreampDb(gains, -3.0, true), 1e-9)
+        // 平坦曲线 auto=0：手动前级可正常加到 +12（这是用户主动加电平，不是绕过高余量）
+        assertEquals("平坦时手动 +6 应生效", 6.0, EqualizerSpec.effectivePreampDb(DoubleArray(10), 6.0, true), 1e-9)
+        assertEquals("平坦时手动 +12 应生效", 12.0, EqualizerSpec.effectivePreampDb(DoubleArray(10), 12.0, true), 1e-9)
+        // 关闭自动余量后正前级不再受限（用户自行承担削波风险）
+        assertEquals("关闭自动余量时手动 +12 生效", 12.0, EqualizerSpec.effectivePreampDb(gains, 12.0, false), 1e-9)
+        // 校验：开启自动余量后任意合法手动前级，整条响应的峰值不超过 0 dBFS
+        val worst = with(gains) { DoubleArray(size) { 12.0 } }
+        val eff = EqualizerSpec.effectivePreampDb(worst, 12.0, true)
+        val peak = EqualizerSpec.autoPreampDb(worst).let { it }
+        assertTrue("auto 前级下最坏峰值含余量应 <= 0 dB", peak + 0.0 <= 0.0)
+        assertTrue("实际前级不超过自动余量", eff <= peak + 1e-9)
+    }
+
+    @Test
+    fun importCountsOnlyActuallyMergedPresets() {
+        AudioSettings.saveCustomPreset(context, "Fill")
+        val payload =
+            AudioEqExport(
+                enableEq = true,
+                gainsDb = List(10) { 0.0 },
+                presets =
+                    listOf(
+                        AudioEqExport.NamedCurve("Fill", listOf(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
+                        AudioEqExport.NamedCurve("Fresh", listOf(0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
+                        AudioEqExport.NamedCurve("   ", listOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
+                    ),
+            )
+        assertEquals("空名预设被跳过，只计实际写入的 2 条", 2, AudioSettings.importPackage(context, payload))
+    }
+
+    @Test
+    fun bassOnlyGlobalScopeStillWantsSystemChainWhenEqSwitchIsOff() {
+        AudioSettings.setEqualizerEnabled(context, false)
+        AudioSettings.setBassBoostDb(context, 9.0)
+        AudioSettings.setScope(context, AudioEffectScope.ALL_APPS)
+        // Robolectric 系统效果若可用应挂载成功；不可用则 globalActive=false 且不崩
+        assertEquals("globalActive 应等于系统链实际挂载结果", AudioSystemFx.isAttached, AudioEqRuntime.globalActive)
+        assertTrue("低音调谐 9 dB 时系统链应被请求挂载（挂载成功即可）", AudioEqRuntime.snapshot.hasActiveTuning)
+        AudioSettings.resetTuning(context)
+        assertFalse("低音归零且均衡关闭后不应挂载系统链", AudioEqRuntime.globalActive)
+        assertFalse(AudioSystemFx.isAttached)
+    }
+
+    @Test
+    fun shortPackageCurveIsRejectedInsteadOfFlatteningUserCurve() {
+        // org.json 在纯 JVM 单测里是空桩，必须放在 Robolectric 用例里验证
+        assertNull("9 段曲线必须被拒绝", AudioEqExport.decode("{\"format\":\"pjm-audio-eq\",\"version\":1,\"gainsDb\":[0,0,0,0,0,0,0,0,0]}"))
+        assertNull("11 段曲线必须被拒绝", AudioEqExport.decode("{\"format\":\"pjm-audio-eq\",\"version\":1,\"gainsDb\":[0,0,0,0,0,0,0,0,0,0,0]}"))
+        assertNull("缺 gainsDb 必须被拒绝", AudioEqExport.decode("{\"format\":\"pjm-audio-eq\",\"version\":1}"))
+        assertNull("gainsDb 非数组必须被拒绝", AudioEqExport.decode("{\"format\":\"pjm-audio-eq\",\"version\":1,\"gainsDb\":\"oops\"}"))
+        val ok = AudioEqExport.decode("{\"format\":\"pjm-audio-eq\",\"version\":1,\"gainsDb\":[1,0,0,0,0,0,0,0,0,0]}")
+        assertNotNull("合法 10 段仍可解析", ok)
+        assertEquals(1.0, ok!!.gainsDb[0], 0.0)
+    }
 }

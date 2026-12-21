@@ -50,7 +50,7 @@ internal fun EqualizerTuningSection(
 ) {
     val context = LocalContext.current
     val resetDone = stringResource(R.string.eq_tuning_reset_done)
-    val activeCount = countActiveTuning(state)
+    val activeCount = AudioTuningSpec.activeCount(state.bassBoostDb, state.limiterEnabled, state.balance)
     // 高级音效独立于均衡开关（只受旁路对比暂停），这里只用于状态提示文案。
     val pausedByBypass = bypassing
     SettingsCategory(title = stringResource(R.string.eq_tuning_title)) {
@@ -161,14 +161,6 @@ private fun balanceLabel(balance: Double): String {
         balance < 0 -> stringResource(R.string.eq_balance_left, percent)
         else -> stringResource(R.string.eq_balance_right, percent)
     }
-}
-
-private fun countActiveTuning(state: AudioSettings.State): Int {
-    var n = 0
-    if (state.bassBoostDb > 0.0) n++
-    if (state.limiterEnabled) n++
-    if (state.balance != 0.0) n++
-    return n
 }
 
 @Composable

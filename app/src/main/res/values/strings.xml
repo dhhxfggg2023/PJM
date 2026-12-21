@@ -1039,7 +1039,7 @@
     <string name="eq_auto_headroom_title">自动防削波余量</string>
     <string name="eq_auto_headroom_desc">根据频段提升自动压低前级，避免爆音；只降不升</string>
     <string name="eq_preamp_manual_label">手动</string>
-    <string name="eq_preamp_hint">手动前级叠加在自动余量之上，用来整体微调音量（±12 dB）。</string>
+    <string name="eq_preamp_hint">手动前级叠加在自动余量之上，用来整体微调（±12 dB）。自动余量开启时正手动只能把电平加回到 0 dB，不会抵消防削波余量；想整体推高请先关闭自动余量。</string>
     <string name="eq_bypass">旁路对比</string>
     <string name="eq_summary_preset">预设：%1$s</string>
     <string name="eq_summary_preamp">实际前级：%1$s</string>
@@ -1060,7 +1060,7 @@
     <string name="eq_limiter_threshold_value">%1$s dBFS</string>
     <string name="eq_limiter_release_value">%1$d ms</string>
     <string name="eq_balance_title">声道平衡</string>
-    <string name="eq_balance_desc">向左或向右推动，衰减另一侧声道；居中时左右不变。</string>
+    <string name="eq_balance_desc">向左或向右推动，衰减另一侧声道；居中时左右不变。立体声作用于左/右，多声道按相邻声道对分组处理。</string>
     <string name="eq_balance_label">平衡</string>
     <string name="eq_balance_center">居中</string>
     <string name="eq_balance_left">左偏 %1$d%%</string>

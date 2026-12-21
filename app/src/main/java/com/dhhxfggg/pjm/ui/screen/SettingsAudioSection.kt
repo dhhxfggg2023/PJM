@@ -53,10 +53,13 @@ internal fun EqualizerPage() {
     val selectedPreset = AudioPresets.find(state.selectedPresetId, customPresets)
     val effectivePreamp = state.effectivePreampDb
 
-    // 离开页面 / 关闭总开关时自动解除旁路，避免临时状态残留到其他播放场景
+    // 离开页面自动解除旁路，避免临时状态残留到其他播放场景。
+    // 高级音效独立于均衡总开关：只要还有任一项可能生效（均衡开启或存在高级音效），旁路对比就可用；
+    // 只有当均衡与所有高级音效都处于中性时，才自动解除旁路。
+    val bypassUsable = state.enabled || state.hasTuning
     DisposableEffect(Unit) { onDispose { AudioSettings.setBypass(false) } }
-    LaunchedEffect(state.enabled) {
-        if (!state.enabled && bypassing) {
+    LaunchedEffect(bypassUsable) {
+        if (!bypassUsable && bypassing) {
             bypassing = false
             AudioSettings.setBypass(false)
         }
@@ -218,7 +221,7 @@ internal fun EqualizerPage() {
             )
             PjmChip(
                 selected = bypassing,
-                enabled = state.enabled,
+                enabled = bypassUsable,
                 onClick = {
                     val next = !bypassing
                     bypassing = next

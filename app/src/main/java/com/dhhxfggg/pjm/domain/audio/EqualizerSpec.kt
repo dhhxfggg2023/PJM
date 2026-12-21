@@ -90,16 +90,24 @@ object EqualizerSpec {
     /**
      * 总前级（dB）：自动余量 + 用户手动前级，并限制在可用范围内。
      *
-     * 自动余量与手动前级是叠加关系：自动部分保证不因频段提升而削波，手动部分留给用户
-     * 按自己的耳机/音量做整体微调（可以继续减，也可以适量加）。
+     * 自动余量（[autoPreampDb]）只降不升；手动前级是用户按自己的耳机/音量做的整体微调：
+     * - 自动余量关闭时：总前级 = 手动前级（±12 dB），用户自行承担削波风险；
+     * - 自动余量开启且有频段提升时（auto < 0）：总前级被限制在 auto 以下，即手动部分
+     *   只能继续压低声压、不能反向抵消防削波余量 —— 这样「开启自动余量」就保证整条
+     *   合成响应（含手动前级）峰值不超过 0 dBFS。想整体推高电平请先关闭自动余量；
+     * - 自动余量开启且曲线平坦/只有衰减时（auto = 0）：手动前级可正常加到 +12 dB。
      */
     fun effectivePreampDb(
         gainsDb: DoubleArray,
         manualPreampDb: Double,
         autoHeadroom: Boolean,
     ): Double {
-        val auto = if (autoHeadroom) autoPreampDb(gainsDb) else 0.0
-        return (auto + clampPreamp(manualPreampDb)).coerceIn(MIN_EFFECTIVE_PREAMP_DB, PREAMP_LIMIT_DB)
+        val manual = clampPreamp(manualPreampDb)
+        if (!autoHeadroom) return manual
+        val auto = autoPreampDb(gainsDb)
+        // auto < 0 时总和不得超过 auto（手动只能更小）；auto = 0 时上限回到手动前级的上限
+        val ceiling = if (auto < 0.0) auto else PREAMP_LIMIT_DB
+        return (auto + manual).coerceIn(MIN_EFFECTIVE_PREAMP_DB, ceiling)
     }
 
     /** 自动余量取样点数：对数轴 240 点 ≈ 每 1/12 倍频程一个点，足够抓到任意两段之间的峰值。 */

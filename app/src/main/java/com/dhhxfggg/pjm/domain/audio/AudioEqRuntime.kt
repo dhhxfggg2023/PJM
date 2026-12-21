@@ -22,7 +22,7 @@ class AudioEqSnapshot(
     val scope: AudioEffectScope = AudioEffectScope.PJM_ONLY,
 ) {
     /** 任一高级音效处于非中性状态（低音有增益 / 限幅开启 / 声道偏离居中） */
-    val hasActiveTuning: Boolean get() = bassBoostDb > 0.0 || limiterEnabled || balance != 0.0
+    val hasActiveTuning: Boolean get() = AudioTuningSpec.hasActiveTuning(bassBoostDb, limiterEnabled, balance)
 
     /**
      * 是否整段逐字节透传：旁路对比时一定透传；否则只有均衡关闭且没有任何高级音效时才透传。

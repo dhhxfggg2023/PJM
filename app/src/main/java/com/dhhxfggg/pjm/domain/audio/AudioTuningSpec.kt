@@ -62,4 +62,27 @@ object AudioTuningSpec {
         freqHz: Double,
         sampleRate: Double,
     ): Boolean = abs(gainDb) >= 0.01 && freqHz > 0.0 && sampleRate > 0.0 && freqHz < sampleRate * 0.49
+
+    /**
+     * 有多少项高级音效处于非中性状态（低音增益 > 0、限幅开启、声道偏离居中）。
+     * 这是「高级音效是否激活」的唯一判定口径：快照透传判断、设置状态与界面读数都调用它。
+     */
+    fun activeCount(
+        bassBoostDb: Double,
+        limiterEnabled: Boolean,
+        balance: Double,
+    ): Int {
+        var count = 0
+        if (bassBoostDb > 0.0) count++
+        if (limiterEnabled) count++
+        if (abs(balance) > 1.0e-9) count++
+        return count
+    }
+
+    /** 是否存在任何非中性的高级音效 */
+    fun hasActiveTuning(
+        bassBoostDb: Double,
+        limiterEnabled: Boolean,
+        balance: Double,
+    ): Boolean = activeCount(bassBoostDb, limiterEnabled, balance) > 0
 }
