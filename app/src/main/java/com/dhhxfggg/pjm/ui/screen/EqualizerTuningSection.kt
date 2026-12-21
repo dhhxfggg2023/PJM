@@ -51,8 +51,8 @@ internal fun EqualizerTuningSection(
     val context = LocalContext.current
     val resetDone = stringResource(R.string.eq_tuning_reset_done)
     val activeCount = countActiveTuning(state)
-    // 高级音效跟随总开关；旁路对比期间也一并暂停。这里只用于状态提示文案。
-    val effective = state.enabled && !bypassing
+    // 高级音效独立于均衡开关（只受旁路对比暂停），这里只用于状态提示文案。
+    val pausedByBypass = bypassing
     SettingsCategory(title = stringResource(R.string.eq_tuning_title)) {
         Text(
             text = stringResource(R.string.eq_tuning_hint),
@@ -130,10 +130,10 @@ internal fun EqualizerTuningSection(
         Text(
             text =
                 if (activeCount > 0) {
-                    if (effective) {
-                        stringResource(R.string.eq_tuning_summary_on, activeCount)
-                    } else {
-                        stringResource(R.string.eq_tuning_summary_paused, activeCount)
+                    when {
+                        pausedByBypass -> stringResource(R.string.eq_tuning_summary_paused, activeCount)
+                        state.enabled -> stringResource(R.string.eq_tuning_summary_on, activeCount)
+                        else -> stringResource(R.string.eq_tuning_summary_on_eq_off, activeCount)
                     }
                 } else {
                     stringResource(R.string.eq_tuning_summary_off)

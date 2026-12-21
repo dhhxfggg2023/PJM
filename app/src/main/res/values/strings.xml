@@ -1045,7 +1045,7 @@
     <string name="eq_summary_preamp">实际前级：%1$s</string>
     <!-- Equalizer: advanced tuning (bass tuner / limiter / balance) and package import/export -->
     <string name="eq_tuning_title">高级音效</string>
-    <string name="eq_tuning_hint">独立于均衡器的附加处理；在总开关开启时生效，关闭均衡器会一并暂停。</string>
+    <string name="eq_tuning_hint">独立于均衡器的附加处理；总开关开启时随均衡一起生效，关闭均衡器后仍按各自开关独立生效。</string>
     <string name="eq_bass_title">低音调谐（Bass Tuner）</string>
     <string name="eq_bass_desc">在截止频率以下整体提升低频，比单独推高低频段更浑厚且不易失真。</string>
     <string name="eq_bass_gain_label">低音增益</string>
@@ -1069,6 +1069,7 @@
     <string name="eq_tuning_reset_done">已重置高级音效</string>
     <string name="eq_tuning_summary_on">%1$d 项高级音效生效中</string>
     <string name="eq_tuning_summary_paused">%1$d 项高级音效已设置（总开关关闭或旁路对比中，暂不生效）</string>
+    <string name="eq_tuning_summary_on_eq_off">%1$d 项高级音效生效中（均衡器已关闭，高级音效仍会处理）</string>
     <string name="eq_tuning_summary_off">高级音效均未开启</string>
     <!-- Equalizer scope: in-app DSP vs system-wide AudioEffect -->
     <string name="eq_scope_title">生效范围</string>

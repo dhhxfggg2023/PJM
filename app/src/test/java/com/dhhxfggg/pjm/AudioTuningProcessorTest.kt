@@ -218,13 +218,32 @@ class AudioTuningProcessorTest {
     }
 
     @Test
-    fun disabledSnapshotBypassesTuningToo() {
-        setSnapshot(bassBoostDb = 12.0, limiterEnabled = true, balance = 1.0, enabled = false)
+    fun tuningStillAppliesWhenEqualizerSwitchIsOff() {
+        // 新语义：均衡开关只管 10 段均衡；低音调谐/限幅/平衡是独立的附加音效
+        setSnapshot(bassBoostDb = 12.0, bassFreqHz = 100.0, enabled = false)
+        val p = processorFor(channels = 1)
+        val low = run(p, sine(30.0, 16384, 0.1))
+        assertTrue("均衡关闭时低音调谐仍应生效（实际 +${rmsGainDb(0.1, low)} dB）", rmsGainDb(0.1, low) > 6.0)
+    }
+
+    @Test
+    fun bypassStillPassesEverythingThroughEvenWhenTuningConfigured() {
+        AudioEqRuntime.snapshot =
+            AudioEqSnapshot(
+                enabled = true,
+                gainsDb = DoubleArray(10),
+                preampDb = 0.0,
+                autoHeadroom = false,
+                bypass = true,
+                bassBoostDb = 12.0,
+                limiterEnabled = true,
+                balance = 1.0,
+            )
         val p = processorFor(channels = 2)
         val frames = 1024
         val stereo = FloatArray(frames * 2) { i -> (0.5 * sin(2.0 * PI * 80.0 * (i / 2) / sampleRate)).toFloat() }
         val out = run(p, stereo)
-        for (i in out.indices) assertEquals("总开关关闭时所有音效都不处理", stereo[i], out[i], 0f)
+        for (i in out.indices) assertEquals("旁路对比时所有音效（含高级音效）都不处理", stereo[i], out[i], 0f)
     }
 
     @Test

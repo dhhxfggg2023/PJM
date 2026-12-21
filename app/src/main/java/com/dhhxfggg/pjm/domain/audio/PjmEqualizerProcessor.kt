@@ -116,7 +116,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
                     for (ch in 0 until channels) {
                         frame[ch] = inputBuffer.getShort() / PCM16_SCALE
                     }
-                    processFrame(c, channels, rate)
+                    processFrame(c, channels)
                     for (ch in 0 until channels) {
                         out.putShort(clampToPcm16(frame[ch]))
                     }
@@ -127,7 +127,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
                     for (ch in 0 until channels) {
                         frame[ch] = inputBuffer.getFloat().toDouble()
                     }
-                    processFrame(c, channels, rate)
+                    processFrame(c, channels)
                     for (ch in 0 until channels) {
                         out.putFloat(frame[ch].coerceIn(-1.0, 1.0).toFloat())
                     }
@@ -145,7 +145,6 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
     private fun processFrame(
         c: Compiled,
         channels: Int,
-        rate: Int,
     ) {
         val stages = c.stages
         val stageCount = stages.size
@@ -207,7 +206,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
             if (snap.passthrough) {
                 Compiled(emptyArray(), limiterEnabled = false, thresholdLinear = 1.0, releaseCoefficient = 0.0, balance = 0.0, balanceActive = false, identity = true)
             } else {
-                buildCompiled(snap, snap.scope == AudioEffectScope.ALL_APPS && globalActive, sampleRate, channels)
+                buildCompiled(snap, globalHandlesEq = snap.scope == AudioEffectScope.ALL_APPS && globalActive, sampleRate = sampleRate, channels = channels)
             }
         if (state.size != channels || state.firstOrNull()?.size != fresh.stages.size * 2) {
             state = Array(channels) { DoubleArray(fresh.stages.size * 2) }
@@ -229,26 +228,28 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
         channels: Int,
     ): Compiled {
         val stages = ArrayList<BiquadCoeffs>(EqualizerSpec.BAND_COUNT + 1)
-        if (!globalHandlesEq) {
+        // 均衡开关只管 10 段均衡（含前级/自动余量）；全局系统链已接管均衡与低音时跳过这两段
+        if (snap.enabled && !globalHandlesEq) {
             val gains = DoubleArray(EqualizerSpec.BAND_COUNT) { i -> EqualizerSpec.clampGain(snap.gainsDb.getOrElse(i) { 0.0 }) }
             val preamp = EqualizerSpec.effectivePreampDb(gains, snap.preampDb, snap.autoHeadroom)
             val bands = EqualizerSpec.coefficients(gains, sampleRate.toDouble(), preamp)
             for (band in bands) {
                 if (band != BiquadCoeffs.IDENTITY) stages.add(band)
             }
-            val bassGain = AudioTuningSpec.clampBassGain(snap.bassBoostDb)
-            val bassFreq = AudioTuningSpec.clampBassFreq(snap.bassFreqHz)
-            if (AudioTuningSpec.canBuildLowShelf(bassGain, bassFreq, sampleRate.toDouble())) {
-                val bass = BiquadCoeffs.lowShelf(sampleRate.toDouble(), bassFreq, AudioTuningSpec.BASS_Q, bassGain)
-                if (bass != BiquadCoeffs.IDENTITY) stages.add(bass)
-            }
+        }
+        // 低音调谐独立于均衡开关（它是低架滤波，不属于均衡增益表）；全局实际接管时才跳过
+        val bassGain = if (globalHandlesEq) 0.0 else AudioTuningSpec.clampBassGain(snap.bassBoostDb)
+        val bassFreq = AudioTuningSpec.clampBassFreq(snap.bassFreqHz)
+        if (AudioTuningSpec.canBuildLowShelf(bassGain, bassFreq, sampleRate.toDouble())) {
+            val bass = BiquadCoeffs.lowShelf(sampleRate.toDouble(), bassFreq, AudioTuningSpec.BASS_Q, bassGain)
+            if (bass != BiquadCoeffs.IDENTITY) stages.add(bass)
         }
         val thresholdDb = AudioTuningSpec.clampLimiterThreshold(snap.limiterThresholdDb)
         val limiterEnabled = snap.limiterEnabled
         val thresholdLinear = EqualizerSpec.dbToLinear(thresholdDb)
         val release = exp(-1.0 / (AudioTuningSpec.clampLimiterRelease(snap.limiterReleaseMs) / 1000.0 * sampleRate))
         val balance = AudioTuningSpec.clampBalance(snap.balance)
-        val balanceActive = channels >= 2 && abs(balance) > 1e-6
+        val balanceActive = snap.enabled && channels >= 2 && abs(balance) > 1e-6
         val identity = stages.isEmpty() && !limiterEnabled && !balanceActive
         return Compiled(
             stages = stages.toTypedArray(),

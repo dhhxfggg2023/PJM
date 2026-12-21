@@ -1037,7 +1037,7 @@
     <string name="eq_summary_preamp">Effective preamp: %1$s</string>
     <!-- Equalizer: advanced tuning (bass tuner / limiter / balance) and package import/export -->
     <string name="eq_tuning_title">Advanced tuning</string>
-    <string name="eq_tuning_hint">Extra processing independent of the equalizer; active while the master switch is on, paused together when it is off.</string>
+    <string name="eq_tuning_hint">Extra processing independent of the equalizer; follows the master switch while it is on, and still applies on its own after the equalizer is turned off.</string>
     <string name="eq_bass_title">Bass Tuner</string>
     <string name="eq_bass_desc">Lifts everything below the cutoff as a whole, for fuller lows than a single band boost with less distortion.</string>
     <string name="eq_bass_gain_label">Bass gain</string>
@@ -1061,6 +1061,7 @@
     <string name="eq_tuning_reset_done">Advanced tuning reset</string>
     <string name="eq_tuning_summary_on">%1$d advanced effect(s) active</string>
     <string name="eq_tuning_summary_paused">%1$d advanced effect(s) configured (paused while master switch is off or bypassing)</string>
+    <string name="eq_tuning_summary_on_eq_off">%1$d advanced effect(s) active (equalizer is off; tuning still processing)</string>
     <string name="eq_tuning_summary_off">No advanced effects active</string>
     <!-- Equalizer scope: in-app DSP vs system-wide AudioEffect -->
     <string name="eq_scope_title">Scope</string>

@@ -21,8 +21,14 @@ class AudioEqSnapshot(
     val balance: Double = 0.0,
     val scope: AudioEffectScope = AudioEffectScope.PJM_ONLY,
 ) {
-    /** 旁路或未开启时为 true：处理器直接透传，不做任何浮点运算 */
-    val passthrough: Boolean get() = !enabled || bypass
+    /** 任一高级音效处于非中性状态（低音有增益 / 限幅开启 / 声道偏离居中） */
+    val hasActiveTuning: Boolean get() = bassBoostDb > 0.0 || limiterEnabled || balance != 0.0
+
+    /**
+     * 是否整段逐字节透传：旁路对比时一定透传；否则只有均衡关闭且没有任何高级音效时才透传。
+     * 高级音效独立于均衡开关：关掉均衡不会连带关掉低音调谐/限幅/平衡。
+     */
+    val passthrough: Boolean get() = bypass || (!enabled && !hasActiveTuning)
 
     /**
      * 全局系统链已实际接管均衡与低音时（scope=ALL_APPS 且系统效果挂载成功），
