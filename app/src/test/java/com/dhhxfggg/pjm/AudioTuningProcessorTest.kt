@@ -1,0 +1,263 @@
+package com.dhhxfggg.pjm
+
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
+import com.dhhxfggg.pjm.domain.audio.AudioEqSnapshot
+import com.dhhxfggg.pjm.domain.audio.AudioTuningSpec
+import com.dhhxfggg.pjm.domain.audio.BiquadCoeffs
+import com.dhhxfggg.pjm.domain.audio.PjmEqualizerProcessor
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.log10
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * 高级音效链的数值验收：低音调谐（低架滤波）、限幅器（只压峰值）、声道平衡。
+ * 通过真实正弦/脉冲样本走 [PjmEqualizerProcessor]，测稳态幅度与瞬态行为。
+ */
+class AudioTuningProcessorTest {
+    private val sampleRate = 48000
+
+    @After
+    fun restoreRuntime() {
+        AudioEqRuntime.snapshot = AudioEqSnapshot.DEFAULT
+    }
+
+    private fun setSnapshot(
+        bassBoostDb: Double = 0.0,
+        bassFreqHz: Double = AudioTuningSpec.BASS_DEFAULT_FREQ_HZ,
+        limiterEnabled: Boolean = false,
+        limiterThresholdDb: Double = -1.0,
+        limiterReleaseMs: Double = 100.0,
+        balance: Double = 0.0,
+        enabled: Boolean = true,
+    ) {
+        AudioEqRuntime.snapshot =
+            AudioEqSnapshot(
+                enabled = enabled,
+                gainsDb = DoubleArray(10),
+                preampDb = 0.0,
+                autoHeadroom = false,
+                bassBoostDb = bassBoostDb,
+                bassFreqHz = bassFreqHz,
+                limiterEnabled = limiterEnabled,
+                limiterThresholdDb = limiterThresholdDb,
+                limiterReleaseMs = limiterReleaseMs,
+                balance = balance,
+            )
+    }
+
+    private fun processorFor(
+        channels: Int = 1,
+        encoding: Int = C.ENCODING_PCM_FLOAT,
+    ): PjmEqualizerProcessor {
+        val p = PjmEqualizerProcessor()
+        val out = p.configure(AudioProcessor.AudioFormat(sampleRate, channels, encoding))
+        assertEquals(AudioProcessor.AudioFormat(sampleRate, channels, encoding), out)
+        p.flush()
+        return p
+    }
+
+    private fun run(
+        p: PjmEqualizerProcessor,
+        signal: FloatArray,
+    ): FloatArray {
+        val input = ByteBuffer.allocateDirect(signal.size * 4).order(ByteOrder.nativeOrder())
+        input.asFloatBuffer().put(signal)
+        p.queueInput(input)
+        val copy = p.output.duplicate().order(ByteOrder.nativeOrder())
+        val out = FloatArray(copy.remaining() / 4)
+        copy.asFloatBuffer().get(out)
+        return out
+    }
+
+    private fun sine(
+        freq: Double,
+        frames: Int,
+        amplitude: Double = 0.25,
+    ): FloatArray = FloatArray(frames) { i -> (amplitude * sin(2.0 * PI * freq * i / sampleRate)).toFloat() }
+
+    private fun rmsGainDb(
+        inputAmp: Double,
+        out: FloatArray,
+        channels: Int = 1,
+        channel: Int = 0,
+        skipFrames: Int = 4096,
+    ): Double {
+        var sum = 0.0
+        var count = 0
+        var f = skipFrames
+        while (f * channels + channel < out.size) {
+            val v = out[f * channels + channel].toDouble()
+            sum += v * v
+            count++
+            f++
+        }
+        return 20.0 * log10(sqrt(sum / count) / (inputAmp / sqrt(2.0)))
+    }
+
+    @Test
+    fun bassTunerBoostsLowFrequenciesOnly() {
+        setSnapshot(bassBoostDb = 9.0, bassFreqHz = 100.0)
+        val p = processorFor()
+        val low = run(p, sine(30.0, 16384, 0.2))
+        // 低架在远低于截止处接近设定增益 +9 dB
+        assertEquals("30 Hz 应接近低架设定增益 +9 dB", 9.0, rmsGainDb(0.2, low), 0.8)
+        p.flush()
+        val high = run(p, sine(5000.0, 16384, 0.2))
+        assertEquals("5 kHz 不应被低架改变", 0.0, rmsGainDb(0.2, high), 0.15)
+    }
+
+    @Test
+    fun bassTunerFrequencyChangesCutoff() {
+        // 同一频率在截止 200 时约提升一半（+6 dB）；截止 60 时 600 Hz 已远高于拐点 → 几乎不提升
+        setSnapshot(bassBoostDb = 12.0, bassFreqHz = 200.0)
+        val p = processorFor()
+        val atCut = rmsGainDb(0.2, run(p, sine(200.0, 16384, 0.2)))
+        assertEquals("截止 200 Hz 处应约 +6 dB（半增益）", 6.0, atCut, 1.0)
+        p.flush()
+        setSnapshot(bassBoostDb = 12.0, bassFreqHz = 60.0)
+        val aboveCut = rmsGainDb(0.2, run(p, sine(600.0, 16384, 0.2)))
+        assertTrue("截止 60 Hz 时 600 Hz 应几乎不受影响，实际 +$aboveCut dB", aboveCut < 1.0)
+    }
+
+    @Test
+    fun bassLowShelfFormulaMatchesKnownGains() {
+        // 直接验证 RBJ low-shelf 在 DC 处增益 = 设定增益、在奈奎斯特处 = 0 dB
+        val c = BiquadCoeffs.lowShelf(48000.0, 100.0, 0.707, 6.0)
+        val dc = 20.0 * log10((c.b0 + c.b1 + c.b2) / (1.0 + c.a1 + c.a2))
+        assertEquals("DC 增益应等于设定 +6 dB", 6.0, dc, 1e-6)
+        val nyquist = 20.0 * log10(abs((c.b0 - c.b1 + c.b2) / (1.0 - c.a1 + c.a2)))
+        assertEquals("奈奎斯特处应为 0 dB", 0.0, nyquist, 1e-6)
+    }
+
+    @Test
+    fun limiterClipsPeaksAboveThresholdButLeavesQuietSignalUntouched() {
+        setSnapshot(limiterEnabled = true, limiterThresholdDb = -6.0)
+        val p = processorFor()
+        // 阈值 -6 dBFS ≈ 0.501；输入幅度 0.8 的正弦必须被压到阈值附近
+        val loud = run(p, sine(1000.0, 8192, 0.8))
+        val peak = loud.drop(2048).maxOf { abs(it).toDouble() }
+        val expected = Math.pow(10.0, -6.0 / 20.0)
+        assertTrue("限幅后峰值应被压到阈值附近（实际 $peak，阈值 $expected）", peak <= expected * 1.02 && peak > expected * 0.7)
+        p.flush()
+        val quiet = run(p, sine(1000.0, 8192, 0.2))
+        assertEquals("低于阈值的信号不应被压", 0.2, quiet.drop(2048).maxOf { abs(it).toDouble() }, 1e-3)
+    }
+
+    @Test
+    fun limiterReleaseControlsRecoverySpeed() {
+        setSnapshot(limiterEnabled = true, limiterThresholdDb = -6.0, limiterReleaseMs = 500.0)
+        val p = processorFor()
+        // 先给 0.9 的大峰值，立即再给 0.3 的小信号：慢释放会暂时压小信号，快释放更快恢复
+        val frames = 1024
+        val signal = FloatArray(frames)
+        for (i in 0 until 256) signal[i] = (sin(2.0 * PI * 1000.0 * i / sampleRate) * 0.9).toFloat()
+        for (i in 256 until frames) signal[i] = 0.3f
+        val slow = run(p, signal)
+        p.flush()
+        setSnapshot(limiterEnabled = true, limiterThresholdDb = -6.0, limiterReleaseMs = 20.0)
+        val fast = run(p, signal)
+        val slowTail = slow[1000].toDouble()
+        val fastTail = fast[1000].toDouble()
+        assertTrue("慢释放尾段仍被压低（$slowTail），快释放应更接近 0.3（$fastTail）", fastTail > slowTail + 0.05)
+    }
+
+    @Test
+    fun limiterNeverBoostsBelowThreshold() {
+        setSnapshot(limiterEnabled = true, limiterThresholdDb = -12.0)
+        val p = processorFor()
+        val input = sine(440.0, 8192, 0.1)
+        val out = run(p, input)
+        for (i in out.indices) {
+            assertTrue("限幅器只压不抬：第 $i 帧 ${out[i]} 超过输入 ${input[i]}", abs(out[i]) <= abs(input[i]) + 1e-6f)
+        }
+    }
+
+    @Test
+    fun balanceAttenuatesChannelsIndependently() {
+        val frames = 8192
+        val left = sine(1000.0, frames, 0.4)
+        val stereo = FloatArray(frames * 2)
+        for (f in 0 until frames) {
+            stereo[f * 2] = left[f]
+            stereo[f * 2 + 1] = left[f]
+        }
+        setSnapshot(balance = 1.0)
+        val rightOnly = run(processorFor(channels = 2), stereo)
+        assertTrue("全右时左声道应静音", rightOnly.filterIndexed { i, _ -> i % 2 == 0 }.all { abs(it) < 1e-6f })
+        assertEquals("全右时右声道不变", 0.0, rmsGainDb(0.4, rightOnly, channels = 2, channel = 1), 0.05)
+
+        AudioEqRuntime.snapshot = AudioEqSnapshot.DEFAULT
+        setSnapshot(balance = -1.0)
+        val leftOnly = run(processorFor(channels = 2), stereo)
+        assertTrue("全左时右声道应静音", leftOnly.filterIndexed { i, _ -> i % 2 == 1 }.all { abs(it) < 1e-6f })
+        assertEquals("全左时左声道不变", 0.0, rmsGainDb(0.4, leftOnly, channels = 2, channel = 0), 0.05)
+    }
+
+    @Test
+    fun balanceCenterIsIdentity() {
+        setSnapshot(balance = 0.0)
+        val p = processorFor(channels = 2)
+        val frames = 2048
+        val stereo = FloatArray(frames * 2) { i -> (0.3 * cos(2.0 * PI * 440.0 * (i / 2) / sampleRate)).toFloat() }
+        val out = run(p, stereo)
+        for (i in out.indices) assertEquals("居中时应逐样本一致", stereo[i], out[i], 1e-7f)
+    }
+
+    @Test
+    fun disabledSnapshotBypassesTuningToo() {
+        setSnapshot(bassBoostDb = 12.0, limiterEnabled = true, balance = 1.0, enabled = false)
+        val p = processorFor(channels = 2)
+        val frames = 1024
+        val stereo = FloatArray(frames * 2) { i -> (0.5 * sin(2.0 * PI * 80.0 * (i / 2) / sampleRate)).toFloat() }
+        val out = run(p, stereo)
+        for (i in out.indices) assertEquals("总开关关闭时所有音效都不处理", stereo[i], out[i], 0f)
+    }
+
+    @Test
+    fun specsClampDirtyInput() {
+        assertEquals("NaN 按 0", 0.0, AudioTuningSpec.clampBassGain(Double.NaN), 0.0)
+        assertEquals("低音上限 +12", 12.0, AudioTuningSpec.clampBassGain(99.0), 0.0)
+        assertEquals("低音不为负", 0.0, AudioTuningSpec.clampBassGain(-5.0), 0.0)
+        assertEquals("频点范围", 60.0, AudioTuningSpec.clampBassFreq(10.0), 0.0)
+        assertEquals(200.0, AudioTuningSpec.clampBassFreq(999.0), 0.0)
+        assertEquals("阈值上限 0", 0.0, AudioTuningSpec.clampLimiterThreshold(5.0), 0.0)
+        assertEquals(-24.0, AudioTuningSpec.clampLimiterThreshold(-99.0), 0.0)
+        assertEquals(20.0, AudioTuningSpec.clampLimiterRelease(1.0), 0.0)
+        assertEquals(500.0, AudioTuningSpec.clampLimiterRelease(9999.0), 0.0)
+        assertEquals("平衡范围夹到 ±1", 1.0, AudioTuningSpec.clampBalance(9.0), 0.0)
+        assertEquals(-1.0, AudioTuningSpec.clampBalance(-9.0), 0.0)
+        assertTrue("释放系数在 0..1", AudioTuningSpec.releaseCoefficient(100.0, 48000) in 0.0..1.0)
+        assertFalse("截止高于奈奎斯特时不可实现", AudioTuningSpec.canBuildLowShelf(6.0, 30000.0, 48000.0))
+    }
+
+    @Test
+    fun tuningNotAppliedWhenLimiterDisabledAndBalanceCentered() {
+        // 仅开启限幅但阈值 0 dB：正常范围内不应改变样本
+        setSnapshot(limiterEnabled = true, limiterThresholdDb = 0.0)
+        val p = processorFor(channels = 1)
+        val input = sine(1000.0, 4096, 0.5)
+        val out = run(p, input)
+        for (i in out.indices) assertEquals("阈值 0 dB 时 0.5 幅度不应被压", input[i], out[i], 1e-5f)
+    }
+
+    @Test
+    fun releaseCoefficientMatchesTimeConstant() {
+        val rate = 48000
+        val ms = 100.0
+        val c = AudioTuningSpec.releaseCoefficient(ms, rate)
+        assertEquals("释放系数应为 exp(-1/(τ·fs))", exp(-1.0 / (0.1 * rate)), c, 1e-12)
+    }
+}

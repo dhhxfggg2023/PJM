@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.dhhxfggg.pjm.domain.audio.AudioEqExport
 import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
 import com.dhhxfggg.pjm.domain.audio.AudioPresets
 import com.dhhxfggg.pjm.domain.audio.EqualizerSpec
@@ -261,5 +262,181 @@ class AudioSettingsTest {
         AudioSettings.setBandGainDb(context, 0, 6.0)
         val s = AudioSettings.state.value
         assertEquals("State 暴露含自动余量的实际前级", auto, s.effectivePreampDb, 1e-9)
+    }
+
+    @Test
+    fun tuningFieldsPersistAndPublishToRuntime() {
+        AudioSettings.setBassBoostDb(context, 7.5)
+        AudioSettings.setBassFrequency(context, 140.0)
+        AudioSettings.setLimiterEnabled(context, true)
+        AudioSettings.setLimiterThreshold(context, -8.0)
+        AudioSettings.setLimiterRelease(context, 250.0)
+        AudioSettings.setBalance(context, -0.35)
+        val s = AudioSettings.state.value
+        assertEquals(7.5, s.bassBoostDb, 0.0)
+        assertEquals(140.0, s.bassFreqHz, 0.0)
+        assertTrue(s.limiterEnabled)
+        assertEquals(-8.0, s.limiterThresholdDb, 0.0)
+        assertEquals(250.0, s.limiterReleaseMs, 0.0)
+        assertEquals(-0.35, s.balance, 0.0)
+        assertTrue("存在高级音效非中性", s.hasTuning)
+        val snap = AudioEqRuntime.snapshot
+        assertEquals(7.5, snap.bassBoostDb, 0.0)
+        assertEquals(140.0, snap.bassFreqHz, 0.0)
+        assertTrue(snap.limiterEnabled)
+        assertEquals(-8.0, snap.limiterThresholdDb, 0.0)
+        assertEquals(250.0, snap.limiterReleaseMs, 0.0)
+        assertEquals(-0.35, snap.balance, 0.0)
+        // 重新加载后值保持一致
+        AudioSettings.init(context)
+        val reloaded = AudioSettings.state.value
+        assertEquals(7.5, reloaded.bassBoostDb, 0.0)
+        assertTrue(reloaded.limiterEnabled)
+        assertEquals(-0.35, reloaded.balance, 1e-6)
+    }
+
+    @Test
+    fun tuningInputsAreClampedAndResetReturnsToNeutral() {
+        AudioSettings.setBassBoostDb(context, 99.0)
+        AudioSettings.setBassFrequency(context, 5.0)
+        AudioSettings.setLimiterThreshold(context, -99.0)
+        AudioSettings.setLimiterRelease(context, 1.0)
+        AudioSettings.setBalance(context, 5.0)
+        AudioSettings.setLimiterEnabled(context, true)
+        val s = AudioSettings.state.value
+        assertEquals(12.0, s.bassBoostDb, 0.0)
+        assertEquals(60.0, s.bassFreqHz, 0.0)
+        assertEquals(-24.0, s.limiterThresholdDb, 0.0)
+        assertEquals(20.0, s.limiterReleaseMs, 0.0)
+        assertEquals(1.0, s.balance, 0.0)
+        AudioSettings.resetTuning(context)
+        val r = AudioSettings.state.value
+        assertEquals(0.0, r.bassBoostDb, 0.0)
+        assertFalse("恢复默认关闭限幅", r.limiterEnabled)
+        assertEquals(100.0, r.bassFreqHz, 0.0)
+        assertEquals(-1.0, r.limiterThresholdDb, 0.0)
+        assertEquals(100.0, r.limiterReleaseMs, 0.0)
+        assertEquals(0.0, r.balance, 0.0)
+        assertFalse(r.hasTuning)
+    }
+
+    @Test
+    fun legacySchemaV2SettingsUpgradeToV3WithNeutralTuning() {
+        // 模拟上一版（schema 2）落盘：已有 eq2_ 键，但没有高级音效键
+        prefs().edit().clear().commit()
+        prefs()
+            .edit()
+            .putInt("eq2_schema", 2)
+            .putBoolean("eq_enabled", true)
+            .putString("eq2_gains", "0.0,0.0,4.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0")
+            .putFloat("eq2_preamp", 0f)
+            .putBoolean("eq2_auto_headroom", true)
+            .putString("eq2_selected_preset", AudioSettings.DRAFT_PRESET_ID)
+            .putString("eq2_custom_presets", "[]")
+            .putFloat("app_volume", 0.75f)
+            .putFloat("band_0", 3f)
+            .commit()
+        AudioSettings.init(context)
+        val s = AudioSettings.state.value
+        assertTrue("v2 配置应保留总开关", s.enabled)
+        assertEquals("v2 曲线应保留", 4.0, s.gainsDb[2], 0.0)
+        assertEquals("app 音量应保留", 0.75f, s.appVolume, 1e-6f)
+        assertEquals("默认无低音提升", 0.0, s.bassBoostDb, 0.0)
+        assertFalse("默认不限幅", s.limiterEnabled)
+        assertEquals("默认平衡居中", 0.0, s.balance, 0.0)
+        assertEquals("v2 升级不生成旧版预设", 0, s.customPresets.size)
+    }
+
+    @Test
+    fun exportPackageRoundTripsAndExcludesVolume() {
+        AudioSettings.setEqualizerEnabled(context, true)
+        AudioSettings.setBandGainDb(context, 4, 3.5)
+        AudioSettings.setPreampDb(context, -2.5)
+        AudioSettings.setBassBoostDb(context, 6.0)
+        AudioSettings.setBassFrequency(context, 120.0)
+        AudioSettings.setLimiterEnabled(context, true)
+        AudioSettings.setLimiterThreshold(context, -9.0)
+        AudioSettings.setLimiterRelease(context, 180.0)
+        AudioSettings.setBalance(context, 0.25)
+        AudioSettings.saveCustomPreset(context, "My Curve")
+        AudioSettings.setAppVolume(context, 0.33f)
+        val encoded = AudioEqExport.encode(AudioSettings.exportPackage())
+        val decoded = AudioEqExport.decode(encoded)
+        assertNotNull("导出的文本应能解析回来", decoded)
+        assertEquals(true, decoded!!.enableEq)
+        assertEquals(3.5, decoded.gainsDb[4], 0.0)
+        assertEquals(-2.5, decoded.preampDb, 0.0)
+        assertEquals(6.0, decoded.bassBoostDb, 0.0)
+        assertEquals(120.0, decoded.bassFreqHz, 0.0)
+        assertTrue(decoded.limiterEnabled)
+        assertEquals(-9.0, decoded.limiterThresholdDb, 0.0)
+        assertEquals(180.0, decoded.limiterReleaseMs, 0.0)
+        assertEquals(0.25, decoded.balance, 0.0)
+        assertEquals(1, decoded.presets.size)
+        assertEquals("My Curve", decoded.presets.single().name)
+        assertFalse("应用内音量不应出现在导出文本", encoded.contains("appVolume") || encoded.contains("0.33"))
+
+        // 换到一台干净设备导入：状态完全恢复，但音量不变
+        prefs().edit().clear().commit()
+        AudioSettings.init(context)
+        assertEquals(0.0, AudioSettings.state.value.bassBoostDb, 0.0)
+        val imported = AudioSettings.importPackage(context, decoded)
+        assertEquals(1, imported)
+        val s = AudioSettings.state.value
+        assertTrue(s.enabled)
+        assertEquals(3.5, s.gainsDb[4], 0.0)
+        assertEquals(-2.5, s.preampDb, 0.0)
+        assertEquals(6.0, s.bassBoostDb, 0.0)
+        assertEquals(120.0, s.bassFreqHz, 0.0)
+        assertTrue(s.limiterEnabled)
+        assertEquals(-9.0, s.limiterThresholdDb, 0.0)
+        assertEquals(180.0, s.limiterReleaseMs, 0.0)
+        assertEquals(0.25, s.balance, 0.0)
+        assertEquals("导入后音量保持默认 1.0", 1.0f, s.appVolume, 0.0f)
+        assertEquals("自订预设应随包导入", "My Curve", s.customPresets.single().name)
+        assertEquals("导入的曲线应命中刚导入的自订预设", s.customPresets.single().id, s.selectedPresetId)
+        // 运行中的快照也立即更新
+        assertEquals(6.0, AudioEqRuntime.snapshot.bassBoostDb, 0.0)
+    }
+
+    @Test
+    fun importMergesPresetsByNameAndRejectsBadFormat() {
+        AudioSettings.saveCustomPreset(context, "Existing")
+        val payload =
+            AudioEqExport(
+                enableEq = true,
+                gainsDb = List(10) { 0.0 },
+                presets =
+                    listOf(
+                        AudioEqExport.NamedCurve("existing", listOf(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
+                        AudioEqExport.NamedCurve("Fresh", listOf(0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
+                    ),
+            )
+        val count = AudioSettings.importPackage(context, payload)
+        assertEquals(2, count)
+        val customs = AudioSettings.state.value.customPresets
+        assertEquals("同名合并覆盖而不是重复", 2, customs.size)
+        assertEquals(1.0, customs.first { it.name == "existing" }.gainsDb[0], 0.0)
+        assertEquals(2.0, customs.first { it.name == "Fresh" }.gainsDb[1], 0.0)
+        assertEquals("导入全平时应选中平坦内建预设", AudioPresets.FLAT_ID, AudioSettings.state.value.selectedPresetId)
+
+        assertNull("缺 format 不是有效包", AudioEqExport.decode("{\"enabled\":true}"))
+        assertNull("错误 format", AudioEqExport.decode("{\"format\":\"other\",\"version\":1}"))
+        assertNull("不支持的版本", AudioEqExport.decode("{\"format\":\"pjm-audio-eq\",\"version\":99}"))
+        assertNull("非 JSON", AudioEqExport.decode("not json"))
+        val dirty =
+            AudioEqExport.decode(
+                "{\"format\":\"pjm-audio-eq\",\"version\":1,\"gainsDb\":[999,-999,0,0,0,0,0,0,0,0],\"preampDb\":99," +
+                    "\"bass\":{\"gainDb\":-5,\"freqHz\":9999},\"limiter\":{\"enabled\":true,\"thresholdDb\":12,\"releaseMs\":0},\"balance\":7}",
+            )
+        assertNotNull("越界值应被夹取而不是拒绝", dirty)
+        assertEquals(12.0, dirty!!.gainsDb[0], 0.0)
+        assertEquals(-12.0, dirty.gainsDb[1], 0.0)
+        assertEquals(12.0, dirty.preampDb, 0.0)
+        assertEquals(0.0, dirty.bassBoostDb, 0.0)
+        assertEquals(200.0, dirty.bassFreqHz, 0.0)
+        assertEquals(0.0, dirty.limiterThresholdDb, 0.0)
+        assertEquals(20.0, dirty.limiterReleaseMs, 0.0)
+        assertEquals(1.0, dirty.balance, 0.0)
     }
 }

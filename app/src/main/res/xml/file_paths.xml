@@ -13,6 +13,8 @@
     <cache-path name="reader_pages" path="reader_pages/" />
     <!-- AI 记忆包 / 知识包导出：写好后交给系统分享，接收方需要读 -->
     <cache-path name="ai_exports" path="ai_exports/" />
+    <!-- 音效设置导出：写好后交给系统分享，接收方需要读 -->
+    <cache-path name="audio_exports" path="audio_exports/" />
     <!-- 诊断日志导出副本（业务日志 + 错误日志）：有限期保留，供接收方读取 -->
     <cache-path name="log_exports" path="log_exports/" />
 

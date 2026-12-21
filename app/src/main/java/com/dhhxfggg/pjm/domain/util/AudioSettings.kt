@@ -2,10 +2,12 @@ package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.dhhxfggg.pjm.domain.audio.AudioEqExport
 import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
 import com.dhhxfggg.pjm.domain.audio.AudioEqSnapshot
 import com.dhhxfggg.pjm.domain.audio.AudioPreset
 import com.dhhxfggg.pjm.domain.audio.AudioPresets
+import com.dhhxfggg.pjm.domain.audio.AudioTuningSpec
 import com.dhhxfggg.pjm.domain.audio.EqualizerSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +17,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * 全局音频设置的唯一所有者：10 段均衡器 + 自订预设 + 应用内音量。
+ * 全局音频设置的唯一所有者：10 段均衡器 + 自订预设 + 应用内音量 + 高级音效。
  *
  * ### 存储
  * 仍是 SharedPreferences（`pjm_audio`）：读取点有同步需求，且都是小值。
@@ -27,6 +29,10 @@ import java.util.UUID
  * [com.dhhxfggg.pjm.domain.audio.PjmEqualizerProcessor] 在下一个音频缓冲区读到新快照，
  * 无需重建播放器、不中断播放。应用内音量由各播放器读取（后台服务轮询、发现页借还时刷新、
  * 聊天语音创建时应用）。
+ *
+ * ### 高级音效
+ * 低音调谐、限幅器、声道平衡与均衡共用同一份快照与持久化文件（v3 新增键，缺省值即不处理），
+ * 旧版升级不丢配置、不需要迁移就得到安全默认值。
  */
 object AudioSettings {
     private const val TAG = "AudioSettings"
@@ -39,12 +45,18 @@ object AudioSettings {
     private const val KEY_ENABLED = "eq_enabled"
 
     private const val KEY_SCHEMA = "eq2_schema"
-    private const val SCHEMA_VERSION = 2
+    private const val SCHEMA_VERSION = 3
     private const val KEY_GAINS = "eq2_gains"
     private const val KEY_PREAMP = "eq2_preamp"
     private const val KEY_AUTO_HEADROOM = "eq2_auto_headroom"
     private const val KEY_SELECTED_PRESET = "eq2_selected_preset"
     private const val KEY_CUSTOM_PRESETS = "eq2_custom_presets"
+    private const val KEY_BASS_GAIN = "eq2_bass_gain"
+    private const val KEY_BASS_FREQ = "eq2_bass_freq"
+    private const val KEY_LIMITER_ENABLED = "eq2_limiter_enabled"
+    private const val KEY_LIMITER_THRESHOLD = "eq2_limiter_threshold"
+    private const val KEY_LIMITER_RELEASE = "eq2_limiter_release"
+    private const val KEY_BALANCE = "eq2_balance"
 
     /** 旧版 5 段 → 新版 10 段最近的频段下标：60→62、230→250、910→1k、3600→4k、14000→16k */
     private val LEGACY_BAND_MAP = intArrayOf(1, 3, 5, 7, 9)
@@ -56,7 +68,7 @@ object AudioSettings {
     const val DRAFT_PRESET_ID = ""
 
     /** 自订预设数量上限，防止偏好文件无限增长 */
-    private const val MAX_CUSTOM_PRESETS = 40
+    internal const val MAX_CUSTOM_PRESETS = 40
 
     /** 完整设置快照（界面订阅） */
     data class State(
@@ -67,6 +79,12 @@ object AudioSettings {
         val selectedPresetId: String = AudioPresets.FLAT_ID,
         val customPresets: List<AudioPreset> = emptyList(),
         val appVolume: Float = 1f,
+        val bassBoostDb: Double = 0.0,
+        val bassFreqHz: Double = AudioTuningSpec.BASS_DEFAULT_FREQ_HZ,
+        val limiterEnabled: Boolean = false,
+        val limiterThresholdDb: Double = AudioTuningSpec.LIMITER_THRESHOLD_DEFAULT_DB,
+        val limiterReleaseMs: Double = AudioTuningSpec.LIMITER_RELEASE_DEFAULT_MS,
+        val balance: Double = 0.0,
     ) {
         /** 含自动余量的实际前级（dB） */
         val effectivePreampDb: Double
@@ -75,6 +93,13 @@ object AudioSettings {
         /** 当前是否被用户改过（非全平或前级非零） */
         val isModified: Boolean
             get() = gainsDb.any { it != 0.0 } || preampDb != 0.0
+
+        /** 除均衡器外是否还有任何高级音效处于非中性状态 */
+        val hasTuning: Boolean
+            get() =
+                bassBoostDb > 0.0 ||
+                    limiterEnabled ||
+                    balance != 0.0
     }
 
     private val _state = MutableStateFlow(State())
@@ -160,6 +185,73 @@ object AudioSettings {
         update(context) { it.copy(autoHeadroom = enabled) }
     }
 
+    /** 低音调谐增益（dB，0..+12）；0 表示关闭低架滤波 */
+    fun setBassBoostDb(
+        context: Context,
+        db: Double,
+    ) {
+        val clamped = AudioTuningSpec.clampBassGain(db)
+        update(context) { it.copy(bassBoostDb = clamped) }
+    }
+
+    /** 低音调谐的截止频率（Hz，60..200） */
+    fun setBassFrequency(
+        context: Context,
+        hz: Double,
+    ) {
+        val clamped = AudioTuningSpec.clampBassFreq(hz)
+        update(context) { it.copy(bassFreqHz = clamped) }
+    }
+
+    /** 限幅器开关：只压超过阈值的瞬态峰值 */
+    fun setLimiterEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        update(context) { it.copy(limiterEnabled = enabled) }
+    }
+
+    /** 限幅阈值（dBFS，-24..0） */
+    fun setLimiterThreshold(
+        context: Context,
+        db: Double,
+    ) {
+        val clamped = AudioTuningSpec.clampLimiterThreshold(db)
+        update(context) { it.copy(limiterThresholdDb = clamped) }
+    }
+
+    /** 限幅释放时间（毫秒，20..500） */
+    fun setLimiterRelease(
+        context: Context,
+        ms: Double,
+    ) {
+        val clamped = AudioTuningSpec.clampLimiterRelease(ms)
+        update(context) { it.copy(limiterReleaseMs = clamped) }
+    }
+
+    /** 声道平衡（-1 全左 / 0 居中 / +1 全右） */
+    fun setBalance(
+        context: Context,
+        balance: Double,
+    ) {
+        val clamped = AudioTuningSpec.clampBalance(balance)
+        update(context) { it.copy(balance = clamped) }
+    }
+
+    /** 恢复高级音效为中性：低音归零、限幅关闭、平衡居中（不动均衡器与预设） */
+    fun resetTuning(context: Context) {
+        update(context) {
+            it.copy(
+                bassBoostDb = 0.0,
+                bassFreqHz = AudioTuningSpec.BASS_DEFAULT_FREQ_HZ,
+                limiterEnabled = false,
+                limiterThresholdDb = AudioTuningSpec.LIMITER_THRESHOLD_DEFAULT_DB,
+                limiterReleaseMs = AudioTuningSpec.LIMITER_RELEASE_DEFAULT_MS,
+                balance = 0.0,
+            )
+        }
+    }
+
     /** 套用一个预设（内建或自订），立即生效。自订预设不存在时忽略。 */
     fun selectPreset(
         context: Context,
@@ -223,7 +315,7 @@ object AudioSettings {
         }
     }
 
-    /** 恢复默认：全平、手动前级归零、选中「平坦」；总开关、音量与自订预设不动。 */
+    /** 恢复默认：全平、手动前级归零、选中「平坦」；总开关、音量、自订预设与高级音效不动。 */
     fun resetEqualizer(context: Context) {
         update(context) {
             it.copy(gainsDb = List(EqualizerSpec.BAND_COUNT) { 0.0 }, preampDb = 0.0, selectedPresetId = AudioPresets.FLAT_ID)
@@ -236,9 +328,18 @@ object AudioSettings {
         publish(_state.value)
     }
 
+    /** 导出当前声音形态为可交换包（不含应用内音量）。 */
+    fun exportPackage(): AudioEqExport = AudioPackageTransfer.exportFrom(_state.value)
+
+    /** 导入声音包：覆盖曲线与高级设置，自订预设按名称合并，应用内音量不变；返回预设条数。 */
+    fun importPackage(
+        context: Context,
+        payload: AudioEqExport,
+    ): Int = AudioPackageTransfer.importInto(context, payload)
+
     // ---- 内部：持久化 + 状态发布 ----
 
-    private fun update(
+    internal fun update(
         context: Context,
         transform: (State) -> State,
     ) {
@@ -261,6 +362,12 @@ object AudioSettings {
         editor.putBoolean(KEY_AUTO_HEADROOM, state.autoHeadroom)
         editor.putString(KEY_SELECTED_PRESET, state.selectedPresetId)
         editor.putString(KEY_CUSTOM_PRESETS, encodeCustoms(state.customPresets))
+        editor.putFloat(KEY_BASS_GAIN, state.bassBoostDb.toFloat())
+        editor.putFloat(KEY_BASS_FREQ, state.bassFreqHz.toFloat())
+        editor.putBoolean(KEY_LIMITER_ENABLED, state.limiterEnabled)
+        editor.putFloat(KEY_LIMITER_THRESHOLD, state.limiterThresholdDb.toFloat())
+        editor.putFloat(KEY_LIMITER_RELEASE, state.limiterReleaseMs.toFloat())
+        editor.putFloat(KEY_BALANCE, state.balance.toFloat())
         editor.putInt(KEY_SCHEMA, SCHEMA_VERSION)
         editor.apply()
     }
@@ -273,6 +380,12 @@ object AudioSettings {
                 preampDb = state.preampDb,
                 autoHeadroom = state.autoHeadroom,
                 bypass = bypassed,
+                bassBoostDb = state.bassBoostDb,
+                bassFreqHz = state.bassFreqHz,
+                limiterEnabled = state.limiterEnabled,
+                limiterThresholdDb = state.limiterThresholdDb,
+                limiterReleaseMs = state.limiterReleaseMs,
+                balance = state.balance,
             )
     }
 
@@ -293,14 +406,21 @@ object AudioSettings {
             selectedPresetId = resolvedSelected,
             customPresets = customs,
             appVolume = volume,
+            bassBoostDb = AudioTuningSpec.clampBassGain(p.getFloat(KEY_BASS_GAIN, 0f).toDouble()),
+            bassFreqHz = AudioTuningSpec.clampBassFreq(p.getFloat(KEY_BASS_FREQ, AudioTuningSpec.BASS_DEFAULT_FREQ_HZ.toFloat()).toDouble()),
+            limiterEnabled = p.getBoolean(KEY_LIMITER_ENABLED, false),
+            limiterThresholdDb = AudioTuningSpec.clampLimiterThreshold(p.getFloat(KEY_LIMITER_THRESHOLD, AudioTuningSpec.LIMITER_THRESHOLD_DEFAULT_DB.toFloat()).toDouble()),
+            limiterReleaseMs = AudioTuningSpec.clampLimiterRelease(p.getFloat(KEY_LIMITER_RELEASE, AudioTuningSpec.LIMITER_RELEASE_DEFAULT_MS.toFloat()).toDouble()),
+            balance = AudioTuningSpec.clampBalance(p.getFloat(KEY_BALANCE, 0f).toDouble()),
         )
     }
 
     /** 旧版 5 段（60/230/910/3600/14000 Hz）迁移到新版 10 段最近频段。 */
     private fun migrateIfNeeded(p: SharedPreferences) {
         if (p.getInt(KEY_SCHEMA, 0) >= SCHEMA_VERSION) return
-        val legacy = DoubleArray(LEGACY_BAND_MAP.size)
+        val mapped = DoubleArray(EqualizerSpec.BAND_COUNT)
         var hasLegacyData = false
+        val legacy = DoubleArray(LEGACY_BAND_MAP.size)
         for (i in legacy.indices) {
             val key = "band_$i"
             if (p.contains(key)) {
@@ -308,7 +428,6 @@ object AudioSettings {
                 legacy[i] = runCatching { p.getFloat(key, 0f).toDouble() }.getOrDefault(0.0).coerceIn(-12.0, 12.0)
             }
         }
-        val mapped = DoubleArray(EqualizerSpec.BAND_COUNT)
         for (i in legacy.indices) mapped[LEGACY_BAND_MAP[i]] = EqualizerSpec.clampGain(legacy[i])
         var customs = decodeCustoms(p.getString(KEY_CUSTOM_PRESETS, null))
         var selected = p.getString(KEY_SELECTED_PRESET, AudioPresets.FLAT_ID) ?: AudioPresets.FLAT_ID
@@ -324,11 +443,13 @@ object AudioSettings {
             selected = legacyPreset.id
         }
         val editor = p.edit()
-        editor.putString(KEY_GAINS, mapped.joinToString(",") { trimNumber(it) })
-        editor.putFloat(KEY_PREAMP, 0f)
-        editor.putBoolean(KEY_AUTO_HEADROOM, true)
-        editor.putString(KEY_SELECTED_PRESET, selected)
-        editor.putString(KEY_CUSTOM_PRESETS, encodeCustoms(customs))
+        if (p.getInt(KEY_SCHEMA, 0) < 2) {
+            editor.putString(KEY_GAINS, mapped.joinToString(",") { trimNumber(it) })
+            editor.putFloat(KEY_PREAMP, 0f)
+            editor.putBoolean(KEY_AUTO_HEADROOM, true)
+            editor.putString(KEY_SELECTED_PRESET, selected)
+            editor.putString(KEY_CUSTOM_PRESETS, encodeCustoms(customs))
+        }
         editor.putInt(KEY_SCHEMA, SCHEMA_VERSION)
         editor.commit()
     }

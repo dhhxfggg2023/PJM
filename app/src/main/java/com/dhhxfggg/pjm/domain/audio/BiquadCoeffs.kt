@@ -6,6 +6,7 @@ import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * 双二阶滤波器（Direct Form I 归一化系数）。
@@ -52,6 +53,36 @@ data class BiquadCoeffs(
                 b2 = (1.0 - alpha * a) / a0 * inputGain,
                 a1 = (-2.0 * cosW0) / a0,
                 a2 = (1.0 - alpha / a) / a0,
+            )
+        }
+
+        /**
+         * 低架滤波器：在 [centerHz] 以下整体抬升/衰减 [gainDb] dB，用于低音调谐。
+         * 采用 RBJ Audio EQ Cookbook 的 low-shelf 公式，Q 决定拐点斜率。
+         */
+        fun lowShelf(
+            sampleRate: Double,
+            centerHz: Double,
+            q: Double,
+            gainDb: Double,
+            inputGain: Double = 1.0,
+        ): BiquadCoeffs {
+            if (abs(gainDb) < MIN_GAIN_DB || centerHz <= 0.0 || sampleRate <= 0.0 || centerHz >= sampleRate * NYQUIST_GUARD) {
+                return if (inputGain == 1.0) IDENTITY else BiquadCoeffs(inputGain, 0.0, 0.0, 0.0, 0.0)
+            }
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * centerHz / sampleRate
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val alpha = sinW0 / (2.0 * q)
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+            val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
+            return BiquadCoeffs(
+                b0 = a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha) / a0 * inputGain,
+                b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0) / a0 * inputGain,
+                b2 = a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0 * inputGain,
+                a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW0) / a0,
+                a2 = ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0,
             )
         }
 
