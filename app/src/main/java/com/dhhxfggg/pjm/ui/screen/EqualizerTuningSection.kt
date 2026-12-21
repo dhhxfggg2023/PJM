@@ -227,6 +227,8 @@ private fun TuningSliderRow(
 @Composable
 internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
     val context = LocalContext.current
+    // 在组合期固定 Application Context：协程里取资源字符串时不能用 LocalContext（lint: LocalContextGetResourceValueCall）
+    val appContext = context.applicationContext ?: context
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val shareTitle = stringResource(R.string.eq_export_share_title)
@@ -241,7 +243,7 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
             scope.launch {
                 try {
                     val text =
-                        AudioEqPackageIo.readText(context, uri).getOrElse {
+                        AudioEqPackageIo.readText(appContext, uri).getOrElse {
                             val reason = it.message ?: it.javaClass.simpleName
                             AppNoticeBus.warning(title = if (reason == "TOO_LARGE") importTooLarge else importFailedTemplate.replace("%s", reason))
                             return@launch
@@ -250,8 +252,8 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
                     if (decoded == null) {
                         AppNoticeBus.warning(title = importInvalid)
                     } else {
-                        val count = AudioSettings.importPackage(context, decoded)
-                        AppNoticeBus.success(title = context.getString(R.string.eq_import_success, count))
+                        val count = AudioSettings.importPackage(appContext, decoded)
+                        AppNoticeBus.success(title = appContext.getString(R.string.eq_import_success, count))
                     }
                 } finally {
                     busy = false
