@@ -239,7 +239,6 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
     var busy by remember { mutableStateOf(false) }
     val shareTitle = stringResource(R.string.eq_export_share_title)
     val exportFailedTemplate = stringResource(R.string.eq_export_failed, "%s")
-    val importSuccessTemplate = stringResource(R.string.eq_import_success, 0)
     val importInvalid = stringResource(R.string.eq_import_invalid)
     val importFailedTemplate = stringResource(R.string.eq_import_failed, "%s")
     val importTooLarge = stringResource(R.string.eq_import_too_large)
@@ -260,8 +259,7 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
                         AppNoticeBus.warning(title = importInvalid)
                     } else {
                         val count = AudioSettings.importPackage(context, decoded)
-                        // 模板占位符 "%1$d" 在组合期固定为 0，导入完成后按实际数量替换回来
-                        AppNoticeBus.success(title = importSuccessTemplate.replaceFirst("0", count.toString()))
+                        AppNoticeBus.success(title = context.getString(R.string.eq_import_success, count))
                     }
                 } finally {
                     busy = false
@@ -360,15 +358,13 @@ internal fun EqualizerScopeSection(state: AudioSettings.State) {
         if (state.scope == AudioEffectScope.ALL_APPS) {
             Text(
                 text =
-                    if (attached && state.enabled) {
-                        stringResource(R.string.eq_scope_system_on)
-                    } else if (state.enabled) {
-                        stringResource(R.string.eq_scope_system_off)
-                    } else {
-                        stringResource(R.string.eq_scope_fallback_note)
+                    when {
+                        attached -> stringResource(R.string.eq_scope_system_on)
+                        state.enabled -> stringResource(R.string.eq_scope_system_off)
+                        else -> stringResource(R.string.eq_scope_idle_note)
                     },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (attached && state.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (attached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
             )
         }

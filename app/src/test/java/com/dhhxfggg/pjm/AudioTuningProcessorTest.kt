@@ -350,4 +350,15 @@ class AudioTuningProcessorTest {
                 .clampStrength(99.0),
         )
     }
+
+    @Test
+    fun balanceAndLimiterStillWorkWhenEqualizerSwitchIsOff() {
+        // 均衡器关闭：声道平衡仍应生效（独立高级音效）
+        setSnapshot(balance = 1.0, enabled = false)
+        val frames = 4096
+        val stereo = FloatArray(frames * 2) { i -> (0.4 * sin(2.0 * PI * 440.0 * (i / 2) / sampleRate)).toFloat() }
+        val out = run(processorFor(channels = 2), stereo)
+        assertTrue("均衡关闭时平衡仍应生效：左声道静音", out.filterIndexed { i, _ -> i % 2 == 0 }.all { abs(it) < 1e-6f })
+        assertTrue("右声道仍应有信号", out.filterIndexed { i, _ -> i % 2 == 1 }.any { abs(it) > 0.1f })
+    }
 }

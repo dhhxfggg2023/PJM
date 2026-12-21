@@ -206,7 +206,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
             if (snap.passthrough) {
                 Compiled(emptyArray(), limiterEnabled = false, thresholdLinear = 1.0, releaseCoefficient = 0.0, balance = 0.0, balanceActive = false, identity = true)
             } else {
-                buildCompiled(snap, globalHandlesEq = snap.scope == AudioEffectScope.ALL_APPS && globalActive, sampleRate = sampleRate, channels = channels)
+                buildCompiled(snap, globalHandlesEq = snap.globalHandlesEqAndBass && globalActive, sampleRate = sampleRate, channels = channels)
             }
         if (state.size != channels || state.firstOrNull()?.size != fresh.stages.size * 2) {
             state = Array(channels) { DoubleArray(fresh.stages.size * 2) }
@@ -249,7 +249,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
         val thresholdLinear = EqualizerSpec.dbToLinear(thresholdDb)
         val release = exp(-1.0 / (AudioTuningSpec.clampLimiterRelease(snap.limiterReleaseMs) / 1000.0 * sampleRate))
         val balance = AudioTuningSpec.clampBalance(snap.balance)
-        val balanceActive = snap.enabled && channels >= 2 && abs(balance) > 1e-6
+        val balanceActive = channels >= 2 && abs(balance) > 1e-6
         val identity = stages.isEmpty() && !limiterEnabled && !balanceActive
         return Compiled(
             stages = stages.toTypedArray(),

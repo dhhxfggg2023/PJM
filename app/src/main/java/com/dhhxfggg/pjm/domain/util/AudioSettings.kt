@@ -312,21 +312,21 @@ object AudioSettings {
     @Synchronized
     fun setBypass(bypass: Boolean) {
         bypassed = bypass
-        publish(_state.value)
-        if (_state.value.scope == AudioEffectScope.ALL_APPS) {
+        val state = _state.value
+        if (state.scope == AudioEffectScope.ALL_APPS && bypass) {
+            // 旁路进入时立刻释放系统链；恢复由 lastContext 重新挂载
             AudioEqRuntime.globalActive = false
-            if (bypass) AudioSystemFx.release()
-            applySystemFxIfPossible()
+            AudioSystemFx.release()
+        }
+        publish(state)
+        if (state.scope == AudioEffectScope.ALL_APPS && !bypass) {
+            lastContext?.let { applySystemFx(it, state) }
         }
     }
 
-    /** 仅测试/恢复用：在没有 Context 的情况下按当前状态重试挂载全局链；正常路径由 update() 触发。 */
+    /** 最近一次绑定到的 Application Context：供旁路恢复时重新挂载系统链（不持有 Activity） */
+    @Volatile
     private var lastContext: Context? = null
-
-    private fun applySystemFxIfPossible() {
-        val ctx = lastContext ?: return
-        applySystemFx(ctx, _state.value)
-    }
 
     /** 导出当前声音形态为可交换包（不含应用内音量）。 */
     fun exportPackage(): AudioEqExport = AudioPackageTransfer.exportFrom(_state.value)
