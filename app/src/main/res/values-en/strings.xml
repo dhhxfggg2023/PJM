@@ -1062,6 +1062,15 @@
     <string name="eq_tuning_summary_on">%1$d advanced effect(s) active</string>
     <string name="eq_tuning_summary_paused">%1$d advanced effect(s) configured (paused while master switch is off or bypassing)</string>
     <string name="eq_tuning_summary_off">No advanced effects active</string>
+    <!-- Equalizer scope: in-app DSP vs system-wide AudioEffect -->
+    <string name="eq_scope_title">Scope</string>
+    <string name="eq_scope_in_app">In-app playback only</string>
+    <string name="eq_scope_in_app_desc">The built-in DSP processes all sound inside PJM (audio, video, discovery, chat voice) and leaves other apps untouched.</string>
+    <string name="eq_scope_all_apps">All apps (system-wide)</string>
+    <string name="eq_scope_all_apps_desc">Also attaches the curve and bass tuning to the system media output for other apps; the limiter and balance stay in-app only.</string>
+    <string name="eq_scope_system_on">System-wide effect chain attached</string>
+    <string name="eq_scope_system_off">This device does not support the system effect; in-app processing remains active</string>
+    <string name="eq_scope_fallback_note">System-wide mode relies on vendor AudioEffect and is limited by hardware bands; switching does not interrupt PJM playback.</string>
     <string name="eq_export_title">Import &amp; export</string>
     <string name="eq_export_desc">Export the current curve, custom presets and tuning as a JSON file to share or back up; importing overrides the curve and tuning and merges presets by name. In-app volume is not included.</string>
     <string name="eq_export_action">Export</string>

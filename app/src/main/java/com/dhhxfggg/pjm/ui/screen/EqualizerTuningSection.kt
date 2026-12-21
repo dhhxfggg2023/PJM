@@ -24,12 +24,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.audio.AudioEffectScope
 import com.dhhxfggg.pjm.domain.audio.AudioEqExport
 import com.dhhxfggg.pjm.domain.audio.AudioEqPackageIo
+import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
 import com.dhhxfggg.pjm.domain.audio.AudioTuningSpec
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.ShareUtils
+import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -310,6 +313,63 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
                     if (busy) return@TextActionButton
                     picker.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
+            )
+        }
+    }
+}
+
+/**
+ * 生效范围：仅 PJM 内（默认，自研 DSP）或所有应用（额外挂载系统 AudioEffect）。
+ * 系统挂载失败时提示会自动退回；旁路对比期间临时释放系统效果，结束恢复。
+ */
+@Composable
+internal fun EqualizerScopeSection(state: AudioSettings.State) {
+    val context = LocalContext.current
+    // state 来自 StateFlow 收集：任何设置变更都会触发重组，这里直接读取最新的挂载结果
+    val attached = AudioEqRuntime.globalActive
+    SettingsCategory(title = stringResource(R.string.eq_scope_title)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PjmChip(
+                selected = state.scope == AudioEffectScope.PJM_ONLY,
+                onClick = { AudioSettings.setScope(context, AudioEffectScope.PJM_ONLY) },
+                label = stringResource(R.string.eq_scope_in_app),
+            )
+            PjmChip(
+                selected = state.scope == AudioEffectScope.ALL_APPS,
+                onClick = {
+                    AudioSettings.setScope(context, AudioEffectScope.ALL_APPS)
+                },
+                label = stringResource(R.string.eq_scope_all_apps),
+            )
+        }
+        Text(
+            text =
+                if (state.scope == AudioEffectScope.ALL_APPS) {
+                    stringResource(R.string.eq_scope_all_apps_desc)
+                } else {
+                    stringResource(R.string.eq_scope_in_app_desc)
+                },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+        )
+        if (state.scope == AudioEffectScope.ALL_APPS) {
+            Text(
+                text =
+                    if (attached && state.enabled) {
+                        stringResource(R.string.eq_scope_system_on)
+                    } else if (state.enabled) {
+                        stringResource(R.string.eq_scope_system_off)
+                    } else {
+                        stringResource(R.string.eq_scope_fallback_note)
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (attached && state.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
             )
         }
     }

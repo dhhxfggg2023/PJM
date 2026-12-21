@@ -43,6 +43,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
     private var compiledSnapshot: AudioEqSnapshot? = null
     private var compiledRate: Int = 0
     private var compiledChannels: Int = 0
+    private var compiledGlobal: Boolean = false
     private var compiled: Compiled? = null
 
     /** 一组已按当前采样率算好的处理参数与旁路标记 */
@@ -99,7 +100,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(frames * frameBytes)
 
         val snap = AudioEqRuntime.snapshot
-        val c = resolveCompiled(snap, rate, channels)
+        val c = resolveCompiled(snap, AudioEqRuntime.globalActive, rate, channels)
         if (c.identity) {
             // 直通：逐字节拷贝，关闭/旁路/中性设置时输出与输入完全一致
             val bytes = ByteArray(frames * frameBytes)
@@ -196,16 +197,17 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
 
     private fun resolveCompiled(
         snap: AudioEqSnapshot,
+        globalActive: Boolean,
         sampleRate: Int,
         channels: Int,
     ): Compiled {
         val cached = compiled
-        if (cached != null && compiledSnapshot === snap && compiledRate == sampleRate && compiledChannels == channels) return cached
+        if (cached != null && compiledSnapshot === snap && compiledRate == sampleRate && compiledChannels == channels && compiledGlobal == globalActive) return cached
         val fresh =
             if (snap.passthrough) {
                 Compiled(emptyArray(), limiterEnabled = false, thresholdLinear = 1.0, releaseCoefficient = 0.0, balance = 0.0, balanceActive = false, identity = true)
             } else {
-                buildCompiled(snap, sampleRate, channels)
+                buildCompiled(snap, snap.scope == AudioEffectScope.ALL_APPS && globalActive, sampleRate, channels)
             }
         if (state.size != channels || state.firstOrNull()?.size != fresh.stages.size * 2) {
             state = Array(channels) { DoubleArray(fresh.stages.size * 2) }
@@ -215,27 +217,31 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
         compiledSnapshot = snap
         compiledRate = sampleRate
         compiledChannels = channels
+        compiledGlobal = globalActive
         compiled = fresh
         return fresh
     }
 
     private fun buildCompiled(
         snap: AudioEqSnapshot,
+        globalHandlesEq: Boolean,
         sampleRate: Int,
         channels: Int,
     ): Compiled {
-        val gains = DoubleArray(EqualizerSpec.BAND_COUNT) { i -> EqualizerSpec.clampGain(snap.gainsDb.getOrElse(i) { 0.0 }) }
-        val preamp = EqualizerSpec.effectivePreampDb(gains, snap.preampDb, snap.autoHeadroom)
         val stages = ArrayList<BiquadCoeffs>(EqualizerSpec.BAND_COUNT + 1)
-        val bands = EqualizerSpec.coefficients(gains, sampleRate.toDouble(), preamp)
-        for (band in bands) {
-            if (band != BiquadCoeffs.IDENTITY) stages.add(band)
-        }
-        val bassGain = AudioTuningSpec.clampBassGain(snap.bassBoostDb)
-        val bassFreq = AudioTuningSpec.clampBassFreq(snap.bassFreqHz)
-        if (AudioTuningSpec.canBuildLowShelf(bassGain, bassFreq, sampleRate.toDouble())) {
-            val bass = BiquadCoeffs.lowShelf(sampleRate.toDouble(), bassFreq, AudioTuningSpec.BASS_Q, bassGain)
-            if (bass != BiquadCoeffs.IDENTITY) stages.add(bass)
+        if (!globalHandlesEq) {
+            val gains = DoubleArray(EqualizerSpec.BAND_COUNT) { i -> EqualizerSpec.clampGain(snap.gainsDb.getOrElse(i) { 0.0 }) }
+            val preamp = EqualizerSpec.effectivePreampDb(gains, snap.preampDb, snap.autoHeadroom)
+            val bands = EqualizerSpec.coefficients(gains, sampleRate.toDouble(), preamp)
+            for (band in bands) {
+                if (band != BiquadCoeffs.IDENTITY) stages.add(band)
+            }
+            val bassGain = AudioTuningSpec.clampBassGain(snap.bassBoostDb)
+            val bassFreq = AudioTuningSpec.clampBassFreq(snap.bassFreqHz)
+            if (AudioTuningSpec.canBuildLowShelf(bassGain, bassFreq, sampleRate.toDouble())) {
+                val bass = BiquadCoeffs.lowShelf(sampleRate.toDouble(), bassFreq, AudioTuningSpec.BASS_Q, bassGain)
+                if (bass != BiquadCoeffs.IDENTITY) stages.add(bass)
+            }
         }
         val thresholdDb = AudioTuningSpec.clampLimiterThreshold(snap.limiterThresholdDb)
         val limiterEnabled = snap.limiterEnabled

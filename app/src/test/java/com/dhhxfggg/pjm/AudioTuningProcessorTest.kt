@@ -32,6 +32,7 @@ class AudioTuningProcessorTest {
     @After
     fun restoreRuntime() {
         AudioEqRuntime.snapshot = AudioEqSnapshot.DEFAULT
+        AudioEqRuntime.globalActive = false
     }
 
     private fun setSnapshot(
@@ -259,5 +260,75 @@ class AudioTuningProcessorTest {
         val ms = 100.0
         val c = AudioTuningSpec.releaseCoefficient(ms, rate)
         assertEquals("释放系数应为 exp(-1/(τ·fs))", exp(-1.0 / (0.1 * rate)), c, 1e-12)
+    }
+
+    @Test
+    fun allAppsScopeWithGlobalActiveSkipsInternalEqButKeepsLimiter() {
+        val gains = DoubleArray(10)
+        gains[2] = 6.0
+        val snap =
+            AudioEqSnapshot(
+                enabled = true,
+                gainsDb = gains,
+                preampDb = 0.0,
+                autoHeadroom = false,
+                bassBoostDb = 9.0,
+                bassFreqHz = 100.0,
+                limiterEnabled = true,
+                limiterThresholdDb = -6.0,
+                scope = com.dhhxfggg.pjm.domain.audio.AudioEffectScope.ALL_APPS,
+            )
+        AudioEqRuntime.snapshot = snap
+        AudioEqRuntime.globalActive = true
+        val p = processorFor(channels = 1)
+        // 125 Hz 原会被均衡 +6 dB 与低音低架继续抬升；全局已接管时 PJM 内必须完全不再做 EQ/低音
+        val through = run(p, sine(125.0, 8192, 0.2))
+        // 8192 帧不是 125 Hz 的整数周期，RMS 读数自带约 +0.06 dB 采样偏差；关键是不出现 +6 dB 以上的提升
+        assertEquals("全局接管时 PJM 内不应重复处理均衡/低音", 0.0, rmsGainDb(0.2, through), 0.1)
+        // 但限幅器仍在 PJM 内执行：0.8 幅度会被压到 -6 dBFS 附近
+        p.flush()
+        val limited = run(p, sine(1000.0, 8192, 0.8))
+        val peak = limited.drop(2048).maxOf { abs(it).toDouble() }
+        assertTrue("全局接管时限幅器仍应在 PJM 内生效（峰值 $peak）", peak <= 0.53 && peak > 0.35)
+
+        // 全局挂载失败（globalActive=false）→ PJM 内回到完整处理，不能丢音效
+        AudioEqRuntime.globalActive = false
+        p.flush()
+        val wet = run(p, sine(125.0, 16384, 0.2))
+        assertTrue("全局未挂载时应由 PJM 内处理器补上均衡与低音（实际 +" + rmsGainDb(0.2, wet) + " dB）", rmsGainDb(0.2, wet) > 6.0)
+    }
+
+    @Test
+    fun systemBassStrengthMappingIsMonotonicAndBounded() {
+        assertEquals(
+            0,
+            com.dhhxfggg.pjm.domain.audio.AudioSystemFx
+                .clampStrength(0.0),
+        )
+        assertEquals(
+            0,
+            com.dhhxfggg.pjm.domain.audio.AudioSystemFx
+                .clampStrength(-3.0),
+        )
+        assertEquals(
+            0,
+            com.dhhxfggg.pjm.domain.audio.AudioSystemFx
+                .clampStrength(Double.NaN),
+        )
+        assertEquals(
+            500,
+            com.dhhxfggg.pjm.domain.audio.AudioSystemFx
+                .clampStrength(6.0),
+        )
+        assertEquals(
+            1000,
+            com.dhhxfggg.pjm.domain.audio.AudioSystemFx
+                .clampStrength(12.0),
+        )
+        assertEquals(
+            1000,
+            com.dhhxfggg.pjm.domain.audio.AudioSystemFx
+                .clampStrength(99.0),
+        )
     }
 }

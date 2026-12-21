@@ -19,9 +19,18 @@ class AudioEqSnapshot(
     val limiterThresholdDb: Double = AudioTuningSpec.LIMITER_THRESHOLD_DEFAULT_DB,
     val limiterReleaseMs: Double = AudioTuningSpec.LIMITER_RELEASE_DEFAULT_MS,
     val balance: Double = 0.0,
+    val scope: AudioEffectScope = AudioEffectScope.PJM_ONLY,
 ) {
     /** 旁路或未开启时为 true：处理器直接透传，不做任何浮点运算 */
     val passthrough: Boolean get() = !enabled || bypass
+
+    /**
+     * 全局系统链已实际接管均衡与低音时（scope=ALL_APPS 且系统效果挂载成功），
+     * PJM 内处理器必须跳过均衡与低音，避免同一份处理叠加两次。
+     * 系统效果挂载失败时本值为 false，PJM 内处理器继续正常处理，绝不丢音效。
+     * 限幅器与声道平衡没有可移植的系统接口，始终由 PJM 内处理器执行。
+     */
+    val globalHandlesEqAndBass: Boolean get() = scope == AudioEffectScope.ALL_APPS && AudioEqRuntime.globalActive
 
     companion object {
         /** 默认：关闭、全平、无手动前级、无低音/限幅/平衡处理 */
@@ -44,4 +53,8 @@ class AudioEqSnapshot(
 object AudioEqRuntime {
     @Volatile
     var snapshot: AudioEqSnapshot = AudioEqSnapshot.DEFAULT
+
+    /** 系统音效链（session 0）当前是否成功挂载；由 AudioSettings 在发布快照后更新 */
+    @Volatile
+    var globalActive: Boolean = false
 }

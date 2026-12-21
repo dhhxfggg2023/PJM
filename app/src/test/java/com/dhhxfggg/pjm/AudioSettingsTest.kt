@@ -2,9 +2,11 @@ package com.dhhxfggg.pjm
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.dhhxfggg.pjm.domain.audio.AudioEffectScope
 import com.dhhxfggg.pjm.domain.audio.AudioEqExport
 import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
 import com.dhhxfggg.pjm.domain.audio.AudioPresets
+import com.dhhxfggg.pjm.domain.audio.AudioSystemFx
 import com.dhhxfggg.pjm.domain.audio.EqualizerSpec
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import org.junit.Assert.assertEquals
@@ -33,6 +35,7 @@ class AudioSettingsTest {
     fun clean() {
         prefs().edit().clear().commit()
         AudioSettings.setBypass(false)
+        AudioEqRuntime.globalActive = false
         AudioSettings.init(context)
     }
 
@@ -438,5 +441,51 @@ class AudioSettingsTest {
         assertEquals(0.0, dirty.limiterThresholdDb, 0.0)
         assertEquals(20.0, dirty.limiterReleaseMs, 0.0)
         assertEquals(1.0, dirty.balance, 0.0)
+    }
+
+    @Test
+    fun scopeDefaultsToInAppAndPersists() {
+        // Robolectric 上系统 AudioEffect 不可用：ALL_APPS 只保留偏好、不挂载，且不崩
+        AudioSettings.setBandGainDb(context, 2, 4.0)
+        AudioSettings.setEqualizerEnabled(context, true)
+        AudioSettings.setScope(context, AudioEffectScope.ALL_APPS)
+        val s = AudioSettings.state.value
+        assertEquals(AudioEffectScope.ALL_APPS, s.scope)
+        // Robolectric 的 AudioEffect 是影子实现：不假设它必然失败，只要求挂载结果与真实状态一致
+        assertEquals("globalActive 应等于系统链实际挂载结果", AudioSystemFx.isAttached, AudioEqRuntime.globalActive)
+        AudioSettings.init(context)
+        assertEquals("范围偏好应持久化", AudioEffectScope.ALL_APPS, AudioSettings.state.value.scope)
+        AudioSettings.setScope(context, AudioEffectScope.PJM_ONLY)
+        assertEquals(AudioEffectScope.PJM_ONLY, AudioSettings.state.value.scope)
+        assertFalse("切回 PJM 内范围必须释放全局链", AudioEqRuntime.globalActive)
+        assertFalse(AudioSystemFx.isAttached)
+    }
+
+    @Test
+    fun bypassKeepsScopeAndStateButPausesProcessing() {
+        AudioSettings.setEqualizerEnabled(context, true)
+        AudioSettings.setScope(context, AudioEffectScope.ALL_APPS)
+        AudioSettings.setBypass(true)
+        assertTrue("旁路不改总开关", AudioSettings.state.value.enabled)
+        assertEquals("旁路不改范围", AudioEffectScope.ALL_APPS, AudioSettings.state.value.scope)
+        assertTrue("旁路期间运行时快照应透传", AudioEqRuntime.snapshot.passthrough)
+        assertFalse("旁路期间全局链不应处于挂载态", AudioEqRuntime.globalActive)
+        AudioSettings.setBypass(false)
+        assertFalse(AudioEqRuntime.snapshot.passthrough)
+        AudioSettings.setEqualizerEnabled(context, false)
+        assertFalse(AudioEqRuntime.globalActive)
+    }
+
+    @Test
+    fun resetTuningDoesNotTouchScopeOrSwitch() {
+        AudioSettings.setEqualizerEnabled(context, true)
+        AudioSettings.setScope(context, AudioEffectScope.ALL_APPS)
+        AudioSettings.setBassBoostDb(context, 5.0)
+        AudioSettings.setBalance(context, 0.5)
+        AudioSettings.resetTuning(context)
+        assertEquals("重置高级音效不动范围", AudioEffectScope.ALL_APPS, AudioSettings.state.value.scope)
+        assertTrue(AudioSettings.state.value.enabled)
+        assertEquals(0.0, AudioSettings.state.value.bassBoostDb, 0.0)
+        assertEquals(0.0, AudioSettings.state.value.balance, 0.0)
     }
 }

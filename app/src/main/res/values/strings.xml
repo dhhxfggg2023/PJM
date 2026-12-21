@@ -1070,6 +1070,15 @@
     <string name="eq_tuning_summary_on">%1$d 项高级音效生效中</string>
     <string name="eq_tuning_summary_paused">%1$d 项高级音效已设置（总开关关闭或旁路对比中，暂不生效）</string>
     <string name="eq_tuning_summary_off">高级音效均未开启</string>
+    <!-- Equalizer scope: in-app DSP vs system-wide AudioEffect -->
+    <string name="eq_scope_title">生效范围</string>
+    <string name="eq_scope_in_app">仅 PJM 内播放</string>
+    <string name="eq_scope_in_app_desc">自研 DSP 处理 PJM 内所有声音（音频、视频、发现页、聊天语音），不影响其他应用。</string>
+    <string name="eq_scope_all_apps">所有应用（系统全局）</string>
+    <string name="eq_scope_all_apps_desc">额外把均衡与低音调谐挂到系统媒体输出，覆盖其他应用；限幅器与声道平衡仍只在 PJM 内生效。</string>
+    <string name="eq_scope_system_on">系统全局音效已挂载</string>
+    <string name="eq_scope_system_off">当前设备不支持系统音效，已自动只保留 PJM 内处理</string>
+    <string name="eq_scope_fallback_note">系统全局依赖厂商 AudioEffect，实际响应受硬件频段限制；切换后正在播放的 PJM 音频不会中断。</string>
     <string name="eq_export_title">导入与导出</string>
     <string name="eq_export_desc">把当前均衡曲线、自订预设与高级音效导出为 JSON 文件分享或备份；导入会覆盖当前曲线与高级设置，自订预设按名称合并。应用内音量不包含在内。</string>
     <string name="eq_export_action">导出设置</string>
