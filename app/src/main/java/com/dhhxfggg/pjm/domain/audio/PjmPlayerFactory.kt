@@ -45,10 +45,13 @@ object PjmPlayerFactory {
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean,
                 ): AudioSink {
+                    // 注意：Media3 1.11 的 DefaultAudioSink 在浮点输出模式下不会把自定义 audioProcessors
+                    // 加入管线（只有 16-bit 输出分支才挂）；DefaultRenderersFactory 默认 enableFloatOutput=false，
+                    // 这里也显式关闭，确保均衡链永远经过真实 PCM。若将来要开浮点输出，需要先改造挂载方式。
                     val sink =
                         DefaultAudioSink
                             .Builder(context)
-                            .setEnableFloatOutput(enableFloatOutput)
+                            .setEnableFloatOutput(false)
                             .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
                             .setAudioProcessors(arrayOf(PjmEqualizerProcessor()))
                             .build()
