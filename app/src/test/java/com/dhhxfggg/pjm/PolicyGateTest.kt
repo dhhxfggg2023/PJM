@@ -25,9 +25,9 @@ import org.junit.Test
  * - [PolicyGate.Decision.NeedsApproval]：执行前问一次
  * - [PolicyGate.Decision.Rejected]：拒绝
  *
- * ### 默认值 = 全关
- * 这是产品规则：新装应用时四档全部 [Access.Deny]，
- * 不主动打开的话 AI 连「列一下资源柜」都做不了。
+ * ### 默认值 = 每次询问
+ * 这是产品规则：新装应用时四档全部 [Access.Ask]，AI 每次执行前都先弹审批卡，
+ * 未经允许绝不静默执行；删除 / 系统操作永远不能被静默放行。
  */
 class PolicyGateTest {
     private class FakeTool(
@@ -41,14 +41,17 @@ class PolicyGateTest {
     }
 
     @Test
-    fun defaultPolicy_deniesEverything() {
-        // 默认全关：一个全新用户装上应用后，AI 只能聊天。
+    fun defaultPolicy_asksEverythingExceptAlwaysDeniedSendOut() {
+        // 默认每次询问：任何动作都要先弹审批卡等用户点允许，没有任何一类被静默放行。
+        // 外发（SEND_OUT）是设计上的恒拒例外。
         val gate = PolicyGate(AgentPolicy())
         AiActionClass.entries.forEach { actionClass ->
-            assertTrue(
-                "$actionClass 默认必须被拒绝",
-                gate.decide(FakeTool("x", actionClass)) is PolicyGate.Decision.Rejected,
-            )
+            val decision = gate.decide(FakeTool("x", actionClass))
+            if (actionClass == AiActionClass.SEND_OUT) {
+                assertTrue("$actionClass 恒拒", decision is PolicyGate.Decision.Rejected)
+            } else {
+                assertTrue("$actionClass 默认必须先请求批准而不是静默执行", decision is PolicyGate.Decision.NeedsApproval)
+            }
         }
     }
 
@@ -104,11 +107,11 @@ class PolicyGateTest {
     @Test
     fun scopesAreIndependent() {
         // 打开「改」不该连带打开「删」，反之亦然。
-        val modifyOnly = PolicyGate(AgentPolicy(modify = Access.Allow))
+        val modifyOnly = PolicyGate(AgentPolicy(read = Access.Deny, modify = Access.Allow, delete = Access.Deny, search = Access.Deny))
         assertTrue(modifyOnly.decide(FakeTool("x", AiActionClass.SETTINGS)) is PolicyGate.Decision.Allowed)
         assertTrue(modifyOnly.decide(FakeTool("x", AiActionClass.DELETE)) is PolicyGate.Decision.Rejected)
 
-        val deleteOnly = PolicyGate(AgentPolicy(delete = Access.Ask))
+        val deleteOnly = PolicyGate(AgentPolicy(read = Access.Deny, modify = Access.Deny, delete = Access.Ask, search = Access.Deny))
         assertTrue(deleteOnly.decide(FakeTool("x", AiActionClass.DELETE)) is PolicyGate.Decision.NeedsApproval)
         assertTrue(deleteOnly.decide(FakeTool("x", AiActionClass.WRITE_CONTENT)) is PolicyGate.Decision.Rejected)
     }
@@ -125,7 +128,7 @@ class PolicyGateTest {
 
     @Test
     fun rejectionReason_isNotEmpty() {
-        val decision = PolicyGate(AgentPolicy()).decide(FakeTool("delete_file", AiActionClass.DELETE))
+        val decision = PolicyGate(AgentPolicy(delete = Access.Deny)).decide(FakeTool("delete_file", AiActionClass.DELETE))
         assertTrue(decision is PolicyGate.Decision.Rejected)
         assertTrue((decision as PolicyGate.Decision.Rejected).reason.isNotBlank())
     }
@@ -142,18 +145,18 @@ class PolicyGateTest {
 
     @Test
     fun policyDefaults_matchTheProductDecision() {
-        // 「新用户默认全关」是产品规则：默认值必须真的写在数据层，而不是靠界面初始为关。
+        // 「新用户默认每次询问」是产品规则：默认值必须真的写在数据层，而不是靠界面初始状态。
         val policy = AgentPolicy()
-        assertEquals(Access.Deny, policy.read)
-        assertEquals(Access.Deny, policy.modify)
-        assertEquals(Access.Deny, policy.delete)
-        assertEquals(Access.Deny, policy.search)
+        assertEquals(Access.Ask, policy.read)
+        assertEquals(Access.Ask, policy.modify)
+        assertEquals(Access.Ask, policy.delete)
+        assertEquals(Access.Ask, policy.search)
         assertFalse(policy.allows(AiActionClass.SEND_OUT))
     }
 
     @Test
     fun allows_mapsActionClassesToScopes() {
-        val policy = AgentPolicy(read = Access.Allow)
+        val policy = AgentPolicy(read = Access.Allow, modify = Access.Deny, delete = Access.Deny, search = Access.Deny)
         assertTrue(policy.allows(AiActionClass.READ_META))
         assertTrue(policy.allows(AiActionClass.READ_CONTENT))
         assertFalse(policy.allows(AiActionClass.DELETE))
@@ -182,8 +185,8 @@ class PolicyGateTest {
         val askSearch = AgentPolicy(modify = Access.Allow, search = Access.Ask)
         assertEquals(Access.Ask, askSearch.decisionFor(AiActionClass.DOWNLOAD))
 
-        // 默认（全关）连问都不问，直接拒绝
-        assertEquals(Access.Deny, AgentPolicy().decisionFor(AiActionClass.DOWNLOAD))
+        // 默认（每次询问）同样走询问档，不会静默下载
+        assertEquals(Access.Ask, AgentPolicy().decisionFor(AiActionClass.DOWNLOAD))
     }
 
     @Test
@@ -208,7 +211,7 @@ class PolicyGateTest {
 
                 override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope = throw IllegalStateException("不该被执行")
             }
-        assertTrue(PolicyGate(AgentPolicy()).decide(exploding) is PolicyGate.Decision.Rejected)
+        assertTrue(PolicyGate(AgentPolicy(delete = Access.Deny)).decide(exploding) is PolicyGate.Decision.Rejected)
         val arg: JsonElement = JsonPrimitive("x")
         assertEquals("x", (arg as JsonPrimitive).content)
     }

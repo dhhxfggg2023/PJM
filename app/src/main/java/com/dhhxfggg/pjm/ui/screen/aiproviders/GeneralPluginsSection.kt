@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,10 +40,11 @@ import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.launch
 
 /**
- * 通用插件（模型服务插件）管理区。
+ * 插件包管理区（.pjmplugin）。
  *
  * 与下方 QuickJS 沙箱插件列表并列显示在设置 → AI 助手 → 插件页：
- * 沙箱插件是给 AI 用的工具脚本；这里是能提供聊天模型服务的通用插件包。
+ * 沙箱插件是给 AI 用的工具脚本；这里的插件包是宿主加载的原生扩展，可以按自身声明提供
+ * 模型服务或其他能力 —— 页面文案不预设它一定是聊天模型服务。
  * 导入入口只接受 `.pjmplugin`（本质是 zip），由宿主校验 manifest、主机白名单与 DEX。
  */
 @Composable
@@ -54,6 +56,17 @@ internal fun GeneralPluginsSection(
     val scope = rememberCoroutineScope()
     val iconPack = rememberIconPack()
     var revision by remember { mutableStateOf(0) }
+    // 本页与模型服务页共用设置导航栈：用户在模型服务页删掉插件档案后返回时，
+    // 本页的 remember 快照不会自己更新。挂一个 ON_RESUME 观察者，回来时重新扫一次。
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer =
+            androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) revision++
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var busy by remember { mutableStateOf(false) }
     var pendingUninstall by remember { mutableStateOf<PjmPluginManifest?>(null) }
     val installed = remember(revision) { manager.installed() }

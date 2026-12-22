@@ -91,7 +91,7 @@ class ToolPreferencesTest {
         // 不能把类别也一起改掉
         val allowed = PolicyGate(everythingOn(), disabled = emptySet())
         assertTrue(allowed.decide(FakeTool("read_cabinet_file", AiActionClass.READ_CONTENT)) is PolicyGate.Decision.Allowed)
-        val denied = PolicyGate(AgentPolicy(), disabled = emptySet())
+        val denied = PolicyGate(AgentPolicy(read = AgentPolicy.Access.Deny), disabled = emptySet())
         assertTrue(denied.decide(FakeTool("read_cabinet_file", AiActionClass.READ_CONTENT)) is PolicyGate.Decision.Rejected)
     }
 

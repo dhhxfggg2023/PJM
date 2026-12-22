@@ -42,7 +42,7 @@ internal fun PluginsSettings(onOpenProviderProfile: (String) -> Unit = {}) {
     val failedMessage = stringResource(R.string.sandbox_credential_failed)
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        // 通用插件（模型服务插件）：导入 / 启停 / 卸载 / 进入模型服务。
+        // 插件包（.pjmplugin）：导入 / 启停 / 卸载；声明了模型服务能力的可进入模型服务。
         GeneralPluginsSection(onOpenProviderProfile = onOpenProviderProfile)
         if (plugins.isEmpty()) {
             SettingsCategory(title = stringResource(R.string.settings_title_plugins)) {

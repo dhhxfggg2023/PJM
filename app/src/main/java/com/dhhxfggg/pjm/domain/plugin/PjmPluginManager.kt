@@ -120,7 +120,15 @@ class PjmPluginManager
             val manifest = installer.find(id) ?: return null
             val preset = AiProviderProfile.PLUGIN_PRESET_PREFIX + id
             val existing = providerStore.load().firstOrNull { it.presetId == preset }
-            if (existing != null) return existing
+            if (existing != null) {
+                // 已存在但模型列表为空（上次拉取失败 / 旧版本遗留）：再替用户识别一次，
+                // 否则插件档案光秃秃的一直是「不完整」，点进来也只能看到识别失败。
+                if (existing.models.isEmpty() || existing.currentModelName.isBlank()) {
+                    refreshModels(existing.id)
+                    return providerStore.load().firstOrNull { it.id == existing.id } ?: existing
+                }
+                return existing
+            }
             val profile =
                 AiProviderProfile(
                     id = UUID.randomUUID().toString(),
@@ -132,7 +140,13 @@ class PjmPluginManager
                     enabled = true,
                 )
             providerStore.add(profile)
-            if (providerStore.loadActiveId() == null) providerStore.setActive(profile.id)
+            val activeId = providerStore.loadActiveId()
+            val activeExists = activeId != null && providerStore.load().any { it.id == activeId }
+            if (!activeExists) providerStore.setActive(profile.id)
+            // 新建档案时立即拉一次模型列表：插件档案的模型全由插件提供，不预先识别就会是一个
+            // 当前模型为空的「不完整」档案（setActive 会拒绝，聊天也选不到它）。
+            // 之前只有删除后重建走到这里，表现为「删掉插件模型服务后再也用不了」。
+            refreshModels(profile.id)
             return providerStore.load().firstOrNull { it.id == profile.id }
         }
 

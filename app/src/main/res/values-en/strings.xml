@@ -383,7 +383,7 @@
     <string name="ai_key_saved">API key saved</string>
     <string name="ai_key_save_failed">Could not save the API key</string>
     <string name="ai_group_permission">Permissions</string>
-    <string name="ai_perm_intro">Each scope is one of three: Allow means the AI just does it; Ask means a card waits for your tap every time; Deny means the path does not exist and the AI gets a rejection note. On a fresh install all four are Deny — turn on only what you want. Sending file contents off this device is out of scope: the AI has no such ability, so there is no switch for it.</string>
+    <string name="ai_perm_intro">Each scope is one of three: Allow means the AI just does it; Ask means a card waits for your tap every time; Deny means the path does not exist and the AI gets a rejection note. On a fresh install all four default to Ask — the AI asks before doing anything; turn off whatever you don\'t need. Sending file contents off this device is out of scope: the AI has no such ability, so there is no switch for it.</string>
     <string name="ai_perm_read_title">Read your data</string>
     <string name="ai_perm_read_desc">The listing, file contents, images, the diagnostic log and current settings. Allow reads directly; Ask shows a card first; Deny leaves it able to chat only, with no access to the vault.</string>
     <string name="ai_perm_modify_title">Modify data</string>
@@ -418,10 +418,10 @@
     <string name="ai_tool_state_disabled">Turned off individually</string>
     <string name="ai_perm_search_desc">Search, open web pages, and download files from a link. Queries and addresses are written by the AI and may include what you just discussed. Allow searches directly; Ask shows a card first; Deny keeps it offline. Downloads also need Modify: they combine network access with writing, and the stricter of the two wins.</string>
     <string name="ai_perm_reset">Reset permissions</string>
-    <string name="ai_perm_reset_desc">All four back to Deny — exactly the state right after installing.</string>
-    <string name="ai_perm_reset_done">Permissions reset to all denied</string>
+    <string name="ai_perm_reset_desc">All four back to Ask — exactly the state right after installing.</string>
+    <string name="ai_perm_reset_done">Permissions reset to ask every time</string>
     <string name="ai_perm_reset_confirm">Reset</string>
-    <string name="ai_perm_reset_confirm_desc">All four scopes go back to Deny: the AI will no longer list, read, change or delete anything in the vault. Conversations already under way are unaffected.</string>
+    <string name="ai_perm_reset_confirm_desc">All four scopes go back to Ask: before the AI lists, reads, changes or deletes anything in the vault, it will wait for your approval on a card. Conversations already under way are unaffected.</string>
 
     <string name="ai_action_remember">Remember this</string>
     <string name="chat_remember_title">Remember this</string>
@@ -1110,7 +1110,7 @@
     <!-- Plugins and credentials -->
     <string name="settings_group_plugins">Plugins &amp; abilities</string>
     <string name="settings_title_plugins">Plugins</string>
-    <string name="settings_desc_plugins">Abilities the AI has learned: available after install, no repeated confirmation</string>
+    <string name="settings_desc_plugins">Plugins that extend what the AI can do: import, enable or uninstall</string>
     <string name="sandbox_plugins_empty">No plugins installed</string>
     <string name="sandbox_plugins_empty_hint">Plugins are scripts that teach the AI new abilities. Before install you will see which sites each may access.</string>
     <string name="sandbox_plugin_hosts">May access</string>
@@ -1298,20 +1298,23 @@
     <string name="ai_plugin_account_switch">Switch</string>
     <string name="ai_plugin_accounts_hint">Multiple accounts supported; tap to switch the active one</string>
     <string name="ai_plugin_account_current">Current</string>
-    <string name="pjm_plugin_section_title">Model service plugins</string>
-    <string name="pjm_plugin_section_desc">Import general plugin packages (.pjmplugin) to add chat model services provided by plugins. Plugins live only in the app\'s private storage and can be disabled or uninstalled at any time.</string>
+    <string name="ai_plugin_account_remove_title">Remove this account?</string>
+    <string name="ai_plugin_account_remove_desc">This removes “%1$s” from the plugin and clears its sign-in credentials. You will need to sign in again to use it; other accounts are unaffected.</string>
+    <string name="ai_plugin_account_remove_confirm">Remove account</string>
+    <string name="pjm_plugin_section_title">Installed plugin packages</string>
+    <string name="pjm_plugin_section_desc">Import plugin packages (.pjmplugin) to add capabilities PJM gets from plugins; what a plugin does is defined by its own declaration. Plugins live only in the app\'s private storage and can be disabled or uninstalled at any time.</string>
     <string name="pjm_plugin_import">Import plugin package</string>
     <string name="pjm_plugin_import_failed">Plugin import failed</string>
     <string name="pjm_plugin_import_success">Plugin imported</string>
     <string name="pjm_plugin_open_failed">Cannot open plugin profile</string>
-    <string name="pjm_plugin_empty_title">No model service plugins yet</string>
-    <string name="pjm_plugin_empty_desc">Tap “Import plugin package” above and choose a local .pjmplugin file. Once imported it appears here and can be used to sign in, pick models and chat on the model services page.</string>
+    <string name="pjm_plugin_empty_title">No plugin packages installed yet</string>
+    <string name="pjm_plugin_empty_desc">Tap “Import plugin package” above and choose a local .pjmplugin file. Once imported it appears here and hooks into the matching features according to what it declares.</string>
     <string name="pjm_plugin_hosts">Allowed hosts</string>
     <string name="pjm_plugin_load_error">Failed to load</string>
     <string name="pjm_plugin_enabled">Enable this plugin</string>
     <string name="pjm_plugin_use_in_models">Use in model services</string>
     <string name="pjm_plugin_uninstall">Uninstall plugin</string>
-    <string name="pjm_plugin_uninstall_confirm">Uninstall %1$s? The plugin\'s private data will be cleared; saved model profiles remain.</string>
+    <string name="pjm_plugin_uninstall_confirm">Uninstall %1$s? The plugin\'s private data will be cleared and features it provided stop working; profiles you already saved are kept.</string>
     <string name="ai_providers_section_basic">Basics</string>
     <string name="ai_providers_section_models">Models (auto-detected)</string>
     <string name="ai_providers_section_key">Credentials</string>

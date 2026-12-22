@@ -15,10 +15,12 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
  * Codex 的 sandbox × approval、MCP 的 tool annotations。
  * 「允许 / 每次询问 / 拒绝」确实是三个不同的状态，而不是某个开关的两种表现。
  *
- * ### 默认全关（这是产品规则，不是随口定的）
- * 新装应用时四档全部 [Access.Deny]：
- *  - 用户没主动授予之前，AI 连「列一下资源柜」都做不了，只能纯聊天；
- *  - 每一项能力都必须在设置里**被明确打开**，而不是装完就悄悄开着。
+ * ### 默认每次询问（产品规则）
+ * 新装应用时四档默认都是 [Access.Ask]：
+ *  - 任何工具执行前都会弹提议卡（审批卡）等用户当场决定，**没有允许就绝不静默执行**；
+ *  - 拒绝 = 这条路不存在；允许 = 以后直接做。默认取中间那档，让「用插件 / 让 AI 干活」
+ *    不必先去设置里逐项打开，也绝不会在用户不知情时执行任何操作。
+ *  - 删除 / 系统操作即使存储写成 [Access.Allow] 也会降级成 [Access.Ask]（不可静默）。
  *
  * 一条推论：默认值不能靠「界面初始为关」来体现，必须写在**数据层**这里。
  * 否则换个入口读出来的默认值又不一样（这个坑真的踩过：设置页显示关着，
@@ -33,13 +35,13 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
  */
 data class AgentPolicy(
     /** 读取你的数据：文件清单、正文、图片、日志、当前设置 */
-    val read: Access = Access.Deny,
+    val read: Access = Access.Ask,
     /** 修改数据：改名、改设置（主题/壁纸/缩放）、写入内容 */
-    val modify: Access = Access.Deny,
+    val modify: Access = Access.Ask,
     /** 删除文件与系统级操作；只接受 [Access.Ask] / [Access.Deny] */
-    val delete: Access = Access.Deny,
+    val delete: Access = Access.Ask,
     /** 联网：搜索与读网页 */
-    val search: Access = Access.Deny,
+    val search: Access = Access.Ask,
 ) {
     /**
      * 这个策略对某类动作的裁决档位。

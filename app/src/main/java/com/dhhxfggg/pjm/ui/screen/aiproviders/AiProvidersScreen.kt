@@ -98,6 +98,10 @@ internal fun AiProvidersScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showPresetPicker by remember { mutableStateOf(false) }
+    // 插件页的「在模型服务中使用」会在 ViewModel 之外新建/复用档案（PjmPluginManager.ensureProfile）。
+    // 本页与插件页共用一个 Activity 级 ViewModel，离开再回到本页时必须重读档案列表，
+    // 否则删除插件服务后重建的新档案不在旧快照里，点进去只会停在列表页。
+    LaunchedEffect(Unit) { viewModel.refresh() }
 
     // 详情页始终读「列表里那一份的最新值」：用快照的话，
     // 改完名字返回列表再点进来会看到旧名字。

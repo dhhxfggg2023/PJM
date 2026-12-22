@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -18,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
+import com.dhhxfggg.pjm.ui.component.DangerActionButton
+import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
@@ -35,6 +41,8 @@ internal fun PluginAccountList(
 ) {
     if (accounts.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
+    // 移除账号不可撤销（插件会清掉该账号的登录凭据），先弹确认框再执行。
+    var pendingRemove by remember { mutableStateOf<PjmPluginWireCodec.PluginAccount?>(null) }
     Spacer(Modifier.height(PjmSpacing.Normal))
     Text(
         text = stringResource(R.string.ai_plugin_accounts_title),
@@ -79,9 +87,33 @@ internal fun PluginAccountList(
                 }
                 TextActionButton(
                     text = stringResource(R.string.ai_plugin_account_remove),
-                    onClick = { onRemoveAccount(account.id) },
+                    onClick = { pendingRemove = account },
                 )
             }
+        }
+    }
+    pendingRemove?.let { account ->
+        PjmAeroDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = stringResource(R.string.ai_plugin_account_remove_title),
+            confirmButton = {
+                DangerActionButton(
+                    text = stringResource(R.string.ai_plugin_account_remove_confirm),
+                    onClick = {
+                        pendingRemove = null
+                        onRemoveAccount(account.id)
+                    },
+                )
+            },
+            dismissButton = {
+                TextActionButton(text = stringResource(R.string.ai_cancel), onClick = { pendingRemove = null })
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.ai_plugin_account_remove_desc, account.label),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }

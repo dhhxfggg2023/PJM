@@ -24,7 +24,7 @@ import javax.inject.Singleton
  *
  * 损坏处理器同理必须挂：策略流是 AI 闸门与设置页的上游，
  * `CorruptionException` 是普通异常，抛出去就是闪退。
- * 降级成默认策略 = 四档全部拒绝 —— 这是**更严**的一档，降级方向本身也是安全的。
+ * 降级成默认策略 = 四档全部每次询问 —— 不会静默放行，也不会把能力直接锁死。
  */
 private val Context.aiPolicyDataStore by contextScopedDataStore(
     name = "ai_policy",
@@ -45,10 +45,10 @@ private val Context.aiPolicyDataStore by contextScopedDataStore(
  *  - 老键 `allow_x = false` → 拒绝；
  *  - `allow_x = true` 且 `ask_x = true` → 每次询问；
  *  - `allow_x = true` 且 `ask_x = false` → 允许；
- *  - **一个键都没写过**（全新安装）→ 四档全部拒绝。
+ *  - **一个键都没写过**（全新安装）→ 四档全部每次询问。
  *
- * 最后一条是这次改版的**产品规则**：新用户默认全关，能力必须被明确打开。
- * 所以兜底默认值从 `true` 改成了「拒绝」，并且不再沿用老版本「默认允许读取」的设定。
+ * 最后一条是**产品规则**：新用户默认每次询问，AI 做事前先弹审批卡；
+ * 拒绝仍是一条可选档位，但不再作为初始状态。
  */
 @Singleton
 class AgentPolicyStore
@@ -140,7 +140,6 @@ class AgentPolicyStore
                 AgentPolicy(
                     read = accessFor(this, KEY_READ, KEY_ALLOW_READ, KEY_ASK_READ, LEGACY_READ),
                     modify = accessFor(this, KEY_MODIFY, KEY_ALLOW_MODIFY, KEY_ASK_MODIFY, LEGACY_MODIFY),
-                    // 删除不看「要不要问」：它永远要问，只分「问」和「拒绝」
                     delete = accessFor(this, KEY_DELETE, KEY_ALLOW_DELETE, null, LEGACY_DELETE),
                     search = accessFor(this, KEY_SEARCH, KEY_ALLOW_SEARCH, KEY_ASK_SEARCH, emptyList()),
                 )
@@ -160,8 +159,8 @@ class AgentPolicyStore
                 prefs[key]?.let { return AgentPolicy.Access.parse(it) }
                 val legacyWritten = legacyKeys.mapNotNull { prefs[it] }
                 val allow = prefs[allowKey] ?: legacyWritten.any { it }.takeIf { legacyWritten.isNotEmpty() }
-                // 全新安装：什么键都没有 → 拒绝
-                if (allow == null) return AgentPolicy.Access.Deny
+                // 全新安装：什么键都没有 → 每次询问（有审批卡，不静默执行）
+                if (allow == null) return AgentPolicy.Access.Ask
                 if (!allow) return AgentPolicy.Access.Deny
                 val ask = askKey?.let { prefs[it] } ?: false
                 return if (ask) AgentPolicy.Access.Ask else AgentPolicy.Access.Allow

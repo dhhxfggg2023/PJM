@@ -131,21 +131,14 @@ internal fun ProviderCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = profile.baseUrl.ifBlank { stringResource(R.string.ai_providers_no_url) },
+                    // 插件档案没有用户填写的服务地址（连接目标由插件决定），
+                    // 不能显示成「未设置服务地址」—— 那会让用户以为它没配好。
+                    text = profile.baseUrl.ifBlank { if (profile.isPluginProfile) stringResource(R.string.ai_plugin_profile_badge) else stringResource(R.string.ai_providers_no_url) },
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.62f * alpha),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (profile.isPluginProfile) {
-                    Text(
-                        text = stringResource(R.string.ai_plugin_profile_badge),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.62f * alpha),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
                 rowWarning(profile, needsKey, hasKey)?.let {
                     Spacer(Modifier.height(PjmSpacing.Hair))
                     Text(text = it, style = MaterialTheme.typography.labelSmall, color = scheme.error)

@@ -7,7 +7,6 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
-import com.dhhxfggg.pjm.domain.ai.AiToolCall
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,8 +93,8 @@ class PjmPluginProvider(
             val profile = activeProfile() ?: return@withContext AiResult.Unavailable("尚未启用这个插件的模型服务")
             val args = PjmPluginWireCodec.encodeChatArgs(profile.currentModelName, profile.currentModel?.reasoningEffort, request, toolsJson)
             val sink = AtomicReference<(String) -> Unit>(onDelta)
-            // 流式返回的 toolCalls 可能没带 arguments（插件只在 emit 里发增量分片）：
-            // 这里把分片按 id 拼起来，最终结果缺少 arguments 时用它补齐。
+            // tool_delta（Anthropic 的 input_json_delta）按 id 拼起来：最终结果里的 arguments 可能带着
+            // start 帧的占位 `{}` 前缀或为空，有分片时以流式分片为准（见 fillArguments）。
             val argumentDeltas = java.util.concurrent.ConcurrentHashMap<String, StringBuilder>()
             // 每次调用注册独立的接收者句柄：并发调用互不覆盖，先结束者只撤掉自己的那一个。
             val registration =
@@ -280,14 +279,17 @@ class PjmPluginProvider(
         result: AiResult,
         deltas: Map<String, StringBuilder>,
     ): AiResult {
-        if (result !is AiResult.Success || result.toolCalls.isEmpty() || deltas.isEmpty()) return result
+        if (result !is AiResult.Success || result.toolCalls.isEmpty()) return result
         val filled =
             result.toolCalls.map { call ->
-                if (call.arguments.isBlank()) {
-                    val streamed = deltas[call.id]?.toString()
-                    if (streamed.isNullOrBlank()) call else AiToolCall(call.id, call.name, streamed)
-                } else {
-                    call
+                // 插件的 tool_delta 是 Anthropic 的 input_json_delta：start 帧里的占位 `{}` 不能被拼进
+                // arguments（真实事故里得到 `{}{\"limit\":50}`，所有工具调用在 JSON 解析处失败）。
+                // 有流式分片时以分片为准；没有分片才用最终结果里的 arguments；两者都没有时给合法空对象。
+                val streamed = deltas[call.id]?.toString().orEmpty()
+                when {
+                    streamed.isNotBlank() -> call.copy(arguments = streamed)
+                    call.arguments.isBlank() -> call.copy(arguments = "{}")
+                    else -> call
                 }
             }
         return result.copy(toolCalls = filled)

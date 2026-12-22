@@ -154,7 +154,19 @@ class AiProviderStore
 
         /** 删掉一份档案 */
         suspend fun delete(id: String) {
-            mutate { list -> list.filterNot { it.id == id } }
+            // 整份删除时顺手清掉指向它的「当前使用」指针：
+            // 留着悬空指针会让后续新建的插件档案误以为已经有活动档案（loadActiveId 非空），
+            // 从而不被设为当前，界面也显示不出「使用中」。
+            dataStore.edit { prefs ->
+                val current = decodeProfiles(prefs[KEY_PROFILES])
+                val next = current.filterNot { it.id == id }
+                if (next.isEmpty()) {
+                    prefs.remove(KEY_PROFILES)
+                } else {
+                    prefs[KEY_PROFILES] = AiProviderCodec.encode(next)
+                }
+                if (prefs[KEY_ACTIVE_ID] == id) prefs.remove(KEY_ACTIVE_ID)
+            }
         }
 
         /**
