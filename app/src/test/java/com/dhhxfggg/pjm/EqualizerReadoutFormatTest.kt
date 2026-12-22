@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm
 
+import com.dhhxfggg.pjm.domain.audio.EqualizerSpec
 import com.dhhxfggg.pjm.ui.screen.formatSignedDb
 import com.dhhxfggg.pjm.ui.screen.formatSignedNumber
 import com.dhhxfggg.pjm.ui.screen.parseBandInput
@@ -35,6 +36,21 @@ class EqualizerReadoutFormatTest {
         val rendered = String.format(template, formatSignedNumber(-3.0))
         assertEquals("-3 dBFS", rendered)
         assertEquals("0 dBFS", String.format(template, formatSignedNumber(0.0)))
+    }
+
+    @Test
+    fun mixerBandLabelsStaySingleLineAtEveryBand() {
+        // 混音台每列只有约 1/10 屏宽，UI 缩放到 1.2 时带单位的标签会折行并压住重置按钮。
+        // shortLabel 是不带空格的紧凑写法，必须覆盖全部 10 段。
+        assertEquals(10, EqualizerSpec.BAND_COUNT)
+        (0 until EqualizerSpec.BAND_COUNT).forEach { index ->
+            val short = EqualizerSpec.shortLabel(index)
+            assertEquals("第 $index 段短标签不能为空", false, short.isEmpty())
+            assertEquals("第 $index 段短标签不能含空格（会折行）", false, short.any { it.isWhitespace() })
+            assertEquals("第 $index 段应有完整单位标签供弹窗使用", false, EqualizerSpec.label(index).isEmpty())
+        }
+        assertEquals("31", EqualizerSpec.shortLabel(0))
+        assertEquals("16k", EqualizerSpec.shortLabel(9))
     }
 
     @Test

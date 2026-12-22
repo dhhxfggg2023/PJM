@@ -135,6 +135,7 @@ internal fun EqualizerMixer(
                 Text(
                     text = formatSignedNumber(gain),
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
                     modifier =
                         Modifier
                             .clip(AppShapes.chip)
@@ -148,7 +149,13 @@ internal fun EqualizerMixer(
                     vertical = true,
                     modifier = Modifier.height(PjmSpacing.MixerHeight),
                 )
-                Text(EqualizerSpec.label(index), style = MaterialTheme.typography.labelSmall)
+                // 窄列 + 高 UI 缩放下带单位的标签（如 31 Hz / 16 kHz）会折行甚至压到重置按钮，
+                // 这里用紧凑短标签（31 / 16k）并强制单行；完整单位在精确输入弹窗里仍由 label 提供。
+                Text(
+                    text = EqualizerSpec.shortLabel(index),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
                 PjmIconButton(
                     icon = Lucide.RotateCcw,
                     contentDescription = stringResource(R.string.eq_band_reset),
