@@ -510,9 +510,7 @@ fun SettingsScreen(
                     SettingsPage.Transfer ->
                         TransferSettings()
                     SettingsPage.Audio ->
-                        AudioPlaybackSettings(
-                            onOpenEqualizer = { currentPage = SettingsPage.Equalizer },
-                        )
+                        AudioPlaybackSettings()
                     SettingsPage.Equalizer -> EqualizerPage()
                     SettingsPage.Ai ->
                         AiSettings(

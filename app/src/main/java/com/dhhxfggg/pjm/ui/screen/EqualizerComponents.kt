@@ -116,8 +116,8 @@ internal fun parseBandInput(raw: String): Int? = raw.trim().toIntOrNull()?.takeI
 /**
  * 10 段竖向混音台：一列一个推子，值从下往上增大。
  *
- * 拖动时通过 [onDragActiveChange] 通知外层暂停页面滚动，避免「推子在动、页面也在滚」；
- * 拖动中只改本地预览值，松手才写 AudioSettings，避免一路上百次持久化。
+ * 拖动时每一帧都直接写 AudioSettings（持久化 + 生效），不做「松手才提交」的脏值缓冲：
+ * 用户要的就是边拖边生效，松手只是结束手势，不是「确认」。
  */
 @Composable
 internal fun EqualizerMixer(
@@ -126,16 +126,14 @@ internal fun EqualizerMixer(
     onResetBand: (Int) -> Unit,
     onEditBand: (Int) -> Unit,
 ) {
-    var pending by remember { mutableStateOf<Pair<Int, Double>?>(null) }
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Hair)) {
         gainsDb.forEachIndexed { index, gain ->
-            val draft = pending?.takeIf { it.first == index }?.second ?: gain
             Column(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = formatSignedNumber(draft),
+                    text = formatSignedNumber(gain),
                     style = MaterialTheme.typography.labelSmall,
                     modifier =
                         Modifier
@@ -144,13 +142,9 @@ internal fun EqualizerMixer(
                             .padding(horizontal = PjmSpacing.Hair, vertical = PjmSpacing.Micro),
                 )
                 PjmSlider(
-                    value = draft.toFloat(),
+                    value = gain.toFloat(),
                     valueRange = -12f..12f,
-                    onValueChange = { pending = index to it.toDouble() },
-                    onValueChangeFinished = {
-                        pending?.takeIf { it.first == index }?.let { onCommit(index, it.second) }
-                        pending = null
-                    },
+                    onValueChange = { onCommit(index, it.toDouble()) },
                     vertical = true,
                     modifier = Modifier.height(PjmSpacing.MixerHeight),
                 )

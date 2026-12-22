@@ -1003,6 +1003,8 @@
     <string name="eq_band_hint_stepper">上下推动竖条调节，点读数可输入精确 dB，↺ 重置该段；播放中即时生效。</string>
     <string name="eq_reset">恢复默认</string>
     <string name="eq_adjust">调整</string>
+    <string name="eq_advanced_show">高级设置</string>
+    <string name="eq_advanced_hide">收起高级设置</string>
     <string name="eq_curve_title">频响曲线</string>
     <string name="eq_curve_description">实时频响曲线，横轴为 20 赫兹到 20 千赫兹，纵轴为增益分贝</string>
     <string name="eq_status_on">均衡器已开启 · 正在应用</string>

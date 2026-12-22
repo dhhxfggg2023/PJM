@@ -995,6 +995,8 @@
     <string name="eq_band_hint_stepper">Drag a vertical fader up or down, tap a readout to type an exact dB, or tap ↺ to reset that band. Changes apply instantly during playback.</string>
     <string name="eq_reset">Reset to default</string>
     <string name="eq_adjust">Adjust</string>
+    <string name="eq_advanced_show">Advanced settings</string>
+    <string name="eq_advanced_hide">Hide advanced settings</string>
     <string name="eq_curve_title">Frequency response</string>
     <string name="eq_curve_description">Live frequency response curve, 20 Hz to 20 kHz horizontally, gain in decibels vertically</string>
     <string name="eq_status_on">Equalizer on · applied</string>

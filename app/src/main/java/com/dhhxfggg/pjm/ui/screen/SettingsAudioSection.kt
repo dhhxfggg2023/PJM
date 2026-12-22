@@ -27,168 +27,145 @@ import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import kotlin.math.roundToInt
 
-// 音频播放设置页与它的均衡器页。
-//
-// 设置状态只有一个所有者：AudioSettings.state（StateFlow）。本文件只订阅并转发操作，
-// 不持有任何副本 —— 摘要、曲线、推子、预设列表读到的永远是同一份值。
-// 均衡器挂在每个播放器自己的 AudioProcessor 上，不再依赖系统 session 0。
+// 音频播放设置页：均衡器与音量都在这里，不再拆成独立的均衡器子页。
+// 基础区（开关/曲线/预设/频段/音量）常显；高级区（前级/范围/高级音效/导入导出）
+// 由「高级设置」按钮展开。状态只有一个所有者：AudioSettings.state（StateFlow）。
 // 子组件（步进行、预设菜单、删除确认、名称映射）拆在 Equalizer*.kt。
-// 竖推子不设独立 nestedScroll 消费：拖动开始会暂时禁用整页 verticalScroll，
-// 否则同方向手势会被外层页面抢走（这是旧版竖推子失败的根因）。
+
+/** 命名弹窗的两种用途 */
+private sealed interface NameDialog {
+    data object Save : NameDialog
+
+    data class Rename(
+        val preset: AudioPreset,
+    ) : NameDialog
+}
 
 /**
- * 均衡器页：总开关、实时频响曲线、预设下拉菜单、10 段步进行、前级与自动余量。
- *
- * 所有写入立即生效（播放中同样即时），不需要「保存」按钮；只有命名自定义预设才弹窗。
- * 旁路对比（A/B）只是页面内的临时状态：不改开关、不落盘、离开页面自动解除。
- *
- * 10 段频段改成竖向混音台；前级与高级参数沿用 −/+ 步进，避免横滑条点按即跳值的误触。
+ * 均衡器全部内容（不含外层滚动容器）。
+ * [showAdvanced] 为 true 时连前级/范围/高级音效/导入导出一起显示；
+ * 为 false 时只显示基础调节区。
  */
 @Composable
-internal fun EqualizerPage() {
+private fun EqualizerBody(
+    state: AudioSettings.State,
+    showAdvanced: Boolean,
+    bypassing: Boolean,
+    onBypassChange: (Boolean) -> Unit,
+    onEditBand: (Int) -> Unit,
+    onManagePresets: () -> Unit,
+    onSavePreset: () -> Unit,
+) {
     val context = LocalContext.current
-    val state by AudioSettings.state.collectAsStateWithLifecycle()
-    // 弹窗回调不是组合作用域：先在组合期取好文案，回调里只做纯数据操作
-    val savedTitleTemplate = stringResource(R.string.eq_preset_saved, "%s")
-    val saveFailedTitle = stringResource(R.string.eq_preset_save_failed)
-    val renameFailedTitle = stringResource(R.string.eq_preset_rename_failed)
     val bandResetTitle = stringResource(R.string.eq_band_reset)
-    var nameDialog by remember { mutableStateOf<NameDialog?>(null) }
-    var pendingDelete by remember { mutableStateOf<AudioPreset?>(null) }
     var presetMenuExpanded by remember { mutableStateOf(false) }
-    var presetManagerOpen by remember { mutableStateOf(false) }
-    var bandInputIndex by remember { mutableStateOf<Int?>(null) }
-    var bypassing by remember { mutableStateOf(false) }
     val presetItems =
         equalizerPresetMenuItems(state, AudioPresets.BUILTINS.associate { it.id to stringResource(builtinPresetLabelRes(it.id)) })
     val selectedPreset = AudioPresets.find(state.selectedPresetId, state.customPresets)
     val effectivePreamp = state.effectivePreampDb
 
-    // 离开页面自动解除旁路，避免临时状态残留到其他播放场景。
-    // 高级音效独立于均衡总开关：只要还有任一项可能生效（均衡开启或存在高级音效），旁路对比就可用；
-    // 只有当均衡与所有高级音效都处于中性时，才自动解除旁路。
-    val bypassUsable = state.enabled || state.hasTuning
-    DisposableEffect(Unit) { onDispose { AudioSettings.setBypass(false) } }
-    LaunchedEffect(bypassUsable) {
-        if (!bypassUsable && bypassing) {
-            bypassing = false
-            AudioSettings.setBypass(false)
+    // ---- 总开关 ----
+    SettingsCategory(title = stringResource(R.string.eq_title)) {
+        SettingsSwitch(
+            icon = Lucide.SlidersHorizontal,
+            title = stringResource(R.string.audio_eq_enabled),
+            description = stringResource(R.string.audio_eq_hint),
+            checked = state.enabled,
+            onCheckedChange = { AudioSettings.setEqualizerEnabled(context, it) },
+            accent = PresetLavender,
+        )
+        Text(
+            text = stringResource(R.string.eq_ai_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+        )
+    }
+    // ---- 频响曲线 + 状态 ----
+    SettingsCategory(title = stringResource(R.string.eq_curve_title)) {
+        EqualizerResponseCurve(
+            gainsDb = state.gainsDb,
+            preampDb = effectivePreamp,
+            dimmed = !state.enabled || bypassing,
+            contentDescription = stringResource(R.string.eq_curve_description),
+            modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Small),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text =
+                    when {
+                        bypassing -> stringResource(R.string.eq_status_bypass)
+                        !state.enabled -> stringResource(R.string.eq_status_off)
+                        else -> stringResource(R.string.eq_status_on)
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (bypassing || !state.enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.eq_preamp_readout, formatSignedDb(effectivePreamp)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
-
-    Column(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-    ) {
-        // ---- 总开关 ----
-        SettingsCategory(title = stringResource(R.string.eq_title)) {
-            SettingsSwitch(
-                icon = Lucide.SlidersHorizontal,
-                title = stringResource(R.string.audio_eq_enabled),
-                description = stringResource(R.string.audio_eq_hint),
-                checked = state.enabled,
-                onCheckedChange = { AudioSettings.setEqualizerEnabled(context, it) },
-                accent = PresetLavender,
+    // ---- 预设：下拉切换 + 新建 + 管理 ----
+    SettingsCategory(title = stringResource(R.string.eq_presets_title)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EqualizerPresetMenu(
+                items = presetItems,
+                expanded = presetMenuExpanded,
+                onExpandChange = { presetMenuExpanded = it },
+                onSelect = { AudioSettings.selectPreset(context, it) },
             )
             Text(
-                text = stringResource(R.string.eq_ai_hint),
+                text =
+                    when {
+                        selectedPreset == null -> stringResource(R.string.eq_preset_custom_draft)
+                        selectedPreset.builtin -> stringResource(R.string.eq_preset_builtin_current)
+                        else -> stringResource(R.string.eq_preset_custom_current, selectedPreset.name)
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+                modifier = Modifier.weight(1f).padding(start = PjmSpacing.Small),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            TextActionButton(text = stringResource(R.string.eq_preset_manage), onClick = onManagePresets)
         }
-        // ---- 频响曲线 + 状态 ----
-        SettingsCategory(title = stringResource(R.string.eq_curve_title)) {
-            EqualizerResponseCurve(
-                gainsDb = state.gainsDb,
-                preampDb = effectivePreamp,
-                dimmed = !state.enabled || bypassing,
-                contentDescription = stringResource(R.string.eq_curve_description),
-                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Small),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text =
-                        when {
-                            bypassing -> stringResource(R.string.eq_status_bypass)
-                            !state.enabled -> stringResource(R.string.eq_status_off)
-                            else -> stringResource(R.string.eq_status_on)
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (bypassing || !state.enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = stringResource(R.string.eq_preamp_readout, formatSignedDb(effectivePreamp)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextActionButton(text = stringResource(R.string.eq_preset_save), onClick = onSavePreset)
         }
-        // ---- 预设：下拉菜单（内建 + 自订），省掉一整块芯片墙 ----
-        SettingsCategory(title = stringResource(R.string.eq_presets_title)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                EqualizerPresetMenu(
-                    items = presetItems,
-                    expanded = presetMenuExpanded,
-                    onExpandChange = { presetMenuExpanded = it },
-                    onSelect = { AudioSettings.selectPreset(context, it) },
-                )
-                Text(
-                    text =
-                        when {
-                            selectedPreset == null -> stringResource(R.string.eq_preset_custom_draft)
-                            selectedPreset.builtin -> stringResource(R.string.eq_preset_builtin_current)
-                            else -> stringResource(R.string.eq_preset_custom_current, selectedPreset.name)
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f).padding(start = PjmSpacing.Small),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                TextActionButton(
-                    text = stringResource(R.string.eq_preset_manage),
-                    onClick = { presetManagerOpen = true },
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextActionButton(
-                    text = stringResource(R.string.eq_preset_save),
-                    onClick = { nameDialog = NameDialog.Save },
-                )
-            }
-        }
-        // ---- 10 段步进行 ----
-        SettingsCategory(title = stringResource(R.string.eq_bands_title)) {
-            EqualizerMixer(
-                gainsDb = state.gainsDb,
-                onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
-                onResetBand = { index ->
-                    AudioSettings.setBandGainDb(context, index, 0.0)
-                    AppNoticeBus.info(title = bandResetTitle)
-                },
-                onEditBand = { bandInputIndex = it },
-            )
-            Text(
-                text = stringResource(R.string.eq_band_hint_stepper),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-            )
-        }
+    }
+    // ---- 10 段竖向混音台 ----
+    SettingsCategory(title = stringResource(R.string.eq_bands_title)) {
+        EqualizerMixer(
+            gainsDb = state.gainsDb,
+            onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
+            onResetBand = { index ->
+                AudioSettings.setBandGainDb(context, index, 0.0)
+                AppNoticeBus.info(title = bandResetTitle)
+            },
+            onEditBand = onEditBand,
+        )
+        Text(
+            text = stringResource(R.string.eq_band_hint_stepper),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+        )
+    }
+    if (showAdvanced) {
         // ---- 前级 ----
         SettingsCategory(title = stringResource(R.string.eq_preamp_title)) {
             SettingsSwitch(
@@ -228,19 +205,75 @@ internal fun EqualizerPage() {
             )
             PjmChip(
                 selected = bypassing,
-                enabled = bypassUsable,
-                onClick = {
-                    val next = !bypassing
-                    bypassing = next
-                    AudioSettings.setBypass(next)
-                },
+                enabled = state.enabled || state.hasTuning,
+                onClick = { onBypassChange(!bypassing) },
                 label = stringResource(R.string.eq_bypass),
             )
         }
+    }
+}
+
+/**
+ * 音频播放设置：开关/均衡器主体/音量都在这一个页面。
+ * 高级项默认收起，点「高级设置」才展开；不再有独立的均衡器子页面。
+ */
+@Composable
+internal fun AudioPlaybackSettings() {
+    val context = LocalContext.current
+    val state by AudioSettings.state.collectAsStateWithLifecycle()
+    val savedTitleTemplate = stringResource(R.string.eq_preset_saved, "%s")
+    val saveFailedTitle = stringResource(R.string.eq_preset_save_failed)
+    val renameFailedTitle = stringResource(R.string.eq_preset_rename_failed)
+    var showAdvanced by remember { mutableStateOf(false) }
+    var nameDialog by remember { mutableStateOf<NameDialog?>(null) }
+    var pendingDelete by remember { mutableStateOf<AudioPreset?>(null) }
+    var bandInputIndex by remember { mutableStateOf<Int?>(null) }
+    var presetManagerOpen by remember { mutableStateOf(false) }
+    var bypassing by remember { mutableStateOf(false) }
+    val selectedPreset = AudioPresets.find(state.selectedPresetId, state.customPresets)
+
+    val bypassUsable = state.enabled || state.hasTuning
+    DisposableEffect(Unit) { onDispose { AudioSettings.setBypass(false) } }
+    LaunchedEffect(bypassUsable) {
+        if (!bypassUsable && bypassing) {
+            bypassing = false
+            AudioSettings.setBypass(false)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        SettingsCategory(title = stringResource(R.string.settings_cat_volume)) {
+            AudioStepperRow(
+                label = stringResource(R.string.audio_app_volume),
+                valueText = "${(state.appVolume * 100).roundToInt()}%",
+                onStep = { dir -> AudioSettings.setAppVolume(context, AudioStepSpec.volume(state.appVolume, dir)) },
+                canDecrease = AudioStepSpec.volume(state.appVolume, -1) != state.appVolume,
+                canIncrease = AudioStepSpec.volume(state.appVolume, 1) != state.appVolume,
+            )
+        }
+        EqualizerBody(
+            state = state,
+            showAdvanced = showAdvanced,
+            bypassing = bypassing,
+            onBypassChange = { next ->
+                bypassing = next
+                AudioSettings.setBypass(next)
+            },
+            onEditBand = { bandInputIndex = it },
+            onManagePresets = { presetManagerOpen = true },
+            onSavePreset = { nameDialog = NameDialog.Save },
+        )
+        // ---- 高级设置展开入口 ----
+        TextActionButton(
+            text = stringResource(if (showAdvanced) R.string.eq_advanced_hide else R.string.eq_advanced_show),
+            icon = if (showAdvanced) Lucide.ChevronUp else Lucide.ChevronDown,
+            onClick = { showAdvanced = !showAdvanced },
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
         SettingsBottomSpacer()
     }
 
-    // ---- 弹窗：保存 / 重命名 / 删除确认 ----
+    // ---- 弹窗：保存 / 重命名 / 删除确认 / 预设管理 / 精确输入 ----
     nameDialog?.let { dialog ->
         when (dialog) {
             is NameDialog.Save ->
@@ -306,74 +339,12 @@ internal fun EqualizerPage() {
     }
 }
 
-/** 命名弹窗的两种用途 */
-private sealed interface NameDialog {
-    data object Save : NameDialog
-
-    data class Rename(
-        val preset: AudioPreset,
-    ) : NameDialog
-}
-
 /**
- * 音频播放设置：均衡器摘要、应用内音量。
- * 两者都全局生效（PJM 内所有播放器共享），后台播放同样走这套配置。
- *
- * @param onOpenEqualizer 打开均衡器页（三级页面，返回回到本页）
+ * 均衡器独立页的兼容入口。
+ * 导航路由 SettingsPage.Equalizer 是外部契约，保留此函数避免契约断裂；
+ * 内容已合并进 [AudioPlaybackSettings]，复用同一页面，高级项默认收起。
  */
 @Composable
-internal fun AudioPlaybackSettings(onOpenEqualizer: () -> Unit) {
-    val context = LocalContext.current
-    val state by AudioSettings.state.collectAsStateWithLifecycle()
-    val selected = AudioPresets.find(state.selectedPresetId, state.customPresets)
-    val presetName =
-        when {
-            selected == null -> stringResource(R.string.eq_preset_custom_draft)
-            selected.builtin -> stringResource(builtinPresetLabelRes(selected.id))
-            else -> selected.name
-        }
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        SettingsCategory(title = stringResource(R.string.settings_cat_audio)) {
-            SettingsSwitch(
-                icon = Lucide.SlidersHorizontal,
-                title = stringResource(R.string.audio_eq_enabled),
-                description = stringResource(R.string.audio_eq_hint),
-                checked = state.enabled,
-                onCheckedChange = { AudioSettings.setEqualizerEnabled(context, it) },
-                accent = PresetLavender,
-            )
-            // 摘要：当前预设 + 实际前级 + 调整入口。数据直接来自 AudioSettings.state，
-            // 与均衡器页读同一份值，调完返回不会显示旧值。
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Micro),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.eq_summary_preset, presetName),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.eq_summary_preamp, formatSignedDb(state.effectivePreampDb)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextActionButton(text = stringResource(R.string.eq_adjust), onClick = onOpenEqualizer)
-            }
-        }
-        SettingsCategory(title = stringResource(R.string.settings_cat_volume)) {
-            AudioStepperRow(
-                label = stringResource(R.string.audio_app_volume),
-                valueText = "${(state.appVolume * 100).roundToInt()}%",
-                onStep = { dir -> AudioSettings.setAppVolume(context, AudioStepSpec.volume(state.appVolume, dir)) },
-                canDecrease = AudioStepSpec.volume(state.appVolume, -1) != state.appVolume,
-                canIncrease = AudioStepSpec.volume(state.appVolume, 1) != state.appVolume,
-            )
-        }
-        SettingsBottomSpacer()
-    }
+internal fun EqualizerPage() {
+    AudioPlaybackSettings()
 }
