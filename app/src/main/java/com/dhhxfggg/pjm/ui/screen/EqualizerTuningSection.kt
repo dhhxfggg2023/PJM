@@ -29,6 +29,8 @@ import com.dhhxfggg.pjm.domain.audio.AudioEqExport
 import com.dhhxfggg.pjm.domain.audio.AudioEqPackageIo
 import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
 import com.dhhxfggg.pjm.domain.audio.AudioTuningSpec
+import com.dhhxfggg.pjm.domain.audio.SystemScopeStatus
+import com.dhhxfggg.pjm.domain.audio.systemScopeStatus
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.ShareUtils
@@ -101,7 +103,8 @@ internal fun EqualizerTuningSection(
         )
         TuningSliderRow(
             label = stringResource(R.string.eq_limiter_threshold_label),
-            valueText = stringResource(R.string.eq_limiter_threshold_value, formatSignedDb(state.limiterThresholdDb)),
+            // 文案自带 dBFS 单位，这里只传带符号数字，避免出现「-3 dB dBFS」
+            valueText = stringResource(R.string.eq_limiter_threshold_value, formatSignedNumber(state.limiterThresholdDb)),
             value = state.limiterThresholdDb.toFloat(),
             range = AudioTuningSpec.LIMITER_THRESHOLD_MIN_DB.toFloat()..AudioTuningSpec.LIMITER_THRESHOLD_MAX_DB.toFloat(),
             onChange = { AudioSettings.setLimiterThreshold(context, it.toDouble()) },
@@ -315,10 +318,21 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
  * 系统挂载失败时提示会自动退回；旁路对比期间临时释放系统效果，结束恢复。
  */
 @Composable
-internal fun EqualizerScopeSection(state: AudioSettings.State) {
+internal fun EqualizerScopeSection(
+    state: AudioSettings.State,
+    bypassing: Boolean = false,
+) {
     val context = LocalContext.current
     // state 来自 StateFlow 收集：任何设置变更都会触发重组，这里直接读取最新的挂载结果
     val attached = AudioEqRuntime.globalActive
+    val status =
+        systemScopeStatus(
+            scope = state.scope,
+            attached = attached,
+            eqEnabled = state.enabled,
+            bassGainDb = state.bassBoostDb,
+            bypassing = bypassing,
+        )
     SettingsCategory(title = stringResource(R.string.eq_scope_title)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
@@ -353,12 +367,13 @@ internal fun EqualizerScopeSection(state: AudioSettings.State) {
             Text(
                 text =
                     when {
-                        attached -> stringResource(R.string.eq_scope_system_on)
-                        state.enabled -> stringResource(R.string.eq_scope_system_off)
+                        status == SystemScopeStatus.ATTACHED -> stringResource(R.string.eq_scope_system_on)
+                        status == SystemScopeStatus.PAUSED_BY_BYPASS -> stringResource(R.string.eq_scope_system_paused_by_bypass)
+                        status == SystemScopeStatus.UNSUPPORTED -> stringResource(R.string.eq_scope_system_off)
                         else -> stringResource(R.string.eq_scope_idle_note)
                     },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (attached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (status == SystemScopeStatus.ATTACHED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
             )
         }

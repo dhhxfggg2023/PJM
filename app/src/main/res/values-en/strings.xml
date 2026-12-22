@@ -1071,6 +1071,7 @@
     <string name="eq_scope_all_apps_desc">Also attaches the curve and bass tuning to the system media output for other apps; the limiter and balance stay in-app only.</string>
     <string name="eq_scope_system_on">System-wide effect chain attached</string>
     <string name="eq_scope_system_off">This device does not support the system effect; in-app processing remains active</string>
+    <string name="eq_scope_system_paused_by_bypass">Bypass compare: system-wide effects paused; they resume automatically when compare ends</string>
     <string name="eq_scope_fallback_note">System-wide mode relies on vendor AudioEffect and is limited by hardware bands; switching does not interrupt PJM playback.</string>
     <string name="eq_scope_idle_note">The equalizer master switch is off, so the system chain is not attached; turn it on to attach.</string>
     <string name="eq_export_title">Import &amp; export</string>

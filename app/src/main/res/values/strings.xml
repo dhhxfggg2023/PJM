@@ -1079,6 +1079,7 @@
     <string name="eq_scope_all_apps_desc">额外把均衡与低音调谐挂到系统媒体输出，覆盖其他应用；限幅器与声道平衡仍只在 PJM 内生效。</string>
     <string name="eq_scope_system_on">系统全局音效已挂载</string>
     <string name="eq_scope_system_off">当前设备不支持系统音效，已自动只保留 PJM 内处理</string>
+    <string name="eq_scope_system_paused_by_bypass">旁路对比中：系统全局音效已暂停，结束对比后自动恢复</string>
     <string name="eq_scope_fallback_note">系统全局依赖厂商 AudioEffect，实际响应受硬件频段限制；切换后正在播放的 PJM 音频不会中断。</string>
     <string name="eq_scope_idle_note">均衡器总开关当前关闭，系统全局链暂未挂载；开启后自动挂载。</string>
     <string name="eq_export_title">导入与导出</string>

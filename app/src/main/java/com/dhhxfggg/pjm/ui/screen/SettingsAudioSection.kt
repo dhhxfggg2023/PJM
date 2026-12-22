@@ -205,7 +205,7 @@ internal fun EqualizerPage() {
                 modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
             )
         }
-        EqualizerScopeSection(state = state)
+        EqualizerScopeSection(state = state, bypassing = bypassing)
         EqualizerTuningSection(state = state, bypassing = bypassing)
         EqualizerPresetTransferSection(state = state)
         // ---- 底部动作：恢复默认 / A/B 旁路 ----

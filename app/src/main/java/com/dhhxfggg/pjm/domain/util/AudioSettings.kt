@@ -11,6 +11,7 @@ import com.dhhxfggg.pjm.domain.audio.AudioPresets
 import com.dhhxfggg.pjm.domain.audio.AudioSystemFx
 import com.dhhxfggg.pjm.domain.audio.AudioTuningSpec
 import com.dhhxfggg.pjm.domain.audio.EqualizerSpec
+import com.dhhxfggg.pjm.domain.audio.systemChainWanted
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -386,8 +387,10 @@ object AudioSettings {
             return
         }
         // 均衡与低音各自独立：均衡关但低音调谐仍开时，系统链仍需挂载低音增强（只禁用均衡段）
-        val eqWanted = state.enabled && !bypassed
-        val bassWanted = state.bassBoostDb > 0.0 && !bypassed
+        // 「是否需要系统链」的判定与界面状态文案共用 systemChainWanted，避免两处口径漂移
+        val wanted = systemChainWanted(state.enabled, state.bassBoostDb, bypassed)
+        val eqWanted = wanted && state.enabled
+        val bassWanted = wanted && state.bassBoostDb > 0.0
         if (!eqWanted && !bassWanted) {
             AudioSystemFx.release()
             AudioEqRuntime.globalActive = false

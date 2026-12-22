@@ -72,11 +72,14 @@ internal fun BandSlider(
     }
 }
 
-/** 带符号的 dB 读数：+3 dB / 0 dB / -5 dB */
-internal fun formatSignedDb(db: Double): String {
+/** 带符号的整数值（不含单位）：+3 / 0 / -5。用来嵌入自带单位的文案（如 dBFS）。 */
+internal fun formatSignedNumber(db: Double): String {
     val rounded = db.roundToInt()
-    return if (rounded > 0) "+$rounded dB" else "$rounded dB"
+    return if (rounded > 0) "+$rounded" else "$rounded"
 }
+
+/** 带符号的 dB 读数：+3 dB / 0 dB / -5 dB */
+internal fun formatSignedDb(db: Double): String = "${formatSignedNumber(db)} dB"
 
 /**
  * 自订预设行：点击套用；右侧铅笔重命名、垃圾桶删除（需二次确认）。
