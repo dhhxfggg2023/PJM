@@ -178,7 +178,7 @@ class AiProvidersViewModel
             profile: AiProviderProfile,
             applyToStore: Boolean,
         ) {
-            _state.update { it.copy(detectingFor = profile.id, detectFailure = null) }
+            _state.update { it.copy(detectingFor = profile.id, detectFailure = null, detectFailureFor = profile.id) }
             if (profile.isPluginProfile) {
                 val outcome = pluginManager.refreshModels(profile.id)
                 _state.update {

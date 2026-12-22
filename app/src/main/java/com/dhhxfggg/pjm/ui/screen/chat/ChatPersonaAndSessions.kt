@@ -426,7 +426,7 @@ internal fun SessionRow(
                 maxLines = 1,
             )
             Text(
-                text = formatSessionTime(updatedAt),
+                text = formatSessionTime(updatedAt, todayLabel = stringResource(R.string.chat_time_today), yesterdayLabel = stringResource(R.string.chat_time_yesterday)),
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
             )
@@ -443,9 +443,14 @@ internal fun SessionRow(
  * 会话时间：今天只给时刻，更早给日期。
  *
  * 不引 `java.time` 的格式化器：这里只需要「今天 / 昨天 / 月-日」三档，
- * 手写比拖一个 Formatter 进来更省，也不会因为系统语言变化出现半中半英。
+ * 手写比拖一个 Formatter 进来更省；今天/昨天两档的文案由调用方传入 stringResource，
+ * 英文界面下不会再出现写死的中文。默认参数只用于纯逻辑调用与测试。
  */
-internal fun formatSessionTime(millis: Long): String {
+internal fun formatSessionTime(
+    millis: Long,
+    todayLabel: String = "今天",
+    yesterdayLabel: String = "昨天",
+): String {
     if (millis <= 0L) return ""
     val now = java.util.Calendar.getInstance()
     val then =
@@ -455,9 +460,9 @@ internal fun formatSessionTime(millis: Long): String {
     val hour = then.get(java.util.Calendar.HOUR_OF_DAY)
     val minute = then.get(java.util.Calendar.MINUTE)
     val hhmm = "%02d:%02d".format(hour, minute)
-    if (isSameDay(now, then)) return "今天 $hhmm"
+    if (isSameDay(now, then)) return "$todayLabel $hhmm"
     now.add(java.util.Calendar.DAY_OF_YEAR, -1)
-    if (isSameDay(now, then)) return "昨天 $hhmm"
+    if (isSameDay(now, then)) return "$yesterdayLabel $hhmm"
     return "%d-%02d-%02d".format(
         then.get(java.util.Calendar.YEAR),
         then.get(java.util.Calendar.MONTH) + 1,

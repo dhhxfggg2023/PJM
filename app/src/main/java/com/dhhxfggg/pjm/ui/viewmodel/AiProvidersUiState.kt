@@ -16,8 +16,9 @@ data class AiProvidersUiState(
     val hasKeyOf: Map<String, Boolean> = emptyMap(),
     /** 正在识别模型的档案 id */
     val detectingFor: String? = null,
-    /** 最近一次识别的失败原因；null = 成功或还没识别过 */
+    /** 最近一次识别的失败原因与对应档案；别的档案不应显示这次失败 */
     val detectFailure: ModelFetchResult? = null,
+    val detectFailureFor: String? = null,
     /** 正在自检的档案 id */
     val testingId: String? = null,
     /** 自检结果 */

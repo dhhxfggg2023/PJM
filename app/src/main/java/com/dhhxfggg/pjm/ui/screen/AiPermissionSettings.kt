@@ -58,6 +58,9 @@ internal fun AiPermissionSettings(
     var showToolCatalog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     val resetDoneMsg = stringResource(R.string.ai_perm_reset_done)
+    // 标签必须走字符串资源：此前写死为中文常量，英文界面下这里仍显示「每次询问/拒绝」。
+    val askLabel = stringResource(R.string.ai_perm_label_ask)
+    val denyLabel = stringResource(R.string.ai_perm_label_deny)
 
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Text(
@@ -93,7 +96,7 @@ internal fun AiPermissionSettings(
                 description = stringResource(R.string.ai_perm_delete_desc),
                 access = state.policy.delete,
                 // 删除不给「允许」：不可逆的操作永远逐次确认
-                options = listOf(ASK_LABEL, DENY_LABEL),
+                options = listOf(askLabel, denyLabel),
                 onSelect = { access -> viewModel.setAccess(PermissionScope.Delete, access) },
                 dangerLast = true,
             )
@@ -183,10 +186,19 @@ private fun PermissionRow(
     description: String,
     access: AgentPolicy.Access,
     onSelect: (AgentPolicy.Access) -> Unit,
-    options: List<String> = listOf(ALLOW_LABEL, ASK_LABEL, DENY_LABEL),
+    options: List<String> = emptyList(),
     dangerLast: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 调用方未指定时用本地化的三档标签；删除档只传两项。
+    val labels =
+        options.ifEmpty {
+            listOf(
+                stringResource(R.string.ai_perm_label_allow),
+                stringResource(R.string.ai_perm_label_ask),
+                stringResource(R.string.ai_perm_label_deny),
+            )
+        }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -220,17 +232,17 @@ private fun PermissionRow(
         val index =
             when {
                 // 删除那一档只有两项：允许/询问/拒绝里它在 options 里是「每次询问 / 拒绝」
-                options.size == 2 -> if (access == AgentPolicy.Access.Deny) 1 else 0
+                labels.size == 2 -> if (access == AgentPolicy.Access.Deny) 1 else 0
                 access == AgentPolicy.Access.Allow -> 0
                 access == AgentPolicy.Access.Ask -> 1
                 else -> 2
             }
         PjmSegmented(
-            options = options,
+            options = labels,
             selectedIndex = index,
             // 删除那一档不让选「允许」：这里把它映射回两个合法值
             onSelect = { picked ->
-                if (options.size == 2) {
+                if (labels.size == 2) {
                     onSelect(if (picked == 1) AgentPolicy.Access.Deny else AgentPolicy.Access.Ask)
                 } else {
                     onSelect(
@@ -242,13 +254,8 @@ private fun PermissionRow(
                     )
                 }
             },
-            dangerIndex = if (dangerLast) options.lastIndex else null,
+            dangerIndex = if (dangerLast) labels.lastIndex else null,
             modifier = Modifier.padding(top = PjmSpacing.Compact),
         )
     }
 }
-
-/** 三档的文案：与授权页、提议卡共用同一套说法，避免两处各叫一个名字 */
-private val ALLOW_LABEL = "允许"
-private val ASK_LABEL = "每次询问"
-private val DENY_LABEL = "拒绝"

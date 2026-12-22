@@ -317,11 +317,11 @@
     <string name="chat_open_link_prompt">AI 回复里包含以下链接，确认要用浏览器打开吗？</string>
     <string name="chat_cannot_open_link">没有能打开这个链接的应用</string>
     <string name="chat_send">发送</string>
-    <string name="chat_not_configured_title">尚未配置 AI 服务</string>
-    <string name="chat_not_configured_desc">在设置里填入服务地址与模型名，就可以开始对话。</string>
+    <string name="chat_not_configured_title">还没有可用的模型服务</string>
+    <string name="chat_not_configured_desc">去「模型服务」添加一项服务（内置服务商填地址、模型和 Key，插件服务登录账号即可），就能开始对话。</string>
     <string name="chat_go_settings">去设置</string>
     <string name="chat_tool_result">工具 %1$s 的结果</string>
-    <string name="chat_unavailable_title">AI 服务不可用</string>
+    <string name="chat_unavailable_title">模型服务暂时不可用</string>
     <string name="chat_stop">停止生成</string>
     <string name="chat_error_expand">展开全部</string>
     <string name="chat_error_collapse">收起</string>
@@ -339,7 +339,7 @@
 
     <!-- AI 设置 -->
     <string name="settings_title_ai">AI 助手</string>
-    <string name="settings_desc_ai_not_configured">未配置服务地址与模型名</string>
+    <string name="settings_desc_ai_not_configured">还没配置模型服务</string>
     <string name="settings_desc_ai_configured">%1$s</string>
     <string name="settings_title_ai_memory">记忆与知识</string>
     <string name="settings_title_ai_embedding">向量服务</string>
@@ -414,6 +414,9 @@
     <string name="ai_perm_modify_desc">改文件名、改设置（主题、壁纸、缩放）、写入内容。允许时直接改；每次询问时改之前会弹卡；拒绝时它动不了任何设置。</string>
     <string name="ai_perm_delete_title">删除文件</string>
     <string name="ai_perm_delete_desc">从资源柜里删掉文件，删了找不回来。所以这一档没有「允许」：要删就逐次问你，或者彻底拒绝。</string>
+    <string name="ai_perm_label_allow">允许</string>
+    <string name="ai_perm_label_ask">每次询问</string>
+    <string name="ai_perm_label_deny">拒绝</string>
     <string name="ai_perm_search_title">联网</string>
     <string name="ai_tool_catalog">工具清单</string>
     <string name="ai_tool_catalog_desc">共 %1$d 个能力 · 每个都能单独停用</string>
@@ -495,7 +498,7 @@
     <string name="ai_digest_count">已为 %1$d 个会话生成摘要</string>
     <string name="ai_digest_pick_title">选择摘要模型</string>
     <string name="ai_digest_pick_desc">摘要只需要复述与归纳，选一个便宜、稳的模型就够；用它不会影响聊天用的模型。</string>
-    <string name="ai_digest_pick_empty">还没有可用的模型 —— 先去「模型服务」里配好地址、模型和 Key。</string>
+    <string name="ai_digest_pick_empty">还没有可用的模型 —— 先去「模型服务」里配置一项服务（内置服务商填地址、模型和 Key，插件服务登录账号即可）。</string>
     <string name="ai_mood_title">心情识别</string>
     <string name="ai_mood_desc">每条消息发送前，用你选的模型判断一次用户语气，让回答更贴合。默认关；判断不出来就不标。</string>
     <string name="ai_mood_enable">自动识别心情</string>
@@ -505,7 +508,7 @@
     <string name="ai_mood_model_unset">还没选模型 · 选好之后才会判断</string>
     <string name="ai_mood_pick_title">选择心情判断模型</string>
     <string name="ai_mood_pick_desc">只需要判断语气，选便宜、稳的模型即可；不影响聊天模型。</string>
-    <string name="ai_mood_pick_empty">还没有可用的模型 —— 先去「模型服务」里配好地址、模型和 Key。</string>
+    <string name="ai_mood_pick_empty">还没有可用的模型 —— 先去「模型服务」里配置一项服务（内置服务商填地址、模型和 Key，插件服务登录账号即可）。</string>
     <string name="ai_mood_privacy">判断时会把最近几条用户发言发给你选的服务；助手的回答不会发。判断只留在本机内存，45 分钟后失效。</string>
     <string name="ai_search_group">联网搜索</string>
     <string name="ai_search_desc">开启后 AI 可以自己上网查资料、读网页正文。DeepSeek 官方搜索与对话服务共用一个 Key，不用另填；Tavily 是另一个平台，需要单独填写。</string>
@@ -624,7 +627,7 @@
     <string name="ai_memory_consolidate_model_unset">还没选模型 · 选好之后才会整理</string>
     <string name="ai_memory_consolidate_pick_title">选择整理模型</string>
     <string name="ai_memory_consolidate_pick_desc">整理只需要归纳，选便宜、稳的模型即可；不影响聊天用的模型。</string>
-    <string name="ai_memory_consolidate_pick_empty">还没有可用的模型 —— 先去「模型服务」里配好地址、模型和 Key。</string>
+    <string name="ai_memory_consolidate_pick_empty">还没有可用的模型 —— 先去「模型服务」里配置一项服务（内置服务商填地址、模型和 Key，插件服务登录账号即可）。</string>
     <string name="ai_memory_candidate_title">待确认的记忆</string>
     <string name="ai_memory_candidate_desc">%1$d 条 · 从最近的对话里整理，采纳后才会写入</string>
     <string name="ai_memory_candidate_fact">事实</string>
@@ -712,6 +715,8 @@
     <string name="chat_delete_confirm_title">删除这段对话？</string>
     <string name="chat_delete_confirm_desc">「%1$s」的聊天记录会永久删除，无法恢复。</string>
     <string name="chat_delete_confirm_action">删除</string>
+    <string name="chat_time_today">今天</string>
+    <string name="chat_time_yesterday">昨天</string>
     <string name="ai_action_sessions">历史会话</string>
     <string name="ai_action_copy">复制这条回答</string>
     <string name="ai_action_regenerate">重新生成</string>
@@ -1235,8 +1240,8 @@
     <string name="ai_providers_in_use">使用中</string>
     <string name="ai_providers_set_active">设为当前</string>
     <string name="ai_providers_enable">启用</string>
-    <string name="ai_providers_empty_title">还没有配置 AI 服务</string>
-    <string name="ai_providers_empty_desc">从预设里选一个服务，填上 API Key 就能开始对话。</string>
+    <string name="ai_providers_empty_title">还没有配置模型服务</string>
+    <string name="ai_providers_empty_desc">从预设里选一项服务，填好地址、模型和 API Key；也可以从「插件」页导入模型服务插件，按插件提示登录账号。</string>
     <string name="ai_providers_pick_preset">选择服务</string>
     <string name="ai_providers_label_name">显示名称</string>
     <string name="ai_providers_no_model">未设置模型名</string>
@@ -1244,12 +1249,15 @@
     <string name="ai_providers_no_key">未填写 API Key</string>
     <string name="ai_providers_no_key_needed">本机模型，无需 API Key</string>
     <string name="ai_providers_fetch_models">拉取模型列表</string>
+    <string name="ai_providers_plugin_detect_failed">插件还没有返回模型列表</string>
+    <string name="ai_providers_plugin_detect_failed_hint">插件没能提供模型列表：请确认插件已启用、账号已登录，再点「重新识别」；也可以直接手动输入模型名。</string>
+    <string name="ai_providers_plugin_detect_failed_detail">插件返回：%1$s。确认插件已启用、账号已登录后重试；也可以直接手动输入模型名。</string>
     <string name="ai_providers_models_failed_hint">拉取失败：服务可能不支持 /models 接口，或地址/Key 不对。可以直接手动输入模型名。</string>
     <string name="ai_providers_add_model_manual">手动输入模型名</string>
     <string name="ai_providers_add_model_manual_desc">模型名就是请求里 model 字段的值（服务端文档里写的那份名字）。识别不到列表时用它，填完会自动设为当前模型。</string>
     <string name="ai_providers_label_model_id">模型名</string>
     <!-- 识别失败的分档提示：每一条都告诉用户下一步该做什么，而不是「失败了」 -->
-    <string name="ai_providers_detect_unauthorized">服务返回 %1$d：Key 无效或还没保存。填好 Key 再点「拉取模型列表」。</string>
+    <string name="ai_providers_detect_unauthorized">服务返回 %1$d：API Key 无效或还没保存。填好 Key 后点「拉取模型列表」；插件服务则在「插件账号」区重新登录。</string>
     <string name="ai_providers_detect_not_found">服务返回 404：地址可能少了 /v1，或这个服务没有 /models 接口。</string>
     <string name="ai_providers_detect_http_error">服务返回 %1$d。地址与 Key 看着没问题，是服务端在报错。</string>
     <string name="ai_providers_detect_unreachable">连不上这个地址：确认服务已启动、地址填对（本机服务要在同一台设备上）。</string>
@@ -1258,6 +1266,7 @@
     <string name="ai_providers_delete_title">删除服务</string>
     <string name="ai_providers_delete_confirm">删除</string>
     <string name="ai_providers_delete_desc">将删除「%1$s」及其保存的 API Key。此操作不可撤销。</string>
+    <string name="ai_providers_delete_desc_plugin">将从「模型服务」中移除插件档案「%1$s」，由它提供的服务入口随之消失；插件本身和已登录的插件账号仍保留，之后可以在「插件」页重新添加。</string>
     <string name="ai_providers_manage">管理模型服务</string>
     <string name="ai_providers_manage_desc">添加、切换或删除已配置的服务</string>
     <string name="ai_providers_get_key">去服务商网站获取 API Key</string>

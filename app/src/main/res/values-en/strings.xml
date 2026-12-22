@@ -293,11 +293,11 @@
     <string name="chat_open_link_prompt">The reply contains this link. Open it in a browser?</string>
     <string name="chat_cannot_open_link">No app can open this link</string>
     <string name="chat_send">Send</string>
-    <string name="chat_not_configured_title">AI service not configured</string>
-    <string name="chat_not_configured_desc">Add the service URL and model name in Settings to start chatting.</string>
+    <string name="chat_not_configured_title">No model service available yet</string>
+    <string name="chat_not_configured_desc">Add a service under Model services — for a built-in provider enter its URL, model and key; for a plugin service just sign in — and you can start chatting.</string>
     <string name="chat_go_settings">Open Settings</string>
     <string name="chat_tool_result">Result from tool %1$s</string>
-    <string name="chat_unavailable_title">AI service unavailable</string>
+    <string name="chat_unavailable_title">Model service unavailable</string>
     <string name="chat_stop">Stop generating</string>
     <string name="chat_error_expand">Show full error</string>
     <string name="chat_error_collapse">Collapse</string>
@@ -315,7 +315,7 @@
 
     <!-- AI settings -->
     <string name="settings_title_ai">AI assistant</string>
-    <string name="settings_desc_ai_not_configured">Service URL and model name not set</string>
+    <string name="settings_desc_ai_not_configured">No model service configured yet</string>
     <string name="settings_desc_ai_configured">%1$s</string>
     <string name="settings_title_ai_memory">Memory &amp; knowledge</string>
     <string name="settings_title_ai_embedding">Embedding service</string>
@@ -390,6 +390,9 @@
     <string name="ai_perm_modify_desc">Rename entries, change settings (theme, wallpaper, scaling), write content. Allow changes directly; Ask shows a card first; Deny leaves every setting untouched.</string>
     <string name="ai_perm_delete_title">Delete files</string>
     <string name="ai_perm_delete_desc">Removes files from the vault with no undo. There is deliberately no Allow here: deletions ask you every single time, or are refused outright.</string>
+    <string name="ai_perm_label_allow">Allow</string>
+    <string name="ai_perm_label_ask">Ask each time</string>
+    <string name="ai_perm_label_deny">Deny</string>
     <string name="ai_perm_search_title">Go online</string>
     <string name="ai_tool_catalog">Tool catalog</string>
     <string name="ai_tool_catalog_desc">%1$d tools · each can be turned off on its own</string>
@@ -470,7 +473,7 @@
     <string name="ai_digest_count">Digests kept for %1$d chats</string>
     <string name="ai_digest_pick_title">Choose a digest model</string>
     <string name="ai_digest_pick_desc">Digesting only needs retelling and summarizing, so a cheap, steady model is enough. It does not change the model used for chatting.</string>
-    <string name="ai_digest_pick_empty">No usable model yet — set up an address, model and key under Model services first.</string>
+    <string name="ai_digest_pick_empty">No usable model yet — configure a service under Model services first (enter the URL, model and key for a built-in provider, or just sign in for a plugin service).</string>
     <string name="ai_mood_title">Mood detection</string>
     <string name="ai_mood_desc">Before each message, the model you pick reads the user’s tone so replies fit better. Off by default; if it cannot tell, nothing is marked.</string>
     <string name="ai_mood_enable">Detect mood automatically</string>
@@ -480,7 +483,7 @@
     <string name="ai_mood_model_unset">No model yet · detection starts after you pick one</string>
     <string name="ai_mood_pick_title">Choose a mood-detection model</string>
     <string name="ai_mood_pick_desc">It only classifies tone; a cheap, stable model is enough. It does not affect the chat model.</string>
-    <string name="ai_mood_pick_empty">No usable model yet — set up an address, model and key under Model services first.</string>
+    <string name="ai_mood_pick_empty">No usable model yet — configure a service under Model services first (enter the URL, model and key for a built-in provider, or just sign in for a plugin service).</string>
     <string name="ai_mood_privacy">Detection sends your recent user messages to the selected service; assistant replies are not sent. The result stays in memory only and expires after 45 minutes.</string>
     <string name="ai_search_group">Web search</string>
     <string name="ai_search_desc">When on, the AI can search the web and read page text itself. DeepSeek search reuses the chat service key, so no separate key is needed; Tavily is a different platform and needs its own key.</string>
@@ -599,7 +602,7 @@
     <string name="ai_memory_consolidate_model_unset">No model yet · pick one before it runs</string>
     <string name="ai_memory_consolidate_pick_title">Choose a model for organizing</string>
     <string name="ai_memory_consolidate_pick_desc">Organizing only needs summarization; a cheap, stable model is enough. It does not affect the chat model.</string>
-    <string name="ai_memory_consolidate_pick_empty">No models available — configure a base URL in Model services and add a model first.</string>
+    <string name="ai_memory_consolidate_pick_empty">No usable model yet — configure a service under Model services first (enter the URL, model and key for a built-in provider, or just sign in for a plugin service).</string>
     <string name="ai_memory_candidate_title">Memories to review</string>
     <string name="ai_memory_candidate_desc">%1$d items · extracted from recent chats; only saved after you accept</string>
     <string name="ai_memory_candidate_fact">Fact</string>
@@ -687,6 +690,8 @@
     <string name="chat_delete_confirm_title">Delete this conversation?</string>
     <string name="chat_delete_confirm_desc">The chat history for "%1$s" will be permanently deleted and cannot be recovered.</string>
     <string name="chat_delete_confirm_action">Delete</string>
+    <string name="chat_time_today">Today</string>
+    <string name="chat_time_yesterday">Yesterday</string>
     <string name="ai_action_sessions">Past conversations</string>
     <string name="ai_action_copy">Copy this answer</string>
     <string name="ai_action_regenerate">Regenerate</string>
@@ -1226,8 +1231,8 @@
     <string name="ai_providers_in_use">In use</string>
     <string name="ai_providers_set_active">Set as current</string>
     <string name="ai_providers_enable">Enable</string>
-    <string name="ai_providers_empty_title">No AI service configured</string>
-    <string name="ai_providers_empty_desc">Pick a service from the presets and enter your API key to start chatting.</string>
+    <string name="ai_providers_empty_title">No model service configured yet</string>
+    <string name="ai_providers_empty_desc">Pick a service from the presets and fill in its URL, model and API key; or import a model service plugin on the Plugins page and sign in as it prompts.</string>
     <string name="ai_providers_pick_preset">Choose a service</string>
     <string name="ai_providers_label_name">Display name</string>
     <string name="ai_providers_no_model">No model set</string>
@@ -1235,11 +1240,14 @@
     <string name="ai_providers_no_key">No API key</string>
     <string name="ai_providers_no_key_needed">Local model, no API key needed</string>
     <string name="ai_providers_fetch_models">Fetch model list</string>
+    <string name="ai_providers_plugin_detect_failed">The plugin has not returned a model list yet</string>
+    <string name="ai_providers_plugin_detect_failed_hint">The plugin did not provide a model list: check that the plugin is enabled and its account is signed in, then tap “Detect again”; you can also enter a model name manually.</string>
+    <string name="ai_providers_plugin_detect_failed_detail">Plugin replied: %1$s. Check that the plugin is enabled and its account is signed in, then try again; you can also enter a model name manually.</string>
     <string name="ai_providers_models_failed_hint">Fetch failed: the service may not support /models, or the URL/key is wrong. You can type the model name directly.</string>
     <string name="ai_providers_add_model_manual">Enter a model name</string>
     <string name="ai_providers_add_model_manual_desc">The model name is exactly the value sent in the model field (as written in the service docs). Use this when the list cannot be fetched; saving it also makes it the current model.</string>
     <string name="ai_providers_label_model_id">Model name</string>
-    <string name="ai_providers_detect_unauthorized">Server returned %1$d: the key is invalid or not saved yet. Fill in the key and fetch again.</string>
+    <string name="ai_providers_detect_unauthorized">Server returned %1$d: the API key is invalid or not saved yet. Fix the key and tap “Fetch model list”; for a plugin service, sign in again under Plugin accounts.</string>
     <string name="ai_providers_detect_not_found">Server returned 404: the URL may be missing /v1, or this service has no /models endpoint.</string>
     <string name="ai_providers_detect_http_error">Server returned %1$d. URL and key look fine — the service itself is reporting an error.</string>
     <string name="ai_providers_detect_unreachable">Cannot reach this URL: check that the service is running and the address is right (a local service must run on this device).</string>
@@ -1248,6 +1256,7 @@
     <string name="ai_providers_delete_title">Delete service</string>
     <string name="ai_providers_delete_confirm">Delete</string>
     <string name="ai_providers_delete_desc">“%1$s” and its saved API key will be deleted. This cannot be undone.</string>
+    <string name="ai_providers_delete_desc_plugin">This removes the plugin profile “%1$s” from Model services, so the service entry it provides disappears. The plugin itself and its signed-in accounts stay; you can add it again from the Plugins page later.</string>
     <string name="ai_providers_manage">Manage model services</string>
     <string name="ai_providers_manage_desc">Add, switch between, or remove configured services</string>
     <string name="ai_providers_get_key">Get an API key from the provider</string>
@@ -1264,7 +1273,7 @@
     <string name="ai_providers_retry_detect">Detect again</string>
     <string name="ai_providers_reasoning">Reasoning effort</string>
     <string name="ai_providers_reasoning_off">Not specified</string>
-    <string name="ai_providers_reasoning_undeclared">This service does not declare its supported levels, so the generic list is shown. An unsupported level may be rejected — try another one, or pick "Unspecified".</string>
+    <string name="ai_providers_reasoning_undeclared">This service does not declare its supported levels, so the generic list is shown. An unsupported level may be rejected — try another one, or pick “Not specified”.</string>
     <string name="ai_providers_reasoning_hint">Leave it as “Not specified” to use the server default. Supported levels vary by model; picking an unsupported level makes the call fail.</string>
     <string name="ai_reasoning_none">None</string>
     <string name="ai_reasoning_low">Low</string>

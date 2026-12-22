@@ -121,7 +121,8 @@ internal fun AiProvidersScreen(
             isActive = detail.id == state.activeId,
             hasKey = state.hasKeyOf[detail.id] == true,
             isDetecting = state.detectingFor == detail.id,
-            detectFailure = state.detectFailure,
+            // 失败提示只属于触发它的那份档案：别的档案不该显示上一次的失败。
+            detectFailure = state.detectFailure.takeIf { state.detectFailureFor == detail.id },
             isTesting = state.testingId == detail.id,
             onRename = { viewModel.rename(detail.id, it) },
             onChangeBaseUrl = { viewModel.changeBaseUrl(detail.id, it) },

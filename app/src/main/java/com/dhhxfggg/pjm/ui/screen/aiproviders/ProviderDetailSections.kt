@@ -240,7 +240,13 @@ internal fun ProviderDetailPage(
             },
         ) {
             Text(
-                text = stringResource(R.string.ai_providers_delete_desc, profile.displayName),
+                // 插件档案没有 API Key：删除时说明真正受影响的东西（由插件提供的入口会消失，插件本身仍在）。
+                text =
+                    if (profile.isPluginProfile) {
+                        stringResource(R.string.ai_providers_delete_desc_plugin, profile.displayName)
+                    } else {
+                        stringResource(R.string.ai_providers_delete_desc, profile.displayName)
+                    },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -321,7 +327,12 @@ private fun ModelsSection(
                             // 分不清这个区别的后果很具体：界面写「已自动识别 1 个模型」，
                             // 用户以为配好了，去聊天却 401 —— 那 1 个其实是预设出厂值。
                             !modelsVerified -> stringResource(R.string.ai_providers_preset_models, profile.models.size)
-                            profile.models.isEmpty() -> stringResource(R.string.ai_providers_detect_failed)
+                            profile.models.isEmpty() ->
+                                if (profile.isPluginProfile) {
+                                    stringResource(R.string.ai_providers_plugin_detect_failed)
+                                } else {
+                                    stringResource(R.string.ai_providers_detect_failed)
+                                }
                             else -> stringResource(R.string.ai_providers_detected, profile.models.size)
                         },
                     style = MaterialTheme.typography.labelSmall,
@@ -422,7 +433,7 @@ private fun ModelsSection(
                 // 会让刚填完 Key 的人怀疑自己填错了（真正原因常是 HTTP 401，
                 // 而那时 Key 根本没保存成功过）。分类之后提示是可执行的。
                 Text(
-                    text = detectFailureHint(detectFailure),
+                    text = if (profile.isPluginProfile) pluginDetectFailureHint(detectFailure) else detectFailureHint(detectFailure),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
                     modifier = Modifier.padding(start = PjmSpacing.Hair, end = PjmSpacing.Hair, top = PjmSpacing.Hair, bottom = PjmSpacing.Hair),

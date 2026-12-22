@@ -319,6 +319,20 @@ internal fun detectFailureHint(failure: ModelFetchResult?): String =
     }
 
 /**
+ * 插件档案的模型识别失败提示。
+ *
+ * 插件档案没有用户填写的服务地址和 API Key，拉取失败时让用户「检查地址或 Key」是误导；
+ * 真正可操作的是：确认已登录插件账号、插件已启用，然后重试。
+ */
+@Composable
+internal fun pluginDetectFailureHint(failure: ModelFetchResult?): String =
+    when (failure) {
+        is ModelFetchResult.Unreachable ->
+            stringResource(R.string.ai_providers_plugin_detect_failed_detail, failure.detail.orEmpty())
+        else -> stringResource(R.string.ai_providers_plugin_detect_failed_hint)
+    }
+
+/**
  * 模型列表里的一行。
  *
  * 左边一列是「当前模型」的单选点；中间是模型名（有服务端给的
