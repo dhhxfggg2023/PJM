@@ -4,7 +4,6 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,13 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.audio.AudioEffectScope
 import com.dhhxfggg.pjm.domain.audio.AudioEqExport
 import com.dhhxfggg.pjm.domain.audio.AudioEqPackageIo
 import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
+import com.dhhxfggg.pjm.domain.audio.AudioStepSpec
 import com.dhhxfggg.pjm.domain.audio.AudioTuningSpec
 import com.dhhxfggg.pjm.domain.audio.SystemScopeStatus
 import com.dhhxfggg.pjm.domain.audio.systemScopeStatus
@@ -35,15 +34,16 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.ShareUtils
 import com.dhhxfggg.pjm.ui.component.PjmChip
-import com.dhhxfggg.pjm.ui.component.PjmSlider
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // 均衡器页面里的高级音效分区（低音调谐 / 限幅器 / 声道平衡）与导入/导出区。
 // 与 [SettingsAudioSection.kt] 分开只为控制单文件规模；所有写入仍只经 AudioSettings。
+// 高级参数全部改为 −/+ 步进，避免横向滑条点按即改值的误触。
 
 @Composable
 internal fun EqualizerTuningSection(
@@ -67,7 +67,7 @@ internal fun EqualizerTuningSection(
             title = stringResource(R.string.eq_bass_title),
             description = stringResource(R.string.eq_bass_desc),
         )
-        TuningSliderRow(
+        AudioStepperRow(
             label = stringResource(R.string.eq_bass_gain_label),
             valueText =
                 if (state.bassBoostDb <= 0.0) {
@@ -75,21 +75,21 @@ internal fun EqualizerTuningSection(
                 } else {
                     stringResource(
                         R.string.eq_bass_at,
-                        formatSignedDb(state.bassBoostDb).removePrefix("+").removeSuffix(" dB"),
-                        stringResource(R.string.eq_bass_freq_value, state.bassFreqHz.toInt()),
+                        formatSignedDb(state.bassBoostDb),
                     )
                 },
-            value = state.bassBoostDb.toFloat(),
-            range = 0f..AudioTuningSpec.BASS_GAIN_LIMIT_DB.toFloat(),
-            onChange = { AudioSettings.setBassBoostDb(context, it.toDouble()) },
+            onStep = { dir -> AudioSettings.setBassBoostDb(context, AudioStepSpec.bassGainDb(state.bassBoostDb, dir)) },
+            canDecrease = AudioStepSpec.bassGainDb(state.bassBoostDb, -1) != state.bassBoostDb,
+            canIncrease = AudioStepSpec.bassGainDb(state.bassBoostDb, 1) != state.bassBoostDb,
         )
-        TuningSliderRow(
+        AudioStepperRow(
             label = stringResource(R.string.eq_bass_freq_label),
-            valueText = stringResource(R.string.eq_bass_freq_value, state.bassFreqHz.toInt()),
-            value = state.bassFreqHz.toFloat(),
-            range = AudioTuningSpec.BASS_FREQ_MIN_HZ.toFloat()..AudioTuningSpec.BASS_FREQ_MAX_HZ.toFloat(),
-            onChange = { AudioSettings.setBassFrequency(context, it.toDouble()) },
+            valueText = stringResource(R.string.eq_bass_freq_hz_value, state.bassFreqHz.roundToInt()),
+            onStep = { dir -> AudioSettings.setBassFrequency(context, AudioStepSpec.bassFreqHz(state.bassFreqHz, dir)) },
+            canDecrease = AudioStepSpec.bassFreqHz(state.bassFreqHz, -1) != state.bassFreqHz,
+            canIncrease = AudioStepSpec.bassFreqHz(state.bassFreqHz, 1) != state.bassFreqHz,
             enabled = state.bassBoostDb > 0.0,
+            labelEnabled = state.bassBoostDb > 0.0,
         )
         // ---- 限幅器 ----
         TuningHeading(title = stringResource(R.string.eq_limiter_title), description = null)
@@ -101,34 +101,39 @@ internal fun EqualizerTuningSection(
             onCheckedChange = { AudioSettings.setLimiterEnabled(context, it) },
             accent = PresetLavender,
         )
-        TuningSliderRow(
+        AudioStepperRow(
             label = stringResource(R.string.eq_limiter_threshold_label),
             // 文案自带 dBFS 单位，这里只传带符号数字，避免出现「-3 dB dBFS」
             valueText = stringResource(R.string.eq_limiter_threshold_value, formatSignedNumber(state.limiterThresholdDb)),
-            value = state.limiterThresholdDb.toFloat(),
-            range = AudioTuningSpec.LIMITER_THRESHOLD_MIN_DB.toFloat()..AudioTuningSpec.LIMITER_THRESHOLD_MAX_DB.toFloat(),
-            onChange = { AudioSettings.setLimiterThreshold(context, it.toDouble()) },
+            valueTextMinWidth = PjmSpacing.IconBox + PjmSpacing.Small,
+            onStep = { dir -> AudioSettings.setLimiterThreshold(context, AudioStepSpec.limiterThresholdDb(state.limiterThresholdDb, dir)) },
+            canDecrease = AudioStepSpec.limiterThresholdDb(state.limiterThresholdDb, -1) != state.limiterThresholdDb,
+            canIncrease = AudioStepSpec.limiterThresholdDb(state.limiterThresholdDb, 1) != state.limiterThresholdDb,
             enabled = state.limiterEnabled,
+            labelEnabled = state.limiterEnabled,
         )
-        TuningSliderRow(
+        AudioStepperRow(
             label = stringResource(R.string.eq_limiter_release_label),
-            valueText = stringResource(R.string.eq_limiter_release_value, state.limiterReleaseMs.toInt()),
-            value = state.limiterReleaseMs.toFloat(),
-            range = AudioTuningSpec.LIMITER_RELEASE_MIN_MS.toFloat()..AudioTuningSpec.LIMITER_RELEASE_MAX_MS.toFloat(),
-            onChange = { AudioSettings.setLimiterRelease(context, it.toDouble()) },
+            valueText = stringResource(R.string.eq_limiter_release_value, state.limiterReleaseMs.roundToInt()),
+            valueTextMinWidth = PjmSpacing.IconBox + PjmSpacing.Small,
+            onStep = { dir -> AudioSettings.setLimiterRelease(context, AudioStepSpec.limiterReleaseMs(state.limiterReleaseMs, dir)) },
+            canDecrease = AudioStepSpec.limiterReleaseMs(state.limiterReleaseMs, -1) != state.limiterReleaseMs,
+            canIncrease = AudioStepSpec.limiterReleaseMs(state.limiterReleaseMs, 1) != state.limiterReleaseMs,
             enabled = state.limiterEnabled,
+            labelEnabled = state.limiterEnabled,
         )
         // ---- 声道平衡 ----
         TuningHeading(
             title = stringResource(R.string.eq_balance_title),
             description = stringResource(R.string.eq_balance_desc),
         )
-        TuningSliderRow(
+        AudioStepperRow(
             label = stringResource(R.string.eq_balance_label),
             valueText = balanceLabel(state.balance),
-            value = state.balance.toFloat(),
-            range = AudioTuningSpec.BALANCE_MIN.toFloat()..AudioTuningSpec.BALANCE_MAX.toFloat(),
-            onChange = { AudioSettings.setBalance(context, it.toDouble()) },
+            valueTextMinWidth = PjmSpacing.IconBox + PjmSpacing.Small,
+            onStep = { dir -> AudioSettings.setBalance(context, AudioStepSpec.balance(state.balance, dir)) },
+            canDecrease = AudioStepSpec.balance(state.balance, -1) != state.balance,
+            canIncrease = AudioStepSpec.balance(state.balance, 1) != state.balance,
         )
         Text(
             text =
@@ -158,7 +163,7 @@ internal fun EqualizerTuningSection(
 
 @Composable
 private fun balanceLabel(balance: Double): String {
-    val percent = (abs(balance) * 100).toInt()
+    val percent = (abs(balance) * 100).roundToInt()
     return when {
         percent == 0 -> stringResource(R.string.eq_balance_center)
         balance < 0 -> stringResource(R.string.eq_balance_left, percent)
@@ -184,41 +189,6 @@ private fun TuningHeading(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-        )
-    }
-}
-
-@Composable
-private fun TuningSliderRow(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit,
-    enabled: Boolean = true,
-) {
-    val labelColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = labelColor,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelSmall,
-                color = labelColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        PjmSlider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            valueRange = range,
-            onValueChange = onChange,
-            enabled = enabled,
         )
     }
 }

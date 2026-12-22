@@ -164,6 +164,7 @@
     <string name="settings_cat_volume">音量</string>
     <string name="audio_eq_enabled">启用均衡器</string>
     <string name="audio_eq_hint">作用于 PJM 内所有播放：音频、视频、发现页与聊天语音（后台播放同样生效）</string>
+    <string name="eq_ai_hint">也可以让 AI 帮你调：在聊天里说「把低音调高一点」，AI 会读取当前设置、征求你的同意后修改。</string>
     <string name="audio_app_volume">应用内音量</string>
     <string name="settings_group_content">内容与导入</string>
     <string name="settings_group_data">诊断与维护</string>
@@ -999,6 +1000,7 @@
     </string-array>
     <string name="eq_title">均衡器</string>
     <string name="eq_bands_title">频段</string>
+    <string name="eq_band_hint_stepper">用 − / + 逐格调整（每格 1 dB，±12 dB）。每个频段独立可调，播放中即时生效；点中间的数字不会改值。</string>
     <string name="eq_reset">恢复默认</string>
     <string name="eq_band_hint">向右增强、向左减弱（±12 dB）。每个频段独立可调，播放中即时生效。</string>
     <string name="eq_adjust">调整</string>
@@ -1020,7 +1022,9 @@
     <string name="eq_preset_electronic">电子</string>
     <string name="eq_preset_night">夜间</string>
     <string name="eq_custom_presets_title">我的预设</string>
-    <string name="eq_preset_builtin_current">当前：内建预设 · 拖动频段会变为自订</string>
+    <string name="eq_preset_builtin_current">当前：内建预设 · 调整频段会变为自订</string>
+    <string name="eq_preset_menu_trigger">预设：%1$s</string>
+    <string name="eq_preset_menu_current">✓</string>
     <string name="eq_preset_custom_current">当前：%1$s</string>
     <string name="eq_preset_custom_draft">自订（未保存）</string>
     <string name="eq_preset_save">保存为预设</string>
@@ -1051,8 +1055,8 @@
     <string name="eq_bass_gain_label">低音增益</string>
     <string name="eq_bass_freq_label">截止频率</string>
     <string name="eq_bass_off">低音调谐关闭：增益为 0 dB</string>
-    <string name="eq_bass_at">+%1$s dB · 截止 %2$s</string>
-    <string name="eq_bass_freq_value">%1$d Hz</string>
+    <string name="eq_bass_at">%1$s · 低频</string>
+    <string name="eq_bass_freq_hz_value">%1$d Hz</string>
     <string name="eq_limiter_title">限幅器（Limiter）</string>
     <string name="eq_limiter_desc">只压超过阈值的瞬态峰值，防止削波爆音；不会提升低于阈值的信号。</string>
     <string name="eq_limiter_threshold_label">阈值</string>

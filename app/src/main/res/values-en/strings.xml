@@ -877,6 +877,7 @@
     <string name="settings_cat_volume">Volume</string>
     <string name="audio_eq_enabled">Enable equalizer</string>
     <string name="audio_eq_hint">Applies to all playback inside PJM: audio, video, Discover and chat voice (background playback included)</string>
+    <string name="eq_ai_hint">You can also let AI tune it: say “turn up the bass a bit” in chat. AI reads the current settings and asks for your approval before changing anything.</string>
     <string name="audio_app_volume">In-app volume</string>
     <string name="settings_group_content">Content &amp; import</string>
     <string name="settings_group_data">Diagnostics &amp; maintenance</string>
@@ -991,6 +992,7 @@
     </string-array>
     <string name="eq_title">Equalizer</string>
     <string name="eq_bands_title">Bands</string>
+    <string name="eq_band_hint_stepper">Use − / + to adjust one notch at a time (1 dB per notch, ±12 dB). Each band is independent and applies instantly during playback; tapping the number does not change the value.</string>
     <string name="eq_reset">Reset to default</string>
     <string name="eq_band_hint">Drag right to boost, left to cut (±12 dB). Each band is independent and applies instantly during playback.</string>
     <string name="eq_adjust">Adjust</string>
@@ -1012,7 +1014,9 @@
     <string name="eq_preset_electronic">Electronic</string>
     <string name="eq_preset_night">Night</string>
     <string name="eq_custom_presets_title">My presets</string>
-    <string name="eq_preset_builtin_current">Current: built-in · moving a band makes it custom</string>
+    <string name="eq_preset_builtin_current">Current: built-in · adjusting a band makes it custom</string>
+    <string name="eq_preset_menu_trigger">Preset: %1$s</string>
+    <string name="eq_preset_menu_current">✓</string>
     <string name="eq_preset_custom_current">Current: %1$s</string>
     <string name="eq_preset_custom_draft">Custom (unsaved)</string>
     <string name="eq_preset_save">Save as preset</string>
@@ -1043,8 +1047,8 @@
     <string name="eq_bass_gain_label">Bass gain</string>
     <string name="eq_bass_freq_label">Cutoff frequency</string>
     <string name="eq_bass_off">Bass tuner off: gain at 0 dB</string>
-    <string name="eq_bass_at">+%1$s dB · cutoff %2$s</string>
-    <string name="eq_bass_freq_value">%1$d Hz</string>
+    <string name="eq_bass_at">%1$s · bass</string>
+    <string name="eq_bass_freq_hz_value">%1$d Hz</string>
     <string name="eq_limiter_title">Limiter</string>
     <string name="eq_limiter_desc">Clamps only transients above the threshold to prevent clipping and pops; never boosts anything below it.</string>
     <string name="eq_limiter_threshold_label">Threshold</string>

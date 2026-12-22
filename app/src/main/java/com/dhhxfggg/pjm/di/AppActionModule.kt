@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.di
 
+import com.dhhxfggg.pjm.domain.audio.AudioEqAction
 import com.dhhxfggg.pjm.domain.capability.AppAction
 import com.dhhxfggg.pjm.domain.transfer.TransferServerAction
 import com.dhhxfggg.pjm.domain.transfer.TransferServerControl
@@ -23,4 +24,9 @@ abstract class AppActionModule {
     @IntoSet
     @Singleton
     abstract fun bindTransferServerAction(action: TransferServerAction): AppAction
+
+    @Binds
+    @IntoSet
+    @Singleton
+    abstract fun bindAudioEqAction(action: AudioEqAction): AppAction
 }

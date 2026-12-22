@@ -145,6 +145,24 @@ object AudioSettings {
         }
     }
 
+    /**
+     * 一次写入整条 10 段曲线（AI 音频能力用）：长度不足补 0、越界值夹到 ±12 dB，
+     * 写入后成为未保存的自定义草稿（与逐段拖动同一口径）。
+     */
+    fun setGainsDb(
+        context: Context,
+        gainsDb: List<Double>,
+    ) {
+        val normalized = List(EqualizerSpec.BAND_COUNT) { i -> EqualizerSpec.clampGain(gainsDb.getOrElse(i) { 0.0 }) }
+        update(context) { current ->
+            if (current.gainsDb == normalized) {
+                current
+            } else {
+                current.copy(gainsDb = normalized, selectedPresetId = DRAFT_PRESET_ID)
+            }
+        }
+    }
+
     /** 手动前级（dB，±12）。叠加在自动余量之上。 */
     fun setPreampDb(
         context: Context,
