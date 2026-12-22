@@ -226,6 +226,25 @@ class PjmPluginProvider(
             PjmPluginWireCodec.decodeModels(raw)
         }
 
+    /** 拉取积分余额（可选能力；插件不支持时返回 null + 错误说明） */
+    suspend fun fetchCredits(): Pair<Long?, String?> =
+        withContext(Dispatchers.IO) {
+            val raw =
+                try {
+                    callPlugin(PjmPluginProtocol.PLUGIN_CREDITS_FETCH, "{}")
+                } catch (e: Exception) {
+                    return@withContext null to (e.message ?: e.javaClass.simpleName)
+                }
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+            if (!ok) {
+                val error = (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                return@withContext null to error.ifBlank { "插件不支持积分查询" }
+            }
+            val points = (obj?.get("points") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            if (points == null) null to "积分返回格式无效" else points to null
+        }
+
     /** 连通性自检 */
     suspend fun test(
         model: String,

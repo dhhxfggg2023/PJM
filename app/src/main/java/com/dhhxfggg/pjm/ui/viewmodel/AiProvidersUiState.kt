@@ -34,6 +34,10 @@ data class AiProvidersUiState(
     val pluginAccounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
     val pluginActiveId: String? = null,
     val pluginAccountError: String? = null,
+    /** 插件积分余额（点数）；null = 未查询或插件不支持 */
+    val pluginCredits: Long? = null,
+    /** 积分查询失败原因；null = 成功或没查过 */
+    val pluginCreditsError: String? = null,
     /** 正在等待用户授权的设备码信息；null = 没有进行中的登录 */
     val pendingDeviceAuth: PjmPluginWireCodec.DeviceAuth? = null,
 ) {

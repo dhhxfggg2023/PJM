@@ -1005,6 +1005,8 @@
     </string-array>
     <string name="eq_title">均衡器</string>
     <string name="eq_bands_title">频段</string>
+    <string name="eq_bands_show">调整频段</string>
+    <string name="eq_bands_hide">收起频段</string>
     <string name="eq_band_hint_stepper">上下推动竖条调节，点读数可输入精确 dB，↺ 重置该段；播放中即时生效。</string>
     <string name="eq_reset">恢复默认</string>
     <string name="eq_adjust">调整</string>
@@ -1299,6 +1301,9 @@
     <string name="ai_plugin_login_another">登录其他账号</string>
     <string name="ai_plugin_logout">退出登录</string>
     <string name="ai_plugin_refresh_models">刷新模型列表</string>
+    <string name="ai_plugin_credits">积分余额：%1$d</string>
+    <string name="ai_plugin_credits_refresh">刷新积分</string>
+    <string name="ai_plugin_credits_unavailable">积分查询：%1$s</string>
     <string name="ai_plugin_accounts_title">账号池</string>
     <string name="ai_plugin_account_remove">移除</string>
     <string name="ai_plugin_account_switch">切换</string>

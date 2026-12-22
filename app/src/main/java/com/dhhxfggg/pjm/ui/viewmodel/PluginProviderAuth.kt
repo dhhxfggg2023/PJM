@@ -32,6 +32,17 @@ internal class PluginProviderAuth(
         scope.launch { loadAccountState(profileId) }
     }
 
+    /** 查询积分余额（可选能力；不支持时只写错误，不展示积分行） */
+    fun refreshCredits(profileId: String) {
+        scope.launch {
+            val provider = providerFor(profileId) ?: return@launch
+            val (points, error) = provider.fetchCredits()
+            state.update {
+                it.copy(pluginCredits = points, pluginCreditsError = error)
+            }
+        }
+    }
+
     /** 只刷新账号池（切换/移除后调用） */
     fun refreshAccounts(profileId: String) {
         scope.launch {
@@ -108,6 +119,13 @@ internal class PluginProviderAuth(
                 pluginActiveId = activeId ?: it.pluginActiveId,
                 pluginAccountError = if (accounts == null) "账号列表读取失败" else null,
             )
+        }
+        // 积分是可选能力：只有已登录才查，失败不阻塞登录状态显示。
+        if (status.loggedIn) {
+            val (points, error) = provider.fetchCredits()
+            state.update { it.copy(pluginCredits = points, pluginCreditsError = error) }
+        } else {
+            state.update { it.copy(pluginCredits = null, pluginCreditsError = null) }
         }
     }
 

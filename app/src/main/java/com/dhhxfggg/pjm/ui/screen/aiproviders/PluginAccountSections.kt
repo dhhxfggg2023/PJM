@@ -52,6 +52,10 @@ internal fun PluginAccountSection(
     accountError: String? = null,
     onSelectAccount: (String) -> Unit = {},
     onRemoveAccount: (String) -> Unit = {},
+    /** 积分余额；null = 未查或不支持，不展示积分行 */
+    credits: Long? = null,
+    creditsError: String? = null,
+    onRefreshCredits: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -96,6 +100,8 @@ internal fun PluginAccountSection(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // 积分余额：未实现 credits.fetch 时有错误说明，拿到点数才展示。
+            PluginCreditsRow(credits = credits, creditsError = creditsError, onRefresh = onRefreshCredits)
             auth?.error?.takeIf { it.isNotBlank() }?.let { error ->
                 Spacer(Modifier.height(PjmSpacing.Hair))
                 Text(

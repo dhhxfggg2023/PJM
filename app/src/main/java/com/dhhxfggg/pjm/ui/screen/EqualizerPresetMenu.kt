@@ -15,15 +15,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import com.composables.icons.lucide.ChevronDown
-import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.audio.AudioPreset
 import com.dhhxfggg.pjm.domain.audio.AudioPresets
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.TextActionButton
-import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /** 预设菜单的一行：展示名、选中标记与真实预设对象。 */
@@ -69,9 +67,10 @@ internal fun EqualizerPresetMenu(
         }
     val currentMark = stringResource(R.string.eq_preset_menu_current)
     Box {
-        TonalActionButton(
-            text = triggerLabel,
-            trailingIcon = Lucide.ChevronDown,
+        // 紧凑胶囊触发：只放当前预设名，不用大底块长条，避免喧宾夺主。
+        PjmChip(
+            selected = current != null,
+            label = triggerLabel,
             onClick = { onExpandChange(true) },
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandChange(false) }) {

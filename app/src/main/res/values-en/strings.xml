@@ -997,6 +997,8 @@
     </string-array>
     <string name="eq_title">Equalizer</string>
     <string name="eq_bands_title">Bands</string>
+    <string name="eq_bands_show">Adjust bands</string>
+    <string name="eq_bands_hide">Hide bands</string>
     <string name="eq_band_hint_stepper">Drag a vertical fader up or down, tap a readout to type an exact dB, or tap ↺ to reset that band. Changes apply instantly during playback.</string>
     <string name="eq_reset">Reset to default</string>
     <string name="eq_adjust">Adjust</string>
@@ -1288,6 +1290,9 @@
     <string name="ai_plugin_login_another">Sign in another account</string>
     <string name="ai_plugin_logout">Sign out</string>
     <string name="ai_plugin_refresh_models">Refresh model list</string>
+    <string name="ai_plugin_credits">Credits: %1$d</string>
+    <string name="ai_plugin_credits_refresh">Refresh credits</string>
+    <string name="ai_plugin_credits_unavailable">Credits: %1$s</string>
     <string name="ai_plugin_accounts_title">Accounts</string>
     <string name="ai_plugin_account_remove">Remove</string>
     <string name="ai_plugin_account_switch">Switch</string>

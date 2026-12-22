@@ -59,6 +59,8 @@ private fun EqualizerBody(
     val context = LocalContext.current
     val bandResetTitle = stringResource(R.string.eq_band_reset)
     var presetMenuExpanded by remember { mutableStateOf(false) }
+    // 竖条推子默认收起：10 列推子常显时容易误触，点「调整频段」才展开。
+    var showBands by remember { mutableStateOf(false) }
     val presetItems =
         equalizerPresetMenuItems(state, AudioPresets.BUILTINS.associate { it.id to stringResource(builtinPresetLabelRes(it.id)) })
     val selectedPreset = AudioPresets.find(state.selectedPresetId, state.customPresets)
@@ -147,23 +149,31 @@ private fun EqualizerBody(
             TextActionButton(text = stringResource(R.string.eq_preset_save), onClick = onSavePreset)
         }
     }
-    // ---- 10 段竖向混音台 ----
+    // ---- 10 段竖向混音台：默认收起，点按钮才展开，避免误触 ----
     SettingsCategory(title = stringResource(R.string.eq_bands_title)) {
-        EqualizerMixer(
-            gainsDb = state.gainsDb,
-            onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
-            onResetBand = { index ->
-                AudioSettings.setBandGainDb(context, index, 0.0)
-                AppNoticeBus.info(title = bandResetTitle)
-            },
-            onEditBand = onEditBand,
+        TextActionButton(
+            text = stringResource(if (showBands) R.string.eq_bands_hide else R.string.eq_bands_show),
+            icon = if (showBands) Lucide.ChevronUp else Lucide.SlidersHorizontal,
+            onClick = { showBands = !showBands },
+            modifier = Modifier.align(Alignment.CenterHorizontally),
         )
-        Text(
-            text = stringResource(R.string.eq_band_hint_stepper),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-        )
+        if (showBands) {
+            EqualizerMixer(
+                gainsDb = state.gainsDb,
+                onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
+                onResetBand = { index ->
+                    AudioSettings.setBandGainDb(context, index, 0.0)
+                    AppNoticeBus.info(title = bandResetTitle)
+                },
+                onEditBand = onEditBand,
+            )
+            Text(
+                text = stringResource(R.string.eq_band_hint_stepper),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
+            )
+        }
     }
     if (showAdvanced) {
         // ---- 前级 ----

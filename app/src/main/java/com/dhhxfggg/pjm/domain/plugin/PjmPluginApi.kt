@@ -154,6 +154,9 @@ object PjmPluginProtocol {
     /** 账号池：移除一个账号 */
     const val PLUGIN_AUTH_REMOVE = "auth.remove"
     const val PLUGIN_MODELS_FETCH = "models.fetch"
+
+    /** 积分余额（可选能力：插件未实现时返回 ok:false，宿主不展示积分行） */
+    const val PLUGIN_CREDITS_FETCH = "credits.fetch"
     const val PLUGIN_CHAT = "chat.stream"
     const val PLUGIN_TEST = "chat.test"
 

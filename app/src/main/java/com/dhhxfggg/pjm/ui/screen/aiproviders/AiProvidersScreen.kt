@@ -28,6 +28,7 @@ import com.dhhxfggg.pjm.ui.screen.SettingsBottomSpacer
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiProvidersViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.refreshPluginCredits
 import com.dhhxfggg.pjm.ui.viewmodel.removePluginAccount
 import com.dhhxfggg.pjm.ui.viewmodel.selectPluginAccount
 
@@ -149,6 +150,9 @@ internal fun AiProvidersScreen(
             pluginAccountError = if (detail.isPluginProfile) state.pluginAccountError else null,
             onSelectPluginAccount = { viewModel.selectPluginAccount(detail.id, it) },
             onRemovePluginAccount = { viewModel.removePluginAccount(detail.id, it) },
+            pluginCredits = if (detail.isPluginProfile) state.pluginCredits else null,
+            pluginCreditsError = if (detail.isPluginProfile) state.pluginCreditsError else null,
+            onRefreshPluginCredits = { viewModel.refreshPluginCredits(detail.id) },
         )
     } else {
         ProviderListPage(
