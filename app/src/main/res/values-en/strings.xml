@@ -992,9 +992,8 @@
     </string-array>
     <string name="eq_title">Equalizer</string>
     <string name="eq_bands_title">Bands</string>
-    <string name="eq_band_hint_stepper">Use − / + to adjust one notch at a time (1 dB per notch, ±12 dB). Each band is independent and applies instantly during playback; tapping the number does not change the value.</string>
+    <string name="eq_band_hint_stepper">Drag a vertical fader up or down, tap a readout to type an exact dB, or tap ↺ to reset that band. Changes apply instantly during playback.</string>
     <string name="eq_reset">Reset to default</string>
-    <string name="eq_band_hint">Drag right to boost, left to cut (±12 dB). Each band is independent and applies instantly during playback.</string>
     <string name="eq_adjust">Adjust</string>
     <string name="eq_curve_title">Frequency response</string>
     <string name="eq_curve_description">Live frequency response curve, 20 Hz to 20 kHz horizontally, gain in decibels vertically</string>
@@ -1013,13 +1012,12 @@
     <string name="eq_preset_treble">Treble boost</string>
     <string name="eq_preset_electronic">Electronic</string>
     <string name="eq_preset_night">Night</string>
-    <string name="eq_custom_presets_title">My presets</string>
     <string name="eq_preset_builtin_current">Current: built-in · adjusting a band makes it custom</string>
     <string name="eq_preset_menu_trigger">Preset: %1$s</string>
     <string name="eq_preset_menu_current">✓</string>
     <string name="eq_preset_custom_current">Current: %1$s</string>
     <string name="eq_preset_custom_draft">Custom (unsaved)</string>
-    <string name="eq_preset_save">Save as preset</string>
+    <string name="eq_preset_save">New custom preset</string>
     <string name="eq_preset_save_hint">Save the current 10 band gains as a custom preset for one-tap switching. Saving with an existing name overwrites it.</string>
     <string name="eq_preset_saved">Preset saved: %1$s</string>
     <string name="eq_preset_save_failed">Could not save: the name is invalid or the preset limit was reached</string>
@@ -1031,6 +1029,16 @@
     <string name="eq_preset_delete_message">Delete “%1$s”? The current sound will not change; the curve stays as an unsaved custom curve.</string>
     <string name="eq_preset_name_placeholder">Preset name</string>
     <string name="eq_preset_name_limit">Up to 24 characters</string>
+    <string name="eq_preset_manage">Manage presets</string>
+    <string name="eq_preset_new">New</string>
+    <string name="eq_preset_delete_action">Delete</string>
+    <string name="eq_preset_rename_action">Rename</string>
+    <string name="eq_preset_none_custom">No custom presets yet: tune the curve and tap New to save it</string>
+    <string name="eq_band_reset">Reset band</string>
+    <string name="eq_band_input_title">Set %1$s gain</string>
+    <string name="eq_band_input_hint">Enter an integer dB from −12 to +12</string>
+    <string name="eq_band_input_invalid">Enter an integer from −12 to +12</string>
+    <string name="action_done">Done</string>
     <string name="eq_preamp_title">Preamp gain</string>
     <string name="eq_auto_headroom_title">Automatic anti-clipping headroom</string>
     <string name="eq_auto_headroom_desc">Lowers the preamp as bands are boosted to prevent clipping; cuts only, never boosts</string>

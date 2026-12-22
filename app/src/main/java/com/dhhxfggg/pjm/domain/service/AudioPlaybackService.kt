@@ -147,26 +147,16 @@ class AudioPlaybackService : MediaSessionService() {
     }
 
     /**
-     * 播放中同步「应用内音量」。
+     * 实时同步「应用内音量」。
      *
-     * `player.volume` 原先只在 onCreate 读一次 —— 用户在设置页播放中调音量
-     * 要等 MediaSessionService 被重新创建才生效。AudioSettings 是进程内状态，
-     * 这里只在【播放中】按 500ms 轮询：暂停/停止时完全空转，代价可忽略。
+     * 改音量时立即写 player.volume，不再 500ms 轮询，也不要求正在播放：
+     * 暂停期间调整后，恢复播放时音量已经正确。
      */
     private fun startVolumeSync() {
         if (volumeSyncJob != null) return
         volumeSyncJob =
             scope.launch {
-                var applied = player.volume
-                while (isActive) {
-                    delay(VOLUME_SYNC_INTERVAL_MS)
-                    if (!player.isPlaying) continue
-                    val target = AudioSettings.appVolume(this@AudioPlaybackService)
-                    if (target != applied) {
-                        player.volume = target
-                        applied = target
-                    }
-                }
+                AudioSettings.appVolumeFlow.collect { player.volume = it }
             }
     }
 
@@ -321,9 +311,6 @@ class AudioPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        /** 播放中检查「应用内音量」的间隔：够快让音量条听起来即时，又不至于空转 */
-        private const val VOLUME_SYNC_INTERVAL_MS = 500L
-
         /** 单曲循环回绕判定：新位置在这以内、旧位置不小于它，才算「播完一遍」而不是 seek */
         private const val REPEAT_WRAP_TOLERANCE_MS = 1500L
 

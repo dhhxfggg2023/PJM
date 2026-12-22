@@ -136,6 +136,16 @@ object PjmSpacing {
     val IconBox: Dp = 42.dp
 
     /**
+     * 竖向混音台推子的高度。
+     * 24 dB 行程（±12 dB）分配到 220dp，约 9dp/dB，手指微调 1 dB 可辨；
+     * 10 列平分 1080px 屏宽时每列约 100px，推子与读屏命中区都够宽。
+     */
+    val MixerHeight: Dp = Dp(220f)
+
+    /** 预设管理弹窗中自定义预设列表的最大高度。 */
+    val ManagerListMaxHeight: Dp = Dp(320f)
+
+    /**
      * 列表行的高度（设置项、服务卡、工具回执）。
      *
      * = [IconBox] + 上下各 13dp 内缩。

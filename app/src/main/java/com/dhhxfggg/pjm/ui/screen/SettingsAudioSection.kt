@@ -33,14 +33,16 @@ import kotlin.math.roundToInt
 // 不持有任何副本 —— 摘要、曲线、推子、预设列表读到的永远是同一份值。
 // 均衡器挂在每个播放器自己的 AudioProcessor 上，不再依赖系统 session 0。
 // 子组件（步进行、预设菜单、删除确认、名称映射）拆在 Equalizer*.kt。
+// 竖推子不设独立 nestedScroll 消费：拖动开始会暂时禁用整页 verticalScroll，
+// 否则同方向手势会被外层页面抢走（这是旧版竖推子失败的根因）。
 
 /**
  * 均衡器页：总开关、实时频响曲线、预设下拉菜单、10 段步进行、前级与自动余量。
  *
- * 所有写入立即生效（播放中同样即时），不需要「保存」按钮；只有命名自订预设才弹窗。
+ * 所有写入立即生效（播放中同样即时），不需要「保存」按钮；只有命名自定义预设才弹窗。
  * 旁路对比（A/B）只是页面内的临时状态：不改开关、不落盘、离开页面自动解除。
  *
- * 频段与高级参数用 −/+ 步进而不是横向滑条：滑条点一下就跳到手指位置，误触率太高。
+ * 10 段频段改成竖向混音台；前级与高级参数沿用 −/+ 步进，避免横滑条点按即跳值的误触。
  */
 @Composable
 internal fun EqualizerPage() {
@@ -50,9 +52,12 @@ internal fun EqualizerPage() {
     val savedTitleTemplate = stringResource(R.string.eq_preset_saved, "%s")
     val saveFailedTitle = stringResource(R.string.eq_preset_save_failed)
     val renameFailedTitle = stringResource(R.string.eq_preset_rename_failed)
+    val bandResetTitle = stringResource(R.string.eq_band_reset)
     var nameDialog by remember { mutableStateOf<NameDialog?>(null) }
     var pendingDelete by remember { mutableStateOf<AudioPreset?>(null) }
     var presetMenuExpanded by remember { mutableStateOf(false) }
+    var presetManagerOpen by remember { mutableStateOf(false) }
+    var bandInputIndex by remember { mutableStateOf<Int?>(null) }
     var bypassing by remember { mutableStateOf(false) }
     val presetItems =
         equalizerPresetMenuItems(state, AudioPresets.BUILTINS.associate { it.id to stringResource(builtinPresetLabelRes(it.id)) })
@@ -137,8 +142,6 @@ internal fun EqualizerPage() {
                     expanded = presetMenuExpanded,
                     onExpandChange = { presetMenuExpanded = it },
                     onSelect = { AudioSettings.selectPreset(context, it) },
-                    onRename = { nameDialog = NameDialog.Rename(it) },
-                    onDelete = { pendingDelete = it },
                 )
                 Text(
                     text =
@@ -153,6 +156,10 @@ internal fun EqualizerPage() {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                TextActionButton(
+                    text = stringResource(R.string.eq_preset_manage),
+                    onClick = { presetManagerOpen = true },
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
@@ -166,17 +173,15 @@ internal fun EqualizerPage() {
         }
         // ---- 10 段步进行 ----
         SettingsCategory(title = stringResource(R.string.eq_bands_title)) {
-            state.gainsDb.forEachIndexed { index, gain ->
-                AudioStepperRow(
-                    label = EqualizerSpec.label(index),
-                    valueText = formatSignedDb(gain),
-                    onStep = { dir ->
-                        AudioSettings.setBandGainDb(context, index, AudioStepSpec.bandGainDb(gain, dir))
-                    },
-                    canDecrease = AudioStepSpec.bandGainDb(gain, -1) != gain,
-                    canIncrease = AudioStepSpec.bandGainDb(gain, 1) != gain,
-                )
-            }
+            EqualizerMixer(
+                gainsDb = state.gainsDb,
+                onCommit = { index, value -> AudioSettings.setBandGainDb(context, index, value) },
+                onResetBand = { index ->
+                    AudioSettings.setBandGainDb(context, index, 0.0)
+                    AppNoticeBus.info(title = bandResetTitle)
+                },
+                onEditBand = { bandInputIndex = it },
+            )
             Text(
                 text = stringResource(R.string.eq_band_hint_stepper),
                 style = MaterialTheme.typography.bodySmall,
@@ -276,6 +281,27 @@ internal fun EqualizerPage() {
                 pendingDelete = null
             },
             onDismiss = { pendingDelete = null },
+        )
+    }
+    if (presetManagerOpen) {
+        EqualizerPresetManagerDialog(
+            customPresets = state.customPresets,
+            selectedPresetId = state.selectedPresetId,
+            onSelect = { AudioSettings.selectPreset(context, it) },
+            onRename = { nameDialog = NameDialog.Rename(it) },
+            onDelete = { pendingDelete = it },
+            onDismiss = { presetManagerOpen = false },
+        )
+    }
+    bandInputIndex?.let { index ->
+        EqualizerBandInputDialog(
+            label = EqualizerSpec.label(index),
+            current = state.gainsDb[index],
+            onConfirm = { value ->
+                AudioSettings.setBandGainDb(context, index, value.toDouble())
+                bandInputIndex = null
+            },
+            onDismiss = { bandInputIndex = null },
         )
     }
 }

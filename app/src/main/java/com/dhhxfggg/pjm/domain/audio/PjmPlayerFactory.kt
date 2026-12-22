@@ -10,6 +10,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.dhhxfggg.pjm.domain.util.AudioSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * 应用内所有 ExoPlayer 的唯一创建入口。
@@ -26,6 +30,26 @@ import com.dhhxfggg.pjm.domain.util.AudioSettings
  * 也不依赖厂商 DSP。
  */
 object PjmPlayerFactory {
+    /**
+     * 所有由工厂创建的播放器共享一个主线程音量订阅。
+     * 用弱引用避免已释放的播放器被 permanently 持有。
+     */
+    private val volumeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val volumeListeners = java.util.Collections.synchronizedList(mutableListOf<java.lang.ref.WeakReference<ExoPlayer>>())
+
+    init {
+        volumeScope.launch {
+            AudioSettings.appVolumeFlow.collect { volume ->
+                volumeListeners.iterator().let { iterator ->
+                    while (iterator.hasNext()) {
+                        val player = iterator.next().get()
+                        if (player == null) iterator.remove() else player.volume = volume
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * 创建一个带应用内音效链的播放器。
      *
@@ -63,6 +87,7 @@ object PjmPlayerFactory {
             .build()
             .apply {
                 volume = AudioSettings.appVolume(appContext)
+                volumeListeners.add(java.lang.ref.WeakReference(this))
                 setHandleAudioBecomingNoisy(handleAudioBecomingNoisy)
                 setAudioAttributes(
                     AudioAttributes

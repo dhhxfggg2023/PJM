@@ -12,9 +12,12 @@ import com.dhhxfggg.pjm.domain.audio.AudioSystemFx
 import com.dhhxfggg.pjm.domain.audio.AudioTuningSpec
 import com.dhhxfggg.pjm.domain.audio.EqualizerSpec
 import com.dhhxfggg.pjm.domain.audio.systemChainWanted
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 /**
@@ -78,6 +81,12 @@ object AudioSettings {
 
     /** 当前设置；[init] 之前是默认值（关闭、全平） */
     val state: StateFlow<State> = _state.asStateFlow()
+
+    /**
+     * 应用内音量的实时流。播放器订阅它即可在设置变更的同一帧改音量，
+     * 不必再轮询或等播放器借出/重建。
+     */
+    val appVolumeFlow: Flow<Float> get() = _state.map { it.appVolume }.distinctUntilChanged()
 
     @Volatile
     private var bypassed: Boolean = false

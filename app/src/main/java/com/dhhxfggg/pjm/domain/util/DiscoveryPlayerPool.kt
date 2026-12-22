@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.dhhxfggg.pjm.domain.audio.PjmPlayerFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.ArrayDeque
 
 /**
@@ -21,6 +25,13 @@ object DiscoveryPlayerPool {
 
     private val pool = ArrayDeque<ExoPlayer>()
     private val inUse = mutableSetOf<ExoPlayer>()
+
+    /** 主线程作用域：ExoPlayer.volume 只能在创建线程修改 */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    init {
+        scope.launch { AudioSettings.appVolumeFlow.collect { volume -> synchronized(this@DiscoveryPlayerPool) { inUse.forEach { it.volume = volume } } } }
+    }
 
     /**
      * 借出一个播放器：池中有空闲则复用，否则新建。
