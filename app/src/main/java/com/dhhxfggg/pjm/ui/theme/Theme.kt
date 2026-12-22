@@ -25,6 +25,7 @@ import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.dhhxfggg.pjm.data.model.Settings
+import com.dhhxfggg.pjm.domain.util.AppLocale
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 
 /**
@@ -229,10 +230,19 @@ fun AppTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    PJMTheme(settings = settings) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            PjmBackgroundBackdrop(settings)
-            content()
+    // 低版本（API 32-）没有系统 LocaleManager，靠包一层 Context 让资源按应用语言加载；
+    // API 33+ 由系统接管（会重建 Activity），这里返回原 Context，避免双重配置。
+    // key 保证切换语言后重新取 Context，stringResource 等重新读资源。
+    val localizedContext =
+        key(settings.appLanguage) {
+            AppLocale.withAppLocale(context, settings.appLanguage)
+        }
+    CompositionLocalProvider(LocalContext provides localizedContext) {
+        PJMTheme(settings = settings) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                PjmBackgroundBackdrop(settings)
+                content()
+            }
         }
     }
 }

@@ -93,6 +93,7 @@ class SettingsManager
              * 它们与 [SettingKeys] 指向同一个键对象，不存在第二份定义。
              */
             val KEY_THEME = SettingKeys.THEME
+            val KEY_APP_LANGUAGE = SettingKeys.APP_LANGUAGE
             val KEY_CUSTOM_BACKGROUND_ENABLED = SettingKeys.CUSTOM_BACKGROUND_ENABLED
             val KEY_CUSTOM_BACKGROUND_URI = SettingKeys.CUSTOM_BACKGROUND_URI
             val KEY_BACKGROUND_OPACITY = SettingKeys.BACKGROUND_OPACITY
@@ -156,6 +157,7 @@ class SettingsManager
                                 .orEmpty()
                         Settings.AppSettings(
                             theme = preferences.read(KEY_THEME) ?: "system",
+                            appLanguage = preferences.read(KEY_APP_LANGUAGE) ?: "system",
                             isCustomBackgroundEnabled = preferences.read(KEY_CUSTOM_BACKGROUND_ENABLED) ?: false,
                             customBackgroundUri = preferences.read(KEY_CUSTOM_BACKGROUND_URI),
                             backgroundOpacity = preferences.read(KEY_BACKGROUND_OPACITY) ?: 1.0f,

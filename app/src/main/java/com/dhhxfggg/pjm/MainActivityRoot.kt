@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.LockKeyholeOpen
 import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.AppLocale
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CryptoUtils
@@ -195,6 +196,15 @@ internal fun MainActivityRoot(
     // 保持屏幕常亮（任一任务进行中即常亮）
     LaunchedEffect(opState?.isActive) {
         onKeepScreenOn(opState?.isActive == true)
+    }
+
+    // API 33+ 把应用语言写进系统 LocaleManager：系统自动持久化并重建 Activity 使配置生效。
+    // 低版本由 AppTheme 的 LocalContext 包装处理，这里不做事。
+    // 必须等设置加载完（isInitialized）再写：否则首帧的默认值 "system" 会先把用户在系统里
+    // 选好的应用语言清空，读到真实值后再设回去，表现为启动时 locale 抖动一次。
+    LaunchedEffect(uiState.isInitialized, settings.appLanguage) {
+        if (!uiState.isInitialized) return@LaunchedEffect
+        AppLocale.applyToSystem(context, settings.appLanguage)
     }
 
     AppTheme(settings = settings) {

@@ -41,6 +41,7 @@ class SettingsKeyConsistencyTest {
         val declared =
             mapOf(
                 Settings.KEY_THEME to SettingKeys.THEME,
+                Settings.KEY_APP_LANGUAGE to SettingKeys.APP_LANGUAGE,
                 Settings.KEY_CUSTOM_BACKGROUND_ENABLED to SettingKeys.CUSTOM_BACKGROUND_ENABLED,
                 Settings.KEY_CUSTOM_BACKGROUND_URI to SettingKeys.CUSTOM_BACKGROUND_URI,
                 Settings.KEY_BACKGROUND_OPACITY to SettingKeys.BACKGROUND_OPACITY,

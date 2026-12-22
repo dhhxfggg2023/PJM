@@ -129,6 +129,12 @@ fun <T> Preferences.read(key: SettingKey<T>): T? = key.read(this)
 object SettingKeys {
     val THEME = SettingKey.StrKey("theme")
 
+    /**
+     * 应用内语言：system = 跟随系统，zh-CN = 简体中文，en = English。
+     * 只存用户选择，真正的 locale 由系统 LocaleManager（API 33+）或配置包装生效。
+     */
+    val APP_LANGUAGE = SettingKey.StrKey("app_language")
+
     val CUSTOM_BACKGROUND_ENABLED = SettingKey.BoolKey("custom_background_enabled")
 
     val CUSTOM_BACKGROUND_URI = SettingKey.StrKey("custom_background_uri")
@@ -175,6 +181,7 @@ object SettingKeys {
     val all: List<SettingKey<*>> =
         listOf(
             THEME,
+            APP_LANGUAGE,
             CUSTOM_BACKGROUND_ENABLED,
             CUSTOM_BACKGROUND_URI,
             BACKGROUND_OPACITY,

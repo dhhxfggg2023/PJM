@@ -150,6 +150,11 @@
     <string name="settings_title">Personalization &amp; Assets</string>
     <string name="settings_label_theme">Display theme</string>
     <string name="theme_system">System default</string>
+    <string name="settings_cat_app_language">App language</string>
+    <string name="settings_label_app_language">Interface language</string>
+    <string name="language_system">Follow system</string>
+    <string name="language_zh_cn">简体中文</string>
+    <string name="language_en">English</string>
     <string name="theme_light">Light mode</string>
     <string name="theme_dark">Dark mode</string>
     <string name="settings_title_custom_bg">Enable panorama background</string>

@@ -20,6 +20,9 @@ object Settings {
     /** 主题设置键 (system, light, dark) */
     val KEY_THEME = SettingKeys.THEME.name
 
+    /** 应用内语言 (system, zh-CN, en) */
+    val KEY_APP_LANGUAGE = SettingKeys.APP_LANGUAGE.name
+
     /** 是否启用自定义背景 */
     val KEY_CUSTOM_BACKGROUND_ENABLED = SettingKeys.CUSTOM_BACKGROUND_ENABLED.name
 
@@ -79,6 +82,8 @@ object Settings {
     /** 设置的内存快照；各字段默认值即首次安装时的行为 */
     data class AppSettings(
         val theme: String = "system",
+        /** 应用内语言：system = 跟随系统，zh-CN = 简体中文，en = English */
+        val appLanguage: String = "system",
         val isCustomBackgroundEnabled: Boolean = false,
         val customBackgroundUri: String? = null,
         val backgroundOpacity: Float = 1.0f,

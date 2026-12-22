@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import android.os.Build
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.Settings
+import com.dhhxfggg.pjm.domain.util.AppLocale
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
@@ -194,6 +196,31 @@ internal fun AppearanceSettings(
                         onClick = { settingsViewModel.updateSetting(Settings.KEY_THEME, key) },
                         label = label,
                     )
+                }
+            }
+        }
+        // 应用内语言：API 33+ 系统支持按应用设置 locale，低版本只跟随系统，不显示该选项。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            SettingsCategory(title = stringResource(R.string.settings_cat_app_language)) {
+                SettingsOptionLabel(stringResource(R.string.settings_label_app_language))
+                Row(
+                    modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Small).fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppLocale.options.forEach { code ->
+                        val label =
+                            when (code) {
+                                AppLocale.SYSTEM -> stringResource(R.string.language_system)
+                                AppLocale.ZH_CN -> stringResource(R.string.language_zh_cn)
+                                else -> stringResource(R.string.language_en)
+                            }
+                        PjmChip(
+                            selected = settings.appLanguage == code,
+                            onClick = { settingsViewModel.updateSetting(Settings.KEY_APP_LANGUAGE, code) },
+                            label = label,
+                        )
+                    }
                 }
             }
         }
