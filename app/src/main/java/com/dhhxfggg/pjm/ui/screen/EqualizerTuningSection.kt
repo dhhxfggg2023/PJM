@@ -1,8 +1,10 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +26,8 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.audio.AudioEffectScope
 import com.dhhxfggg.pjm.domain.audio.AudioEqExport
+import com.dhhxfggg.pjm.domain.audio.AudioEqIoException
+import com.dhhxfggg.pjm.domain.audio.AudioEqIoFailure
 import com.dhhxfggg.pjm.domain.audio.AudioEqPackageIo
 import com.dhhxfggg.pjm.domain.audio.AudioEqRuntime
 import com.dhhxfggg.pjm.domain.audio.AudioStepSpec
@@ -193,6 +197,115 @@ private fun TuningHeading(
     }
 }
 
+/** 音效包失败提示的本地化模板 id（纯数据：组合期统一由 [eqIoFailureTemplates] 取成 [EqIoFailureTemplates]）。 */
+internal data class EqIoFailureResources(
+    @StringRes val exportFailed: Int,
+    @StringRes val importFailed: Int,
+    @StringRes val tooLarge: Int,
+    @StringRes val createDir: Int,
+    @StringRes val writeFile: Int,
+    @StringRes val readFailed: Int,
+    @StringRes val unknownReason: Int,
+    @StringRes val unknownWithDetail: Int,
+    @StringRes val noShareTarget: Int,
+)
+
+/** 组合期按当前语言解析好的音效包失败文案模板（协程回调里不持有 LocalContext）。 */
+internal data class EqIoFailureTemplates(
+    val exportFailed: String,
+    val importFailed: String,
+    val tooLarge: String,
+    val createDir: String,
+    val writeFile: String,
+    val readFailed: String,
+    val unknownReason: String,
+    val unknownWithDetail: String,
+    val noShareTarget: String,
+)
+
+/** 唯一的一份资源绑定；Compose 侧用 [eqIoFailureTemplates] 解析，测试可直接拿 [EqIoFailureResources] 核对资源键。 */
+internal val EQ_IO_FAILURE_RESOURCES =
+    EqIoFailureResources(
+        exportFailed = R.string.eq_export_failed,
+        importFailed = R.string.eq_import_failed,
+        tooLarge = R.string.eq_import_too_large,
+        createDir = R.string.eq_io_export_dir_failed,
+        writeFile = R.string.eq_io_export_write_failed,
+        readFailed = R.string.eq_io_read_failed,
+        unknownReason = R.string.eq_io_unknown_reason,
+        unknownWithDetail = R.string.eq_io_unknown_with_detail,
+        noShareTarget = R.string.eq_export_no_share_target,
+    )
+
+/** 按当前语言解析全部模板；每个模板先以 `%s` 占位取出原文，再由纯函数代入原因。 */
+@Composable
+internal fun eqIoFailureTemplates(): EqIoFailureTemplates {
+    val res = EQ_IO_FAILURE_RESOURCES
+    return EqIoFailureTemplates(
+        exportFailed = stringResource(res.exportFailed, "%s"),
+        importFailed = stringResource(res.importFailed, "%s"),
+        tooLarge = stringResource(res.tooLarge),
+        createDir = stringResource(res.createDir),
+        writeFile = stringResource(res.writeFile),
+        readFailed = stringResource(res.readFailed),
+        unknownReason = stringResource(res.unknownReason),
+        unknownWithDetail = stringResource(res.unknownWithDetail, "%s"),
+        noShareTarget = stringResource(res.noShareTarget),
+    )
+}
+
+/** 非 Compose 环境（测试/回调）按传入 Context 的语言解析同一份模板。 */
+internal fun eqIoFailureTemplates(context: Context): EqIoFailureTemplates {
+    val res = EQ_IO_FAILURE_RESOURCES
+    return EqIoFailureTemplates(
+        exportFailed = context.getString(res.exportFailed, "%s"),
+        importFailed = context.getString(res.importFailed, "%s"),
+        tooLarge = context.getString(res.tooLarge),
+        createDir = context.getString(res.createDir),
+        writeFile = context.getString(res.writeFile),
+        readFailed = context.getString(res.readFailed),
+        unknownReason = context.getString(res.unknownReason),
+        unknownWithDetail = context.getString(res.unknownWithDetail, "%s"),
+        noShareTarget = context.getString(res.noShareTarget),
+    )
+}
+
+/** 导出失败提示：导出只可能产生建目录/写文件/未知三类原因，其余类型按未知兜底。 */
+internal fun exportFailureTitle(
+    failure: AudioEqIoFailure,
+    templates: EqIoFailureTemplates,
+): String =
+    templates.exportFailed.replace(
+        "%s",
+        when (failure) {
+            AudioEqIoFailure.CreateDir -> templates.createDir
+            AudioEqIoFailure.WriteFile -> templates.writeFile
+            is AudioEqIoFailure.Unknown -> unknownReasonWithDetail(templates, failure.detail)
+            AudioEqIoFailure.TooLarge, AudioEqIoFailure.ReadFailed -> templates.unknownReason
+        },
+    )
+
+/** 导入失败提示：文件过大仍走专用文案，其余类型映射到具体原因或未知原因（附技术细节）。 */
+internal fun importFailureTitle(
+    failure: AudioEqIoFailure,
+    templates: EqIoFailureTemplates,
+): String =
+    when (failure) {
+        AudioEqIoFailure.TooLarge -> templates.tooLarge
+        AudioEqIoFailure.ReadFailed -> templates.importFailed.replace("%s", templates.readFailed)
+        is AudioEqIoFailure.Unknown -> templates.importFailed.replace("%s", unknownReasonWithDetail(templates, failure.detail))
+        // 读取路径不会产生创建目录/写入文件失败；万一复用则按未知原因提示，不冒充具体原因
+        AudioEqIoFailure.CreateDir, AudioEqIoFailure.WriteFile -> templates.importFailed.replace("%s", templates.unknownReason)
+    }
+
+private fun unknownReasonWithDetail(
+    templates: EqIoFailureTemplates,
+    detail: String?,
+): String = if (detail.isNullOrBlank()) templates.unknownReason else templates.unknownWithDetail.replace("%s", detail)
+
+/** 把 `Result` 异常位收敛为类型化失败；非 [AudioEqIoException] 只保留技术细节。 */
+internal fun audioEqIoFailureOf(error: Throwable): AudioEqIoFailure = (error as? AudioEqIoException)?.failure ?: AudioEqIoFailure.Unknown(error.message ?: error.javaClass.simpleName)
+
 /**
  * 导入/导出：导出写缓存后走系统分享（与 AI 记忆包同一套路），导入走系统文档选择器。
  * 两条路径都在协程里做 IO，失败只用应用内提示（AppNoticeBus），不弹系统通知。
@@ -205,10 +318,8 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val shareTitle = stringResource(R.string.eq_export_share_title)
-    val exportFailedTemplate = stringResource(R.string.eq_export_failed, "%s")
     val importInvalid = stringResource(R.string.eq_import_invalid)
-    val importFailedTemplate = stringResource(R.string.eq_import_failed, "%s")
-    val importTooLarge = stringResource(R.string.eq_import_too_large)
+    val ioText = eqIoFailureTemplates()
     val picker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null || busy) return@rememberLauncherForActivityResult
@@ -217,8 +328,7 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
                 try {
                     val text =
                         AudioEqPackageIo.readText(appContext, uri).getOrElse {
-                            val reason = it.message ?: it.javaClass.simpleName
-                            AppNoticeBus.warning(title = if (reason == "TOO_LARGE") importTooLarge else importFailedTemplate.replace("%s", reason))
+                            AppNoticeBus.warning(title = importFailureTitle(audioEqIoFailureOf(it), ioText))
                             return@launch
                         }
                     val decoded = AudioEqExport.decode(text)
@@ -257,13 +367,13 @@ internal fun EqualizerPresetTransferSection(state: AudioSettings.State) {
                                 onSuccess = { file ->
                                     val chooser = ShareUtils.createShareChooser(context, file, shareTitle, "application/json")
                                     if (chooser == null) {
-                                        AppNoticeBus.warning(title = exportFailedTemplate.replace("%s", "no share target"))
+                                        AppNoticeBus.warning(title = ioText.exportFailed.replace("%s", ioText.noShareTarget))
                                     } else {
                                         runCatching { context.startActivity(chooser.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
-                                            .onFailure { AppNoticeBus.warning(title = exportFailedTemplate.replace("%s", it.message ?: it.javaClass.simpleName)) }
+                                            .onFailure { AppNoticeBus.warning(title = ioText.exportFailed.replace("%s", it.message ?: it.javaClass.simpleName)) }
                                     }
                                 },
-                                onFailure = { AppNoticeBus.warning(title = exportFailedTemplate.replace("%s", it.message ?: "IO")) },
+                                onFailure = { AppNoticeBus.warning(title = exportFailureTitle(audioEqIoFailureOf(it), ioText)) },
                             )
                         } finally {
                             busy = false

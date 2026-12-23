@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Typed UI error strings (English).
+  Mirrors values/strings_ui_errors.xml key for key; keep wording terse.
+-->
+<resources>
+    <!-- Media detail: relative path missing from the index (MediaLoadError.Missing) -->
+    <string name="media_load_missing_path">File is missing or no longer indexed: %1$s</string>
+    <!-- Video playback failures: the four actionable PlaybackFailure groups -->
+    <string name="playback_error_codec_unsupported">This device can\'t decode this codec — try the system player or another app</string>
+    <string name="playback_error_file_corrupt">Couldn\'t read the file or it\'s damaged. Check that the file is complete.</string>
+    <string name="playback_error_network">Couldn\'t read from the network</string>
+    <string name="playback_error_audio_output_occupied">Couldn\'t start audio output — another app may be using it</string>
+    <!-- Audio EQ package import/export: reasons for each AudioEqIoFailure (embedded in eq_import_failed / eq_export_failed) -->
+    <string name="eq_io_export_dir_failed">couldn\'t create the export folder</string>
+    <string name="eq_io_export_write_failed">couldn\'t write the export file</string>
+    <string name="eq_io_read_failed">couldn\'t read the selected file</string>
+    <string name="eq_io_unknown_reason">unknown I/O error</string>
+    <!-- Settings: stages of SettingsError -->
+    <string name="settings_error_read">Failed to read settings</string>
+    <string name="settings_error_read_detail">Failed to read settings: %1$s</string>
+    <string name="settings_error_save">Failed to save settings</string>
+    <string name="settings_error_save_detail">Failed to save settings: %1$s</string>
+    <string name="settings_error_reset">Failed to reset settings</string>
+    <string name="settings_error_reset_detail">Failed to reset settings: %1$s</string>
+    <string name="settings_error_unknown_key">Unknown setting: %1$s</string>
+    <!-- Audio EQ import/export: technical detail appended to an unknown reason; export with no share target -->
+    <string name="eq_io_unknown_with_detail">unknown I/O error (%1$s)</string>
+    <string name="eq_export_no_share_target">no app available for sharing</string>
+</resources>

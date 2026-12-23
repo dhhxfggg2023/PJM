@@ -36,8 +36,10 @@ import com.dhhxfggg.pjm.domain.util.UpdateController
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersNavState
 import com.dhhxfggg.pjm.ui.screen.aiproviders.AiProvidersScreen
+import com.dhhxfggg.pjm.ui.viewmodel.SettingsErrorTemplates
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.TakeoverViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.settingsErrorNotice
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -65,29 +67,22 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
-    // 设置写入失败（DataStore 抛 IOException 等）必须让用户看到：
-    // 否则表现为「开关点了自己弹回去」，用户会反复点、以为界面卡死。
+    // 设置读写/重置失败的文案模板在组合期取好（跟随语言/配置变化）；ViewModel 只给类型化原因
     val settingsError by settingsViewModel.settingsError.collectAsStateWithLifecycle()
-    LaunchedEffect(settingsError) {
-        val text = settingsError ?: return@LaunchedEffect
-        AppNoticeBus.warning(title = text)
-        settingsViewModel.consumeSettingsError()
-    }
+    val settingsErrorText = settingsErrorNotice(settingsError, settingsErrorTemplates()) ?: ""
     // 应用接管：主页卡片要显示已接管数量，页面本身也复用同一个 ViewModel
     val takeoverViewModel: TakeoverViewModel = hiltViewModel()
     val managedApps by takeoverViewModel.managedApps.collectAsStateWithLifecycle()
-
+    // 设置写入失败（DataStore 抛 IOException 等）必须让用户看到：否则开关点了会自己弹回去。
+    LaunchedEffect(settingsError, settingsErrorText) {
+        if (settingsError == null) return@LaunchedEffect
+        AppNoticeBus.warning(title = settingsErrorText)
+        settingsViewModel.consumeSettingsError()
+    }
     // AI 配置摘要：列表上要显示「到底配没配」，不能只写「AI 助手」。
     // 读的是**注入的单例**（Hilt 提供），不能自己 new 一个 ——
     // 那会造出第二个 DataStore 实例并当场崩（见 AiProviderStore 的注释）。
-    val aiProviderStore =
-        remember {
-            EntryPointAccessors
-                .fromApplication(
-                    context.applicationContext,
-                    SettingsAppEntryPoint::class.java,
-                ).aiProviderStore()
-        }
+    val aiProviderStore = remember { EntryPointAccessors.fromApplication(context.applicationContext, SettingsAppEntryPoint::class.java).aiProviderStore() }
     // 摘要订阅 store 的 active 流：切换当前模型/服务后，即使设置首页仍在组合中，
     // 返回列表时显示的也是新值，不再依赖 LaunchedEffect(Unit) 的一次性快照。
     val activeAiProfile by aiProviderStore.active.collectAsStateWithLifecycle(initialValue = null)
@@ -129,18 +124,15 @@ fun SettingsScreen(
             return@LaunchedEffect
         }
         if (settingsPageDepth(target) > settingsPageDepth(lastPage)) {
-            // 进一层：新页面从右侧外面滑进来
+            // 进一层：新页面从右侧滑入
             lastPage = target
             runCatching {
                 pageOpen.snapTo(0f)
                 pageOpen.animateTo(1f, tween(220))
             }
         } else if (pageOpen.value < 1f || lastPage != target) {
-            // 退一层：上层（还是上一页）先滑出去，再把父页面顶到前台并直接补满。
-            // 手势提交时这一层**已经被手指滑到底**，再补一次「从右侧滑入」
-            // 就会先向右滑出、再向右滑入 —— 用户看到的是整页来回滑。
-            // 此刻父页面正好停在原位（它一直是滑入动画里的下层），
-            // 所以把进度直接补到 1 不会产生任何位移。
+            // 退一层：上层先滑出，再让父页面直接补满。手势提交时它已经被滑到底，
+            // 再补一次「从右滑入」会来回滑动；父页面一直在原位，直接 snap 到 1 即可。
             runCatching { pageOpen.animateTo(0f, tween(160)) }
             lastPage = target
             pageOpen.snapTo(1f)
@@ -150,13 +142,8 @@ fun SettingsScreen(
     val closePage: () -> Unit = { currentPage = null }
 
     // 有的二级页自己还有一层（模型服务 → 某份档案、人格 → 某份人格）。
-    // 返回必须**先退层内那一层**，否则用户在档案详情里按返回，会直接
-    // 掉回设置主页 —— 刚才改到一半的页面没了，而且完全出乎意料。
-    //
-    // 这是最容易犯的错：系统返回键若直接退到设置主页而不是回到人格列表，
-    // 刚才改到一半的页面就没了，而且完全出乎意料。
-    // 左上角那个按钮先调 goBack 所以是对的；两条返回路径各写一遍就必然分叉 ——
-    // 所以两者共用同一个 lambda。
+    // 返回必须**先退层内那一层**：系统返回键若直接退到设置主页，刚才改到一半的页面
+    // 就没了。左上角按钮与系统返回共用同一个 lambda，两条返回路径才不会分叉。
     val hasInnerLevel =
         (currentPage == SettingsPage.AiProviders && aiProvidersNav.detailId != null) ||
             (currentPage == SettingsPage.AiPersonas && aiPersonasNav.detailId != null)
@@ -168,9 +155,7 @@ fun SettingsScreen(
             else -> {
                 val page = currentPage
                 if (page == null) {
-                    // 没有二级页面时，设置页本身就是最外层：退出到上一屏。
-                    // 系统返回键永远不会走到这里（handler 只在 currentPage != null 时启用），
-                    // 但左上角按钮会用同一个 lambda，所以这一支必须存在。
+                    // 没有二级页面时设置页本身就是最外层：退出到上一屏（左上角按钮也走这个 lambda）。
                     onBack()
                 } else {
                     // 有父页面就先退一层（AI 子页 → AI 助手、均衡器 → 音频播放），
@@ -184,10 +169,8 @@ fun SettingsScreen(
         }
     }
 
-    // 手势提交时要执行的退栈动作，用 rememberUpdatedState 锁定「最新」的那一份。
-    // PredictiveBackHandler 的 lambda 可能存活跨越多次重组：详情页返回会让
-    // hasInnerLevel 由 true 变 false、handler 被重建；此时 lambda 里若捕获了旧的
-    // goBackOneLevel，就会拿过期状态判断，出现「一次返回退两级」。
+    // 手势提交时执行最新一份退栈动作：handler 的 lambda 可能跨多次重组存活（详情页返回会
+    // 让它重建），捕获旧的 goBackOneLevel 会拿过期状态判断，出现「一次返回退两级」。
     val goBackOnCommit by rememberUpdatedState(goBackOneLevel)
 
     // 返回手势与按键：退栈动作只有 goBackOneLevel 一个来源，避免两条路径分叉。
@@ -200,8 +183,7 @@ fun SettingsScreen(
                 // collect 正常结束 = 手势已提交：只退一级。
                 goBackOnCommit()
             } catch (cancel: CancellationException) {
-                // 手势取消：滑回打开状态，而且必须 rethrow —— 这是该 API 的约定，
-                // 吞掉会让系统以为手势已提交，之后再补一次返回事件，正是连跳的来源。
+                // 手势取消：滑回打开状态并 rethrow（API 约定，吞掉会被当成已提交而连跳）。
                 scope.launch {
                     if (currentPage != null) runCatching { pageOpen.animateTo(1f, tween(160)) }
                 }
@@ -726,3 +708,16 @@ fun SettingsScreen(
     )
     SettingsResultDialogHost(uiState = uiState, settingsViewModel = settingsViewModel)
 }
+
+/** 设置错误提示的本地化模板：必须在组合期取（`stringResource` 才能跟随语言/配置）。 */
+@Composable
+private fun settingsErrorTemplates(): SettingsErrorTemplates =
+    SettingsErrorTemplates(
+        read = stringResource(R.string.settings_error_read),
+        readDetail = stringResource(R.string.settings_error_read_detail, "%s"),
+        save = stringResource(R.string.settings_error_save),
+        saveDetail = stringResource(R.string.settings_error_save_detail, "%s"),
+        reset = stringResource(R.string.settings_error_reset),
+        resetDetail = stringResource(R.string.settings_error_reset_detail, "%s"),
+        unknownKey = stringResource(R.string.settings_error_unknown_key, "%s"),
+    )

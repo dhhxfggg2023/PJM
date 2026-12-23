@@ -220,7 +220,7 @@ internal fun VideoPage(
     // 没有这个状态时，遇到不支持的编码/损坏文件用户只看到一片黑：
     // 播放器静默失败，控制条照常显示、时间不走，看起来像「卡住了」。
     // 实测这正是「某些格式打不开」最伤人的形态 —— 不知道发生了什么，也不知道能不能换别的应用打开。
-    var playbackError by remember(file.absolutePath) { mutableStateOf<String?>(null) }
+    var playbackError by remember(file.absolutePath) { mutableStateOf<PlaybackFailure?>(null) }
     DisposableEffect(player, file.absolutePath) {
         val l =
             object : Player.Listener {
@@ -451,7 +451,7 @@ internal fun VideoPage(
         }
         // 播放失败：给出可读原因，而不是让用户对着一片黑猜。
         // 放在画面中央、且不随控制条显隐 —— 失败时用户最需要看到的就是这句话。
-        playbackError?.let { reason ->
+        playbackError?.let { failure ->
             Box(
                 modifier =
                     Modifier
@@ -469,7 +469,7 @@ internal fun VideoPage(
                     )
                     Spacer(Modifier.height(PjmSpacing.Tight))
                     Text(
-                        text = reason,
+                        text = playbackFailureText(failure),
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center,

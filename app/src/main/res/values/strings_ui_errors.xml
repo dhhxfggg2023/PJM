@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  类型化错误的状态文案（中文）：媒体详情 / 视频播放 / 音效包导入导出 / 设置页。
+  单独建文件：与既有 strings.xml 分开，避免多人同时改同一个资源文件产生冲突。
+  键名必须与 values-en/strings_ui_errors.xml 一一对应（占位符编号也必须一致）。
+-->
+<resources>
+    <!-- 媒体详情：相对路径在索引中查不到（MediaLoadError.Missing） -->
+    <string name="media_load_missing_path">文件不存在或已从索引中移除：%1$s</string>
+    <!-- 视频播放失败：PlaybackFailure 四个可由用户行动的分组 -->
+    <string name="playback_error_codec_unsupported">这个编码当前设备无法解码，可以用系统播放器或其它应用试试</string>
+    <string name="playback_error_file_corrupt">文件读取失败或已损坏，请确认文件是否完整</string>
+    <string name="playback_error_network">网络读取失败</string>
+    <string name="playback_error_audio_output_occupied">音频输出启动失败，可能被其它应用占用</string>
+    <!-- 音效设置包导入/导出：AudioEqIoFailure 各类型的原因（嵌在 eq_import_failed / eq_export_failed 里） -->
+    <string name="eq_io_export_dir_failed">无法创建导出目录</string>
+    <string name="eq_io_export_write_failed">无法写入导出文件</string>
+    <string name="eq_io_read_failed">无法读取所选文件</string>
+    <string name="eq_io_unknown_reason">未知的读写错误</string>
+    <!-- 设置页：SettingsError 各环节 -->
+    <string name="settings_error_read">设置读取失败</string>
+    <string name="settings_error_read_detail">设置读取失败：%1$s</string>
+    <string name="settings_error_save">设置保存失败</string>
+    <string name="settings_error_save_detail">设置保存失败：%1$s</string>
+    <string name="settings_error_reset">设置重置失败</string>
+    <string name="settings_error_reset_detail">设置重置失败：%1$s</string>
+    <string name="settings_error_unknown_key">未知设置项：%1$s</string>
+    <!-- 音效包导入导出：技术细节附在未知原因后的格式；导出在找不到可分享目标时使用 -->
+    <string name="eq_io_unknown_with_detail">未知的读写错误（%1$s）</string>
+    <string name="eq_export_no_share_target">没有可用的分享目标</string>
+</resources>

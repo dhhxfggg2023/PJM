@@ -15,6 +15,7 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.SettingsError
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -275,7 +276,9 @@ class F8ViewModelTest {
         flush()
         val error = vm.settingsError.value
         assertNotNull("未知设置项必须被报出来，而不是静默不落库", error)
-        assertTrue("错误信息里应含出问题的 key: " + error, error!!.contains("no_such_setting_key"))
+        // 类型化：ViewModel 只说「哪个键未知」，不持有面向用户的中文句子
+        assertTrue("未知键必须报成 SettingsError.UnknownKey，实际: " + error, error is SettingsError.UnknownKey)
+        assertEquals("no_such_setting_key", (error as SettingsError.UnknownKey).key)
     }
 
     @Test
@@ -293,7 +296,9 @@ class F8ViewModelTest {
         // 旧实现里这种情况只是「什么都不做」，界面上表现为「开关点了没反应」。
         vm.updateSetting(Settings.KEY_AUTO_DELETE_ORIGINAL, "not-a-boolean")
         flush()
-        assertNotNull("类型不匹配也必须显式报出", vm.settingsError.value)
+        val mismatch = vm.settingsError.value
+        assertTrue("类型不匹配也必须显式报出 UnknownKey，实际: " + mismatch, mismatch is SettingsError.UnknownKey)
+        assertEquals(Settings.KEY_AUTO_DELETE_ORIGINAL, (mismatch as SettingsError.UnknownKey).key)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,6 +37,7 @@ import com.dhhxfggg.pjm.ui.theme.PjmMotion
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.MediaDetailViewModel
+import com.dhhxfggg.pjm.ui.viewmodel.MediaLoadError
 import java.io.File
 
 /** 查看器日志 tag */
@@ -62,38 +64,95 @@ private enum class ViewerKind {
 }
 
 /**
- * 把播放器错误翻译成用户能看懂、且**能据此行动**的一句话。
+ * 播放失败的**类型化原因**：ViewModel / 界面状态只持有它，文案在渲染处按当前语言取。
  *
  * 直接甩 `PlaybackException` 的 message 没有意义（大多是 `ERROR_CODE_DECODING_FAILED`
  * 这种开发者措辞）。这里按错误类型分成「换应用能解决」与「文件本身有问题」两类，
- * 用户才知道下一步该做什么。
+ * 用户才知道下一步该做什么；未知错误保留技术错误码名，方便反馈问题时对照日志。
  */
-internal fun describePlaybackError(error: PlaybackException): String =
-    when (error.errorCode) {
+internal sealed interface PlaybackFailure {
+    /** 解码/解复用失败：多数是手机没有对应的硬解码器（例如某些 RMVB / 冷门编码） */
+    data object CodecUnsupported : PlaybackFailure
+
+    /** 容器/文件损坏或截断：换应用也播不了，要用户重新获取文件 */
+    data object FileCorrupt : PlaybackFailure
+
+    /** 网络读取失败（连接失败或超时） */
+    data object Network : PlaybackFailure
+
+    /** 音频输出被其它应用抢占（通话、其它播放器） */
+    data object AudioOutputOccupied : PlaybackFailure
+
+    /** 未归入以上分组的错误：原样显示技术错误码名（不翻译） */
+    data class Unknown(
+        val codeName: String,
+    ) : PlaybackFailure
+}
+
+/** 纯分组逻辑：只看 Media3 的错误码，不依赖播放器实例。 */
+internal fun playbackFailureOf(
+    errorCode: Int,
+    errorCodeName: String,
+): PlaybackFailure =
+    when (errorCode) {
         // 解码/解复用失败：多数是手机没有对应的硬解码器（例如某些 RMVB / 冷门编码）
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         PlaybackException.ERROR_CODE_DECODING_FAILED,
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-        -> "这个编码当前设备无法解码，可以用系统播放器或其它应用试试"
+        -> PlaybackFailure.CodecUnsupported
 
         // 容器/文件损坏或截断：换应用也播不了，要用户重新获取文件
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
         PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
         PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
         PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
-        -> "文件读取失败或已损坏，请确认文件是否完整"
+        -> PlaybackFailure.FileCorrupt
 
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        -> "网络读取失败"
+        -> PlaybackFailure.Network
 
-        // 音频输出被其它应用抢占（通话、其它播放器）
         PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
         PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-        -> "音频输出启动失败，可能被其它应用占用"
+        -> PlaybackFailure.AudioOutputOccupied
 
-        else -> error.errorCodeName
+        else -> PlaybackFailure.Unknown(errorCodeName)
+    }
+
+/** 播放器回调的桥接：从 [PlaybackException] 取出错误码与名称交给 [playbackFailureOf]。 */
+internal fun describePlaybackError(error: PlaybackException): PlaybackFailure = playbackFailureOf(error.errorCode, error.errorCodeName)
+
+/** [PlaybackFailure] → 字符串资源 id；未知错误没有资源（界面原样显示技术 codeName），返回 null。 */
+@StringRes
+internal fun playbackFailureMessageRes(failure: PlaybackFailure): Int? =
+    when (failure) {
+        PlaybackFailure.CodecUnsupported -> R.string.playback_error_codec_unsupported
+        PlaybackFailure.FileCorrupt -> R.string.playback_error_file_corrupt
+        PlaybackFailure.Network -> R.string.playback_error_network
+        PlaybackFailure.AudioOutputOccupied -> R.string.playback_error_audio_output_occupied
+        is PlaybackFailure.Unknown -> null
+    }
+
+/** 把 [PlaybackFailure] 映射为当前语言的用户文案（未知错误直接显示技术 codeName）。 */
+@Composable
+internal fun playbackFailureText(failure: PlaybackFailure): String {
+    val resId = playbackFailureMessageRes(failure) ?: return (failure as PlaybackFailure.Unknown).codeName
+    return stringResource(resId)
+}
+
+/** [MediaLoadError] → 字符串资源 id（缺失的路径作为 `%1$s` 参数传入）。 */
+@StringRes
+internal fun mediaLoadErrorRes(error: MediaLoadError): Int =
+    when (error) {
+        is MediaLoadError.Missing -> R.string.media_load_missing_path
+    }
+
+/** 媒体详情加载失败的原因文案（[MediaLoadError] 的唯一映射处）。 */
+@Composable
+internal fun mediaLoadErrorText(error: MediaLoadError): String =
+    when (error) {
+        is MediaLoadError.Missing -> stringResource(mediaLoadErrorRes(error), error.relativePath)
     }
 
 /**
@@ -184,7 +243,7 @@ fun MediaDetailScreen(
                             PjmEmptyState(
                                 icon = iconPack.stateWarning,
                                 title = stringResource(R.string.media_open_failed),
-                                description = error,
+                                description = mediaLoadErrorText(error),
                                 actionLabel = stringResource(R.string.action_back),
                                 onAction = onBack,
                             )

@@ -18,6 +18,17 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
+ * 媒体详情加载失败的类型化原因：ViewModel 只说「哪一类失败、带什么数据」，
+ * 界面按当前语言从字符串资源取文案。
+ */
+sealed interface MediaLoadError {
+    /** 索引里查不到这条相对路径（文件已删除或从未入库） */
+    data class Missing(
+        val relativePath: String,
+    ) : MediaLoadError
+}
+
+/**
  * 媒体详情页的状态：负责取文件元数据并维护播放状态。
  */
 @HiltViewModel
@@ -36,8 +47,8 @@ class MediaDetailViewModel
          * 查不到时只把 entity 置 null，界面会一直显示 loading 圈 ——
          * 文件已删除或索引缺失时这一屏**永远转圈**，用户既看不到原因也退不出去（#152）。
          */
-        private val _loadError = MutableStateFlow<String?>(null)
-        val loadError: StateFlow<String?> = _loadError
+        private val _loadError = MutableStateFlow<MediaLoadError?>(null)
+        val loadError: StateFlow<MediaLoadError?> = _loadError
 
         /**
          * 同分类的文件（按 lastModified 倒序，与文件库列表一致）。
@@ -100,7 +111,7 @@ class MediaDetailViewModel
                 // 不能让界面一直停在加载圈（#152）
                 _loadError.value =
                     if (entity == null) {
-                        "文件不存在或已从索引中移除：$relativePath"
+                        MediaLoadError.Missing(relativePath)
                     } else {
                         null
                     }

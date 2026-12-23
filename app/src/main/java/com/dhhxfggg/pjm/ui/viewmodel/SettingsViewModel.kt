@@ -48,6 +48,34 @@ data class SettingsUiState(
 private const val TAG = "SettingsViewModel"
 
 /**
+ * 设置读写/重置失败的**类型化原因**。
+ *
+ * ViewModel 只记录发生在哪一步以及底层异常的技术信息（[detail]，可为 null），
+ * 用户可见文案由设置页在组合期按当前语言从字符串资源取（见 [SettingsErrorTemplates] / [settingsErrorNotice]）。
+ */
+sealed interface SettingsError {
+    /** 读取设置失败 */
+    data class Read(
+        val detail: String?,
+    ) : SettingsError
+
+    /** 保存设置失败 */
+    data class Save(
+        val detail: String?,
+    ) : SettingsError
+
+    /** 重置设置失败 */
+    data class Reset(
+        val detail: String?,
+    ) : SettingsError
+
+    /** 键名未知或值类型不匹配，未落库；[key] 原样带出便于定位 */
+    data class UnknownKey(
+        val key: String,
+    ) : SettingsError
+}
+
+/**
  * 设置页的 ViewModel：设置项读写与 uiState 组装。
  *
  * 职责边界（各类专项任务已拆出，避免单类无限膨胀）：
@@ -153,7 +181,7 @@ class SettingsViewModel
                     .onFailure { e ->
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         PjmLogger.e(TAG, "读取设置失败", e as? Exception)
-                        _settingsError.value = e.message ?: "设置读取失败"
+                        _settingsError.value = SettingsError.Read(e.technicalDetail())
                     }
                 _isInitialized.value = true
             }
@@ -254,8 +282,8 @@ class SettingsViewModel
          * 磁盘满 / DataStore 文件损坏这类完全与用户操作无关的异常会直接闪退，
          * 用户看到的是「改个设置就崩」。
          */
-        private val _settingsError = MutableStateFlow<String?>(null)
-        val settingsError: StateFlow<String?> = _settingsError.asStateFlow()
+        private val _settingsError = MutableStateFlow<SettingsError?>(null)
+        val settingsError: StateFlow<SettingsError?> = _settingsError.asStateFlow()
 
         fun consumeSettingsError() {
             _settingsError.value = null
@@ -274,7 +302,7 @@ class SettingsViewModel
          */
         private fun reportSettingProblem(key: String) {
             PjmLogger.e(TAG, "未知设置项或类型不匹配，未落库: $key")
-            _settingsError.value = "未知设置项：$key"
+            _settingsError.value = SettingsError.UnknownKey(key)
         }
 
         fun updateSetting(
@@ -322,7 +350,7 @@ class SettingsViewModel
                     // 并且吞掉取消异常破坏结构化并发。必须原样抛出。
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     PjmLogger.e(TAG, "设置写入失败: " + key, e as? Exception)
-                    _settingsError.value = e.message ?: "设置保存失败"
+                    _settingsError.value = SettingsError.Save(e.technicalDetail())
                 }
             }
         }
@@ -341,7 +369,7 @@ class SettingsViewModel
                         .onFailure { e ->
                             if (e is kotlinx.coroutines.CancellationException) throw e
                             PjmLogger.e(TAG, "恢复出厂设置失败", e as? Exception)
-                            _settingsError.value = e.message ?: "设置重置失败"
+                            _settingsError.value = SettingsError.Reset(e.technicalDetail())
                         }.isSuccess
                 onDone(ok)
             }
@@ -354,3 +382,37 @@ class SettingsViewModel
             const val MAX_RANDOM_PICK = RandomPickController.MAX_RANDOM_PICK
         }
     }
+
+/** 界面层在组合期取好的设置错误模板（占位符统一为 `%s`，由 [settingsErrorNotice] 代入）。 */
+internal data class SettingsErrorTemplates(
+    val read: String,
+    val readDetail: String,
+    val save: String,
+    val saveDetail: String,
+    val reset: String,
+    val resetDetail: String,
+    val unknownKey: String,
+)
+
+/** 把 [SettingsError] 格式化成提示条标题；纯函数，语言由调用方传入的模板决定。 */
+internal fun settingsErrorNotice(
+    error: SettingsError?,
+    templates: SettingsErrorTemplates,
+): String? =
+    when (error) {
+        null -> null
+        is SettingsError.Read -> formatSettingsFailure(templates.read, templates.readDetail, error.detail)
+        is SettingsError.Save -> formatSettingsFailure(templates.save, templates.saveDetail, error.detail)
+        is SettingsError.Reset -> formatSettingsFailure(templates.reset, templates.resetDetail, error.detail)
+        is SettingsError.UnknownKey -> templates.unknownKey.replace("%s", error.key)
+    }
+
+/** 有技术细节时用带明细的模板，没有则退回简洁模板；只替换一次占位符，细节里的 % 不再解释。 */
+private fun formatSettingsFailure(
+    plain: String,
+    detailed: String,
+    detail: String?,
+): String = if (detail.isNullOrBlank()) plain else detailed.replace("%s", detail)
+
+/** 异常的技术细节：只保留 message，不内置任何面向用户的中文兜底文案。 */
+private fun Throwable.technicalDetail(): String? = message?.takeIf { it.isNotBlank() }
