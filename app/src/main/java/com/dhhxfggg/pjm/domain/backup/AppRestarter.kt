@@ -39,7 +39,7 @@ object AppRestarter {
             val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
             val triggerAt = System.currentTimeMillis() + delayMs
             runCatching {
-                if (am != null) am.setExact(AlarmManager.RTC, triggerAt, pi) else pi.send()
+                if (am != null) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi) else pi.send()
             }.onFailure { e ->
                 PjmLogger.w("AppRestarter", "AlarmManager 重启调度失败，立即拉起", e)
                 runCatching { pi.send() }

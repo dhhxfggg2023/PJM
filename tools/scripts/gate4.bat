@@ -1,77 +1,37 @@
 @echo off
-rem Full gate. Serial only -- parallel runs corrupt jacoco .exec snapshots.
-rem Read the X_* markers to decide pass/fail.
-setlocal
+setlocal EnableExtensions
+rem Full gate (O16). Serial only: never pass --parallel.
+rem Runs 4 merged Gradle invocations, then prints all 12 X_* markers in canonical order.
 set HERE=%~dp0
-pushd "%~dp0..\.."
+pushd "%HERE%..\.."
 set "ROOT_DIR=%CD%"
 popd
-pushd "%ROOT_DIR%"
-set G=%HERE%g.bat
 set RC=0
+set MARKDIR=%ROOT_DIR%\app\build\gate4
+if not exist "%MARKDIR%" mkdir "%MARKDIR%" >nul 2>&1
+del /q "%MARKDIR%\group_*.markers" >nul 2>&1
+call "%HERE%restore.bat"
 
-echo ===== G1 COMPILE =====
-call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:compileDebugAndroidTestKotlin
-if errorlevel 1 (echo X_COMPILE=1 & set RC=1 & goto :done)
-echo X_COMPILE=0
+call :run_group g1g2
+call :run_group guards
+call :run_group tests
+call :run_group tail
 
-echo ===== G2 KTLINT =====
-call "%G%" :app:ktlintCheck
-if errorlevel 1 (echo X_KTLINT=1 & set RC=1 & goto :done)
-echo X_KTLINT=0
+for %%M in (X_COMPILE X_KTLINT X_GUARD X_ENCODING X_ARCH X_DESIGN X_CLASS_SIZE X_TEST X_TEST_RELEASE X_LINT X_COVERAGE X_RELEASE_R8) do call :print_marker %%M
 
-echo ===== G2b UNIFIED-COMPONENT GUARD =====
-call "%G%" :app:checkUnifiedComponents
-if errorlevel 1 (echo X_GUARD=1 & set RC=1 & goto :done)
-echo X_GUARD=0
-
-echo ===== G2c SOURCE-ENCODING GUARD =====
-call "%G%" :app:checkSourceEncoding
-if errorlevel 1 (echo X_ENCODING=1 & set RC=1 & goto :done)
-echo X_ENCODING=0
-
-echo ===== G2e ARCHITECTURE GUARD =====
-call "%G%" :app:checkArchitecture
-if errorlevel 1 (echo X_ARCH=1 & set RC=1 & goto :done)
-echo X_ARCH=0
-
-echo ===== G2d DESIGN TOKENS =====
-call "%G%" :app:checkDesignTokens
-if errorlevel 1 (echo X_DESIGN=1 & set RC=1 & goto :done)
-echo X_DESIGN=0
-
-echo ===== G2f CLASS SIZE GUARD =====
-call "%G%" :app:checkClassSizes
-if errorlevel 1 (echo X_CLASS_SIZE=1 & set RC=1 & goto :done)
-echo X_CLASS_SIZE=0
-
-echo ===== G3 TEST =====
-call "%G%" :app:testDebugUnitTest
-if errorlevel 1 (echo X_TEST=1 & set RC=1 & goto :done)
-echo X_TEST=0
-
-echo ===== G3b RELEASE TEST =====
-call "%G%" :app:testReleaseUnitTest
-if errorlevel 1 (echo X_TEST_RELEASE=1 & set RC=1 & goto :done)
-echo X_TEST_RELEASE=0
-
-echo ===== G4 LINT =====
-call "%G%" :app:lintDebug
-if errorlevel 1 (echo X_LINT=1 & set RC=1 & goto :done)
-echo X_LINT=0
-
-echo ===== G5 COVERAGE REPORT =====
-call "%G%" :app:jacocoTestReport
-if errorlevel 1 (echo X_COVERAGE=1 & set RC=1 & goto :done)
-if not exist "app\build\reports\jacoco\jacocoTestReport\jacocoTestReport.xml" (echo X_COVERAGE=1 & set RC=1 & goto :done)
-echo X_COVERAGE=0
-
-echo ===== G6 RELEASE R8 PACKAGE =====
-call "%G%" :app:assembleRelease
-if errorlevel 1 (echo X_RELEASE_R8=1 & set RC=1 & goto :done)
-echo X_RELEASE_R8=0
-
-:done
-popd
 echo ALL_DONE
 exit /b %RC%
+
+:run_group
+set "NAME=%~1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%Run-GateGroup.ps1" -SpecFile "%HERE%gate4-groups\%NAME%.json"
+exit /b 0
+
+:print_marker
+set "M=%~1"
+set "VAL="
+for /f "tokens=2 delims==" %%V in ('findstr /B /C:"%M%=" "%MARKDIR%\group_*.markers" 2^>nul') do set "VAL=%%V"
+if not defined VAL set "VAL=1"
+echo %M%=%VAL%
+if "%VAL%"=="1" set RC=1
+exit /b 0

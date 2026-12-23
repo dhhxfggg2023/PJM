@@ -3,7 +3,9 @@
 # - Resolves JAVA_HOME from env / PJM_JDK_HOME / local.properties / Android Studio JBR.
 # - Runs gradle-wrapper.jar directly with resolved JDK.
 # Machine-independent: never hardcodes a drive letter.
-param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GradleArgs)
+# Do NOT use param() here: PowerShell eats one '-' from '--tests' / '--info' arguments.
+# Use $args (raw unbound tokens) so Gradle receives every flag verbatim.
+$GradleArgs = @($args | ForEach-Object { [string]$_ })
 
 $ErrorActionPreference = 'Stop'
 $scriptsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -38,15 +40,14 @@ if (-not (Test-Jdk $javaHome) -and $env:PJM_JDK_HOME) {
     if (Test-Jdk $env:PJM_JDK_HOME) { $javaHome = $env:PJM_JDK_HOME }
 }
 if (-not (Test-Jdk $javaHome)) {
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs\Android Studio\jbr'),
-        (Join-Path $env:ProgramFiles 'Android\Android Studio\jbr'),
-        (Join-Path $env:ProgramFiles 'Android\Android Studio Preview\jbr'),
-        (Join-Path $env:SystemDrive 'Android\Android Studio Preview\jbr'),
-        (Join-Path $env:SystemDrive 'Android\Android Studio\jbr')
-    )
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:LOCALAPPDATA) { $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Android Studio\jbr')) }
+    if ($env:ProgramFiles) {
+        $candidates.Add((Join-Path $env:ProgramFiles 'Android\Android Studio\jbr'))
+        $candidates.Add((Join-Path $env:ProgramFiles 'Android\Android Studio Preview\jbr'))
+    }
     foreach ($c in $candidates) {
-        if (Test-Jdk $c) { $javaHome = $c; break }
+        if ($c -and -not [string]::IsNullOrWhiteSpace($c) -and (Test-Jdk $c)) { $javaHome = $c; break }
     }
     if (-not (Test-Jdk $javaHome)) {
         # Portable fallback: scan local filesystem roots for Android Studio JBR folders (no hardcoded drive letter)
@@ -73,10 +74,46 @@ if (-not (Test-Path $wrapperJar)) {
     exit 1
 }
 
+# Quote a single Windows command-line argument (MSVC rules: escape quotes and trailing backslashes).
+function Quote-NativeArg([string]$s) {
+    if ($s -match '^[A-Za-z0-9_./:=+\-,]+$') { return $s }
+    # Rebuild with explicit backslash doubling before quotes and at the end
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $slashes = 0
+    foreach ($ch in $s.ToCharArray()) {
+        if ($ch -eq '\') { $slashes++; continue }
+        if ($ch -eq '"') {
+            for ($i = 0; $i -lt $slashes * 2 + 1; $i++) { [void]$sb.Append('\') }
+            [void]$sb.Append('"')
+            $slashes = 0
+            continue
+        }
+        for ($i = 0; $i -lt $slashes; $i++) { [void]$sb.Append('\') }
+        $slashes = 0
+        [void]$sb.Append($ch)
+    }
+    for ($i = 0; $i -lt $slashes * 2; $i++) { [void]$sb.Append('\') }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+$allArgs = @('-Dorg.gradle.appname=gradlew', '-classpath', $wrapperJar, 'org.gradle.wrapper.GradleWrapperMain') + $GradleArgs
+$argLine = ($allArgs | ForEach-Object { Quote-NativeArg ([string]$_) }) -join ' '
+
 Push-Location $root
 try {
-    & $javaExe '-Dorg.gradle.appname=gradlew' -classpath $wrapperJar org.gradle.wrapper.GradleWrapperMain @GradleArgs
-    exit $LASTEXITCODE
+    # Use ProcessStartInfo directly instead of '& $javaExe': some hosts block the '&' call operator
+    # (CantActivateDocumentInPipeline) or strip backslashes in pipelines. Inheriting stdout/stderr
+    # handles streams Gradle output live without pipe-buffer deadlocks.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $javaExe
+    $psi.Arguments = $argLine
+    $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = $root
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.WaitForExit()
+    exit $proc.ExitCode
 } finally {
     Pop-Location
 }

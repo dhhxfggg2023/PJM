@@ -1,0 +1,11 @@
+{
+  "tag": "guards",
+  "continue": true,
+  "items": [
+    { "marker": "X_GUARD", "tasks": [":app:checkUnifiedComponents"] },
+    { "marker": "X_ENCODING", "tasks": [":app:checkSourceEncoding"] },
+    { "marker": "X_ARCH", "tasks": [":app:checkArchitecture"] },
+    { "marker": "X_DESIGN", "tasks": [":app:checkDesignTokens"] },
+    { "marker": "X_CLASS_SIZE", "tasks": [":app:checkClassSizes"] }
+  ]
+}

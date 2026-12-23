@@ -1,0 +1,20 @@
+{
+  "tag": "g1g2",
+  "continue": true,
+  "items": [
+    {
+      "marker": "X_COMPILE",
+      "tasks": [
+        ":app:compileDebugKotlin",
+        ":app:compileDebugUnitTestKotlin",
+        ":app:compileDebugAndroidTestKotlin",
+        ":baselineprofile:compileNonMinifiedReleaseKotlin",
+        ":baselineprofile:compileBenchmarkReleaseKotlin"
+      ]
+    },
+    {
+      "marker": "X_KTLINT",
+      "tasks": [":app:ktlintCheck"]
+    }
+  ]
+}

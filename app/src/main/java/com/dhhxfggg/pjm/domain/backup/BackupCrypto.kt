@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.backup
 
+import android.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,7 +15,6 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -84,8 +84,8 @@ object BackupCrypto {
             buildJsonObject {
                 put("kdf", JsonPrimitive("PBKDF2-HMAC-SHA256"))
                 put("iterations", JsonPrimitive(iterations))
-                put("salt", JsonPrimitive(Base64.getEncoder().encodeToString(salt)))
-                put("noncePrefix", JsonPrimitive(Base64.getEncoder().encodeToString(noncePrefix)))
+                put("salt", JsonPrimitive(Base64.encodeToString(salt, Base64.NO_WRAP)))
+                put("noncePrefix", JsonPrimitive(Base64.encodeToString(noncePrefix, Base64.NO_WRAP)))
                 put("plainSize", JsonPrimitive(input.length()))
                 put("chunkSize", JsonPrimitive(chunkSize))
             }.toString().toByteArray(Charsets.UTF_8)
@@ -248,7 +248,7 @@ object BackupCrypto {
         expectedSize: Int,
     ): ByteArray {
         val s = (obj[key] as? JsonPrimitive)?.contentOrNull ?: throw BadPasswordOrCorruptedException("缺少 $key 字段")
-        val bytes = runCatching { Base64.getDecoder().decode(s) }.getOrElse { throw BadPasswordOrCorruptedException("$key base64 非法") }
+        val bytes = runCatching { Base64.decode(s, Base64.NO_WRAP) }.getOrElse { throw BadPasswordOrCorruptedException("$key base64 非法") }
         if (bytes.size != expectedSize) throw BadPasswordOrCorruptedException("$key 长度非法")
         return bytes
     }
@@ -342,8 +342,8 @@ object BackupCrypto {
         to: File,
     ) {
         if (from.absolutePath == to.absolutePath) return
-        java.nio.file.Files
-            .move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        com.dhhxfggg.pjm.domain.util.DurableFiles
+            .replaceFile(from, to)
         if (!to.isFile) throw IOException("替换目标文件失败：$to")
     }
 }

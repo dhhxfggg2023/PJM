@@ -171,6 +171,10 @@ android {
     tasks.withType<Test>().configureEach {
         maxHeapSize = "2g"
         maxParallelForks = 1
+        // JaCoCo 的 `.exec` 不在 Test 任务的声明输出里。一旦单测命中 Gradle 构建缓存（FROM-CACHE），
+        // 测试根本不会执行，`.exec` 就不会生成/更新，jacocoTestReport 于是读到旧文件或空文件。
+        // 因此对挂了覆盖率任务的测试禁用 build-cache 复用，确保每次覆盖率报告都来自真实执行。
+        outputs.doNotCacheIf("Jacoco exec data is not part of declared task outputs", { true })
     }
 
     // 单测**不再**按测试类 fork JVM。
@@ -423,6 +427,9 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
     // 只看主源码：测试代码、生成代码（BuildConfig / R）不计入
     // AGP 9 把 Kotlin 编译产物放到 intermediates/built_in_kotlinc/<variant>/compile<Variant>Kotlin/classes，
     // 不再有旧版 tmp/kotlin-classes；同时只统计 debug 主源码（release 是它的 minify 副本）。
+    // 注意：不能用 bundleDebugClassesToRuntimeJar/classes.jar —— 它会混入 javac 产出的 AIDL
+    // 接口桩（IPjmRemoteHost$Stub 等）与 *_Factory 生成类，这些不是 Kotlin 源码编译行，
+    // 一旦计入会把分母凭空拉大（plugin 分组凭空多出近 300 行不可执行桩代码）。
     classDirectories.setFrom(
         files(
             fileTree("$buildDir/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes") {
@@ -438,18 +445,23 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         ),
     )
     sourceDirectories.setFrom(files("src/main/java"))
-    // .exec 由 AGP 的 jacoco agent 产出，统一落在 build/jacoco/ 下
+    // .exec 由 AGP 的 jacoco agent 产出，统一落在 build/jacoco/ 下。
+    // JaCoCo 的 ExecutionDataStore 对同 classId 的探针按位取并集（只增不减），
+    // 因此 debug 与 release 单测的 .exec 合并不会把已覆盖行变成未覆盖。
     executionData.setFrom(
         files(
-            fileTree("$buildDir/jacoco").matching { include("**/*.exec") },
+            file("$buildDir/jacoco/testDebugUnitTest.exec"),
+            file("$buildDir/jacoco/testReleaseUnitTest.exec"),
         ),
     )
     // 覆盖率分组基线是**任务输入**：改了基线必须让任务重跑，
     // 否则 Gradle 认为报告没变（UP-TO-DATE），棘轮改了也不生效 —— 守卫会静默失效。
     inputs.file(layout.projectDirectory.file("coverage-domain-baseline.txt")).withPathSensitivity(PathSensitivity.RELATIVE)
-    // 报告任务必须等单测跑完才有 .exec
-    dependsOn(tasks.withType<Test>())
+    // 报告任务必须等 debug 与 release 单测都跑完才有完整 .exec
+    dependsOn(tasks.named("testDebugUnitTest"), tasks.named("testReleaseUnitTest"))
     doLast {
+        // 仅供定向调试（例如 -Ptests 跑部分测试类时）临时跳过棘轮断言；完整门禁不传该参数，默认严格检查。
+        val skipRatchet = project.findProperty("skipCoverageRatchet")?.toString()?.toBoolean() == true
         val xml =
             reports.xml.outputLocation
                 .get()
@@ -466,8 +478,10 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         val missed = lineMatch.groupValues[1].toLong()
         val covered = lineMatch.groupValues[2].toLong()
         val ratio = covered.toDouble() / (missed + covered).coerceAtLeast(1L)
-        require(ratio >= 0.11) {
-            "行覆盖率低于基线 11%：实际 ${String.format("%.2f", ratio * 100)}%（covered=$covered missed=$missed）"
+        if (!skipRatchet) {
+            require(ratio >= 0.11) {
+                "行覆盖率低于基线 11%：实际 ${String.format("%.2f", ratio * 100)}%（covered=$covered missed=$missed）"
+            }
         }
 
         val baselineFile = file("coverage-domain-baseline.txt")
@@ -498,7 +512,11 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
                 regressions += "$name 实际 ${String.format("%.2f", actual)}% < 基线 ${String.format("%.2f", floor)}%"
             }
         }
-        require(regressions.isEmpty()) { "domain 分组覆盖率低于基线：${regressions.joinToString("；")}" }
+        if (!skipRatchet) {
+            require(regressions.isEmpty()) { "domain 分组覆盖率低于基线：${regressions.joinToString("；")}" }
+        } else if (regressions.isNotEmpty()) {
+            logger.lifecycle("[skipCoverageRatchet] " + regressions.joinToString("；"))
+        }
     }
 }
 

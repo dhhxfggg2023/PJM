@@ -408,8 +408,8 @@ object BackupRestoreEngine {
         File(targetDb.absolutePath + "-journal").delete()
         val tmp = File(targetDb.absolutePath + ".restore_tmp")
         snapshotDb.copyTo(tmp, overwrite = true)
-        java.nio.file.Files
-            .move(tmp.toPath(), targetDb.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        com.dhhxfggg.pjm.domain.util.DurableFiles
+            .replaceFile(tmp, targetDb)
     }
 
     private suspend fun rollbackLiveState(

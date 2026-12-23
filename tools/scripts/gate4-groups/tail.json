@@ -1,0 +1,8 @@
+{
+  "tag": "tail",
+  "continue": true,
+  "items": [
+    { "marker": "X_LINT", "tasks": [":app:lintDebug"] },
+    { "marker": "X_RELEASE_R8", "tasks": [":app:assembleRelease"] }
+  ]
+}

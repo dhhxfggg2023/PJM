@@ -1,0 +1,9 @@
+{
+  "tag": "tests",
+  "continue": true,
+  "items": [
+    { "marker": "X_TEST", "tasks": [":app:testDebugUnitTest"] },
+    { "marker": "X_TEST_RELEASE", "tasks": [":app:testReleaseUnitTest"] },
+    { "marker": "X_COVERAGE", "tasks": [":app:jacocoTestReport"], "requireXml": true }
+  ]
+}

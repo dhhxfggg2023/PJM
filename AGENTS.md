@@ -60,7 +60,7 @@ baselineprofile/         # Baseline Profile 生成器 + Macrobenchmark（com.and
 ### 3.1 本机命令
 
 - **统一用 `app\build\g.bat :app:<task>`**（转发到 `tools/scripts/g.bat` → `Invoke-Gate.ps1`，自动解析 JDK 并走标准 wrapper）。`app/build/` 只是转发副本，权威脚本在 **`tools/scripts/`**（已纳入 Git，含本机自愈 `restore.bat`）；根 `gradlew.bat` 的 `CLASSPATH` 已修复也可直接调用。
-- **完整门禁**：`app\build\gate4.bat`，**必须串行**（并行会破坏 jacoco `.exec`）。结果看 `X_*` marker，不要只看控制台末尾。完整门禁包含：编译 → ktlint → 统一组件 → 编码 → 架构 → 设计令牌 → 类大小 → Debug 单测 → Release 单测 → Lint → 覆盖率 → Release R8 打包。
+- **完整门禁**：`app\build\gate4.bat`，**必须串行**（并行会破坏 jacoco `.exec`）。结果看 `X_*` marker，不要只看控制台末尾。为减少 Gradle 守护进程/配置开销，脚本把任务合并为 **4 次串行 Gradle 调用**（分组配置在 `tools/scripts/gate4-groups/*.json`，分别对应编译+ktlint、5 项守卫、Debug/Release 单测+覆盖率、Lint+Release 打包；分组内带 `--continue` 保证后续检查照常执行，不加 `--parallel`），再由 `Run-GateGroup.ps1` 解析每个 Gradle 任务的实际执行状态，按固定顺序输出全部 12 个 `X_*` marker。完整覆盖：编译 → ktlint → 统一组件 → 编码 → 架构 → 设计令牌 → 类大小 → Debug 单测 → Release 单测 → 覆盖率 → Lint → Release R8 打包。
 - **定向验证（推荐日常用）**：`tools\verify.bat`
   - `tools\verify.bat compile` — 编译 Debug 主/单测源码 + ktlint
   - `tools\verify.bat guards` — 架构/类大小/统一组件/编码/设计令牌守卫
@@ -98,7 +98,7 @@ baselineprofile/         # Baseline Profile 生成器 + Macrobenchmark（com.and
 - 读写含中文的源文件一律走 UTF-8 专用工具（`read` / `edit` / `apply_patch` / `write`），**不要用 shell 管道、重定向、here-string 或文本 cmdlet 中转**；`.ps1` 注释只用 ASCII（PowerShell 5.1 会把无 BOM UTF-8 当 ANSI 读）。
 - 编辑前先读文件；跨区域改动优先用补丁；每个文件保持原有行尾（仓库检查混用）。
 - ktlint 规则较严：import 字典序、链式调用换行、无多余空行、文件以换行结尾。改完跑 `ktlintFormat` 或按报错修。
-- 测试坑：Robolectric 主 Looper 为 PAUSED，等异步状态用 `Thread.sleep` 让出 CPU，**不要** idle（会与 DataStore 写互锁）。DataStore 按 Context 缓存，单测不要加回 `forkEvery = 1`。测试若依赖 Activity/声明，记得覆盖 release 源集（门禁会跑 `:app:testReleaseUnitTest`）。
+- 测试坑：Robolectric 主 Looper 为 PAUSED，等异步状态用 `Thread.sleep` 让出 CPU，**不要** idle（会与 DataStore 写互锁）。DataStore 按 Context 缓存，单测不要加回 `forkEvery = 1`。测试若依赖 Activity/声明，记得覆盖 release 源集（门禁会跑 `:app:testReleaseUnitTest`）。覆盖率注意：AGP 的 JaCoCo agent 在 **Robolectric** 下因字节码被改写（classId 偏移）**不计入行覆盖**，要提升覆盖率棘轮须写纯 JVM 单测（如 `SegmentedDownloaderTest`）；`jacocoTestReport` 统计 `built_in_kotlinc` 纯 Kotlin 字节码（不要换成混入 AIDL/Hilt 生成类的 `classes.jar`）。另外 `Test` 任务已禁用构建缓存复用（`.exec` 不在声明输出里，FROM-CACHE 会跳过测试导致覆盖率变 0）。
 - 不要修改 `.git` 历史、不要强推、不要动签名凭据；发布/推送/改历史前先读本机发布流程（见用户级技能说明）。
 
 ## 6. 硬红线（不可破坏的契约）
