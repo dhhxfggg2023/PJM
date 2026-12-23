@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -65,6 +67,7 @@ class BackupSnapshotCoordinator
         suspend fun writeSnapshot(
             target: File,
             now: Long = System.currentTimeMillis(),
+            includeCredentials: Boolean = false,
         ): BackupSnapshotFormat.Manifest =
             withContext(Dispatchers.IO) {
                 snapshotMutex.withLock {
@@ -138,6 +141,27 @@ class BackupSnapshotCoordinator
                                     knowledgeCount++
                                 }
                                 counts["knowledge"] = knowledgeCount
+
+                                // 6. 可选凭据（默认关闭；仅用户显式要求时导出，且只存在于整体口令加密的内层 zip）
+                                if (includeCredentials) {
+                                    val creds = collectCredentials(providers.map { it.id })
+                                    counts["credentials"] = creds.size
+                                    if (creds.isNotEmpty()) {
+                                        val json =
+                                            kotlinx.serialization.json
+                                                .buildJsonObject {
+                                                    put("v", JsonPrimitive(1))
+                                                    put(
+                                                        "profiles",
+                                                        kotlinx.serialization.json.buildJsonObject {
+                                                            creds.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
+                                                        },
+                                                    )
+                                                }.toString()
+                                                .toByteArray(Charsets.UTF_8)
+                                        writeBytesEntry(zip, BackupSnapshotFormat.CREDENTIALS_ENTRY, json, hashes)
+                                    }
+                                }
 
                                 val manifest =
                                     BackupSnapshotFormat.Manifest(
@@ -250,6 +274,23 @@ class BackupSnapshotCoordinator
             zip.write(bytes)
             zip.closeEntry()
             if (hashes != null) hashes[name] = sha256Hex(bytes)
+        }
+
+        /**
+         * 读取各档案 API Key 的明文（**只用于用户显式开启凭据导出**）。
+         * 在默认导出路径中绝不会被调用；返回后马上序列化进内层加密 zip 条目，不落地明文文件。
+         */
+        private fun collectCredentials(profileIds: List<String>): Map<String, String> {
+            val out = sortedMapOf<String, String>()
+            for (id in profileIds) {
+                val key =
+                    runCatching {
+                        com.dhhxfggg.pjm.domain.ai.AiCredentialStore
+                            .loadForProfile(appContext, id)
+                    }.getOrDefault("")
+                if (key.isNotBlank()) out[id] = key
+            }
+            return out
         }
 
         private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

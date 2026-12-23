@@ -50,26 +50,32 @@ private class ContextDataStoreDelegate(
     private val name: String,
     private val corruptionHandler: ReplaceFileCorruptionHandler<Preferences>?,
 ) : ReadOnlyProperty<Context, DataStore<Preferences>> {
-    /** 弱引用键：Application 被回收后，它那份 DataStore 也可以被回收 */
-    private val stores = WeakHashMap<Context, DataStore<Preferences>>()
-
     override fun getValue(
         thisRef: Context,
         property: KProperty<*>,
-    ): DataStore<Preferences> {
-        val key = thisRef.applicationContext
-        synchronized(stores) {
-            stores[key]?.let { return it }
-            val store =
-                PreferenceDataStoreFactory.create(
-                    corruptionHandler = corruptionHandler,
-                    // 与 `preferencesDataStore` 一样自建作用域：DataStore 的读写要活到
-                    // 进程结束，挂到调用方的生命周期上会在页面销毁时把文件写坏。
-                    scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
-                    produceFile = { key.preferencesDataStoreFile(name) },
-                )
-            stores[key] = store
-            return store
-        }
+    ): DataStore<Preferences> = getOrCreateContextDataStore(thisRef, name, corruptionHandler)
+}
+
+/** 进程内按 (Application, 文件名) 唯一缓存的 DataStore registry（delegate 与备份恢复共用同一实例）。 */
+private val sharedDataStores = WeakHashMap<Context, MutableMap<String, DataStore<Preferences>>>()
+
+/** 获取或创建指定名称的进程唯一 DataStore（供全量恢复通过 `updateData` 原子替换偏好，不绕过文件锁）。 */
+internal fun getOrCreateContextDataStore(
+    context: Context,
+    name: String,
+    corruptionHandler: ReplaceFileCorruptionHandler<Preferences>? = null,
+): DataStore<Preferences> {
+    val key = context.applicationContext
+    synchronized(sharedDataStores) {
+        val map = sharedDataStores.getOrPut(key) { mutableMapOf() }
+        map[name]?.let { return it }
+        val store =
+            PreferenceDataStoreFactory.create(
+                corruptionHandler = corruptionHandler,
+                scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+                produceFile = { key.preferencesDataStoreFile(name) },
+            )
+        map[name] = store
+        return store
     }
 }

@@ -27,6 +27,7 @@ object BackupSnapshotFormat {
     const val MANIFEST_ENTRY = "manifest.json"
     const val ROOM_DB_ENTRY = "database/pjm_app_database.db"
     const val ARCHIVE_ENTRY = "files/memory_archive.jsonl"
+    const val CREDENTIALS_ENTRY = "credentials.json"
     const val PREFERENCES_PREFIX = "preferences/"
     const val KNOWLEDGE_PREFIX = "knowledge/"
     const val PREFERENCES_SUFFIX = ".preferences_pb"
@@ -73,7 +74,7 @@ object BackupSnapshotFormat {
         if (name.startsWith("/") || name.startsWith("\\") || name.contains("\\")) return false
         if (name.contains("..") || ':' in name || '\u0000' in name) return false
         if (name.endsWith("/") || name.endsWith("-wal") || name.endsWith("-shm") || name.endsWith("-journal")) return false
-        if (name == MANIFEST_ENTRY || name == ROOM_DB_ENTRY || name == ARCHIVE_ENTRY) return true
+        if (name == MANIFEST_ENTRY || name == ROOM_DB_ENTRY || name == ARCHIVE_ENTRY || name == CREDENTIALS_ENTRY) return true
         if (name.startsWith(PREFERENCES_PREFIX) && name.endsWith(PREFERENCES_SUFFIX)) {
             val store = name.removePrefix(PREFERENCES_PREFIX).removeSuffix(PREFERENCES_SUFFIX)
             return store in ALLOWED_DATASTORES
