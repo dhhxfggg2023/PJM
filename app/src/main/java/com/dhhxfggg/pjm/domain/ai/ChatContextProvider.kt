@@ -58,22 +58,48 @@ internal class ChatContextProvider(
         return blocks
     }
 
-    private companion object {
-        const val TAG = "ChatContextProvider"
-    }
-
-    /** 把注入块插到本轮问题之前；有图时问题不在 history 里，只能追加到最后。 */
+    /**
+     * 把动态注入块（语气、记忆/知识检索、重复调用提醒）追加到**本轮用户消息的尾部**。
+     *
+     * ### 为什么不再插到本轮问题之前
+     * 以前注入块是独立的 user 消息，插在「本轮提问」前面。对多轮对话来说，
+     * 这个位置落在上一轮回答之后、下一轮请求的中间：上一轮请求的历史是
+     * `[u1, a1, u2]`，这一轮变成 `[u1, a1, 注入块, u2, a2, 注入块, u3]` ——
+     * 从 `u1` 之后第一个 token 起就与上一轮不同，服务商的前缀缓存（按请求开头
+     * 连续相同 token 命中）每一轮都全部失效，历史越长浪费越大。
+     *
+     * 追加到本轮用户消息尾部后，前 N-1 轮历史与上一轮请求**逐字节相同**，
+     * 动态内容只出现在请求最末尾；而且它仍是同一条消息的一部分，不会多出一个
+     * 「新一轮提问」把 [RequestBudget] 的轮次切分和「最后一条用户消息」兜底带偏。
+     *
+     * 没有任何可用块时原样返回（不复制列表）。
+     */
     fun inject(
         messages: List<AiMessage>,
         blocks: List<String>,
-        questionInHistory: Boolean,
     ): List<AiMessage> {
-        val usable = blocks.filter { it.isNotBlank() }
-        if (usable.isEmpty()) return messages
-        val extras = usable.map { AiMessage(role = AiTurn.ROLE_USER, content = it) }
-        if (!questionInHistory) return messages + extras
+        val suffix = mergedBlockText(blocks) ?: return messages
         val index = messages.indexOfLast { it.role == AiTurn.ROLE_USER }
-        if (index < 0) return messages + extras
-        return messages.toMutableList().apply { addAll(index, extras) }
+        // 没有任何用户消息（理论上不会发生）：只能单独补一条，至少不丢上下文。
+        if (index < 0) return messages + AiMessage(role = AiTurn.ROLE_USER, content = suffix)
+        return messages.toMutableList().apply {
+            val anchor = this[index]
+            this[index] = anchor.copy(content = anchor.content + BLOCK_SEPARATOR + suffix)
+        }
+    }
+
+    companion object {
+        private const val TAG = "ChatContextProvider"
+
+        /** 注入块与正文、以及各块之间的分隔符 */
+        const val BLOCK_SEPARATOR = "\n\n"
+
+        /**
+         * 把一组注入块拼成一段后缀；没有可用块时返回 null。
+         *
+         * 装配器对 `inputText`（有图时随图发出的正文）也要拼同一段后缀，
+         * 这样 `RemoteAiProvider` 才能凭内容相等认出 history 里本轮提问的副本并去重。
+         */
+        fun mergedBlockText(blocks: List<String>): String? = blocks.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.joinToString(BLOCK_SEPARATOR)
     }
 }

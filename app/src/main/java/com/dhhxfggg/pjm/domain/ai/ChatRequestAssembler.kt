@@ -92,31 +92,40 @@ internal class ChatRequestAssembler(
                 }
             }
 
+        // ### system 提示词必须逐轮稳定
+        // 服务商的前缀缓存按请求开头连续相同的 token 命中。这里只拼固定内容（基础指令、
+        // 工具数据边界、人格）；重复调用提醒等随轮次变化的内容一律不进 system，
+        // 否则同一会话的每一轮都要从 system 重新计费。
         val base =
             buildString {
                 append(ChatService.SYSTEM_PROMPT)
                 append("\n\n")
                 append(ToolEnvelope.instruction())
-                if (streak != null && streak.shouldWarn()) {
-                    append('\n')
-                    append(streak.warningText())
-                }
             }
         val persona = personaStore.resolve(chatDao.session(sessionId)?.personaId)
         val promptText = PersonaComposer.compose(base, persona)
         val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
         val cue = currentText ?: rows.lastOrNull { it.role == ChatService.ROLE_USER }?.content
         val moodBlock = MoodPrompt.render(mood, System.currentTimeMillis())
-        val extraBlocks =
+        // 本轮的动态上下文全部收进「末尾本轮用户消息的尾部」：语气 → 记忆/知识检索 → 重复调用提醒。
+        // 前 N-1 轮历史保持与上一轮请求逐字节相同，动态内容只影响请求最末端的前缀缓存。
+        val dynamicBlocks =
             buildList {
                 moodBlock?.let(::add)
                 addAll(contextProvider.blocks(cue))
+                if (streak != null && streak.shouldWarn()) add(streak.warningText())
             }
-        val historyWithExtras = contextProvider.inject(messages, extraBlocks, questionInHistory = inputText == null)
+        val historyWithExtras = contextProvider.inject(messages, dynamicBlocks)
+        // 有图时本轮提问走 inputText（随图合并发出）：它要与 history 里那条副本拼上同一段后缀，
+        // 否则 RemoteAiProvider 认不出「同一句话」而把问题发两遍（见 ChatAttachmentPreparer.userContentWithAttachments）。
+        val inputTextWithExtras =
+            inputText?.let { text ->
+                ChatContextProvider.mergedBlockText(dynamicBlocks)?.let { text + ChatContextProvider.BLOCK_SEPARATOR + it } ?: text
+            }
         val history =
             RequestBudget.trim(
                 prompt = promptText,
-                inputText = inputText,
+                inputText = inputTextWithExtras,
                 history = historyWithExtras,
                 maxTokens = RequestBudget.hardLimit(contextWindow),
             )
@@ -125,7 +134,7 @@ internal class ChatRequestAssembler(
             task = AiTask.QA,
             prompt = promptText,
             history = history,
-            inputText = inputText,
+            inputText = inputTextWithExtras,
             inputImages = inputImages,
         )
     }
