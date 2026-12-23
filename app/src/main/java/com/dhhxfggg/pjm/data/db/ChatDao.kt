@@ -9,6 +9,13 @@ import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
 
+/** 一次请求装配所需的完整会话快照：消息、附件、会话配置在同一事务里读出。 */
+data class ChatRequestSnapshot(
+    val session: ChatSessionEntity?,
+    val messages: List<ChatMessageEntity>,
+    val attachments: List<ChatAttachmentEntity>,
+)
+
 /**
  * 聊天记录的数据访问。
  *
@@ -87,6 +94,25 @@ interface ChatDao {
         sessionId: String,
         limit: Int,
     ): List<ChatMessageEntity>
+
+    /**
+     * 一次请求装配所需的全部会话数据，**在同一事务里一次读出**（O7）。
+     *
+     * 以前装配器分三次独立查询：最近消息、全会话附件、会话人格。
+     * 工具循环连调多轮时每轮都重发这三趟查询，而且三趟之间若有新消息写入，
+     * 还会拼出「消息是旧快照、附件是新快照」的不一致请求。
+     * 收进一个只读事务后，一次 Binder 往返换来互相一致的快照。
+     */
+    @Transaction
+    suspend fun requestSnapshot(
+        sessionId: String,
+        limit: Int,
+    ): ChatRequestSnapshot =
+        ChatRequestSnapshot(
+            session = session(sessionId),
+            messages = latestMessages(sessionId, limit),
+            attachments = attachmentsOfSession(sessionId),
+        )
 
     /** 删掉某条消息及其之后的消息 */
     @Query("DELETE FROM chat_messages WHERE sessionId = :sessionId AND id >= :fromId")

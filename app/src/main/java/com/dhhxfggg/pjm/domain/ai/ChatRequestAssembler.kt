@@ -31,9 +31,10 @@ internal class ChatRequestAssembler(
         contextBudget: ChatContextBudget.Mode = ChatContextBudget.Mode.STANDARD,
         mood: MoodState? = null,
     ): AiRequest {
+        // 一次事务读出消息、附件、会话人格：避免每轮三次独立查询，也避免快照撕裂
+        val snapshot = chatDao.requestSnapshot(sessionId, HISTORY_FETCH_LIMIT)
         val rows =
-            chatDao
-                .latestMessages(sessionId, HISTORY_FETCH_LIMIT)
+            snapshot.messages
                 .asReversed()
                 .filter { beforeId <= 0L || it.id < beforeId }
                 .filter { it.id !in excludeIds }
@@ -65,7 +66,7 @@ internal class ChatRequestAssembler(
                 packed.summary?.let {
                     add(AiMessage(role = AiTurn.ROLE_USER, content = it))
                 }
-                val sessionAttachments = chatDao.attachmentsOfSession(sessionId)
+                val sessionAttachments = snapshot.attachments
                 val attachNotes =
                     sessionAttachments
                         .groupBy { it.messageId }
@@ -100,7 +101,7 @@ internal class ChatRequestAssembler(
                 append("\n\n")
                 append(ToolEnvelope.instruction())
             }
-        val persona = personaStore.resolve(chatDao.session(sessionId)?.personaId)
+        val persona = personaStore.resolve(snapshot.session?.personaId)
         val promptText = PersonaComposer.compose(base, persona)
         val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
         val cue = currentText ?: rows.lastOrNull { it.role == ChatService.ROLE_USER }?.content
