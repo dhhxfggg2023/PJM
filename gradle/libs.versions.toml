@@ -13,6 +13,11 @@ okhttp = "4.12.0"
 # 必须与项目里已锁定的 kotlinx-serialization-core 同版本：
 # 迁移测试各模块要同版本才能一起解析（见 app/build.gradle.kts 的说明）
 serialization = "1.8.1"
+# Baseline Profile 生成与 Macrobenchmark：插件与测试库必须同版本线。
+# 1.5.0 是当前稳定版（1.6.0 仍在 alpha），生成器与 benchmark 库同属 Benchmark 家族。
+benchmark = "1.5.0"
+# UIAutomator：Macrobenchmark 用它在真实界面上点按/滚动
+uiAutomator = "2.4.0"
 # CommonMark 规范的标准实现：纯 Java、**零运行时依赖**、Apache-2.0
 commonmark = "0.33.0"
 
@@ -172,11 +177,22 @@ robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "
 androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
+# ---- Baseline Profile / Macrobenchmark ----
+# benchmark-macro-junit4：Macrobenchmark 测试基类（帧时序、启动耗时）
+androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmark" }
+# benchmark-junit4：设备上直接跑基准（生成 Profile 的那一类）
+androidx-benchmark-junit4 = { group = "androidx.benchmark", name = "benchmark-junit4", version.ref = "benchmark" }
+
+androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiAutomator" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+# com.android.test：只含测试代码的模块（Baseline Profile 生成器 / Macrobenchmark）
+android-test = { id = "com.android.test", version.ref = "agp" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hilt-android = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
+# androidx.baselineprofile：给 :baselineprofile 模块生成 Profile 的 Gradle 插件
+androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "benchmark" }

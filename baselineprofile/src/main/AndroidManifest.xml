@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Baseline Profile 生成器与 Macrobenchmark 的清单。
+
+  `<profileable android:shell="true"/>` 是**必须**的：没有它，benchmark 库
+  无法在设备上读取被测进程的帧时序，冷启动测量会直接失败并提示 profileable 缺失。
+  它只作用于这个测试 APK，不会进入正式包。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <profileable android:shell="true" />
+    </application>
+</manifest>

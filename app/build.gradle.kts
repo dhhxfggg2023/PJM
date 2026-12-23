@@ -13,6 +13,12 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ktlint)
+    // Baseline Profile 生成（O10）：提供 :app:generateReleaseBaselineProfile 等任务，
+    // 由 :baselineprofile 模块驱动真机跑关键路径。产出落在
+    // `app/src/release/generated/baselineProfiles/`（插件默认位置，随构建类型生效），
+    // 由 `:app:copyReleaseBaselineProfileIntoSrc` 写入 —— 这是**唯一**的 profile 来源，
+    // 不再有手工维护的 src/main/baseline-prof.txt（两份所有者必然漂移）。
+    alias(libs.plugins.androidx.baselineprofile)
     // 覆盖率报告（#265）：量化「哪些模块真的被测到」。
     jacoco
 }
@@ -228,6 +234,11 @@ ksp {
 }
 
 dependencies {
+    // Baseline Profile 生成器（O10）：`baselineProfile` 配置把 :baselineprofile
+    // 模块注册为「这个变体的 profile 生成器」。只有它存在，
+    // :app:generateReleaseBaselineProfile 才知道该跑哪些 instrumentation 测试。
+    baselineProfile(project(":baselineprofile"))
+
     // Compose (BOM 统一版本)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

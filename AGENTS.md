@@ -34,6 +34,7 @@ app/src/test/            # JVM / Robolectric 单测（当前 195 个 *Test.kt，
 app/src/androidTest/     # 设备测试（原生路径、数据库迁移）
 app/schemas/             # Room schema JSON（入库，迁移测试使用）
 tools/                   # 仓库级辅助脚本（见 tools/verify.bat）
+baselineprofile/         # Baseline Profile 生成器 + Macrobenchmark（com.android.test，不进正式包）
 ```
 
 **分层方向**：`ui → domain → data`。`domain` 与 `data` **不得** import `ui`、`MainApplication`、`MainActivity`（`:app:checkArchitecture` 机械拦截）；需要回调/作用域时通过接口或作用域所有者注入。

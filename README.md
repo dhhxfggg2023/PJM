@@ -148,7 +148,7 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 - **纯应用内提示**：通知栏里不产生任何 PJM 通知，进度、结果、失败都在应用内显示。
 - **隐私盾**：应用退到后台后，最近任务快照仍受保护（`FLAG_SECURE`）；前台时截图、投屏、弹窗都正常。
 - 冷启动清理孤儿缓存、残留临时文件与失效的浏览历史。
-- 内置 **Baseline Profile**：装完即 AOT 编译，首屏与滚动不需要等系统用几天热身。
+- 内置 **Baseline Profile**：装完即 AOT 编译，首屏与滚动不需要等系统用几天热身。Profile 由真机实测生成（`:baselineprofile` 模块跑一遍冷启动/滚动/设置页），不是手写清单；同一模块还带冷启动与滚动的 Macrobenchmark，可用 `tools\generate-baseline-profile.bat` 在 `emulator-5554` 上重新生成并量化效果。
 
 ---
 
