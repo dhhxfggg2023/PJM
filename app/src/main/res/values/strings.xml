@@ -1598,4 +1598,36 @@
     <string name="ai_preset_name_ollama">本机 Ollama</string>
     <string name="ai_preset_name_lmstudio">本机 LM Studio</string>
     <string name="ai_preset_name_custom">自定义</string>
+
+    <!-- 全量数据备份与恢复（.pjmbak） -->
+    <string name="pjm_backup_entry_title">全量数据备份与恢复</string>
+    <string name="pjm_backup_entry_desc">把聊天、文件索引、AI 记忆、人格与服务配置打包成密码加密备份（不含资源柜文件本体）</string>
+    <string name="pjm_backup_section_scope">备份范围说明</string>
+    <string name="pjm_backup_scope_note">包含：聊天记录、文件索引与分类、AI 热记忆与冷库、待确认记忆、会话摘要、人格、模型服务地址与模型列表、知识库、应用设置。\n\n不包含：资源柜（pjm_vault）里的文件本体、API Key 与插件凭据（换机请另用「传输」同步文件本体；Key 需重新填写）。</string>
+    <string name="pjm_backup_create_action">创建加密备份 (.pjmbak)</string>
+    <string name="pjm_backup_create_desc">设置口令后生成加密备份文件并调起系统分享（可存到网盘、电脑或文件管理器）</string>
+    <string name="pjm_backup_restore_action">从加密备份恢复</string>
+    <string name="pjm_backup_restore_desc">选择一个 .pjmbak 文件；先完整校验通过后再替换现有数据（恢复会覆盖当前聊天与设置）</string>
+    <string name="pjm_backup_export_title">设置备份口令</string>
+    <string name="pjm_backup_password_label">备份口令（至少 6 位）</string>
+    <string name="pjm_backup_password_confirm_label">再次输入口令</string>
+    <string name="pjm_backup_password_mismatch">两次输入的口令不一致</string>
+    <string name="pjm_backup_password_too_short">口令至少需要 6 位</string>
+    <string name="pjm_backup_include_credentials">同时导出已保存的 API Key（仅本机可解的本包口令保护，仍建议谨慎保管）</string>
+    <string name="pjm_backup_export_start">开始加密备份</string>
+    <string name="pjm_backup_export_working">正在生成并加密备份…</string>
+    <string name="pjm_backup_share_chooser_title">保存或发送备份文件</string>
+    <string name="pjm_backup_export_success">备份已加密生成</string>
+    <string name="pjm_backup_restore_password_title">输入备份口令</string>
+    <string name="pjm_backup_restore_password_label">备份文件口令</string>
+    <string name="pjm_backup_verify_action">校验备份包</string>
+    <string name="pjm_backup_verifying">正在解密并校验备份完整性…</string>
+    <string name="pjm_backup_verify_failed_bad_pass">口令错误，或备份文件已损坏</string>
+    <string name="pjm_backup_verify_failed_invalid">备份包校验失败：%1$s</string>
+    <string name="pjm_backup_confirm_restore_title">确认覆盖恢复？</string>
+    <string name="pjm_backup_confirm_restore_message">备份包含 %1$d 条热记忆、%2$d 条冷库记忆、%3$d 份服务配置，以及全部聊天记录与设置。\n\n确认后现有聊天与设置将被备份内容覆盖。若恢复过程中断，系统会自动回滚到恢复前的状态；成功后应用会自动重启以加载新数据。</string>
+    <string name="pjm_backup_confirm_restore_action">确认恢复并重启</string>
+    <string name="pjm_backup_restoring">正在恢复数据（请勿关闭应用）…</string>
+    <string name="pjm_backup_restore_failed">恢复失败，已回滚到原有数据：%1$s</string>
+    <string name="pjm_backup_file_pick_title">选择 .pjmbak 备份文件</string>
 </resources>

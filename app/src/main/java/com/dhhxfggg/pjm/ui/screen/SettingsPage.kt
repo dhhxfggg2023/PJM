@@ -55,6 +55,7 @@ internal enum class SettingsPage {
     AiMemoryList,
     AiKnowledgeList,
     Maintenance,
+    FullBackup,
 }
 
 /**

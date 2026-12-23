@@ -98,6 +98,7 @@ class SettingsPageDepthTest {
             SettingsPage.Transfer,
             SettingsPage.Ai,
             SettingsPage.Maintenance,
+            SettingsPage.FullBackup,
         ).forEach { page ->
             assertNull("$page 直接挂在设置列表下，不应该有父页面", settingsPageParent(page))
         }

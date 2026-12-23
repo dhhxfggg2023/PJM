@@ -172,6 +172,13 @@ internal fun MainCategoryList(
                 onClick = onOpenAppBackup,
                 accent = PresetSage,
             )
+            SettingsButton(
+                icon = com.composables.icons.lucide.Lucide.ShieldCheck,
+                title = stringResource(R.string.pjm_backup_entry_title),
+                description = stringResource(R.string.pjm_backup_entry_desc),
+                onClick = { onNavigate(SettingsPage.FullBackup) },
+                accent = PresetForest,
+            )
         }
 
         // ---- 6. 传输与分享（文件怎么出库）----

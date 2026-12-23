@@ -1583,4 +1583,36 @@
     <string name="ai_preset_name_ollama">Local Ollama</string>
     <string name="ai_preset_name_lmstudio">Local LM Studio</string>
     <string name="ai_preset_name_custom">Custom</string>
+
+    <!-- Full backup & restore (.pjmbak) -->
+    <string name="pjm_backup_entry_title">Full backup &amp; restore</string>
+    <string name="pjm_backup_entry_desc">Pack chats, file index, AI memory, personas and service configs into a password-encrypted backup (excludes vault files themselves)</string>
+    <string name="pjm_backup_section_scope">What is included</string>
+    <string name="pjm_backup_scope_note">Included: chats, file index &amp; categories, hot memory &amp; archive, pending memory candidates, session digests, personas, provider URLs &amp; model lists, knowledge base and app settings.\n\nExcluded: files inside pjm_vault, API keys and plugin credentials (use Transfer for file contents; re-enter API keys after restoring).</string>
+    <string name="pjm_backup_create_action">Create encrypted backup (.pjmbak)</string>
+    <string name="pjm_backup_create_desc">Protect a backup with a password and share it to Drive, PC or Files</string>
+    <string name="pjm_backup_restore_action">Restore from encrypted backup</string>
+    <string name="pjm_backup_restore_desc">Pick a .pjmbak file; it is fully verified before replacing existing data (overwrites current chats and settings)</string>
+    <string name="pjm_backup_export_title">Set backup password</string>
+    <string name="pjm_backup_password_label">Password (6+ characters)</string>
+    <string name="pjm_backup_password_confirm_label">Confirm password</string>
+    <string name="pjm_backup_password_mismatch">Passwords do not match</string>
+    <string name="pjm_backup_password_too_short">Password must be at least 6 characters</string>
+    <string name="pjm_backup_include_credentials">Include saved API keys (encrypted with this backup password; store the file carefully)</string>
+    <string name="pjm_backup_export_start">Start encrypted backup</string>
+    <string name="pjm_backup_export_working">Creating and encrypting backup…</string>
+    <string name="pjm_backup_share_chooser_title">Save or send backup</string>
+    <string name="pjm_backup_export_success">Encrypted backup created</string>
+    <string name="pjm_backup_restore_password_title">Enter backup password</string>
+    <string name="pjm_backup_restore_password_label">Backup password</string>
+    <string name="pjm_backup_verify_action">Verify backup</string>
+    <string name="pjm_backup_verifying">Decrypting and verifying backup integrity…</string>
+    <string name="pjm_backup_verify_failed_bad_pass">Wrong password, or the backup is corrupted</string>
+    <string name="pjm_backup_verify_failed_invalid">Backup verification failed: %1$s</string>
+    <string name="pjm_backup_confirm_restore_title">Overwrite with backup?</string>
+    <string name="pjm_backup_confirm_restore_message">The backup has %1$d hot memories, %2$d archived memories and %3$d provider profiles, plus all chats and settings.\n\nCurrent chats and settings will be replaced. If interrupted, everything is rolled back automatically; on success the app restarts to load the restored data.</string>
+    <string name="pjm_backup_confirm_restore_action">Restore and restart</string>
+    <string name="pjm_backup_restoring">Restoring data (do not close the app)…</string>
+    <string name="pjm_backup_restore_failed">Restore failed; original data was rolled back: %1$s</string>
+    <string name="pjm_backup_file_pick_title">Select .pjmbak backup</string>
 </resources>

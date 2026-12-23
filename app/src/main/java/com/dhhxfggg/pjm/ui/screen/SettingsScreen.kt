@@ -394,6 +394,7 @@ fun SettingsScreen(
                                 SettingsPage.AiMemoryList -> stringResource(R.string.ai_memory_manage)
                                 SettingsPage.AiKnowledgeList -> stringResource(R.string.ai_knowledge_manage)
                                 SettingsPage.Maintenance -> stringResource(R.string.settings_cat_maintenance)
+                                SettingsPage.FullBackup -> stringResource(R.string.pjm_backup_entry_title)
                                 null -> stringResource(R.string.settings_title)
                             },
                         style = MaterialTheme.typography.titleMedium,
@@ -525,6 +526,7 @@ fun SettingsScreen(
                     SettingsPage.Plugins -> PluginsSettings(onOpenProviderProfile = openPluginProviderProfile(aiProvidersNav) { currentPage = SettingsPage.AiProviders })
                     SettingsPage.AiMemoryList -> AiMemoryListScreen()
                     SettingsPage.AiKnowledgeList -> AiKnowledgeListScreen()
+                    SettingsPage.FullBackup -> FullBackupSettingsPage()
                     SettingsPage.Maintenance ->
                         MaintenanceSettings(
                             settingsViewModel = settingsViewModel,

@@ -19,6 +19,7 @@
     <cache-path name="log_exports" path="log_exports/" />
     <!-- 带密码加密导出包（AES-256 ZIP）：写好后交给系统分享，接收方需要读 -->
     <cache-path name="encrypted_exports" path="encrypted_exports/" />
+    <!-- .pjmbak 同样写在 encrypted_exports 目录里，由上面这条覆盖（XML 不可重复 path） -->
 
     <!-- 外部私有目录不交给 FileProvider：传输 token 与特权服务队列都落在那里，
          分享功能实际只用上面的 files-path / cache-path，不需要这一条暴露面。 -->
