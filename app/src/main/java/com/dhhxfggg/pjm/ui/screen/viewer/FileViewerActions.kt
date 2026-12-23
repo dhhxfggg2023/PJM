@@ -127,6 +127,55 @@ internal fun shareFiles(
         }
 }
 
+/**
+ * 直接分享原文件：在 IO 线程按规范显示名生成可分享副本（磁盘原件不动），再拉起系统分享面板。
+ */
+internal suspend fun shareNamedFiles(
+    context: Context,
+    entities: List<FileEntity>,
+    chooserTitle: String,
+) {
+    val namedFiles =
+        withContext(Dispatchers.IO) {
+            entities.map { FileUtils.obtainNamedShareFile(context, it) }
+        }
+    shareFiles(context, namedFiles, chooserTitle)
+}
+
+/**
+ * 导出到公共相册/下载目录：逐个用规范显示名落盘，返回成功数量。
+ *
+ * 调用方据此区分全部失败、部分成功与全部成功，不能只看最后一条的结果。
+ */
+internal suspend fun exportNamedFilesToPublic(
+    context: Context,
+    entities: List<FileEntity>,
+): Int =
+    withContext(Dispatchers.IO) {
+        var count = 0
+        entities.forEach { entity ->
+            val named = FileUtils.obtainNamedShareFile(context, entity)
+            if (FileUtils.exportToPublicDirectory(context, named, FileUtils.normalizedDisplayName(entity))) {
+                count++
+            }
+        }
+        count
+    }
+
+/** 导出结果提示：全部失败 / 部分成功 / 全部成功三档，纯函数便于单测钉住 */
+internal fun exportResultNotice(
+    count: Int,
+    total: Int,
+    failedMsg: String,
+    partialTemplate: String,
+    successMsg: String,
+): String =
+    when {
+        count == 0 -> failedMsg
+        count < total -> String.format(java.util.Locale.US, partialTemplate, count, total)
+        else -> successMsg
+    }
+
 /** 网格模式：触点坐标 → 条目下标（跨表头/空白返回 null） */
 internal fun gridIndexAt(
     state: LazyGridState,

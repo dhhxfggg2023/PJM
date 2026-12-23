@@ -707,6 +707,20 @@
     <string name="chooser_title_share_files">Share files</string>
     <string name="chooser_title_share_logs">Share PJM Logs</string>
 
+    <!-- Share menu: share as-is / export password-encrypted package (AES-256 ZIP, not .pjm) -->
+    <string name="share_choice_title">Choose how to share</string>
+    <string name="share_choice_hint">"Share original" sends the files as they are. "Export encrypted package" creates a standard AES-256 encrypted ZIP that the recipient can only open with the password you set. Original files are never modified.</string>
+    <string name="share_choice_plain">Share original files</string>
+    <string name="encrypted_export_action">Export encrypted package</string>
+    <string name="encrypted_export_title">Export encrypted package</string>
+    <string name="encrypted_export_desc">Packs the %1$d selected file(s) into a standard AES-256 encrypted ZIP (WinZip AES; opens with 7-Zip, WinRAR and similar tools). Set a share password and tell the recipient separately. A forgotten password cannot be recovered.</string>
+    <string name="encrypted_export_password_label">Encryption password (at least %1$d characters)</string>
+    <string name="encrypted_export_password_too_short">Use at least %1$d characters</string>
+    <string name="encrypted_export_confirm">Encrypt &amp; share</string>
+    <string name="encrypted_export_chooser_title">Share encrypted package</string>
+    <string name="encrypted_export_success">Encrypted package created. Send it from the share sheet.</string>
+    <string name="encrypted_export_failed">Encrypted export failed. Please try again.</string>
+
     <!-- Settings Categories -->
     <string name="settings_cat_adaptive">Adaptive interface</string>
     <string name="settings_cat_ingestion">Ingestion policies</string>

@@ -14,7 +14,7 @@ import java.io.File
  * - 持久化缩略图（filesDir/thumbnails）与 Coil 磁盘缓存（filesDir/pjm_thumbnail_cache）：派生代价高，跟随源文件；
  *   注意设置页清理入口只清 Coil 的**内存缓存**，不再调用 diskCache.clear()，否则与「保留缩略图」的文案矛盾；
  * - pjm_named_share：正在分享的规范名副本，外部应用还在读，回收只走它自己的 24 小时 TTL；
- * - ai_exports / log_exports / ai_download 里 24 小时内的新条目：接收方或下载任务可能正在读，不清；
+ * - ai_exports / log_exports / ai_download / encrypted_exports 里 24 小时内的新条目：接收方或下载任务可能正在读，不清；
  * - 未知目录/文件：不是本应用登记的临时产物，不猜、不删、也不计入可清理占用。
  */
 object CacheCleanup {
@@ -43,7 +43,7 @@ object CacheCleanup {
      * 对外分享/导出的临时副本（ai_exports、log_exports）与 AI 下载工作目录（ai_download）：
      * 接收方或工具可能正在读，不能整目录清；只清理超过 [SHARED_TTL_MS] 的陈旧项。
      */
-    private val SHARED_TTL_DIRS = listOf("ai_exports", "log_exports", "ai_download")
+    private val SHARED_TTL_DIRS = listOf("ai_exports", "log_exports", "ai_download", "encrypted_exports")
 
     /** 分享/导出副本的保留时长；与 AiPackageIo 和规范名分享副本的 24 小时 TTL 保持一致 */
     internal const val SHARED_TTL_MS = 24L * 60 * 60 * 1000 // 24h

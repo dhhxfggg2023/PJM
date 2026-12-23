@@ -28,12 +28,16 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
 import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.share.EncryptedExportDialogs
+import com.dhhxfggg.pjm.ui.share.encryptedEntriesForDiscovery
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
@@ -98,6 +102,10 @@ internal fun DiscoveryScreen(
     // 右上角常驻「⋮」菜单的开合状态。
     // 分享与删除做成常驻入口，长按手势专门用于播放加速，两者不再抢同一个手势
     var itemMenuOpen by remember { mutableStateOf(value = false) }
+    // 「导出带密码加密包」：口令弹窗打开期间保存待加密条目（关闭即释放）
+    var encryptedExportEntries by remember { mutableStateOf<List<com.dhhxfggg.pjm.domain.util.EncryptedExport.Entry>?>(null) }
+    // 后台协程里取提示文案用 applicationContext，避免持有 Activity
+    val encryptedExportContext = context.applicationContext ?: context
 
     // 预测性返回：全屏观感下拖动返回手势时画面跟着缩小，松手才退出全屏
     var backProgress by remember { mutableFloatStateOf(0f) }
@@ -331,6 +339,15 @@ internal fun DiscoveryScreen(
                             shareDiscoveryItem(context, currentItem, shareContentTitle)
                         },
                     )
+                    // 与「直接分享」并排的加密出口：标准 AES-256 ZIP，口令由用户本次设定
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.encrypted_export_action)) },
+                        leadingIcon = { Icon(Lucide.Lock, contentDescription = null) },
+                        onClick = {
+                            itemMenuOpen = false
+                            encryptedExportEntries = encryptedEntriesForDiscovery(listOf(currentItem))
+                        },
+                    )
                     PjmDivider()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_delete), color = Color.Red.copy(alpha = 0.9f)) },
@@ -387,6 +404,16 @@ internal fun DiscoveryScreen(
             }
         }
     }
+
+    EncryptedExportDialogs(
+        appContext = encryptedExportContext,
+        choiceVisible = false,
+        entries = encryptedExportEntries,
+        onSharePlain = {},
+        onExportEncrypted = {},
+        onDismissChoice = {},
+        onDismissPassword = { encryptedExportEntries = null },
+    )
 
     if (showDeleteConfirm != null) {
         val item = showDeleteConfirm ?: return

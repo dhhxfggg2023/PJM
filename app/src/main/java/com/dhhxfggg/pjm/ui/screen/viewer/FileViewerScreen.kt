@@ -36,6 +36,7 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetTasks
+import com.dhhxfggg.pjm.domain.util.EncryptedExport
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
@@ -44,6 +45,8 @@ import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmRenameDialog
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.share.EncryptedExportDialogs
+import com.dhhxfggg.pjm.ui.share.encryptedEntriesForEntities
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
@@ -203,6 +206,11 @@ internal fun FileViewerScreen(
 
     var fileForDetails by remember { mutableStateOf<FileEntity?>(null) }
     var showBatchDeleteConfirmDialog by remember { mutableStateOf(value = false) }
+    // 分享方式选择：并排提供「直接分享」与「导出带密码加密包」
+    var shareChoiceVisible by remember { mutableStateOf(false) }
+    var encryptedExportEntries by remember { mutableStateOf<List<EncryptedExport.Entry>?>(null) }
+    // 后台协程里取提示文案要按应用当前语言解析，而不是依赖 LocalContext 的瞬时配置
+    val encryptedExportContext = context.applicationContext ?: context
 
     // 相册式「长按后滑动连续多选」：用最新列表做命中测试（列表变化时不重启手势）
     val itemsState = rememberUpdatedState(flattenedItems)
@@ -316,45 +324,16 @@ internal fun FileViewerScreen(
                 },
                 onSelectAll = { files -> selected = files.mapTo(HashSet()) { it.relativePath } },
                 onRename = { renameTarget = it },
-                onShare = {
-                    // 分享到外部：用规范化显示名（PJM_入库时间.ext）生成可分享文件，磁盘原件不动
-                    scope.launch {
-                        val namedFiles =
-                            withContext(Dispatchers.IO) {
-                                selectedFiles.map { FileUtils.obtainNamedShareFile(context, it) }
-                            }
-                        shareFiles(context, namedFiles, shareFilesMsg)
-                    }
-                },
+                onShare = { shareChoiceVisible = true },
                 onExport = {
-                    scope.launch(Dispatchers.IO) {
-                        var count = 0
-                        selectedFiles.forEach {
-                            // 导出到相册：文件名统一为规范显示名（PJM_入库时间.ext）
-                            val named = FileUtils.obtainNamedShareFile(context, it)
-                            if (FileUtils.exportToPublicDirectory(
-                                    context,
-                                    named,
-                                    FileUtils.normalizedDisplayName(it),
-                                )
-                            ) {
-                                count++
-                            }
-                        }
-                        withContext(Dispatchers.Main) {
-                            // 必须区分全部失败与部分成功：统计了成功数却不使用，会连全部失败都提示「成功导出」。
-                            val message =
-                                when {
-                                    count == 0 -> exportFailedMsg
-                                    count < selectedFiles.size ->
-                                        String.format(java.util.Locale.US, exportPartialTemplate, count, selectedFiles.size)
-                                    else -> exportSuccessMsg
-                                }
-                            AppNoticeBus.success(title = message)
-                            if (count > 0) {
-                                selected = emptySet()
-                                fileViewModel.setBatchMode(false)
-                            }
+                    scope.launch {
+                        val count = exportNamedFilesToPublic(context, selectedFiles)
+                        // 必须区分全部失败与部分成功：统计了成功数却不使用，会连全部失败都提示「成功导出」。
+                        val message = exportResultNotice(count, selectedFiles.size, exportFailedMsg, exportPartialTemplate, exportSuccessMsg)
+                        AppNoticeBus.success(title = message)
+                        if (count > 0) {
+                            selected = emptySet()
+                            fileViewModel.setBatchMode(false)
                         }
                     }
                 },
@@ -794,6 +773,26 @@ internal fun FileViewerScreen(
             }
         }
     }
+
+    EncryptedExportDialogs(
+        appContext = encryptedExportContext,
+        choiceVisible = shareChoiceVisible,
+        entries = encryptedExportEntries,
+        onSharePlain = {
+            shareChoiceVisible = false
+            // 分享到外部：用规范化显示名（PJM_入库时间.ext）生成可分享文件，磁盘原件不动
+            scope.launch { shareNamedFiles(context, selectedFiles, shareFilesMsg) }
+        },
+        onExportEncrypted = {
+            shareChoiceVisible = false
+            scope.launch {
+                // 生成加密条目要读盘/建副本，放 IO；完成后再弹口令框
+                encryptedExportEntries = withContext(Dispatchers.IO) { encryptedEntriesForEntities(context, selectedFiles) }
+            }
+        },
+        onDismissChoice = { shareChoiceVisible = false },
+        onDismissPassword = { encryptedExportEntries = null },
+    )
 
     renameTarget?.let { entity ->
         PjmRenameDialog(

@@ -732,6 +732,20 @@
     <string name="chooser_title_share_files">分享文件</string>
     <string name="chooser_title_share_logs">分享 PJM 运行日志</string>
 
+    <!-- 分享菜单：直接分享 / 导出带密码加密包（AES-256 ZIP，非 .pjm） -->
+    <string name="share_choice_title">选择分享方式</string>
+    <string name="share_choice_hint">「直接分享」把原文件发给对方；「导出带密码加密包」生成一个标准 AES-256 加密的 ZIP，对方需要输入你设置的密码才能解开。原文件不会被修改。</string>
+    <string name="share_choice_plain">直接分享原文件</string>
+    <string name="encrypted_export_action">导出带密码加密包</string>
+    <string name="encrypted_export_title">导出带密码加密包</string>
+    <string name="encrypted_export_desc">将选中的 %1$d 个文件打包并加密为标准 AES-256 ZIP（WinZip AES，7-Zip、WinRAR 等工具均可解开）。请设置分享密码并另行告知对方；忘记密码将无法恢复。</string>
+    <string name="encrypted_export_password_label">加密密码（至少 %1$d 位）</string>
+    <string name="encrypted_export_password_too_short">密码至少 %1$d 位</string>
+    <string name="encrypted_export_confirm">加密并分享</string>
+    <string name="encrypted_export_chooser_title">分享加密包</string>
+    <string name="encrypted_export_success">已生成加密包，请在分享面板中发送给对方</string>
+    <string name="encrypted_export_failed">加密导出失败，请重试</string>
+
     <!-- Settings 分组标题 -->
     <string name="settings_cat_adaptive">界面自适应</string>
     <string name="settings_cat_ingestion">通用入库策略</string>
