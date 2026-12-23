@@ -59,6 +59,12 @@ set JAVA_EXE=%JAVA_HOME%/bin/java.exe
 
 if exist "%JAVA_EXE%" goto execute
 
+@rem Fall back to the repository helper which locates an installed JBR/JDK portably.
+if exist "%~dp0tools\scripts\Invoke-Gate.ps1" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\scripts\Invoke-Gate.ps1" %*
+  exit /b %ERRORLEVEL%
+)
+
 echo. 1>&2
 echo ERROR: JAVA_HOME is set to an invalid directory: %JAVA_HOME% 1>&2
 echo. 1>&2
@@ -70,7 +76,7 @@ goto fail
 :execute
 @rem Setup the command line
 
-set CLASSPATH=
+set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar
 
 
 @rem Execute Gradle

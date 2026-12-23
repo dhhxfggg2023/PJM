@@ -59,7 +59,7 @@ baselineprofile/         # Baseline Profile 生成器 + Macrobenchmark（com.and
 
 ### 3.1 本机命令
 
-- **统一用 `app\build\g.bat :app:<task>`**。它会先自愈缺失脚本并设置好 JDK/Gradle 环境；本机 `gradlew.bat` 已损坏，不要直接调用。
+- **统一用 `app\build\g.bat :app:<task>`**（转发到 `tools/scripts/g.bat` → `Invoke-Gate.ps1`，自动解析 JDK 并走标准 wrapper）。`app/build/` 只是转发副本，权威脚本在 **`tools/scripts/`**（已纳入 Git，含本机自愈 `restore.bat`）；根 `gradlew.bat` 的 `CLASSPATH` 已修复也可直接调用。
 - **完整门禁**：`app\build\gate4.bat`，**必须串行**（并行会破坏 jacoco `.exec`）。结果看 `X_*` marker，不要只看控制台末尾。完整门禁包含：编译 → ktlint → 统一组件 → 编码 → 架构 → 设计令牌 → 类大小 → Debug 单测 → Release 单测 → Lint → 覆盖率 → Release R8 打包。
 - **定向验证（推荐日常用）**：`tools\verify.bat`
   - `tools\verify.bat compile` — 编译 Debug 主/单测源码 + ktlint
