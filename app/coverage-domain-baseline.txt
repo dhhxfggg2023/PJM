@@ -11,4 +11,4 @@ sandbox=56.32
 service=4.97
 shizuku=12.21
 transfer=1.81
-util=13.53
+util=15.13

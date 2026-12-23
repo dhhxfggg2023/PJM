@@ -65,9 +65,15 @@ class DuplicateStaleHashTest {
         category: String = CabinetCategories.CAT_TEXTS,
         contentHashOverride: String? = null,
         lastModifiedOverride: Long? = null,
+        /** 显式指定**磁盘** mtime；null = 用落盘后的真实 mtime */
+        diskLastModified: Long? = null,
     ): FileEntity {
         val dir = CabinetManager.getCategoryDir(context, category).apply { mkdirs() }
         val f = File(dir, name).apply { writeBytes(content) }
+        // 显式钉住磁盘 mtime：靠「两次写入的 mtime 恰好不同」来制造「索引与磁盘不一致」
+        // 是**依赖时序**的 —— 整套用例满负载跑时，两个文件常落在同一毫秒，
+        // 于是索引与磁盘看起来一致，用例随机失败（本机实测过：单跑必过、整套偶挂）。
+        diskLastModified?.let { f.setLastModified(it) }
         val size = f.length()
         val lastModified = lastModifiedOverride ?: f.lastModified()
         return FileEntity(
@@ -93,8 +99,17 @@ class DuplicateStaleHashTest {
             assertEquals("前提：两个文件大小必须相同，才能落进同一 size 桶", aBytes.size, bBytes.size)
 
             val a = putFile("a.txt", aBytes)
-            // b 的索引里塞一个与 a 相同的过期哈希 —— 模拟「磁盘被替换但索引没更新」
-            val b = putFile("b.txt", bBytes, contentHashOverride = a.contentHash, lastModifiedOverride = a.lastModified)
+            // b 的索引里塞一个与 a 相同的过期哈希 —— 模拟「磁盘被替换但索引没更新」。
+            // 磁盘 mtime 显式设成比索引早 5 秒：这就是「文件被替换」的确定性形态，
+            // 不依赖两次写入恰好落在不同毫秒。
+            val b =
+                putFile(
+                    "b.txt",
+                    bBytes,
+                    contentHashOverride = a.contentHash,
+                    lastModifiedOverride = a.lastModified,
+                    diskLastModified = a.lastModified - 5_000L,
+                )
             fileDao.upsertAll(listOf(a, b))
 
             val groups = CabinetScanner.findDuplicateFiles(context, fileDao) {}
