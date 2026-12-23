@@ -48,4 +48,9 @@
     <string name="plugin_ui_call_timeout">The plugin did not respond in time. Please try again.</string>
     <string name="plugin_ui_call_circuit_open">The plugin timed out repeatedly and was paused. Disable and re-enable it in the plugin list, or reopen this page.</string>
     <string name="plugin_ui_call_busy">The plugin is still busy with another request. Please try again shortly.</string>
+    <!-- Remote :plugin process load/bind failures -->
+    <string name="plugin_ui_remote_open_timeout">The plugin took too long to load, so loading was cancelled.</string>
+    <string name="plugin_ui_remote_bind_timeout">The plugin service did not start in time. Please try again shortly.</string>
+    <string name="plugin_ui_remote_unavailable">The plugin service is unavailable. Please try again shortly.</string>
+    <string name="plugin_ui_remote_load_failed">Failed to load the plugin</string>
 </resources>

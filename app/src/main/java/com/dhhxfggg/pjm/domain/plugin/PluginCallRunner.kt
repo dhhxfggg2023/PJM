@@ -13,6 +13,7 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -27,7 +28,7 @@ class PluginCallTimeoutException(
     message: String,
 ) : PluginCallRejectionException(message)
 
-/** 插件连续超时次数达上限，熔断器已断开，拒绝继续调用坏实例 */
+/** 插件连续超时次数达上限，熔断器已断开（冷却期后自动半开重试） */
 class PluginCircuitOpenException(
     message: String,
 ) : PluginCallRejectionException(message)
@@ -38,87 +39,130 @@ class PluginBusyException(
 ) : PluginCallRejectionException(message)
 
 /**
- * 单个原生 DEX 插件实例的有界调用执行器。
+ * 单个原生 DEX 插件实例的有界调用执行器与熔断器。
  *
- * `instance.call` 是同步阻塞调用，死循环且不响应中断的插件无法用普通协程取消停下。
- * 这里按**插件实例隔离**小线程池（默认 2 线程 + 有界队列）：
- *  - 超时或协程取消时 `Future.cancel(true)`，调用方协程立即返回、不阻塞共享 IO 线程；
- *  - 池与队列都满时抛 [PluginBusyException]，绝不无限创建新线程；
- *  - 连续超时达 [maxTimeoutsBeforeTrip] 次触发熔断，后续调用立即失败（[isTripped]）；
- *  - 用 [FutureTask.done] 在完成时唤醒挂起协程，零轮询、零额外线程。
+ *  - 超时或协程取消时 `Future.cancel(true)`，调用方协程立即返回、不占用宿主共享线程；
+ *  - 池与队列满时抛 [PluginBusyException]，绝不无限创建线程；
+ *  - 连续超时达 [maxTimeoutsBeforeTrip] 次进入 OPEN 熔断（[isTripped]）并回调 [onTripped]
+ *    （主进程可在此物理杀死 `:plugin` 进程，使死循环彻底终止）；
+ *  - OPEN 持续 [cooldownMs] 后进入半开，仅放行一次试探调用：成功即恢复闭合，失败再次熔断冷却。
  */
 class PluginCallRunner(
     private val name: String,
-    maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
-    maxQueue: Int = DEFAULT_MAX_QUEUE,
+    private val maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
+    private val maxQueue: Int = DEFAULT_MAX_QUEUE,
     private val maxTimeoutsBeforeTrip: Int = DEFAULT_MAX_TIMEOUTS_BEFORE_TRIP,
+    private val cooldownMs: Long = DEFAULT_COOLDOWN_MS,
+    private val onTripped: (() -> Unit)? = null,
 ) : AutoCloseable {
     private val closed = AtomicInteger(0)
-    private val tripped = AtomicInteger(0)
+
+    /** 0=闭合，1=熔断 OPEN，2=半开试探中 */
+    private val state = AtomicInteger(0)
+    private val trippedAtMs = AtomicLong(0L)
     private val consecutiveTimeouts = AtomicInteger(0)
-    private val threadCounter = AtomicInteger(0)
-    private val pool: ThreadPoolExecutor
+    private val poolRef = AtomicReference<ThreadPoolExecutor>(newPool(0))
+    private val poolGeneration = AtomicInteger(0)
     private val activeTasks = ConcurrentHashMap.newKeySet<FutureTask<*>>()
 
-    val isTripped: Boolean get() = tripped.get() == 1 || closed.get() == 1
-
-    /** 当前仍在执行队列/线程中的任务数（诊断与测试用） */
+    val isTripped: Boolean get() = state.get() == 1 || closed.get() == 1
     val activeTaskCount: Int get() = activeTasks.size
-
-    init {
-        require(maxConcurrent >= 1) { "maxConcurrent must be >= 1" }
-        require(maxTimeoutsBeforeTrip >= 1) { "maxTimeoutsBeforeTrip must be >= 1" }
-        pool =
-            ThreadPoolExecutor(
-                maxConcurrent,
-                maxConcurrent,
-                30L,
-                TimeUnit.SECONDS,
-                ArrayBlockingQueue<Runnable>(maxQueue.coerceAtLeast(1)),
-                ThreadFactory { r ->
-                    Thread(r, "pjm-plugin-$name-${threadCounter.incrementAndGet()}").apply { isDaemon = true }
-                },
-                ThreadPoolExecutor.AbortPolicy(),
-            )
-    }
 
     suspend fun call(
         method: String,
         timeoutMs: Long,
         block: () -> String,
     ): String {
-        checkOpen()
+        val halfOpen = enterIfAllowed()
         val task = TrackedTask(block)
         try {
-            pool.execute(task)
+            poolRef.get().execute(task)
         } catch (_: RejectedExecutionException) {
+            if (halfOpen && state.compareAndSet(2, 1)) scheduleRetryCooldown()
             throw PluginBusyException("插件 $name 正忙于处理其他请求（method=$method）")
         }
         activeTasks.add(task)
 
-        var shouldCancel = false
         try {
-            val result =
-                withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
-                    awaitOnTask(task)
-                }
+            val result = withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) { awaitOnTask(task) }
             if (result == null) {
-                shouldCancel = true
-                onTimeout()
+                onFailureTimeout(halfOpen)
                 throw PluginCallTimeoutException("插件 $name 调用 $method 超时（${timeoutMs}ms）")
             }
-            consecutiveTimeouts.set(0)
+            if (!halfOpen || state.compareAndSet(2, 0)) {
+                consecutiveTimeouts.set(0)
+            }
             return result
+        } catch (e: PluginCallTimeoutException) {
+            throw e
         } catch (e: Throwable) {
-            if (e !is PluginCallTimeoutException) shouldCancel = true
+            if (halfOpen && state.compareAndSet(2, 1)) scheduleRetryCooldown()
             throw e
         } finally {
-            if (shouldCancel || !task.isDone) {
+            if (!task.isDone) {
                 activeTasks.remove(task)
                 task.cancel(true)
             }
         }
     }
+
+    private fun enterIfAllowed(): Boolean {
+        if (closed.get() == 1) throw PluginCircuitOpenException("插件 $name 已关闭")
+        when (state.get()) {
+            0 -> return false
+            1 -> {
+                if (System.currentTimeMillis() - trippedAtMs.get() < cooldownMs) {
+                    throw PluginCircuitOpenException("插件 $name 超时冷却中")
+                }
+                if (state.compareAndSet(1, 2)) {
+                    rotatePool()
+                    return true
+                }
+                throw PluginCircuitOpenException("插件 $name 正在尝试恢复")
+            }
+            else -> throw PluginCircuitOpenException("插件 $name 正在尝试恢复")
+        }
+    }
+
+    private fun onFailureTimeout(halfOpen: Boolean) {
+        if (halfOpen) {
+            if (state.compareAndSet(2, 1)) {
+                trippedAtMs.set(System.currentTimeMillis())
+                rotatePool()
+                onTripped?.invoke()
+            }
+            return
+        }
+        val count = consecutiveTimeouts.incrementAndGet()
+        if (count >= maxTimeoutsBeforeTrip && state.compareAndSet(0, 1)) {
+            trippedAtMs.set(System.currentTimeMillis())
+            poolRef.get().shutdownNow()
+            onTripped?.invoke()
+        }
+    }
+
+    private fun scheduleRetryCooldown() {
+        trippedAtMs.set(System.currentTimeMillis())
+    }
+
+    private fun rotatePool() {
+        val next = newPool(poolGeneration.incrementAndGet())
+        val old = poolRef.getAndSet(next)
+        old.shutdownNow()
+    }
+
+    private fun newPool(generation: Int): ThreadPoolExecutor =
+        ThreadPoolExecutor(
+            maxConcurrent,
+            maxConcurrent,
+            30L,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue<Runnable>(maxQueue.coerceAtLeast(1)),
+            ThreadFactory { r ->
+                Thread(r, "pjm-plugin-$name-$generation-${System.nanoTime() % 1000}").apply { isDaemon = true }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
 
     private suspend fun awaitOnTask(task: TrackedTask): String =
         suspendCancellableCoroutine { cont ->
@@ -155,24 +199,11 @@ class PluginCallRunner(
         }
     }
 
-    private fun onTimeout() {
-        val count = consecutiveTimeouts.incrementAndGet()
-        if (count >= maxTimeoutsBeforeTrip && tripped.compareAndSet(0, 1)) {
-            pool.shutdownNow()
-        }
-    }
-
-    private fun checkOpen() {
-        if (closed.get() == 1 || tripped.get() == 1) {
-            throw PluginCircuitOpenException("插件 $name 已停止接收新调用")
-        }
-    }
-
     override fun close() {
         if (closed.compareAndSet(0, 1)) {
             activeTasks.toList().forEach { it.cancel(true) }
             activeTasks.clear()
-            pool.shutdownNow()
+            poolRef.get().shutdownNow()
         }
     }
 
@@ -180,5 +211,6 @@ class PluginCallRunner(
         const val DEFAULT_MAX_CONCURRENT = 2
         const val DEFAULT_MAX_QUEUE = 2
         const val DEFAULT_MAX_TIMEOUTS_BEFORE_TRIP = 2
+        const val DEFAULT_COOLDOWN_MS = 30_000L
     }
 }

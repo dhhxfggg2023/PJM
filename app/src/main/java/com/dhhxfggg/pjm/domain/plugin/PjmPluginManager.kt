@@ -7,6 +7,7 @@ import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
+import com.dhhxfggg.pjm.domain.plugin.ipc.RemotePjmPlugin
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UiText
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -37,6 +38,15 @@ class PjmPluginManager
         private val registry: AiProviderRegistry,
         private val providerStore: AiProviderStore,
     ) {
+        /** 默认在独立 `:plugin` 进程装载 DEX；仅测试可直接置 false 走主进程直载 */
+        @Volatile
+        internal var useRemoteProcess: Boolean = !isRobolectricRuntime()
+
+        private fun isRobolectricRuntime(): Boolean =
+            android.os.Build.FINGERPRINT
+                .orEmpty()
+                .contains("robolectric")
+
         /** 界面/其它单例只通过公开面（导入、启停、状态、模型刷新）访问管理器；
          *  构造器与提供方内部类型保持 internal，不把实现细节暴露成公开 API。 */
         companion object {
@@ -70,7 +80,7 @@ class PjmPluginManager
         /** 最近一次加载失败的原因；成功或未尝试时为 null */
         fun lastError(id: String): UiText? = errors[id]
 
-        /** 已加载的插件提供方（未加载/停用/加载失败时为 null） */
+        /** 已加载的插件提供方（未加载/停用/加载失败时为 null）；纯内存读取不阻塞主线程 */
         fun provider(id: String): PjmPluginProvider? = providers[id]
 
         /** 启动时调用：加载全部启用的插件并注册到提供方注册表 */
@@ -219,8 +229,15 @@ class PjmPluginManager
                 val signature = loader.signatureOf(manifest)
                 // 必须比对加载指纹（清单 + DEX 大小/mtime），不能只看显示名：
                 // 同名升级包若被当成没变化，新 DEX 与收窄后的 allowHosts 永远不会生效。
-                if (current != null && loadedSignatures[manifest.id] == signature) return@forEach
+                if (current != null && !current.isCircuitOpen && loadedSignatures[manifest.id] == signature) return@forEach
                 unregisterLocked(manifest.id)
+                loadOneLocked(manifest)
+            }
+        }
+
+        private fun loadOneLocked(manifest: PjmPluginManifest): PjmPluginProvider? {
+            val signature = loader.signatureOf(manifest)
+            if (!useRemoteProcess) {
                 when (val loaded = loader.load(manifest)) {
                     is PjmPluginLoader.Loaded.Ok -> {
                         val provider =
@@ -234,13 +251,38 @@ class PjmPluginManager
                         loadedSignatures[manifest.id] = signature
                         errors.remove(manifest.id)
                         registry.register(provider)
+                        return provider
                     }
                     is PjmPluginLoader.Loaded.Failed -> {
                         errors[manifest.id] = loaded.reason
                         PjmLogger.w(TAG, "插件 ${manifest.id} 加载失败")
+                        return null
                     }
                 }
             }
+            // 生产默认路径：在独立 :plugin 进程装载 DEX，主进程只持 Binder 代理。
+            val host = PjmPluginHost(manifest, http, secureStore)
+            val remote = RemotePjmPlugin(appContext, manifest, host)
+            val failure = kotlinx.coroutines.runBlocking { remote.preload() }
+            if (failure != null) {
+                errors[manifest.id] = failure
+                remote.close()
+                PjmLogger.w(TAG, "插件远端加载失败 ${manifest.id}")
+                return null
+            }
+            val provider =
+                PjmPluginProvider(
+                    pluginId = manifest.id,
+                    displayName = manifest.name,
+                    instance = remote,
+                    host = host,
+                    onTimeoutTripped = { runCatching { remote.killRemoteProcess() } },
+                ) { providerStore.loadActive() }
+            providers[manifest.id] = provider
+            loadedSignatures[manifest.id] = signature
+            errors.remove(manifest.id)
+            registry.register(provider)
+            return provider
         }
 
         private fun unregisterLocked(id: String) {

@@ -87,3 +87,15 @@
 # PjmPluginHost 实现了 PjmPluginContext；调用方（插件）只通过接口引用它，
 # 但 R8 可能因只见到接口而裁掉具体实现的方法体，所以整类保留。
 -keep class com.dhhxfggg.pjm.domain.plugin.PjmPluginHost { *; }
+# :plugin 独立进程 Binder/AIDL 接口与 Service（Manifest 按字符串类名引用）
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmRemoteHost { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmRemoteHost$Stub { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmRemoteHost$Stub$Proxy { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmContextBridge { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmContextBridge$Stub { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmContextBridge$Stub$Proxy { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmSseListener { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmSseListener$Stub { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmSseListener$Stub$Proxy { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemotePluginHostService { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemotePjmPluginContext { *; }

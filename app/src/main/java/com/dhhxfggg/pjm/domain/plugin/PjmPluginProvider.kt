@@ -9,10 +9,10 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
+import com.dhhxfggg.pjm.domain.plugin.ipc.RemotePluginUiException
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -39,12 +39,17 @@ class PjmPluginProvider(
     private val instance: PjmPlugin,
     private val host: PjmPluginHost,
     private val callTimeoutOverrides: Map<String, Long> = emptyMap(),
+    private val circuitCooldownMs: Long = PluginCallRunner.DEFAULT_COOLDOWN_MS,
+    private val onTimeoutTripped: (() -> Unit)? = null,
     private val profileLookup: suspend () -> AiProviderProfile?,
 ) : AiProvider {
     override val id: String = AiProviderRegistry.PLUGIN_PROVIDER_PREFIX + pluginId
 
     /** 本插件实例专属的有界调用执行器：坏插件死循环不会耗尽宿主 Dispatchers.IO */
-    private val callRunner = PluginCallRunner(name = pluginId)
+    private val callRunner = PluginCallRunner(name = pluginId, cooldownMs = circuitCooldownMs, onTripped = onTimeoutTripped)
+
+    /** 是否已因连续超时触发熔断（管理器据此在下一次访问时重建实例） */
+    val isCircuitOpen: Boolean get() = callRunner.isTripped
 
     /** 解析当前生效的插件档案（只认属于本插件的档案） */
     private suspend fun activeProfile(): AiProviderProfile? = profileLookup()?.takeIf { it.pluginId == pluginId }
@@ -194,6 +199,7 @@ class PjmPluginProvider(
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_AUTH_ACCOUNTS, "{}")
                 } catch (e: Exception) {
+                    // 失败时 accounts 为 null，界面统一显示类型化的 plugin_ui_account_list_read_failed
                     return@withContext null to (e.message ?: e.javaClass.simpleName)
                 }
             PjmPluginWireCodec.decodeAccounts(raw)
@@ -296,7 +302,9 @@ class PjmPluginProvider(
     }
 
     private fun throwableText(e: Exception): UiText =
-        if (e is PluginEmptyResultException) {
+        if (e is RemotePluginUiException) {
+            e.uiText
+        } else if (e is PluginEmptyResultException) {
             AiFailureMessages.str(R.string.plugin_ui_empty_result)
         } else if (e is PluginCallRejectionException) {
             rejectionText(e)
@@ -304,7 +312,13 @@ class PjmPluginProvider(
             AiFailureMessages.raw(e.message ?: e.javaClass.simpleName)
         }
 
-    private fun exceptionText(e: Exception): UiText = if (e is PluginCallRejectionException) rejectionText(e) else AiFailureMessages.raw(e.message ?: e.javaClass.simpleName)
+    private fun exceptionText(e: Exception): UiText =
+        when (e) {
+            is RemotePluginUiException -> e.uiText
+            is PluginEmptyResultException -> AiFailureMessages.str(R.string.plugin_ui_empty_result)
+            is PluginCallRejectionException -> rejectionText(e)
+            else -> AiFailureMessages.raw(e.message ?: e.javaClass.simpleName)
+        }
 
     private fun rejectionText(e: PluginCallRejectionException): UiText =
         when (e) {
@@ -335,11 +349,16 @@ class PjmPluginProvider(
 
     fun closeQuietly() {
         callRunner.close()
+        // close() 在专用守护线程执行并用 Future.get 限时：坏插件 close() 死循环也不会拖住卸载流程
         runCatching {
-            runBlocking {
-                kotlinx.coroutines.withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
-                    runCatching { instance.close() }
+            val executor =
+                java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                    Thread(r, "pjm-plugin-close-$pluginId").apply { isDaemon = true }
                 }
+            try {
+                executor.submit { runCatching { instance.close() } }.get(CLOSE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } finally {
+                executor.shutdownNow()
             }
         }.onFailure { PjmLogger.w(TAG, "插件关闭失败：${it.message}") }
     }
@@ -353,4 +372,4 @@ class PjmPluginProvider(
 }
 
 /** 插件调用返回空串：宿主自身原因，按当前语言给资源提示 */
-private class PluginEmptyResultException : IllegalStateException()
+internal class PluginEmptyResultException : IllegalStateException()

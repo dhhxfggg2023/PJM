@@ -50,4 +50,9 @@
     <string name="plugin_ui_call_timeout">插件响应超时，请稍后重试</string>
     <string name="plugin_ui_call_circuit_open">插件多次响应超时，已暂停调用。请在插件列表中停用后重新启用该插件，或重进页面再试。</string>
     <string name="plugin_ui_call_busy">插件正在处理其他请求，请稍后再试</string>
+    <!-- 独立 :plugin 进程装载/绑定失败 -->
+    <string name="plugin_ui_remote_open_timeout">插件加载超时，已终止本次加载</string>
+    <string name="plugin_ui_remote_bind_timeout">插件服务启动超时，请稍后重试</string>
+    <string name="plugin_ui_remote_unavailable">插件服务不可用，请稍后重试</string>
+    <string name="plugin_ui_remote_load_failed">插件加载失败</string>
 </resources>

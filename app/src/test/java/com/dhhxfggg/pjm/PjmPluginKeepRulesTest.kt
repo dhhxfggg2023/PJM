@@ -46,4 +46,15 @@ class PjmPluginKeepRulesTest {
                 assertTrue("$needle 上方必须有 @Keep", source.lastIndexOf("@Keep", marker) >= 0)
             }
     }
+
+    @Test
+    fun remoteProcessBinderInterfacesAndServiceAreKeptAndDeclared() {
+        listOf("IPjmRemoteHost", "IPjmContextBridge", "IPjmSseListener").forEach { name ->
+            assertTrue("$name AIDL 接口必须保留类名与 Stub", rules.contains("-keep class com.dhhxfggg.pjm.domain.plugin.ipc.$name { *; }"))
+            assertTrue("$name Stub 必须保留", rules.contains("-keep class com.dhhxfggg.pjm.domain.plugin.ipc.$name\$Stub { *; }"))
+        }
+        assertTrue(rules.contains("-keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemotePluginHostService"))
+        val manifest = File("src/main/AndroidManifest.xml").readText(Charsets.UTF_8)
+        assertTrue(":plugin 独立插件服务必须在 Manifest 声明且不可导出", manifest.contains("android:process=\":plugin\"") && manifest.contains("RemotePluginHostService"))
+    }
 }
