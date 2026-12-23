@@ -168,7 +168,8 @@ object CustomSearchProtocol {
     /** 路径语法：非空、点号分隔、每段非空且不含空白 */
     fun isValidPath(path: String): Boolean = PATH.matches(path)
 
-    internal fun issues(
+    /** 模块外（界面即时校验 / `:app` 搜索配置页）也会调用，故公开而非 internal。 */
+    fun issues(
         config: CustomSearchConfig,
         endpoint: String?,
     ): List<CustomIssue> {
@@ -207,7 +208,7 @@ object CustomSearchProtocol {
 }
 
 /** 只有 http / https 且主机名非空的地址才算有效服务地址 */
-internal fun isValidHttpUrl(raw: String): Boolean {
+fun isValidHttpUrl(raw: String): Boolean {
     val url = raw.trim().toHttpUrlOrNull() ?: return false
     return url.scheme == "http" || url.scheme == "https"
 }

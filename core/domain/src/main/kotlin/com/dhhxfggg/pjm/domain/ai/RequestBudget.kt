@@ -35,6 +35,9 @@ object RequestBudget {
     /** 每条消息在协议层的固定开销（role、分隔符、包裹），与 ChatService 的估算口径一致 */
     private const val MESSAGE_OVERHEAD_TOKENS = 4
 
+    /** 用户消息角色标记，与 `ROLE_USER` 同一协议值（纯模块不反向依赖 ChatService）。 */
+    private const val ROLE_USER = "user"
+
     /**
      * 这次请求的硬上限。
      *
@@ -71,7 +74,7 @@ object RequestBudget {
         val historyBudget = maxTokens - fixed
 
         /** 兜底：只保留最后一条用户消息（没有用户消息时返回空）。绝不能把 assistant/tool 行当成「最后一条用户消息」。 */
-        fun lastUserMessage(): List<AiMessage> = history.lastOrNull { it.role == ChatService.ROLE_USER }?.let { listOf(it) } ?: emptyList()
+        fun lastUserMessage(): List<AiMessage> = history.lastOrNull { it.role == ROLE_USER }?.let { listOf(it) } ?: emptyList()
         // system 自己就超了：没有可裁的东西，交给服务端报错比静默丢消息好
         if (historyBudget <= 0) return lastUserMessage()
         if (estimateHistory(history) <= historyBudget) return history
@@ -94,7 +97,7 @@ object RequestBudget {
         val rounds = mutableListOf<List<AiMessage>>()
         var current = mutableListOf<AiMessage>()
         for (item in history) {
-            if (item.role == ChatService.ROLE_USER && current.isNotEmpty()) {
+            if (item.role == ROLE_USER && current.isNotEmpty()) {
                 rounds.add(current)
                 current = mutableListOf()
             }

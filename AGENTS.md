@@ -35,9 +35,10 @@ app/src/androidTest/     # 设备测试（原生路径、数据库迁移）
 app/schemas/             # Room schema JSON（入库，迁移测试使用）
 tools/                   # 仓库级辅助脚本（见 tools/verify.bat）
 baselineprofile/         # Baseline Profile 生成器 + Macrobenchmark（com.android.test，不进正式包）
+core/domain/              # 纯 Kotlin/JVM 模块 :core:domain（O17）：自定义搜索协议、上下文裁剪估算、令牌切分、心情解析、消息/工具信封
 ```
 
-**分层方向**：`ui → domain → data`。`domain` 与 `data` **不得** import `ui`、`MainApplication`、`MainActivity`（`:app:checkArchitecture` 机械拦截）；需要回调/作用域时通过接口或作用域所有者注入。
+**分层方向**：`ui → domain → data`（`:app` 依赖纯 Kotlin/JVM 底座模块 `:core:domain`，其包名仍为 `com.dhhxfggg.pjm.domain.*`）。`domain` 与 `data` **不得** import `ui`、`MainApplication`、`MainActivity`（`:app:checkArchitecture` 机械拦截）；需要回调/作用域时通过接口或作用域所有者注入。
 
 ## 2. 常用入口（先看这些文件）
 

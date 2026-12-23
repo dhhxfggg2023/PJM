@@ -256,6 +256,9 @@ dependencies {
     // :app:generateReleaseBaselineProfile 才知道该跑哪些 instrumentation 测试。
     baselineProfile(project(":baselineprofile"))
 
+    // O17: 纯 Kotlin/JVM 核心协议与预算模块（自定义搜索协议、上下文裁剪估算、令牌切分、心情解析、工具信封）。
+    implementation(project(":core:domain"))
+
     // Compose (BOM 统一版本)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
@@ -442,6 +445,10 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
                     "**/Hilt_*.class",
                 )
             },
+            // 聚合 :core:domain 的纯 JVM 字节码（包名仍在 domain.* 下，与 :app 原口径连续可比）
+            fileTree(rootProject.layout.projectDirectory.dir("core/domain/build/classes/kotlin/main")) {
+                exclude("**/R.class", "**/R$*.class")
+            },
         ),
     )
     sourceDirectories.setFrom(files("src/main/java"))
@@ -452,13 +459,18 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         files(
             file("$buildDir/jacoco/testDebugUnitTest.exec"),
             file("$buildDir/jacoco/testReleaseUnitTest.exec"),
+            rootProject.layout.projectDirectory.file("core/domain/build/jacoco/test.exec"),
         ),
     )
     // 覆盖率分组基线是**任务输入**：改了基线必须让任务重跑，
     // 否则 Gradle 认为报告没变（UP-TO-DATE），棘轮改了也不生效 —— 守卫会静默失效。
     inputs.file(layout.projectDirectory.file("coverage-domain-baseline.txt")).withPathSensitivity(PathSensitivity.RELATIVE)
-    // 报告任务必须等 debug 与 release 单测都跑完才有完整 .exec
-    dependsOn(tasks.named("testDebugUnitTest"), tasks.named("testReleaseUnitTest"))
+    // 报告任务必须等 debug/release 单测与 :core:domain 纯 JVM 单测都跑完才有完整 .exec
+    dependsOn(
+        tasks.named("testDebugUnitTest"),
+        tasks.named("testReleaseUnitTest"),
+        ":core:domain:jacocoTestReport",
+    )
     doLast {
         // 仅供定向调试（例如 -Ptests 跑部分测试类时）临时跳过棘轮断言；完整门禁不传该参数，默认严格检查。
         val skipRatchet = project.findProperty("skipCoverageRatchet")?.toString()?.toBoolean() == true

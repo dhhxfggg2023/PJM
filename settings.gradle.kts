@@ -29,3 +29,6 @@ include(":app")
 // 而 release 包需要 `profileable` 标记与禁用 debug 检查 —— 这些都不能污染 app 模块。
 // 官方脚手架同样是 app + baselineprofile 两个模块。
 include(":baselineprofile")
+
+// Pure Kotlin/JVM domain primitives module (O17): protocol templates, token budgeting, mood parsing.
+include(":core:domain")

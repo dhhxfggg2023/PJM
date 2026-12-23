@@ -1,7 +1,7 @@
 # O8: domain 分组行覆盖率棘轮（只许升不许降）。
 # 数值取自 :app:jacocoTestReport 的 jacocoTestReport.xml，按 domain.<group> 汇总 LINE 计数。
 # 不统计 Compose UI / 生成代码，避免拿测不到的界面字节码凑数。
-ai=27.34
+ai=28.31
 audio=38.91
 capability=88.89
 net=91.20

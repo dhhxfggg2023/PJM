@@ -8,13 +8,12 @@
         ":app:compileDebugKotlin",
         ":app:compileDebugUnitTestKotlin",
         ":app:compileDebugAndroidTestKotlin",
+        ":core:domain:compileKotlin",
+        ":core:domain:compileTestKotlin",
         ":baselineprofile:compileNonMinifiedReleaseKotlin",
         ":baselineprofile:compileBenchmarkReleaseKotlin"
       ]
     },
-    {
-      "marker": "X_KTLINT",
-      "tasks": [":app:ktlintCheck"]
-    }
+    { "marker": "X_KTLINT", "tasks": [":app:ktlintCheck", ":core:domain:ktlintCheck"] }
   ]
 }

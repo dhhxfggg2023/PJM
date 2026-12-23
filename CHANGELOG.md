@@ -25,6 +25,8 @@
 
 ### 构建与工程质量（开发者向）
 
+- **新增纯 Kotlin/JVM 核心领域模块 `:core:domain`**：自定义搜索接口协议与模板引擎（`CustomSearchConfig`/`CustomSearchProtocol`）、上下文预算与整轮裁剪（`ContextManager`/`RequestBudget`）、检索切词（`SearchTokens`）、语气判断解析（`MoodParser`/`MoodState`）、消息与工具信封（`AiMessage`/`ToolEnvelope`/`ToolOutputLimit`）抽成独立模块；模块内零 Android 依赖、自带纯 JVM 单元测试与 JaCoCo（行覆盖 96.8%），对外行为与协议字段保持不变。
+
 - **完整门禁合并为 4 次串行 Gradle 调用并修复旧 14 段调用开销**：编译+ktlint、5 项守卫、Debug/Release 单测+覆盖率、Lint+Release 打包分别在一次 Gradle 进程内串行执行，保留全部 12 个 `X_*` marker 与严格失败判定（不加 `--parallel`）。
 - **修复构建脚本与覆盖率计量的多个真实缺陷**：PowerShell 启动脚本改用 `ProcessStartInfo` 避免特定宿主下 `& java` 被拦截导致「零测试执行却返回成功」；门禁输出改为重定向到文件，避免常驻 Gradle daemon 持有管道句柄导致门禁永久挂起；禁用单测任务构建缓存复用，确保 JaCoCo `.exec` 始终来自真实执行；备份加密改用 `android.util.Base64` 并修复 API 24/25 兼容性（minSdk=24 不再调用 API 26 的 `java.util.Base64` 与 `Files.move`）。
 
