@@ -1,0 +1,14 @@
+# O8: domain 分组行覆盖率棘轮（只许升不许降）。
+# 数值取自 :app:jacocoTestReport 的 jacocoTestReport.xml，按 domain.<group> 汇总 LINE 计数。
+# 不统计 Compose UI / 生成代码，避免拿测不到的界面字节码凑数。
+ai=27.34
+audio=38.91
+capability=88.89
+net=87.73
+plugin=12.25
+reader=81.85
+sandbox=56.32
+service=4.97
+shizuku=12.21
+transfer=1.81
+util=13.53

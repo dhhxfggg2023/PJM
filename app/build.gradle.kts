@@ -420,6 +420,9 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
             fileTree("$buildDir/jacoco").matching { include("**/*.exec") },
         ),
     )
+    // 覆盖率分组基线是**任务输入**：改了基线必须让任务重跑，
+    // 否则 Gradle 认为报告没变（UP-TO-DATE），棘轮改了也不生效 —— 守卫会静默失效。
+    inputs.file(layout.projectDirectory.file("coverage-domain-baseline.txt")).withPathSensitivity(PathSensitivity.RELATIVE)
     // 报告任务必须等单测跑完才有 .exec
     dependsOn(tasks.withType<Test>())
     doLast {
@@ -430,16 +433,48 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         require(xml.isFile && xml.length() > 1024) {
             "jacocoTestReport 没有生成有效报告：${xml.absolutePath}（classDirectories 或 executionData 为空）"
         }
-        // 覆盖率棘轮：行覆盖率只许上升。当前基线 11.3%，先锁在 11%。
-        val lineCounters = Regex("<counter type=\"LINE\" missed=\"(\\d+)\" covered=\"(\\d+)\"\\s*/>").findAll(xml.readText()).toList()
+        // 覆盖率棘轮：总行覆盖率 + domain 分组行覆盖率，只许升不许降。
+        // 分组基线在 app/coverage-domain-baseline.txt，不拿 Compose UI 字节码凑数。
+        val xmlText = xml.readText()
+        val lineCounters = Regex("<counter type=\"LINE\" missed=\"(\\d+)\" covered=\"(\\d+)\"\\s*/>").findAll(xmlText).toList()
         require(lineCounters.isNotEmpty()) { "jacoco 报告缺少 LINE 计数器" }
         val lineMatch = lineCounters.last()
         val missed = lineMatch.groupValues[1].toLong()
         val covered = lineMatch.groupValues[2].toLong()
         val ratio = covered.toDouble() / (missed + covered).coerceAtLeast(1L)
         require(ratio >= 0.11) {
-            "行覆盖率低于基线 11%：实际 ${"%.2f".format(ratio * 100)}%（covered=$covered missed=$missed）"
+            "行覆盖率低于基线 11%：实际 ${String.format("%.2f", ratio * 100)}%（covered=$covered missed=$missed）"
         }
+
+        val baselineFile = file("coverage-domain-baseline.txt")
+        require(baselineFile.isFile) { "缺少 domain 分组覆盖率基线：${baselineFile.absolutePath}" }
+        val groupLines = Regex("<package name=\"([^\"]+)\"[^>]*>(.*?)</package>", RegexOption.DOT_MATCHES_ALL)
+        val groupCounters = Regex("<counter type=\"LINE\" missed=\"(\\d+)\" covered=\"(\\d+)\"\\s*/>").findAll(xmlText).toList()
+        val domainPrefix = "com/dhhxfggg/pjm/domain/"
+        val totals = mutableMapOf<String, Pair<Long, Long>>()
+        for (match in groupLines.findAll(xmlText)) {
+            val pkg = match.groupValues[1]
+            if (!pkg.startsWith(domainPrefix)) continue
+            val group = pkg.removePrefix(domainPrefix).substringBefore('/')
+            if (group == pkg || group.isEmpty()) continue
+            val counter = groupCounters.lastOrNull { it.range.first in match.range } ?: continue
+            val m = counter.groupValues[1].toLong()
+            val c = counter.groupValues[2].toLong()
+            val (pm, pc) = totals[group] ?: (0L to 0L)
+            totals[group] = (pm + m) to (pc + c)
+        }
+        val regressions = mutableListOf<String>()
+        for (line in baselineFile.readLines()) {
+            val entry = line.trim().takeIf { it.isNotEmpty() && !it.startsWith('#') } ?: continue
+            val (name, floorText) = entry.split('=', limit = 2)
+            val floor = floorText.toDoubleOrNull() ?: error("覆盖率基线格式错误：$entry")
+            val (m, c) = totals[name] ?: error("覆盖率报告缺少 domain 分组：$name")
+            val actual = c.toDouble() / (m + c).coerceAtLeast(1L) * 100.0
+            if (actual < floor - 0.005) {
+                regressions += "$name 实际 ${String.format("%.2f", actual)}% < 基线 ${String.format("%.2f", floor)}%"
+            }
+        }
+        require(regressions.isEmpty()) { "domain 分组覆盖率低于基线：${regressions.joinToString("；")}" }
     }
 }
 
