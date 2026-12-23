@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai.memory
 
 import android.content.Context
+import com.dhhxfggg.pjm.domain.util.DurableFiles
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -10,7 +11,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
-import java.io.IOException
 
 /**
  * 记忆的冷库：热记忆满了之后被挤出来的条目，**不丢**。
@@ -42,6 +42,9 @@ object MemoryArchive {
     // 合并本身不会回调 append（MemoryStore.merge(archiveOverflow = false)），
     // 所以持锁跨越 merge 不会死锁。
     private val mutex = Mutex()
+
+    /** 测试注入点：模拟替换阶段掉电/失败；生产保持 null（用 DurableFiles.DefaultFileOps） */
+    internal var fileOpsForTest: DurableFiles.FileOps? = null
 
     fun file(context: Context): File = File(context.filesDir, FILE_NAME)
 
@@ -154,11 +157,10 @@ object MemoryArchive {
         entries: List<MemoryEntry>,
     ) {
         val text = if (entries.isEmpty()) "" else entries.joinToString("\n") { encodeLine(it) } + "\n"
-        val temp = tempFile(context)
-        temp.writeText(text, Charsets.UTF_8)
         val target = file(context)
-        if (target.exists() && !target.delete()) throw IOException("无法替换冷库文件")
-        if (!temp.renameTo(target)) throw IOException("无法替换冷库文件")
+        // 原子替换：不在 rename 前删除正式文件（rename(2) 原子覆盖已存在的目标）。
+        // 旧文件在替换成功前始终完整保留，掉电/异常都不会把冷库变成空档或半截文件。
+        DurableFiles.writeAtomically(target, text, fileOpsForTest ?: DurableFiles.DefaultFileOps)
     }
 
     /** 主文件不在而临时文件在（替换到一半被杀）时，先恢复临时文件 */
@@ -166,7 +168,8 @@ object MemoryArchive {
         val main = file(context)
         if (main.isFile) return main
         val temp = tempFile(context)
-        if (temp.isFile && temp.renameTo(main)) return main
+        // 仅在 temp 非空时恢复（replaceUnlocked 允许 leftover 为空时写成合法空文件，这是合法状态）
+        if (temp.isFile && (temp.length() > 0L || !main.exists()) && temp.renameTo(main)) return main
         return main
     }
 
@@ -197,7 +200,7 @@ object MemoryArchive {
         val lines = runCatching { file.readLines(Charsets.UTF_8).filter { it.isNotBlank() } }.getOrNull() ?: return
         if (lines.size <= MAX_ENTRIES) return
         val kept = lines.takeLast(MAX_ENTRIES)
-        file.writeText(kept.joinToString("\n") + "\n", Charsets.UTF_8)
+        DurableFiles.writeAtomically(file, kept.joinToString("\n") + "\n", fileOpsForTest ?: DurableFiles.DefaultFileOps)
         PjmLogger.w(TAG, "冷库超过上限，已丢弃最早 " + (lines.size - MAX_ENTRIES) + " 条")
     }
 }
