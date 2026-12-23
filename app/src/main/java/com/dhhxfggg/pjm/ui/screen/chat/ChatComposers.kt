@@ -184,6 +184,11 @@ internal fun ChatUsageFooter(
                 add(stringResource(R.string.chat_footer_context_nolimit, formatTokens(used)))
             }
             if (lastRounds > 1) add(stringResource(R.string.chat_footer_rounds, lastRounds))
+            // 缓存命中率直接展示在一次请求的输入里占了多少 ——
+            // "命中 750 token" 脱离分母看不出省了多少，百分比才是一眼可读的指标。
+            if (lastUsage != null && lastUsage.cacheHitRate > 0f) {
+                add(stringResource(R.string.chat_footer_cache_hit, "${(lastUsage.cacheHitRate * 100).toInt()}%"))
+            }
             // 缓存命中单独标出来 —— 它是最省钱的一项，
             // 命中率高说明历史被复用，用户据此知道钱没白花。
             if (totalUsage.hasCache) {

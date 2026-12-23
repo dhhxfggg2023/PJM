@@ -1388,6 +1388,14 @@
     <string name="chat_footer_rounds">%1$d 轮</string>
     <string name="chat_footer_hint">累计输入 %1$s · 输出 %2$s · 缓存命中 %3$s</string>
     <string name="chat_footer_cached_in">累计输入 %1$s（缓存 %2$s）· 输出 %3$s</string>
+    <string name="chat_footer_cache_hit">缓存命中率 %1$s</string>
+    <string name="ai_hub_context_budget">上下文预算</string>
+    <string name="ai_hub_context_budget_desc">%1$s</string>
+    <string name="ai_context_budget_economy">省流 16K</string>
+    <string name="ai_context_budget_standard">标准 32K</string>
+    <string name="ai_context_budget_follow_window">跟随模型窗口</string>
+    <string name="ai_context_budget_title">聊天上下文预算</string>
+    <string name="ai_context_budget_desc">控制每轮请求最多带回多少历史，省流档更省钱，跟随窗口档保留更多上下文；不影响当前提问与最终硬上限。</string>
     <string name="ai_providers_show_models">查看全部 %1$d 个其他模型</string>
     <string name="ai_providers_hide_models">收起其他 %1$d 个模型</string>
     <string name="reader_paragraph_indent">首行缩进</string>

@@ -17,6 +17,7 @@ import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
 import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
+import com.dhhxfggg.pjm.domain.ai.ChatContextBudgetStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
@@ -184,6 +185,7 @@ class ChatViewModelBusyTest {
                 semanticRetrieval = semanticRetrievalForTest(context),
                 toolPreferences = ToolPreferencesStore(context),
                 digestStore = SessionDigestStore(context),
+                contextBudgetStore = ChatContextBudgetStore(context),
             )
         viewModel =
             ChatViewModel(

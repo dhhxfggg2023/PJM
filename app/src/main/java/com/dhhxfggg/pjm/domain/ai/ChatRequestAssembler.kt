@@ -28,6 +28,7 @@ internal class ChatRequestAssembler(
         excludeIds: Set<Long> = emptySet(),
         toolImages: List<ToolImage> = emptyList(),
         contextWindow: Int? = null,
+        contextBudget: ChatContextBudget.Mode = ChatContextBudget.Mode.STANDARD,
         mood: MoodState? = null,
     ): AiRequest {
         val rows =
@@ -46,10 +47,7 @@ internal class ChatRequestAssembler(
                 rows.filter { it.id > digest.coveredThroughId }
             }
 
-        val budget =
-            contextWindow
-                ?.takeIf { it > 0 }
-                ?.let { it * CONTEXT_BUDGET_NUMERATOR / CONTEXT_BUDGET_DENOMINATOR } ?: 0
+        val budget = ChatContextBudget.historyBudget(contextBudget, contextWindow)
         val packed =
             ContextManager.pack(
                 items = rowsToPack,
@@ -141,8 +139,6 @@ internal class ChatRequestAssembler(
 
     private companion object {
         const val HISTORY_FETCH_LIMIT = 200
-        const val CONTEXT_BUDGET_NUMERATOR = 3
-        const val CONTEXT_BUDGET_DENOMINATOR = 4
         const val MESSAGE_OVERHEAD_TOKENS = 4
     }
 }

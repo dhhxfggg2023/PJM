@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiStartupGate
+import com.dhhxfggg.pjm.domain.ai.ChatContextBudgetStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.backup.AiPackageIo
@@ -135,8 +136,6 @@ data class ShareRequest(
 class AiSettingsViewModel
     @Inject
     constructor(
-        // 导入导出要碰文件系统（冷库、content resolver），需要 Context。
-        // 它是 Application 上下文，不持有任何界面对象，不会造成泄漏。
         @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
         private val policyStore: AgentPolicyStore,
         private val personaStore: AiPersonaStore,
@@ -155,9 +154,11 @@ class AiSettingsViewModel
         private val semanticRetrieval: SemanticRetrieval,
         private val embeddingClient: EmbeddingClient,
         private val modelCatalog: AiModelCatalog,
+        private val contextBudgetStore: ChatContextBudgetStore,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
+        val contextBudgetMode get() = contextBudgetStore.mode
 
         init {
             observe()

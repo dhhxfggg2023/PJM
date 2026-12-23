@@ -69,6 +69,7 @@ class ChatService
         private val semanticRetrieval: SemanticRetrieval,
         private val toolPreferences: ToolPreferencesStore,
         private val digestStore: SessionDigestStore,
+        private val contextBudgetStore: ChatContextBudgetStore,
     ) {
         /**
          * 一次待批准的请求。
@@ -121,13 +122,7 @@ class ChatService
             approvals.respond(approved, rememberForSession, sessionId)
         }
 
-        /**
-         * 各会话内已授权的工具名（不再逐次询问）。
-         *
-         * **按会话分键**：这是「本会话内不再询问」的字面含义。用一个全局 Set
-         * 会让授权跨会话泄漏 —— 进程活着的整个期间都复用，切会话也不清。
-         * 记账与清理都收在 [SessionGrants] 里，别在这里再放一份平行状态。
-         */
+        /** 各会话内已授权的工具名；按会话分键，记账与清理都收在 [SessionGrants] */
         private val sessionGrants = SessionGrants()
 
         /**
@@ -750,7 +745,7 @@ class ChatService
             }
         }
 
-        /** 请求装配委托给 [ChatRequestAssembler]；历史/摘要/记忆注入的细节见该类。 */
+        /** 请求装配委托给 [ChatRequestAssembler]；历史/预算/摘要/记忆注入的细节见该类。 */
         private suspend fun buildRequest(
             sessionId: String,
             streak: RepeatStreak? = null,
@@ -771,6 +766,7 @@ class ChatService
                 excludeIds = excludeIds,
                 toolImages = toolImages,
                 contextWindow = contextWindow,
+                contextBudget = contextBudgetStore.loadMode(),
                 mood = mood,
             )
 

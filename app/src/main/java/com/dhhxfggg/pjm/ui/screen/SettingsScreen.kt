@@ -83,6 +83,7 @@ fun SettingsScreen(
     // 读的是**注入的单例**（Hilt 提供），不能自己 new 一个 ——
     // 那会造出第二个 DataStore 实例并当场崩（见 AiProviderStore 的注释）。
     val aiProviderStore = remember { EntryPointAccessors.fromApplication(context.applicationContext, SettingsAppEntryPoint::class.java).aiProviderStore() }
+    val contextBudgetStore = remember { EntryPointAccessors.fromApplication(context.applicationContext, SettingsAppEntryPoint::class.java).chatContextBudgetStore() }
     // 摘要订阅 store 的 active 流：切换当前模型/服务后，即使设置首页仍在组合中，
     // 返回列表时显示的也是新值，不再依赖 LaunchedEffect(Unit) 的一次性快照。
     val activeAiProfile by aiProviderStore.active.collectAsStateWithLifecycle(initialValue = null)
@@ -388,6 +389,7 @@ fun SettingsScreen(
                                 SettingsPage.AiTasks -> stringResource(R.string.settings_title_ai_tasks)
                                 SettingsPage.AiSearch -> stringResource(R.string.settings_title_ai_search)
                                 SettingsPage.AiPermissions -> stringResource(R.string.settings_title_ai_permissions)
+                                SettingsPage.AiContextBudget -> stringResource(R.string.ai_hub_context_budget)
                                 SettingsPage.Plugins -> stringResource(R.string.settings_title_plugins)
                                 SettingsPage.AiMemoryList -> stringResource(R.string.ai_memory_manage)
                                 SettingsPage.AiKnowledgeList -> stringResource(R.string.ai_knowledge_manage)
@@ -503,6 +505,7 @@ fun SettingsScreen(
                             onOpenTasks = { currentPage = SettingsPage.AiTasks },
                             onOpenSearch = { currentPage = SettingsPage.AiSearch },
                             onOpenPermissions = { currentPage = SettingsPage.AiPermissions },
+                            onOpenContextBudget = { currentPage = SettingsPage.AiContextBudget },
                             onOpenPlugins = { currentPage = SettingsPage.Plugins },
                         )
                     SettingsPage.AiProviders ->
@@ -518,6 +521,7 @@ fun SettingsScreen(
                     SettingsPage.AiTasks -> AiTaskSettings()
                     SettingsPage.AiSearch -> AiSearchSettings()
                     SettingsPage.AiPermissions -> AiPermissionSettings()
+                    SettingsPage.AiContextBudget -> AiContextBudgetSettings(store = contextBudgetStore)
                     SettingsPage.Plugins -> PluginsSettings(onOpenProviderProfile = openPluginProviderProfile(aiProvidersNav) { currentPage = SettingsPage.AiProviders })
                     SettingsPage.AiMemoryList -> AiMemoryListScreen()
                     SettingsPage.AiKnowledgeList -> AiKnowledgeListScreen()

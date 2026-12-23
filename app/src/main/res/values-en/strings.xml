@@ -1373,6 +1373,14 @@
     <string name="chat_footer_rounds">%1$d rounds</string>
     <string name="chat_footer_hint">Total input %1$s · output %2$s · cache hit %3$s</string>
     <string name="chat_footer_cached_in">Total input %1$s (%2$s cached) · output %3$s</string>
+    <string name="chat_footer_cache_hit">Cache hit %1$s</string>
+    <string name="ai_hub_context_budget">Context budget</string>
+    <string name="ai_hub_context_budget_desc">%1$s</string>
+    <string name="ai_context_budget_economy">Economy 16K</string>
+    <string name="ai_context_budget_standard">Standard 32K</string>
+    <string name="ai_context_budget_follow_window">Follow model window</string>
+    <string name="ai_context_budget_title">Chat context budget</string>
+    <string name="ai_context_budget_desc">Limits how much history each request carries. Economy saves tokens; Follow window keeps more context. Current message and the hard limit are unaffected.</string>
     <string name="ai_providers_show_models">Show %1$d other models</string>
     <string name="ai_providers_hide_models">Hide %1$d other models</string>
     <string name="reader_paragraph_indent">First-line indent</string>

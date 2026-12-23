@@ -27,6 +27,8 @@ import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
 internal interface SettingsAppEntryPoint {
     fun aiProviderStore(): AiProviderStore
 
+    fun chatContextBudgetStore(): com.dhhxfggg.pjm.domain.ai.ChatContextBudgetStore
+
     fun pjmPluginManager(): PjmPluginManager
 }
 
@@ -48,6 +50,7 @@ internal enum class SettingsPage {
     AiTasks,
     AiSearch,
     AiPermissions,
+    AiContextBudget,
     Plugins,
     AiMemoryList,
     AiKnowledgeList,
@@ -79,6 +82,7 @@ internal fun settingsPageDepth(page: SettingsPage?): Int =
         SettingsPage.AiTasks,
         SettingsPage.AiSearch,
         SettingsPage.AiPermissions,
+        SettingsPage.AiContextBudget,
         SettingsPage.Plugins,
         SettingsPage.Equalizer,
         -> 2
@@ -102,6 +106,7 @@ internal fun settingsPageParent(page: SettingsPage): SettingsPage? =
         SettingsPage.AiTasks,
         SettingsPage.AiSearch,
         SettingsPage.AiPermissions,
+        SettingsPage.AiContextBudget,
         SettingsPage.Plugins,
         -> SettingsPage.Ai
         SettingsPage.AiMemoryList, SettingsPage.AiKnowledgeList -> SettingsPage.AiMemory

@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.ChatContextBudget
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -58,10 +59,12 @@ internal fun AiSettings(
     onOpenTasks: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenPermissions: () -> Unit = {},
+    onOpenContextBudget: () -> Unit = {},
     onOpenPlugins: () -> Unit = {},
     viewModel: AiSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val budgetMode by viewModel.contextBudgetMode.collectAsStateWithLifecycle(initialValue = ChatContextBudget.Mode.STANDARD)
     val iconPack = rememberIconPack()
     var showClearHistory by remember { mutableStateOf(false) }
 
@@ -90,6 +93,16 @@ internal fun AiSettings(
                 title = stringResource(R.string.ai_hub_vector_model),
                 description = vectorSummary,
                 onClick = onOpenEmbedding,
+            )
+        }
+
+        // ---- 上下文预算：省流 / 标准 / 跟随窗口 ----
+        SettingsCategory(title = stringResource(R.string.ai_hub_context_budget)) {
+            SettingsButton(
+                icon = iconPack.setAi,
+                title = stringResource(R.string.ai_context_budget_title),
+                description = stringResource(R.string.ai_hub_context_budget_desc, stringResource(budgetMode.labelRes())),
+                onClick = onOpenContextBudget,
             )
         }
 
