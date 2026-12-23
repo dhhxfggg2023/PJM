@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.ChatDao
 import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
@@ -17,6 +18,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.domain.ai.tool.isSessionGrantable
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
@@ -73,14 +75,14 @@ class ChatService
          *
          * @property id 请求标识（用于应答时对上号）
          * @property toolName 工具名（界面显示用）
-         * @property description 给用户看的一句话：这个操作要做什么
-         * @property impact 说明可不可逆
+         * @property description 给用户看的一句话：这个操作要做什么（可延迟本地化）
+         * @property impact 说明可不可逆（可延迟本地化）
          */
         data class ApprovalRequest(
             val id: String,
             val toolName: String,
-            val description: String,
-            val impact: String,
+            val description: UiText,
+            val impact: UiText,
             /**
              * 这一轮属于哪个会话。
              *
@@ -100,11 +102,11 @@ class ChatService
             val grantKey: String,
             /**
              * 工具自己声明的要点（见 [com.dhhxfggg.pjm.domain.ai.tool.AiTool.approvalHighlights]）。
-             *
              * 参数摘要回答「这次带什么参数」，要点回答「这次要授予什么」——
              * 安装插件时后者才是用户真正在批准的东西。空列表表示没有额外要点。
+             * 条目是 [UiText]：插件名/主机等外部数据原样保留，宿主标签按当前语言取资源。
              */
-            val highlights: List<String> = emptyList(),
+            val highlights: List<UiText> = emptyList(),
         )
 
         /** 当前待批请求（审批生命周期在 [ChatApprovalCoordinator]） */
@@ -315,7 +317,7 @@ class ChatService
             val messages = chatDao.messages(sessionId)
             val target =
                 messages.firstOrNull { it.id == messageId }
-                    ?: return ChatResult.Failed("找不到要重新生成的消息")
+                    ?: return ChatResult.Failed(AiFailureMessages.str(R.string.ai_err_regen_not_found))
             // ### 只能重新生成**最后一条**回答
             // [replaceFrom] = target.id 会删掉 target 及其之后的**全部**消息
             // （`ChatDao.deleteMessagesFrom` 的条件是 `id >= :fromId`）。
@@ -325,13 +327,13 @@ class ChatService
             // 界面上只对最后一条渲染按钮，但那只是第一道栅栏；真正拦住调用方的是这里。
             val tail = messages.count { it.id > target.id }
             if (tail > 0) {
-                return ChatResult.Failed("只能重新生成最后一条回答 —— 这条之后还有 $tail 条消息")
+                return ChatResult.Failed(AiFailureMessages.template(R.string.ai_err_regen_not_last, AiFailureMessages.num(tail)))
             }
             // 往上找最近的一条用户消息：那就是这次的输入
             val userMessage =
                 messages
                     .filter { it.id < target.id && it.role == ROLE_USER }
-                    .lastOrNull() ?: return ChatResult.Failed("找不到对应的提问")
+                    .lastOrNull() ?: return ChatResult.Failed(AiFailureMessages.str(R.string.ai_err_regen_question_not_found))
             // 用户消息还在库里（我们没删它），所以直接问，不再插一条。
             // 文本与图片都要显式带上：那条用户消息在库里记着自己的附件，
             // 重生成要发的是**同一张**，而不是重新挑一张。
@@ -557,7 +559,7 @@ class ChatService
             val selection = providerRegistry.select()
             val provider =
                 selection.provider
-                    ?: return ChatResult.Unavailable(selection.capabilities.reason ?: "AI 不可用")
+                    ?: return ChatResult.Unavailable(selection.capabilities.reason ?: AiFailureMessages.str(R.string.ai_err_ai_unavailable))
 
             var round = 0
             // 重复调用检测：模型卡在同一个调用上时，给它一次提示换策略，
@@ -667,10 +669,7 @@ class ChatService
                         if (fresh.isEmpty()) {
                             // 全部是重复调用：再跑一轮也只是拿到同样的结果，
                             // 交给下面的收尾分支让它直接总结。
-                            PjmLogger.i(
-                                TAG,
-                                "工具提议全部重复，提前收尾：session=$sessionId round=$round",
-                            )
+                            PjmLogger.i(TAG, "工具提议全部重复，提前收尾：session=$sessionId round=$round")
                             break
                         }
                         for (call in fresh) {
@@ -799,11 +798,11 @@ class ChatService
             ) : ChatResult()
 
             data class Unavailable(
-                val reason: String,
+                val reason: UiText,
             ) : ChatResult()
 
             data class Failed(
-                val message: String,
+                val message: UiText,
             ) : ChatResult()
         }
 

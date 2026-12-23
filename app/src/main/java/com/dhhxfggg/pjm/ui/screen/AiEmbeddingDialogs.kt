@@ -25,12 +25,12 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingOutcome
 import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
+import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
-import java.util.Locale
 
 /**
  * 配置向量服务：地址 + 模型名。
@@ -50,22 +50,13 @@ internal fun EmbeddingServiceDialog(
     var baseUrl by remember { mutableStateOf(initialBaseUrl) }
     var modelId by remember { mutableStateOf(initialModelId) }
     var testing by remember { mutableStateOf(false) }
-    var testText by remember { mutableStateOf<String?>(null) }
-    var testOk by remember { mutableStateOf(false) }
+    // 测试结果保持类型化：弹窗打开期间切换应用语言时，失败原因跟着当前语言重算。
+    var testedOk by remember { mutableStateOf(false) }
+    var testOutcome by remember { mutableStateOf<EmbeddingOutcome?>(null) }
     var fetching by remember { mutableStateOf(false) }
-    var fetchText by remember { mutableStateOf<String?>(null) }
+    var fetchResult by remember { mutableStateOf<UiText?>(null) }
     var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     val scheme = MaterialTheme.colorScheme
-    // 回调里不做 Compose 资源查询（Lint 会拦 LocalContext.getString）；
-    // 在组合期取出模板，回调里只做格式化。
-    val testOkTemplate = stringResource(R.string.ai_embedding_test_ok)
-    val testFailedTemplate = stringResource(R.string.ai_embedding_test_failed)
-    val fetchOkTemplate = stringResource(R.string.ai_embedding_fetch_ok)
-    val fetchEmpty = stringResource(R.string.ai_embedding_fetch_empty)
-    val fetchFailedTemplate = stringResource(R.string.ai_embedding_fetch_failed)
-    val fetchUnreachable = stringResource(R.string.ai_embedding_fetch_unreachable)
-    val fetchUnparsable = stringResource(R.string.ai_embedding_fetch_unparsable)
-    val fetchBlank = stringResource(R.string.ai_embedding_fetch_blank)
     val trimmedBase = baseUrl.trim().trimEnd('/')
     val trimmedModel = modelId.trim()
     val valid =
@@ -134,17 +125,11 @@ internal fun EmbeddingServiceDialog(
                     enabled = valid && !testing,
                     onClick = {
                         testing = true
-                        testText = null
+                        testOutcome = null
                         onTest(trimmedBase, trimmedModel) { outcome ->
                             testing = false
-                            testOk = outcome is EmbeddingOutcome.Success
-                            testText =
-                                when (outcome) {
-                                    is EmbeddingOutcome.Success ->
-                                        String.format(Locale.getDefault(), testOkTemplate, outcome.dimension)
-                                    is EmbeddingOutcome.Failure ->
-                                        String.format(Locale.getDefault(), testFailedTemplate, outcome.message)
-                                }
+                            testedOk = outcome is EmbeddingOutcome.Success
+                            testOutcome = outcome
                         }
                     },
                 )
@@ -153,7 +138,7 @@ internal fun EmbeddingServiceDialog(
                     enabled = trimmedBase.isNotBlank() && !fetching,
                     onClick = {
                         fetching = true
-                        fetchText = null
+                        fetchResult = null
                         fetchedModels = emptyList()
                         onFetchModels(trimmedBase) { result ->
                             fetching = false
@@ -163,38 +148,44 @@ internal fun EmbeddingServiceDialog(
                                     val visible = (embeddingLike.ifEmpty { result.models }).map { it.id }
                                     // 有些网关会列出上百个模型；弹窗只展示前 30 个，避免把设置页撑爆。
                                     fetchedModels = visible.take(30)
-                                    fetchText =
+                                    fetchResult =
                                         if (visible.isEmpty()) {
-                                            fetchEmpty
+                                            UiText.StringResource(R.string.ai_embedding_fetch_empty)
                                         } else {
-                                            String.format(Locale.getDefault(), fetchOkTemplate, visible.size)
+                                            UiText.StringResource(R.string.ai_embedding_fetch_ok, visible.size)
                                         }
                                 }
                                 is ModelFetchResult.HttpError ->
-                                    fetchText = String.format(Locale.getDefault(), fetchFailedTemplate, "HTTP ${result.code}")
+                                    fetchResult = UiText.StringResource(R.string.ai_embedding_fetch_failed, "HTTP ${result.code}")
                                 is ModelFetchResult.Unreachable ->
-                                    fetchText =
-                                        String.format(Locale.getDefault(), fetchFailedTemplate, result.detail ?: fetchUnreachable)
+                                    fetchResult = UiText.StringResource(R.string.ai_embedding_fetch_failed, result.detail ?: UiText.StringResource(R.string.ai_embedding_fetch_unreachable))
                                 ModelFetchResult.Unparsable ->
-                                    fetchText = String.format(Locale.getDefault(), fetchFailedTemplate, fetchUnparsable)
+                                    fetchResult = UiText.StringResource(R.string.ai_embedding_fetch_failed, UiText.StringResource(R.string.ai_embedding_fetch_unparsable))
                                 ModelFetchResult.BlankUrl ->
-                                    fetchText = String.format(Locale.getDefault(), fetchFailedTemplate, fetchBlank)
+                                    fetchResult = UiText.StringResource(R.string.ai_embedding_fetch_failed, UiText.StringResource(R.string.ai_embedding_fetch_blank))
                             }
                         }
                     },
                 )
             }
-            testText?.let { message ->
+            testOutcome?.let { outcome ->
+                val message =
+                    when (outcome) {
+                        is EmbeddingOutcome.Success ->
+                            stringResource(R.string.ai_embedding_test_ok, outcome.dimension)
+                        is EmbeddingOutcome.Failure ->
+                            stringResource(R.string.ai_embedding_test_failed, embeddingFailureText(outcome.reason))
+                    }
                 Text(
                     text = message,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (testOk) scheme.primary else scheme.error,
+                    color = if (testedOk) scheme.primary else scheme.error,
                     modifier = Modifier.padding(top = PjmSpacing.Hair),
                 )
             }
-            fetchText?.let { message ->
+            fetchResult?.let { text ->
                 Text(
-                    text = message,
+                    text = text.asString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = PjmSpacing.Hair),

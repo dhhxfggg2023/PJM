@@ -33,7 +33,7 @@ sealed interface SemanticBuildResult {
     ) : SemanticBuildResult
 
     data class Failure(
-        val message: String,
+        val reason: SemanticFailure,
     ) : SemanticBuildResult
 
     /** 待索引段落超过上限；不适合当普通失败提示（用户需要先删资料） */
@@ -157,7 +157,7 @@ class SemanticRetrieval
         ): SemanticBuildResult =
             withContext(Dispatchers.IO) {
                 val settings = settingsStore.load()
-                if (!settings.ready) return@withContext SemanticBuildResult.Failure("还没选好服务与模型")
+                if (!settings.ready) return@withContext SemanticBuildResult.Failure(SemanticFailure.NotConfigured)
                 index.ensureModel(settings.key)
 
                 val book = memoryStore.load()
@@ -182,12 +182,12 @@ class SemanticRetrieval
                     when (outcome) {
                         is EmbeddingOutcome.Failure -> {
                             index.save()
-                            return@withContext SemanticBuildResult.Failure(outcome.message)
+                            return@withContext SemanticBuildResult.Failure(SemanticFailure.Embed(outcome.reason))
                         }
                         is EmbeddingOutcome.Success -> {
                             if (outcome.vectors.size != batch.size) {
                                 index.save()
-                                return@withContext SemanticBuildResult.Failure("返回的向量数量不对")
+                                return@withContext SemanticBuildResult.Failure(SemanticFailure.VectorCountMismatch)
                             }
                             outcome.vectors.forEachIndexed { position, vector -> index.put(batch[position], vector) }
                             done += batch.size

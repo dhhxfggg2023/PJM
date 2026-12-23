@@ -41,6 +41,7 @@ import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -304,13 +305,13 @@ class ChatServiceTest {
         override suspend fun generate(
             request: AiRequest,
             toolsJson: String?,
-        ): AiResult = AiResult.Failed("网络中断")
+        ): AiResult = AiResult.Failed(UiText.DynamicString("网络中断"))
 
         override suspend fun generateStreaming(
             request: AiRequest,
             onDelta: (String) -> Unit,
             toolsJson: String?,
-        ): AiResult = AiResult.Failed("网络中断")
+        ): AiResult = AiResult.Failed(UiText.DynamicString("网络中断"))
     }
 
     /** 连续提议 4 轮工具，最后收尾时流中断：截断不能因为 MAX_STEPS 被当成完整回答 */

@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai
 
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -43,7 +44,7 @@ sealed interface ModelFetchResult {
 
     /** 连不上 / 超时 / 地址非法（用户手打错了，或输入法把 http:// 转成全角） */
     data class Unreachable(
-        val detail: String?,
+        val detail: UiText?,
     ) : ModelFetchResult
 
     /** 通了，但响应不是能解析的模型列表 */
@@ -165,7 +166,7 @@ class AiModelCatalog
                     }
                 }.getOrElse {
                     PjmLogger.w(TAG, "拉取模型列表失败（地址或网络不可用）", it)
-                    ModelFetchResult.Unreachable(it.message)
+                    ModelFetchResult.Unreachable(it.message?.let(UiText::DynamicString))
                 }
             }
 

@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
@@ -20,7 +21,7 @@ import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 @Composable
 internal fun PluginCreditsRow(
     credits: Long?,
-    creditsError: String?,
+    creditsError: UiText?,
     onRefresh: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -40,11 +41,12 @@ internal fun PluginCreditsRow(
                 )
             }
         }
-        !creditsError.isNullOrBlank() -> {
+        creditsError != null -> {
+            val errorText = creditsError.asString()
             Spacer(Modifier.height(PjmSpacing.Hair))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.ai_plugin_credits_unavailable, creditsError),
+                    text = stringResource(R.string.ai_plugin_credits_unavailable, errorText),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),

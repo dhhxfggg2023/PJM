@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import com.dhhxfggg.pjm.domain.util.UiText
+
 /**
  * AI 能力探测：哪些任务本机可以做。
  *
@@ -255,14 +257,18 @@ sealed class AiResult {
         val truncated: Boolean = false,
     ) : AiResult()
 
-    /** 没有可用的提供方：调用方应当隐藏 AI 相关入口，而不是报错 */
+    /**
+     * 没有可用的提供方：调用方应当隐藏 AI 相关入口，而不是报错。
+     *
+     * [reason] 是可延迟本地化的文本：宿主原因指向字符串资源，插件/外部原因原样透传。
+     */
     data class Unavailable(
-        val reason: String,
+        val reason: UiText,
     ) : AiResult()
 
-    /** 有提供方但这次没成（网络、超时、内容审核等） */
+    /** 有提供方但这次没成（网络、超时、内容审核等）；[message] 同样不提前固化语言 */
     data class Failed(
-        val message: String,
+        val message: UiText,
         val cause: Throwable? = null,
     ) : AiResult()
 }

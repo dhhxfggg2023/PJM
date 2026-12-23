@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import com.dhhxfggg.pjm.domain.util.UiText
+
 /**
  * AI 能力的可用性。
  *
@@ -22,12 +24,13 @@ enum class AiAvailability {
  *
  * @property availability 可用性分档
  * @property providerId 实际提供方的标识；不可用时为 null
- * @property reason 不可用的原因（面向日志与界面，只描述状态，不含任何用户数据）
+ * @property reason 不可用的原因（只描述状态，不含任何用户数据）：
+ *   宿主原因指向字符串资源，插件/外部原文原样透传；界面按当前语言解析后展示。
  */
 data class AiCapabilities(
     val availability: AiAvailability = AiAvailability.UNAVAILABLE,
     val providerId: String? = null,
-    val reason: String? = null,
+    val reason: UiText? = null,
 ) {
     /** 是否存在可用的提供方 */
     val isAvailable: Boolean get() = availability != AiAvailability.UNAVAILABLE

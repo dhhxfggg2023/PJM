@@ -29,6 +29,7 @@ import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.component.DangerActionButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
@@ -95,12 +96,13 @@ internal fun ProviderDetailPage(
     onPluginRefreshModels: () -> Unit = {},
     pluginAccounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
     pluginActiveId: String? = null,
-    pluginAccountError: String? = null,
+    pluginAccountError: UiText? = null,
+    pluginAuthError: UiText? = null,
     onSelectPluginAccount: (String) -> Unit = {},
     onRemovePluginAccount: (String) -> Unit = {},
     /** 插件积分余额；null = 未查询或不支持 */
     pluginCredits: Long? = null,
-    pluginCreditsError: String? = null,
+    pluginCreditsError: UiText? = null,
     onRefreshPluginCredits: () -> Unit = {},
 ) {
     var showKeyDialog by remember { mutableStateOf(false) }
@@ -136,6 +138,7 @@ internal fun ProviderDetailPage(
                 accounts = pluginAccounts,
                 activeId = pluginActiveId,
                 accountError = pluginAccountError,
+                authError = pluginAuthError,
                 onSelectAccount = onSelectPluginAccount,
                 onRemoveAccount = onRemovePluginAccount,
                 credits = pluginCredits,
@@ -414,8 +417,10 @@ private fun ModelsSection(
                             }
                     }
                 }
+                // 插件档案：思考档位由插件/模型服务决定默认，提示文案与内置服务分开（不写死「服务端」）。
+                val reasoningHintRes = if (profile.isPluginProfile) R.string.ai_providers_plugin_reasoning_hint else R.string.ai_providers_reasoning_hint
                 Text(
-                    text = stringResource(R.string.ai_providers_reasoning_hint),
+                    text = stringResource(reasoningHintRes),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.padding(start = PjmSpacing.Hair, end = PjmSpacing.Hair, top = PjmSpacing.Tight, bottom = PjmSpacing.Hair),

@@ -6,6 +6,7 @@ import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiTask
 import com.dhhxfggg.pjm.domain.ai.ToolImage
 import com.dhhxfggg.pjm.domain.ai.shouldRetryWithoutVision
+import com.dhhxfggg.pjm.domain.util.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,7 +21,7 @@ import org.junit.Test
  * 只有服务端明确拒绝（4xx）+ 请求确实带图，才触发去图重试。
  */
 class VisionFallbackTest {
-    private val failed = AiResult.Failed("服务返回 400")
+    private val failed = AiResult.Failed(UiText.DynamicString("服务返回 400"))
     private val notice = "当前模型无法查看图片"
 
     private fun requestWithInputImage() = AiRequest(task = AiTask.QA, prompt = "sys", inputImage = byteArrayOf(1, 2, 3), inputMimeType = "image/png")

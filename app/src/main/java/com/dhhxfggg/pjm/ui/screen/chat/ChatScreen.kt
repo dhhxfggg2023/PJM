@@ -373,7 +373,7 @@ fun ChatScreen(
                         PjmEmptyState(
                             icon = iconPack.stateWarning,
                             title = stringResource(R.string.chat_unavailable_title),
-                            description = state.unavailable,
+                            description = state.unavailable?.asString(),
                             actionLabel = stringResource(R.string.chat_go_settings),
                             actionIcon = iconPack.settings,
                             onAction = onOpenSettings,
@@ -457,14 +457,14 @@ fun ChatScreen(
                             }
                             state.error?.let { error ->
                                 item(key = "error", contentType = "error") {
-                                    ErrorRow(error = error, iconPack = iconPack)
+                                    ErrorRow(error = error.asString(), iconPack = iconPack)
                                 }
                             }
                             // 补充说明：不是错误，不画红色错误卡 ——
                             // 「只想到一半」「工具轮次用尽」都不是失败，用中性提示行区分。
                             state.endNote?.let { note ->
                                 item(key = "end_note", contentType = "end_note") {
-                                    EndNoteRow(note = note)
+                                    EndNoteRow(note = stringResource(note.titleRes))
                                 }
                             }
                             // 待批准的提议卡：闸门裁决成「要问一次」时出现在这里。

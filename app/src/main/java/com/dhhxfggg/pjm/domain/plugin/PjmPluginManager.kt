@@ -2,10 +2,13 @@ package com.dhhxfggg.pjm.domain.plugin
 
 import android.content.Context
 import androidx.core.content.edit
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.UiText
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,7 +54,7 @@ class PjmPluginManager
 
         /** 每个已加载提供方对应的 [PjmPluginLoader.signatureOf] 指纹，用于识别同 id 同名的升级包。 */
         private val loadedSignatures = ConcurrentHashMap<String, String>()
-        private val errors = ConcurrentHashMap<String, String>()
+        private val errors = ConcurrentHashMap<String, UiText>()
         private val lock = Any()
 
         init {
@@ -65,7 +68,7 @@ class PjmPluginManager
         fun isEnabled(id: String): Boolean = prefs.getBoolean(enabledKey(id), true)
 
         /** 最近一次加载失败的原因；成功或未尝试时为 null */
-        fun lastError(id: String): String? = errors[id]
+        fun lastError(id: String): UiText? = errors[id]
 
         /** 已加载的插件提供方（未加载/停用/加载失败时为 null） */
         fun provider(id: String): PjmPluginProvider? = providers[id]
@@ -157,12 +160,12 @@ class PjmPluginManager
          * 拉取失败**保留旧列表**并返回失败原因（不把已有配置清空）。
          */
         suspend fun refreshModels(profileId: String): ModelRefresh {
-            val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return ModelRefresh.Failed("档案不存在")
-            val pluginId = profile.pluginId ?: return ModelRefresh.Failed("不是插件档案")
-            val provider = providers[pluginId] ?: return ModelRefresh.Failed(errors[pluginId] ?: "插件未启用或尚未加载")
+            val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return ModelRefresh.Failed(AiFailureMessages.str(R.string.ai_err_plugin_profile_missing))
+            val pluginId = profile.pluginId ?: return ModelRefresh.Failed(AiFailureMessages.str(R.string.ai_err_plugin_not_plugin_profile))
+            val provider = providers[pluginId] ?: return ModelRefresh.Failed(errors[pluginId] ?: AiFailureMessages.str(R.string.ai_err_plugin_disabled_or_unloaded))
             val (fetched, error) = provider.fetchModels()
-            if (fetched == null || fetched.isEmpty()) return ModelRefresh.Failed(error ?: "插件没有返回可用模型")
-            val latest = providerStore.load().firstOrNull { it.id == profileId } ?: return ModelRefresh.Failed("档案不存在")
+            if (fetched == null || fetched.isEmpty()) return ModelRefresh.Failed(error ?: AiFailureMessages.str(R.string.ai_err_plugin_no_models_returned))
+            val latest = providerStore.load().firstOrNull { it.id == profileId } ?: return ModelRefresh.Failed(AiFailureMessages.str(R.string.ai_err_plugin_profile_missing))
             val existingById = latest.models.associateBy { it.id }
             val merged =
                 fetched.map { discovered ->
@@ -179,14 +182,24 @@ class PjmPluginManager
             return ModelRefresh.Success(merged.size)
         }
 
-        /** 通过插件做一次最小连通性自检 */
+        /**
+         * 通过插件做一次最小连通性自检。
+         *
+         * [TestOutcome.detail] 是可延迟本地化的 [UiText]：宿主自己产生的原因（档案不存在、
+         * 未选模型等）走字符串资源；插件返回的回话或错误原文原样透传。
+         */
         suspend fun testConnection(profileId: String): TestOutcome {
-            val profile = providerStore.load().firstOrNull { it.id == profileId } ?: return TestOutcome(false, "档案不存在")
-            val pluginId = profile.pluginId ?: return TestOutcome(false, "不是插件档案")
-            val provider = providers[pluginId] ?: return TestOutcome(false, errors[pluginId] ?: "插件未启用或尚未加载")
-            val model = profile.currentModelName.ifBlank { return TestOutcome(false, "尚未选择模型") }
+            val profile =
+                providerStore.load().firstOrNull { it.id == profileId }
+                    ?: return TestOutcome(false, AiFailureMessages.str(R.string.ai_err_plugin_profile_missing))
+            val pluginId = profile.pluginId ?: return TestOutcome(false, AiFailureMessages.str(R.string.ai_err_plugin_not_plugin_profile))
+            val provider =
+                providers[pluginId]
+                    ?: return TestOutcome(false, errors[pluginId] ?: AiFailureMessages.str(R.string.ai_err_plugin_disabled_or_unloaded))
+            val model = profile.currentModelName.ifBlank { return TestOutcome(false, AiFailureMessages.str(R.string.ai_err_plugin_no_model_selected)) }
             val (ok, detail) = provider.test(model, profile.currentModel?.reasoningEffort?.wire)
-            return TestOutcome(ok, detail)
+            // 插件返回的回话（成功）或错误原文（失败）都由 provider 包成 DynamicString；为空时给宿主兜底。
+            return TestOutcome(ok, detail ?: AiFailureMessages.str(R.string.ai_err_plugin_test_empty_reply))
         }
 
         /** 重新扫描磁盘并加载（例如用户在外部替换了包） */
@@ -224,7 +237,7 @@ class PjmPluginManager
                     }
                     is PjmPluginLoader.Loaded.Failed -> {
                         errors[manifest.id] = loaded.reason
-                        PjmLogger.w(TAG, "插件 ${manifest.id} 加载失败：${loaded.reason}")
+                        PjmLogger.w(TAG, "插件 ${manifest.id} 加载失败")
                     }
                 }
             }
@@ -247,12 +260,12 @@ sealed interface ModelRefresh {
     ) : ModelRefresh
 
     data class Failed(
-        val reason: String,
+        val reason: UiText,
     ) : ModelRefresh
 }
 
 /** 连通性自检结果 */
 data class TestOutcome(
     val ok: Boolean,
-    val detail: String,
+    val detail: UiText,
 )

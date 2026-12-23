@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -136,7 +137,7 @@ internal fun UpdateCheckDialog(
             result is UpdateChecker.CheckResult.UpToDate ->
                 Text(stringResource(R.string.msg_update_uptodate, result.currentVersion), style = MaterialTheme.typography.bodyMedium)
             result is UpdateChecker.CheckResult.Failed ->
-                Text(result.message, style = MaterialTheme.typography.bodyMedium)
+                Text(result.message.asString(), style = MaterialTheme.typography.bodyMedium)
             else -> Unit
         }
     }
@@ -186,8 +187,9 @@ internal fun UpdateDownloadProgressDialog(progress: Float) {
  * 给一个能真正走通的手动出口比让用户反复点重试有用。
  */
 @Composable
-internal fun UpdateDownloadFailedDialog(message: String) {
+internal fun UpdateDownloadFailedDialog(message: UiText) {
     val context = LocalContext.current
+    val text = message.asString()
     PjmAeroDialog(
         onDismissRequest = { UpdateController.consumeMessage() },
         title = stringResource(R.string.dialog_title_download_failed),
@@ -205,6 +207,6 @@ internal fun UpdateDownloadFailedDialog(message: String) {
             TextActionButton(text = stringResource(R.string.action_cancel), onClick = { UpdateController.consumeMessage() })
         },
     ) {
-        Text(message, style = MaterialTheme.typography.bodyMedium)
+        Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }

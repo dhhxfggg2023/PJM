@@ -5,6 +5,7 @@ import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderTester
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
+import com.dhhxfggg.pjm.domain.util.UiText
 
 /** 模型服务页的界面状态（从 [AiProvidersViewModel] 拆出，便于控制文件规模）。 */
 data class AiProvidersUiState(
@@ -34,11 +35,14 @@ data class AiProvidersUiState(
     /** 插件账号池；null 列表表示读取失败（错误原因见 pluginAccountError） */
     val pluginAccounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
     val pluginActiveId: String? = null,
-    val pluginAccountError: String? = null,
+    /** 账号池读取/切换/移除失败原因（类型化：宿主文案走资源，插件原文透传） */
+    val pluginAccountError: UiText? = null,
+    /** 登录状态查询/设备码授权失败原因；独立成字段，不再塞进 auth.error 直接展示 */
+    val pluginAuthError: UiText? = null,
     /** 插件积分余额（点数）；null = 未查询或插件不支持 */
     val pluginCredits: Long? = null,
     /** 积分查询失败原因；null = 成功或没查过 */
-    val pluginCreditsError: String? = null,
+    val pluginCreditsError: UiText? = null,
     /** 正在等待用户授权的设备码信息；null = 没有进行中的登录 */
     val pendingDeviceAuth: PjmPluginWireCodec.DeviceAuth? = null,
 ) {

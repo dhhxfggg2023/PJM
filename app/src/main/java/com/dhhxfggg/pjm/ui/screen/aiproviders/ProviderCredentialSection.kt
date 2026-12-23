@@ -116,7 +116,7 @@ internal fun CredentialSection(
                         text =
                             when {
                                 balanceLoading -> stringResource(R.string.ai_balance_loading)
-                                balance != null -> balance.summary
+                                balance != null -> balanceSummary(balance)
                                 !hasKey -> stringResource(R.string.ai_balance_need_key)
                                 else -> stringResource(R.string.ai_balance_tap)
                             },

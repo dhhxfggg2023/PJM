@@ -35,10 +35,10 @@ object UpdateController {
     /** 用户是否已关闭横幅 */
     val dismissed: StateFlow<Boolean> = _dismissed.asStateFlow()
 
-    private val _message = MutableStateFlow<String?>(null)
+    private val _message = MutableStateFlow<UiText?>(null)
 
-    /** 一次性提示文案，由 UI 消费后调用 [consumeMessage] 清空 */
-    val message: StateFlow<String?> = _message.asStateFlow()
+    /** 一次性提示（可延迟本地化），由 UI 消费后调用 [consumeMessage] 清空 */
+    val message: StateFlow<UiText?> = _message.asStateFlow()
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
@@ -138,7 +138,7 @@ object UpdateController {
                         is UpdateChecker.DownloadResult.Success -> {
                             val ok = UpdateChecker.installApk(appContext, result.apkFile)
                             _dismissed.value = true
-                            if (!ok) _message.value = appContext.getString(R.string.msg_update_install_fallback)
+                            if (!ok) _message.value = UiText.StringResource(R.string.msg_update_install_fallback)
                         }
                         is UpdateChecker.DownloadResult.Error -> {
                             _dismissed.value = true

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.screen.chat.ApprovalCard
 import com.dhhxfggg.pjm.ui.theme.PJMTheme
 import org.junit.Rule
@@ -33,16 +34,19 @@ class PluginApprovalCardUiTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** 审批卡的说明/要点是可延迟本地化的 UiText；这里用 DynamicString 直接给出中文展示文本。 */
+    private fun plain(value: String) = UiText.DynamicString(value)
+
     private fun request(highlights: List<String>) =
         ChatService.ApprovalRequest(
             id = "r1",
             toolName = "install_plugin",
-            description = "AI 想安装一个新能力：示例插件",
-            impact = "装上之后它能按上面列出的范围联网，直到你卸载它",
+            description = plain("AI 想安装一个新能力：示例插件"),
+            impact = plain("装上之后它能按上面列出的范围联网，直到你卸载它"),
             sessionId = "s1",
             canRemember = false,
             grantKey = "install_plugin",
-            highlights = highlights,
+            highlights = highlights.map(::plain),
         )
 
     @Test

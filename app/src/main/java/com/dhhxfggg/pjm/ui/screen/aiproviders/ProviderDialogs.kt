@@ -298,7 +298,7 @@ private fun PresetTile(
         }
         Spacer(Modifier.height(PjmSpacing.Tight))
         Text(
-            text = preset.name,
+            text = presetTileNameRes(preset.id)?.let { stringResource(it) } ?: preset.name,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
@@ -477,7 +477,7 @@ internal fun TestResultDialog(
 
             is AiProviderTester.TestResult.Failed ->
                 Text(
-                    text = result.reason,
+                    text = result.reason.asString(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )

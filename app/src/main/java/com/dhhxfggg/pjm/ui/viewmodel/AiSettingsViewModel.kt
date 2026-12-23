@@ -21,6 +21,7 @@ import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingOutcome
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettings
 import com.dhhxfggg.pjm.domain.ai.embedding.EmbeddingSettingsStore
 import com.dhhxfggg.pjm.domain.ai.embedding.SemanticBuildResult
+import com.dhhxfggg.pjm.domain.ai.embedding.SemanticFailure
 import com.dhhxfggg.pjm.domain.ai.embedding.SemanticRetrieval
 import com.dhhxfggg.pjm.domain.ai.embedding.SemanticStatus
 import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicy
@@ -80,6 +81,7 @@ enum class PermissionScope {
 data class PackageNotice(
     val kind: Kind,
     val arg: String? = null,
+    val failure: AiPackageIo.PackageFailure? = null, // 失败原因（类型化）；界面按语言映射
 ) {
     enum class Kind {
         EXPORT_EMPTY,
@@ -414,7 +416,7 @@ class AiSettingsViewModel
                         }
                         null
                     },
-                    onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
+                    onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, failure = AiPackageIo.failureOf(it)) },
                 )
             }
         }
@@ -424,7 +426,7 @@ class AiSettingsViewModel
             runPackageTask {
                 val raw =
                     AiPackageIo.readText(appContext, uri).getOrElse {
-                        return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_FAILED, it.message)
+                        return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_FAILED, failure = AiPackageIo.failureOf(it))
                     }
                 val content =
                     MemoryPackage.decode(raw)
@@ -463,10 +465,7 @@ class AiSettingsViewModel
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        return@runPackageTask PackageNotice(
-                            PackageNotice.Kind.ARCHIVE_RESTORE_FAILED,
-                            e.message,
-                        )
+                        return@runPackageTask PackageNotice(PackageNotice.Kind.ARCHIVE_RESTORE_FAILED, e.message)
                     }
                 if (restored == 0) return@runPackageTask PackageNotice(PackageNotice.Kind.ARCHIVE_EMPTY)
                 PackageNotice(PackageNotice.Kind.ARCHIVE_RESTORED, restored.toString())
@@ -508,7 +507,7 @@ class AiSettingsViewModel
                         }
                         null
                     },
-                    onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, it.message) },
+                    onFailure = { PackageNotice(PackageNotice.Kind.EXPORT_FAILED, failure = AiPackageIo.failureOf(it)) },
                 )
             }
         }
@@ -518,7 +517,7 @@ class AiSettingsViewModel
             runPackageTask {
                 val raw =
                     AiPackageIo.readText(appContext, uri).getOrElse {
-                        return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_FAILED, it.message)
+                        return@runPackageTask PackageNotice(PackageNotice.Kind.IMPORT_FAILED, failure = AiPackageIo.failureOf(it))
                     }
                 val docs =
                     KnowledgePackage.decode(raw)
@@ -590,7 +589,7 @@ class AiSettingsViewModel
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        PackageNotice(PackageNotice.Kind.IMPORT_FAILED, e.message)
+                        PackageNotice(PackageNotice.Kind.IMPORT_FAILED, failure = AiPackageIo.failureOf(e))
                     }
                 if (notice != null) _state.update { it.copy(packageNotice = notice) }
                 _state.update { it.copy(packageBusy = false) }
@@ -697,14 +696,14 @@ class AiSettingsViewModel
                         // 取消不是失败：原样抛出，别在已取消的作用域里写「构建失败」
                         throw e
                     } catch (e: Throwable) {
-                        SemanticBuildResult.Failure(e.message ?: "未知错误")
+                        SemanticBuildResult.Failure(SemanticFailure.Unexpected(e.message ?: e.javaClass.simpleName))
                     }
                 _state.update {
                     it.copy(
                         semanticBusy = false,
                         semanticProgress = null,
                         semanticAdded = (result as? SemanticBuildResult.Success)?.added,
-                        semanticError = (result as? SemanticBuildResult.Failure)?.message,
+                        semanticError = (result as? SemanticBuildResult.Failure)?.reason,
                     )
                 }
                 refreshSemanticStatus()
@@ -885,7 +884,7 @@ class AiSettingsViewModel
             val semanticProgress: Pair<Int, Int>? = null,
             /** 上一次建立索引新增了几段；null = 还没建过 */
             val semanticAdded: Int? = null,
-            val semanticError: String? = null,
+            val semanticError: SemanticFailure? = null,
             /** 已经有摘要的会话数 */
             val digestCount: Int = 0,
             /** 全部服务档案（选摘要模型时要列出每份档案里的模型） */

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Chat 结束提示、落库回答正文的显示层本地化，以及插件账号/积分/登录状态错误的宿主文案（中文）。
+  单独建文件：与既有 strings.xml 分开，避免多人同时改同一个资源文件产生冲突。
+  键名必须与 values-en/strings_chat_plugin_ui.xml 一一对应，占位符编号与类型必须一致。
+-->
+<resources>
+    <!-- Chat 结束后的补充说明（枚举 ChatEndNote 映射到这些资源，文案与原先 ViewModel 常量逐字一致） -->
+    <string name="chat_end_note_reasoning_only">模型把额度全花在思考上，没有生成正文。试试把思考强度调低，或再问一次。</string>
+    <string name="chat_end_note_max_steps">AI 反复调用工具后已停止，这不是完整答案。可以基于已有信息继续追问。</string>
+    <string name="chat_end_note_truncated">网络中断，这条回答没有写完，下面只是收到的那一部分。可以重新生成。</string>
+
+    <!-- 落库回答正文的显示层本地化：规范存储常量仍是中文（ChatModels.NO_ANSWER_PLACEHOLDER / TRUNCATED_STREAM_MARK），
+         中文资源值必须与它们逐字一致（含换行与省略号）；英文值只在渲染时替换，不改数据库内容。 -->
+    <string name="chat_stored_answer_no_answer">（模型这次只产出了思考过程，没有生成正文。可点下方重新生成，或把思考强度调低。）</string>
+    <string name="chat_stored_answer_truncated_mark">\n\n…（回答在这里被网络中断，以上可能不完整）</string>
+
+    <!-- 插件档案「思考强度」提示：插件由插件/模型服务决定默认档位 -->
+    <string name="ai_providers_plugin_reasoning_hint">留「不指定」时由插件/模型服务默认处理；不同模型支持档位不同，选了不支持的档位可能导致调用失败。</string>
+
+    <!-- 插件账号池 / 设备码登录 / 积分查询：宿主自己产生的错误（插件返回的原文作为 UiText.DynamicString 透传，不翻译） -->
+    <string name="plugin_ui_account_list_read_failed">账号列表读取失败</string>
+    <string name="plugin_ui_switch_account_failed">切换账号失败</string>
+    <string name="plugin_ui_remove_account_failed">移除账号失败</string>
+    <string name="plugin_ui_plugin_disabled_or_unloaded">插件未启用或尚未加载</string>
+    <string name="plugin_ui_device_code_request_failed">设备码申请失败</string>
+    <string name="plugin_ui_device_code_expired">设备码已过期，请重新开始登录</string>
+    <string name="plugin_ui_device_code_denied">登录请求已被拒绝</string>
+    <string name="plugin_ui_device_code_poll_failed">轮询失败</string>
+    <string name="plugin_ui_device_code_poll_unknown">登录未完成，请重新开始登录</string>
+    <string name="plugin_ui_models_unparsable">插件返回了无法解析的模型列表</string>
+    <string name="plugin_ui_models_fetch_failed">模型列表获取失败</string>
+    <string name="plugin_ui_device_code_unparsable">插件返回了无法解析的设备码</string>
+    <string name="plugin_ui_device_code_missing_user_code">设备码响应缺少 userCode</string>
+    <string name="plugin_ui_device_code_missing_verification_uri">设备码响应缺少 verificationUri</string>
+    <string name="plugin_ui_poll_result_unparsable">插件返回了无法解析的轮询结果</string>
+    <string name="plugin_ui_credits_unsupported">插件不支持积分查询</string>
+    <string name="plugin_ui_credits_invalid_format">积分返回格式无效</string>
+    <string name="plugin_ui_credits_fetch_failed">积分查询失败</string>
+    <string name="plugin_ui_account_id_empty">账号 id 不能为空</string>
+    <string name="plugin_ui_empty_result">插件返回了空结果</string>
+
+    <!-- 插件加载失败原因（PjmPluginLoader / PjmPluginManager.lastError 直接产出 UiText 资源模板） -->
+    <string name="plugin_ui_plugin_dex_missing">插件文件不完整（DEX 缺失）</string>
+    <string name="plugin_ui_plugin_dex_not_readonly">无法将插件 DEX 设为只读（ART 拒载可写 dex）：%1$s</string>
+    <string name="plugin_ui_plugin_entry_bad_factory">入口工厂没有返回 PjmPlugin 实例</string>
+    <string name="plugin_ui_plugin_entry_threw">插件入口抛出异常：%1$s</string>
+    <string name="plugin_ui_plugin_load_failed">插件加载失败：%1$s</string>
+</resources>

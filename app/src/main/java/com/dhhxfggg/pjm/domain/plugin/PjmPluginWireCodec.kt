@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.domain.plugin
 
 import android.util.Base64
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
 import com.dhhxfggg.pjm.domain.ai.AiMessage
 import com.dhhxfggg.pjm.domain.ai.AiModelEntry
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
@@ -9,6 +11,7 @@ import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
 import com.dhhxfggg.pjm.domain.ai.ToolImage
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -88,11 +91,14 @@ object PjmPluginWireCodec {
     ): AiResult {
         val obj =
             runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
-                ?: return AiResult.Failed("插件返回了无法解析的结果")
+                ?: return AiResult.Failed(AiFailureMessages.str(R.string.ai_err_plugin_unparsable_result))
         val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
         if (!ok) {
-            val message = obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "插件调用失败"
-            return AiResult.Failed(message)
+            // 插件返回的 error 是外部原文：原样透传；没给原文时才用宿主自己的兜底文案。
+            val message = obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            return AiResult.Failed(
+                if (message != null) AiFailureMessages.raw(message) else AiFailureMessages.str(R.string.ai_err_plugin_call_failed),
+            )
         }
         val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val reasoning = obj["reasoning"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -130,13 +136,16 @@ object PjmPluginWireCodec {
         )
     }
 
-    /** 插件 `models.fetch` 的返回：模型条目列表；失败返回 null 并给出原因 */
-    fun decodeModels(raw: String): Pair<List<AiModelEntry>?, String?> {
+    /** 插件 `models.fetch` 的返回：模型条目列表；失败返回 null 并给出原因（宿主兜底走资源，插件 error 原文透传） */
+    fun decodeModels(raw: String): Pair<List<AiModelEntry>?, UiText?> {
         val obj =
             runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
-                ?: return null to "插件返回了无法解析的模型列表"
+                ?: return null to AiFailureMessages.str(R.string.plugin_ui_models_unparsable)
         val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
-        if (!ok) return null to (obj["error"]?.jsonPrimitive?.contentOrNull ?: "模型列表获取失败")
+        if (!ok) {
+            val msg = obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            return null to (msg?.let(AiFailureMessages::raw) ?: AiFailureMessages.str(R.string.plugin_ui_models_fetch_failed))
+        }
         val models =
             (obj["models"] as? JsonArray)
                 ?.mapNotNull { element ->
@@ -161,15 +170,18 @@ object PjmPluginWireCodec {
     data class AuthStatus(
         val loggedIn: Boolean,
         val accountLabel: String?,
-        val error: String? = null,
+        val error: UiText? = null,
     )
 
     fun decodeAuthStatus(raw: String): AuthStatus {
         val obj =
             runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
-                ?: return AuthStatus(loggedIn = false, accountLabel = null, error = "插件返回了无法解析的登录状态")
+                ?: return AuthStatus(loggedIn = false, accountLabel = null, error = AiFailureMessages.str(R.string.ai_err_plugin_bad_auth_status))
         val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
-        if (!ok) return AuthStatus(false, null, obj["error"]?.jsonPrimitive?.contentOrNull ?: "登录状态读取失败")
+        if (!ok) {
+            val msg = obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            return AuthStatus(false, null, msg?.let(AiFailureMessages::raw) ?: AiFailureMessages.str(R.string.ai_err_plugin_auth_status_failed))
+        }
         return AuthStatus(
             loggedIn = obj["loggedIn"]?.jsonPrimitive?.booleanOrNull ?: false,
             accountLabel = obj["accountLabel"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
@@ -216,14 +228,17 @@ object PjmPluginWireCodec {
         val intervalSec: Int,
     )
 
-    fun decodeDeviceAuth(raw: String): Pair<DeviceAuth?, String?> {
+    fun decodeDeviceAuth(raw: String): Pair<DeviceAuth?, UiText?> {
         val obj =
             runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
-                ?: return null to "插件返回了无法解析的设备码"
+                ?: return null to AiFailureMessages.str(R.string.plugin_ui_device_code_unparsable)
         val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
-        if (!ok) return null to (obj["error"]?.jsonPrimitive?.contentOrNull ?: "设备码申请失败")
-        val userCode = obj["userCode"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null to "设备码响应缺少 userCode"
-        val uri = obj["verificationUri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null to "设备码响应缺少 verificationUri"
+        if (!ok) {
+            val msg = obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            return null to (msg?.let(AiFailureMessages::raw) ?: AiFailureMessages.str(R.string.plugin_ui_device_code_request_failed))
+        }
+        val userCode = obj["userCode"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null to AiFailureMessages.str(R.string.plugin_ui_device_code_missing_user_code)
+        val uri = obj["verificationUri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null to AiFailureMessages.str(R.string.plugin_ui_device_code_missing_verification_uri)
         return DeviceAuth(
             userCode = userCode,
             verificationUri = uri,
@@ -236,19 +251,22 @@ object PjmPluginWireCodec {
     /** 插件 `auth.poll` 的返回：一次轮询的结果 */
     data class PollResult(
         val status: String,
-        val error: String? = null,
+        val error: UiText? = null,
         val accountLabel: String? = null,
     )
 
     fun decodePoll(raw: String): PollResult {
         val obj =
             runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
-                ?: return PollResult("error", "插件返回了无法解析的轮询结果")
+                ?: return PollResult("error", AiFailureMessages.str(R.string.plugin_ui_poll_result_unparsable))
         val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
-        if (!ok) return PollResult("error", obj["error"]?.jsonPrimitive?.contentOrNull ?: "轮询失败")
+        if (!ok) {
+            val msg = obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            return PollResult("error", msg?.let(AiFailureMessages::raw) ?: AiFailureMessages.str(R.string.plugin_ui_device_code_poll_failed))
+        }
         return PollResult(
             status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "error",
-            error = obj["error"]?.jsonPrimitive?.contentOrNull,
+            error = obj["error"]?.jsonPrimitive?.contentOrNull?.let(AiFailureMessages::raw),
             accountLabel = obj["accountLabel"]?.jsonPrimitive?.contentOrNull,
         )
     }

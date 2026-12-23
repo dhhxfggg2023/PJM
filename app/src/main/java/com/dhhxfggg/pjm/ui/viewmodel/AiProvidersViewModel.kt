@@ -457,7 +457,7 @@ class AiProvidersViewModel
                     _state.update {
                         it.copy(
                             testingId = null,
-                            testResult = if (outcome.ok) AiProviderTester.TestResult.Success(outcome.detail) else AiProviderTester.TestResult.Failed(outcome.detail),
+                            testResult = if (outcome.ok) AiProviderTester.TestResult.Success(outcome.detail.asString(context)) else AiProviderTester.TestResult.Failed(outcome.detail),
                         )
                     }
                     return@launch

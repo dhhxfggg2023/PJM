@@ -327,8 +327,14 @@ internal fun detectFailureHint(failure: ModelFetchResult?): String =
 @Composable
 internal fun pluginDetectFailureHint(failure: ModelFetchResult?): String =
     when (failure) {
-        is ModelFetchResult.Unreachable ->
-            stringResource(R.string.ai_providers_plugin_detect_failed_detail, failure.detail.orEmpty())
+        is ModelFetchResult.Unreachable -> {
+            val detail = failure.detail
+            if (detail == null) {
+                stringResource(R.string.ai_providers_plugin_detect_failed_hint)
+            } else {
+                stringResource(R.string.ai_providers_plugin_detect_failed_detail, detail.asString())
+            }
+        }
         else -> stringResource(R.string.ai_providers_plugin_detect_failed_hint)
     }
 

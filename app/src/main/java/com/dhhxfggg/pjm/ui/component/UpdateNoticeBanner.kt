@@ -89,9 +89,10 @@ fun UpdateNoticeBanner(
         UpdateController.checkOnce(context)
     }
 
-    // 一次性提示：下载失败或安装回退
-    LaunchedEffect(message) {
-        val text = message ?: return@LaunchedEffect
+    // 一次性提示：下载失败或安装回退。消息保持为可延迟本地化的 UiText，在组合期按当前语言解析。
+    val messageText = message?.asString()
+    LaunchedEffect(messageText) {
+        val text = messageText ?: return@LaunchedEffect
         AppNoticeBus.warning(title = text)
         UpdateController.consumeMessage()
     }

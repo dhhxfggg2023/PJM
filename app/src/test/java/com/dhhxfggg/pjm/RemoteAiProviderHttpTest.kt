@@ -11,6 +11,7 @@ import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiTask
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -128,9 +129,21 @@ class RemoteAiProviderHttpTest {
         val result = ask()
 
         assertTrue("必须是失败，实际：$result", result is AiResult.Failed)
+        // 失败原因是可延迟本地化的 UiText：按中文界面解析后，服务端原文必须嵌在提示里。
+        val failureText = (result as AiResult.Failed).message
+        val shown =
+            runCatching {
+                val zhContext =
+                    context.createConfigurationContext(
+                        android.content.res
+                            .Configuration(context.resources.configuration)
+                            .apply { setLocale(java.util.Locale.SIMPLIFIED_CHINESE) },
+                    )
+                failureText.asString(zhContext)
+            }.getOrElse { (failureText as? UiText.DynamicString)?.value.orEmpty() }
         assertTrue(
-            "服务端的原文必须透出来，实际：${(result as AiResult.Failed).message}",
-            result.message.contains("unsupported parameter"),
+            "服务端的原文必须透出来，实际：$shown",
+            shown.contains("unsupported parameter"),
         )
         assertTrue(
             "阶梯必须继续重试（原来第一档就返回，只有 1 次请求），实际 ${server.requestCount} 次",

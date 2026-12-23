@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.net.DownloadFailure
 import com.dhhxfggg.pjm.domain.net.DownloadRequest
@@ -115,11 +116,8 @@ object UpdateChecker {
     sealed class CheckResult {
         /**
          * 发现新版本。
-         *
-         * [apkSizeBytes] 是安装包字节数，来自 Release asset 的 `size`；
-         * null = Release 里没声明。界面据此**不显示**大小，
-         * 绝不写死「约 4~5 MB」：安装包每版都变，硬编码的体量提示很快就是错的，
-         * 而它正好影响用户「现在下不下」的判断。
+         * [apkSizeBytes] 来自 Release asset 的 `size`（null = 未声明）。界面据此不显示大小，
+         * 绝不写死「约 4~5 MB」——安装包每版都变，硬编码体量会误导用户「现在下不下」。
          */
         data class UpdateAvailable(
             val latestVersion: String, // 远程 tag，如 v1.8.8
@@ -135,9 +133,9 @@ object UpdateChecker {
             val currentVersion: String,
         ) : CheckResult()
 
-        /** 检查失败（无网络/仓库不存在等） */
+        /** 检查失败（无网络/仓库不存在等）；[message] 可延迟本地化：宿主原因走资源，外部细节作为模板参数 */
         data class Failed(
-            val message: String,
+            val message: UiText,
         ) : CheckResult()
     }
 
@@ -148,7 +146,7 @@ object UpdateChecker {
         ) : DownloadResult()
 
         data class Error(
-            val message: String,
+            val message: UiText,
         ) : DownloadResult()
     }
 
@@ -177,7 +175,7 @@ object UpdateChecker {
                     conn.setRequestProperty("User-Agent", "PJM-Android")
 
                     if (conn.responseCode != 200) {
-                        return@withContext CheckResult.Failed("无法连接更新服务器 (HTTP ${conn.responseCode})")
+                        return@withContext CheckResult.Failed(UiText.Template(R.string.update_err_check_http, UiText.Param.Number(conn.responseCode)))
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val json = JSONObject(body)
@@ -187,21 +185,21 @@ object UpdateChecker {
                     val htmlUrl = json.optString("html_url", RELEASE_PAGE)
 
                     if (latestTag.isEmpty()) {
-                        return@withContext CheckResult.Failed("远程版本信息为空")
+                        return@withContext CheckResult.Failed(UiText.StringResource(R.string.update_err_remote_version_empty))
                     }
                     // 版本号解析失败必须报失败态：本地版本无法解析时远程会永远被判为「有更新」。
                     if (parseVersion(latestTag) == null) {
-                        return@withContext CheckResult.Failed("远程版本号格式无法解析: $latestTag")
+                        return@withContext CheckResult.Failed(UiText.Template(R.string.update_err_remote_version_unparsable, UiText.Param.Literal(latestTag)))
                     }
                     if (parseVersion(current) == null) {
-                        return@withContext CheckResult.Failed("无法解析本地版本号: $current")
+                        return@withContext CheckResult.Failed(UiText.Template(R.string.update_err_local_version_unparsable, UiText.Param.Literal(current)))
                     }
                     // 版本比较按段进行数字比较，支持 1.8.7 与 1.10.0 这类形式
                     return@withContext if (isNewer(latestTag, current)) {
                         // 直链与体积取自 Release asset 声明的字段（理由见 findApkAsset）。
                         val apk = findApkAsset(json)
                         if (apk == null) {
-                            CheckResult.Failed("远程未找到 APK 安装包")
+                            CheckResult.Failed(UiText.StringResource(R.string.update_err_no_apk_asset))
                         } else {
                             CheckResult.UpdateAvailable(
                                 latestVersion = latestTag,
@@ -222,7 +220,7 @@ object UpdateChecker {
                 }
             } catch (e: Exception) {
                 PjmLogger.w(TAG, "检查更新失败: ${e.message}")
-                CheckResult.Failed("网络异常，请稍后重试")
+                CheckResult.Failed(UiText.StringResource(R.string.update_err_check_network))
             }
         }
 
@@ -360,7 +358,7 @@ object UpdateChecker {
             // 再次校验地址：即使调用方绕过 checkForUpdate，也不能跳过白名单
             if (!isTrustedUrl(url)) {
                 PjmLogger.e(TAG, "下载地址不在白名单内: $url")
-                return@withContext DownloadResult.Error("下载地址不可信，已阻止")
+                return@withContext DownloadResult.Error(UiText.StringResource(R.string.update_err_untrusted_url))
             }
             try {
                 val dir = downloadDir(context).apply { mkdirs() }
@@ -379,19 +377,20 @@ object UpdateChecker {
                     }
                 when (result) {
                     is NetDownloadResult.Failure -> {
-                        val message =
+                        // detail 是网络/服务端技术细节，作为模板原始参数代入（不解释 %/$）。
+                        val message: UiText =
                             when (result.reason) {
-                                DownloadFailure.INVALID_URL -> "下载地址不可信，已阻止"
-                                DownloadFailure.HTTP_ERROR -> "下载失败（${result.detail ?: "服务器拒绝请求"}）"
-                                DownloadFailure.NETWORK -> "下载失败：${result.detail ?: "网络异常"}"
-                                DownloadFailure.TOO_LARGE -> "安装包体积异常，已阻止"
-                                DownloadFailure.EMPTY -> "下载内容为空"
+                                DownloadFailure.INVALID_URL -> UiText.StringResource(R.string.update_err_untrusted_url)
+                                DownloadFailure.HTTP_ERROR -> result.detail?.let { UiText.Template(R.string.update_err_download_http_detail, UiText.Param.Literal(it)) } ?: UiText.StringResource(R.string.update_err_download_http)
+                                DownloadFailure.NETWORK -> result.detail?.let { UiText.Template(R.string.update_err_download_network_detail, UiText.Param.Literal(it)) } ?: UiText.StringResource(R.string.update_err_download_network)
+                                DownloadFailure.TOO_LARGE -> UiText.StringResource(R.string.update_err_apk_too_large)
+                                DownloadFailure.EMPTY -> UiText.StringResource(R.string.update_err_download_empty)
                             }
                         DownloadResult.Error(message)
                     }
                     is NetDownloadResult.Success -> {
                         if (apkFile.length() <= 0) {
-                            return@withContext DownloadResult.Error("下载内容为空")
+                            return@withContext DownloadResult.Error(UiText.StringResource(R.string.update_err_download_empty))
                         }
                         // 签名不一致的包直接丢弃，不得交给系统安装器
                         val signatureOverride = signatureCheckForTest
@@ -400,7 +399,7 @@ object UpdateChecker {
                             apkFile.delete()
                             File(dir, apkFile.name + SegmentedDownloader.META_SUFFIX).delete()
                             cleanupPartialDownload(context)
-                            return@withContext DownloadResult.Error("安装包签名校验未通过，已丢弃")
+                            return@withContext DownloadResult.Error(UiText.StringResource(R.string.update_err_signature_mismatch))
                         }
                         DownloadResult.Success(apkFile)
                     }
@@ -410,7 +409,7 @@ object UpdateChecker {
                 throw cancel
             } catch (e: Exception) {
                 PjmLogger.e(TAG, "APK 下载失败", e)
-                DownloadResult.Error("下载失败：${e.message ?: "网络异常"}")
+                DownloadResult.Error(e.message?.let { UiText.Template(R.string.update_err_download_detail, UiText.Param.Literal(it)) } ?: UiText.StringResource(R.string.update_err_download_network))
             }
         }
 

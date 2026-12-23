@@ -65,13 +65,14 @@ internal fun ApprovalCard(
             )
             Spacer(Modifier.padding(top = PjmSpacing.Tight))
             Text(
-                text = request.description,
+                // 文案在组合期按当前语言解析：宿主基句/影响说明走资源，工具名与参数摘要原样保留
+                text = request.description.asString(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSecondaryContainer,
             )
             Spacer(Modifier.padding(top = PjmSpacing.Hair))
             Text(
-                text = request.impact,
+                text = request.impact.asString(),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSecondaryContainer.copy(alpha = 0.8f),
             )
@@ -82,11 +83,14 @@ internal fun ApprovalCard(
             if (request.highlights.isNotEmpty()) {
                 Spacer(Modifier.padding(top = PjmSpacing.Tight))
                 request.highlights.forEach { line ->
-                    Text(
-                        text = "· " + line,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSecondaryContainer,
-                    )
+                    val resolved = line.asString()
+                    if (resolved.isNotBlank()) {
+                        Text(
+                            text = "· " + resolved,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSecondaryContainer,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.padding(top = PjmSpacing.Normal))

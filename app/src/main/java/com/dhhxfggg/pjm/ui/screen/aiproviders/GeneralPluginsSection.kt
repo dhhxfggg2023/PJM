@@ -27,6 +27,7 @@ import com.dhhxfggg.pjm.domain.plugin.PjmPluginInstaller
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -71,8 +72,11 @@ internal fun GeneralPluginsSection(
     var pendingUninstall by remember { mutableStateOf<PjmPluginManifest?>(null) }
     val installed = remember(revision) { manager.installed() }
     val importFailed = stringResource(R.string.pjm_plugin_import_failed)
-    val importSuccess = stringResource(R.string.pjm_plugin_import_success)
     val openFailed = stringResource(R.string.pjm_plugin_open_failed)
+    val itemSeparator = stringResource(R.string.plugin_manifest_item_separator)
+    val labelSeparator = stringResource(R.string.plugin_label_separator)
+    val importSuccess = stringResource(R.string.pjm_plugin_import_success)
+    val cannotReadFile = stringResource(R.string.plugin_install_cannot_read_file)
 
     val picker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -82,15 +86,15 @@ internal fun GeneralPluginsSection(
                 val result =
                     try {
                         context.contentResolver.openInputStream(uri)?.use { stream -> manager.install(stream) }
-                            ?: PjmPluginInstaller.Result.Failed("无法读取所选文件")
+                            ?: PjmPluginInstaller.Result.Failed(UiText.DynamicString(cannotReadFile))
                     } catch (e: Exception) {
-                        PjmPluginInstaller.Result.Failed(e.message ?: "无法读取所选文件")
+                        PjmPluginInstaller.Result.Failed(UiText.DynamicString(e.message ?: cannotReadFile))
                     }
                 busy = false
                 revision++
                 when (result) {
-                    is PjmPluginInstaller.Result.Ok -> AppNoticeBus.success(title = "$importSuccess：${result.manifest.name}")
-                    is PjmPluginInstaller.Result.Failed -> AppNoticeBus.warning(title = "$importFailed：${result.reason}")
+                    is PjmPluginInstaller.Result.Ok -> AppNoticeBus.success(title = importSuccess + labelSeparator + result.manifest.name)
+                    is PjmPluginInstaller.Result.Failed -> AppNoticeBus.warning(title = importFailed + labelSeparator + result.reason.asString(context))
                 }
             }
         }
@@ -131,14 +135,14 @@ internal fun GeneralPluginsSection(
                         )
                         Spacer(Modifier.height(PjmSpacing.Tight))
                         Text(
-                            text = stringResource(R.string.pjm_plugin_hosts) + "：" + manifest.allowHosts.joinToString("、"),
+                            text = stringResource(R.string.pjm_plugin_hosts) + labelSeparator + manifest.allowHosts.joinToString(itemSeparator),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         manager.lastError(manifest.id)?.let { error ->
                             Spacer(Modifier.height(PjmSpacing.Tight))
                             Text(
-                                text = stringResource(R.string.pjm_plugin_load_error) + "：" + error,
+                                text = stringResource(R.string.pjm_plugin_load_error) + labelSeparator + error.asString(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error,
                             )

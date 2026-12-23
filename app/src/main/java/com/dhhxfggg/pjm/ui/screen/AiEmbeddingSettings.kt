@@ -154,9 +154,9 @@ internal fun AiEmbeddingSettings(
                         },
                     onClick = viewModel::buildSemanticIndex,
                 )
-                state.semanticError?.let { message ->
+                state.semanticError?.let { failure ->
                     Text(
-                        text = stringResource(R.string.ai_embedding_build_failed, message),
+                        text = stringResource(R.string.ai_embedding_build_failed, semanticFailureText(failure)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair),

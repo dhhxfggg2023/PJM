@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -49,12 +50,14 @@ internal fun PluginAccountSection(
     onRefreshModels: () -> Unit,
     accounts: List<PjmPluginWireCodec.PluginAccount> = emptyList(),
     activeId: String? = null,
-    accountError: String? = null,
+    accountError: UiText? = null,
+    /** 登录状态查询/设备码授权失败原因；null = 无错误 */
+    authError: UiText? = null,
     onSelectAccount: (String) -> Unit = {},
     onRemoveAccount: (String) -> Unit = {},
     /** 积分余额；null = 未查或不支持，不展示积分行 */
     credits: Long? = null,
-    creditsError: String? = null,
+    creditsError: UiText? = null,
     onRefreshCredits: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -102,10 +105,11 @@ internal fun PluginAccountSection(
             }
             // 积分余额：未实现 credits.fetch 时有错误说明，拿到点数才展示。
             PluginCreditsRow(credits = credits, creditsError = creditsError, onRefresh = onRefreshCredits)
-            auth?.error?.takeIf { it.isNotBlank() }?.let { error ->
+            // 登录状态/设备码错误：类型化后按当前语言解析，不再直接展示 auth.error。
+            authError?.let { error ->
                 Spacer(Modifier.height(PjmSpacing.Hair))
                 Text(
-                    text = error,
+                    text = error.asString(),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.error,
                 )
@@ -156,10 +160,10 @@ internal fun PluginAccountSection(
                 onSelectAccount = onSelectAccount,
                 onRemoveAccount = onRemoveAccount,
             )
-            accountError?.takeIf { it.isNotBlank() }?.let { error ->
+            accountError?.let { error ->
                 Spacer(Modifier.height(PjmSpacing.Hair))
                 Text(
-                    text = error,
+                    text = error.asString(),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.error,
                 )

@@ -4,6 +4,7 @@ import com.dhhxfggg.pjm.domain.ai.AiModelEntry
 import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginWireCodec
+import com.dhhxfggg.pjm.domain.util.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,8 +39,14 @@ class PjmPluginWireCodecTest {
     @Test
     fun decodeChatFailureAndMalformedJson() {
         assertTrue(PjmPluginWireCodec.decodeChatResult("""{"ok":false,"error":"限流"}""", "p") is AiResult.Failed)
-        assertEquals("限流", (PjmPluginWireCodec.decodeChatResult("""{"ok":false,"error":"限流"}""", "p") as AiResult.Failed).message)
-        assertTrue(PjmPluginWireCodec.decodeChatResult("not json", "p") is AiResult.Failed)
+        // 插件返回的 error 是外部原文：以 DynamicString 原样透传，不翻译
+        assertEquals(
+            UiText.DynamicString("限流"),
+            (PjmPluginWireCodec.decodeChatResult("""{"ok":false,"error":"限流"}""", "p") as AiResult.Failed).message,
+        )
+        // 坏 JSON 属于宿主兜底原因：应是指向资源的 UiText（而不是拼好的中文或外部原文）
+        val malformed = (PjmPluginWireCodec.decodeChatResult("not json", "p") as AiResult.Failed).message
+        assertTrue("坏 JSON 应映射到宿主资源文案，实际：$malformed", malformed is UiText.StringResource)
     }
 
     @Test
@@ -61,7 +68,7 @@ class PjmPluginWireCodecTest {
     @Test
     fun decodeModelsFailureAndMalformedJson() {
         val (_, error) = PjmPluginWireCodec.decodeModels("""{"ok":false,"error":"401"}""")
-        assertEquals("401", error)
+        assertEquals(UiText.DynamicString("401"), error)
         assertTrue(PjmPluginWireCodec.decodeModels("[]").second != null)
     }
 

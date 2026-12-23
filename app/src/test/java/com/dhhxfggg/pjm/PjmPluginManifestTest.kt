@@ -1,10 +1,18 @@
 package com.dhhxfggg.pjm
 
+import android.app.Application
+import android.content.Context
+import android.content.res.Configuration
+import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifestCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.Locale
 
 /**
  * 通用插件 manifest 的编解码与校验守卫。
@@ -12,7 +20,16 @@ import org.junit.Test
  * manifest 是宿主唯一信任的声明：字段名拼错不能安静地退化成「空权限」，
  * 越界的 id / dex 文件名 / 主机白名单也不能放过去。
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class PjmPluginManifestTest {
+    private val app: Application = ApplicationProvider.getApplicationContext()
+
+    private fun localized(locale: Locale): Context {
+        val cfg = Configuration(app.resources.configuration).apply { setLocale(locale) }
+        return app.createConfigurationContext(cfg)
+    }
+
     private val valid =
         PjmPluginManifest(
             id = "demo.plugin",
@@ -38,7 +55,9 @@ class PjmPluginManifestTest {
         val raw = PjmPluginManifestCodec.encode(valid).removeSuffix("}") + ",\"allowHostz\":[]}"
         val parsed = PjmPluginManifestCodec.decode(raw)
         assertTrue("未知字段必须被拒绝，不能静默变成空权限", parsed is PjmPluginManifestCodec.Parsed.Invalid)
-        assertTrue((parsed as PjmPluginManifestCodec.Parsed.Invalid).problem.contains("allowHostz"))
+        val problem = (parsed as PjmPluginManifestCodec.Parsed.Invalid).problem
+        assertTrue(problem.asString(localized(Locale.SIMPLIFIED_CHINESE)).contains("allowHostz"))
+        assertTrue(problem.asString(localized(Locale.ENGLISH)).contains("allowHostz"))
     }
 
     @Test
@@ -51,15 +70,16 @@ class PjmPluginManifestTest {
     @Test
     fun validateRejectsUnsafeIdsDexAndHosts() {
         val problems =
-            PjmPluginManifest.validate(
-                valid.copy(
-                    id = "../escape",
-                    entryClass = "bad-name",
-                    dexFiles = listOf("../evil.dex"),
-                    allowHosts = listOf("https://api.example.com/v1", "*"),
-                    capabilities = listOf("file-system"),
-                ),
-            )
+            PjmPluginManifest
+                .validate(
+                    valid.copy(
+                        id = "../escape",
+                        entryClass = "bad-name",
+                        dexFiles = listOf("../evil.dex"),
+                        allowHosts = listOf("https://api.example.com/v1", "*"),
+                        capabilities = listOf("file-system"),
+                    ),
+                ).map { it.asString(localized(Locale.SIMPLIFIED_CHINESE)) }
         assertTrue("非法 id 必须被拦", problems.any { it.contains("id ") })
         assertTrue("非法入口类名必须被拦", problems.any { it.contains("entryClass") })
         assertTrue("带路径的 dex 名必须被拦", problems.any { it.contains("dexFiles") })

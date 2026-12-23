@@ -30,7 +30,7 @@ sealed interface EmbeddingOutcome {
     ) : EmbeddingOutcome
 
     data class Failure(
-        val message: String,
+        val reason: EmbeddingFailure,
     ) : EmbeddingOutcome
 }
 
@@ -71,8 +71,8 @@ class EmbeddingClient
         ): EmbeddingOutcome =
             withContext(Dispatchers.IO) {
                 if (texts.isEmpty()) return@withContext EmbeddingOutcome.Success(emptyList(), 0)
-                if (baseUrl.isBlank()) return@withContext EmbeddingOutcome.Failure("还没有填向量服务地址")
-                if (modelId.isBlank()) return@withContext EmbeddingOutcome.Failure("还没有填向量模型名")
+                if (baseUrl.isBlank()) return@withContext EmbeddingOutcome.Failure(EmbeddingFailure.BlankBaseUrl)
+                if (modelId.isBlank()) return@withContext EmbeddingOutcome.Failure(EmbeddingFailure.BlankModel)
                 // Key 只解密一次：建立索引时一次会发几十批，逐批读 KeyStore 是纯浪费。
                 val apiKey = EmbeddingCredentialStore.load(context)
 
@@ -98,30 +98,30 @@ class EmbeddingClient
                             }.post(body.toRequestBody(JSON_MEDIA_TYPE))
                             .build()
                     try {
-                        var failure: String? = null
+                        var failure: EmbeddingFailure? = null
                         // callAwait：协程取消（离开向量页/停止建索引）时真正 cancel 连接，
                         // 而不是让阻塞的 execute() 继续占着 IO 线程直到超时。
                         client.callAwait(request).use { response ->
                             val raw = response.body?.string().orEmpty()
                             if (!response.isSuccessful) {
                                 PjmLogger.w(TAG, "向量失败：HTTP " + response.code + " " + raw.take(200))
-                                failure = "HTTP " + response.code
+                                failure = EmbeddingFailure.Http(response.code)
                                 return@use
                             }
                             val parsed = parseVectors(raw)
                             if (parsed == null) {
-                                failure = "返回格式不认识"
+                                failure = EmbeddingFailure.Unparseable
                                 return@use
                             }
                             if (parsed.size != batch.size) {
-                                failure = "返回的向量数量不对（要 " + batch.size + "，给 " + parsed.size + "）"
+                                failure = EmbeddingFailure.CountMismatch(expected = batch.size, actual = parsed.size)
                                 return@use
                             }
                             parsed.forEach { vector ->
                                 if (dimension < 0) {
                                     dimension = vector.size
                                 } else if (vector.size != dimension) {
-                                    failure = "向量维度不一致"
+                                    failure = EmbeddingFailure.DimensionMismatch
                                     return@use
                                 }
                             }
@@ -130,7 +130,7 @@ class EmbeddingClient
                         failure?.let { return@withContext EmbeddingOutcome.Failure(it) }
                     } catch (e: IOException) {
                         PjmLogger.w(TAG, "向量请求失败", e)
-                        return@withContext EmbeddingOutcome.Failure(e.message ?: "网络错误")
+                        return@withContext EmbeddingOutcome.Failure(EmbeddingFailure.Network(e.message ?: e.javaClass.simpleName))
                     }
                 }
                 EmbeddingOutcome.Success(all, dimension)

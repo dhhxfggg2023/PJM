@@ -7,6 +7,7 @@ import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginProvider
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginSecureStore
 import com.dhhxfggg.pjm.domain.plugin.PluginHttpBridge
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -64,18 +65,18 @@ class PjmPluginCreditsFetchTest {
     fun surfacesPluginErrorWithoutPoints() =
         runBlocking {
             val (p, _) = provider("""{"ok":false,"error":"not logged in"}""")
-            assertEquals(null to "not logged in", p.fetchCredits())
+            assertEquals(null to UiText.DynamicString("not logged in"), p.fetchCredits())
         }
 
     @Test
     fun rejectsMalformedOrMissingPoints() =
         runBlocking {
             val (badJson, _) = provider("not json")
-            assertEquals(null to "插件不支持积分查询", badJson.fetchCredits())
+            assertEquals(null to UiText.StringResource(R.string.plugin_ui_credits_unsupported), badJson.fetchCredits())
             val (missing, _) = provider("""{"ok":true}""")
-            assertEquals(null to "积分返回格式无效", missing.fetchCredits())
+            assertEquals(null to UiText.StringResource(R.string.plugin_ui_credits_invalid_format), missing.fetchCredits())
             val (notNumber, _) = provider("""{"ok":true,"points":"many"}""")
-            assertEquals(null to "积分返回格式无效", notNumber.fetchCredits())
+            assertEquals(null to UiText.StringResource(R.string.plugin_ui_credits_invalid_format), notNumber.fetchCredits())
             val (zero, _) = provider("""{"ok":true,"points":0}""")
             assertEquals(0L to null, zero.fetchCredits())
         }

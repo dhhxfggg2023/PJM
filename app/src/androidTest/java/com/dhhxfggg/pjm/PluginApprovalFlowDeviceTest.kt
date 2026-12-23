@@ -149,7 +149,7 @@ class PluginApprovalFlowDeviceTest {
                 "还没批准就已经装上了：审批这一步被绕过了",
                 SandboxPluginStore(context).find("net.example.approval"),
             )
-            assertTrue("审批卡要摊开它能访问哪些主机", request.highlights.any { it.contains("api.example.com") })
+            assertTrue("审批卡要摊开它能访问哪些主机", request.highlights.any { it.asString(context).contains("api.example.com") })
             assertEquals("安装属于系统级操作，不能被「本会话不再询问」记住", false, request.canRemember)
 
             // 用户点「允许」

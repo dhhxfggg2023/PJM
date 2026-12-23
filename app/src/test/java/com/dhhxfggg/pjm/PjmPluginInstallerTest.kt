@@ -1,5 +1,8 @@
 package com.dhhxfggg.pjm
 
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginInstaller
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifestCodec
@@ -9,6 +12,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
@@ -18,7 +24,11 @@ import java.util.zip.ZipOutputStream
  * 插件包导入的白名单与防穿越守卫。
  * 只认根目录普通文件名 + 合法 DEX 头，坏包不留半成品。
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class PjmPluginInstallerTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
     @get:Rule
     val temp = TemporaryFolder()
 
@@ -95,6 +105,6 @@ class PjmPluginInstallerTest {
             )
         val result = install(bytes)
         assertTrue("非 DEX 头必须拒装", result is PjmPluginInstaller.Result.Failed)
-        assertTrue((result as PjmPluginInstaller.Result.Failed).reason.contains("DEX"))
+        assertTrue((result as PjmPluginInstaller.Result.Failed).reason.asString(context).contains("DEX"))
     }
 }

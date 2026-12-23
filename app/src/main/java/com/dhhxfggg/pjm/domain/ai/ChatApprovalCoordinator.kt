@@ -1,8 +1,10 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.domain.ai.tool.isSessionGrantable
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,43 +98,75 @@ internal class ChatApprovalCoordinator(
     private fun highlights(
         tool: AiTool,
         call: AiToolCall,
-    ): List<String> {
+    ): List<UiText> {
         val args = runCatching { Json.parseToJsonElement(call.arguments).jsonObject.toMap() }.getOrNull() ?: return emptyList()
-        return runCatching { tool.approvalHighlights(args) }
+        return runCatching { tool.approvalHighlightTexts(args) }
             .getOrDefault(emptyList())
             .filter { it.isNotBlank() }
     }
 
+    /** [UiText] 是否包含可见文字（用于过滤空条目）；避免解析依赖 Context 的纯函数判断 */
+    private fun UiText.isNotBlank(): Boolean =
+        when (this) {
+            is UiText.DynamicString -> value.isNotBlank()
+            is UiText.Template -> paramList.isNotEmpty() || resId != 0
+            is UiText.Concat -> parts.any { it.isNotBlank() }
+            is UiText.Clamp -> inner.isNotBlank()
+            is UiText.Join -> items.isNotEmpty()
+            is UiText.StringResource -> true
+        }
+
+    /**
+     * 审批卡的「要做什么」：动作类别基句 + 具体目标。
+     *
+     * 返回 [UiText]：动作基句属于界面文案（按当前语言取资源），目标摘要里的参数名/值来自工具参数，
+     * 属于外部数据原样透传；两者在解析阶段才拼接，因此不提前固化语言。
+     */
     fun describe(
         tool: AiTool,
         call: AiToolCall,
-    ): String {
-        val base =
+    ): UiText {
+        val baseRes =
             when (tool.actionClass) {
-                AiActionClass.READ_META, AiActionClass.READ_CONTENT -> "AI 想读取文件"
-                AiActionClass.SETTINGS -> "AI 想修改一项设置"
-                AiActionClass.WRITE_CONTENT -> "AI 想改动你的数据"
-                AiActionClass.DELETE -> "AI 想删除文件"
-                AiActionClass.SYSTEM -> "AI 想安装一个新能力"
-                AiActionClass.SEARCH -> "AI 想联网查询"
-                AiActionClass.DOWNLOAD -> "AI 想从网上下载文件"
-                AiActionClass.SEND_OUT -> "AI 想把内容发送到本机之外"
+                AiActionClass.READ_META, AiActionClass.READ_CONTENT -> R.string.ai_approval_base_read
+                AiActionClass.SETTINGS -> R.string.ai_approval_base_settings
+                AiActionClass.WRITE_CONTENT -> R.string.ai_approval_base_write
+                AiActionClass.DELETE -> R.string.ai_approval_base_delete
+                AiActionClass.SYSTEM -> R.string.ai_approval_base_system
+                AiActionClass.SEARCH -> R.string.ai_approval_base_search
+                AiActionClass.DOWNLOAD -> R.string.ai_approval_base_download
+                AiActionClass.SEND_OUT -> R.string.ai_approval_base_send_out
             }
-        val target = target(call) ?: return "$base（${tool.name}）"
-        return "$base：$target"
+        val base = UiText.StringResource(baseRes)
+        val target =
+            target(call)
+                ?: return UiText.Template(
+                    R.string.ai_approval_with_tool,
+                    UiText.Param.Nested(base),
+                    UiText.Param.Literal(tool.name),
+                )
+        // 目标里的参数名/值原样保留（外部数据），只是嵌在本地化模板里；总长仍受 MAX_TARGET_CHARS 约束。
+        return UiText.Template(
+            R.string.ai_approval_with_target,
+            UiText.Param.Nested(base),
+            UiText.Param.Nested(UiText.Clamp(target, MAX_TARGET_CHARS)),
+        )
     }
 
-    fun impact(tool: AiTool): String =
-        when (tool.actionClass) {
-            AiActionClass.READ_META, AiActionClass.READ_CONTENT -> "只是读取，不会改动任何东西"
-            AiActionClass.SETTINGS -> "改错了可以再改回来"
-            AiActionClass.WRITE_CONTENT -> "改动通常可以撤销，但要看具体操作"
-            AiActionClass.DELETE -> "删除后无法恢复"
-            AiActionClass.SYSTEM -> "装上之后它能按上面列出的范围联网，直到你卸载它"
-            AiActionClass.SEARCH -> "检索词会发到第三方"
-            AiActionClass.DOWNLOAD -> "地址会发给对方，文件会占用手机存储"
-            AiActionClass.SEND_OUT -> "内容会离开本机"
-        }
+    /** 审批卡的「影响/可逆性」说明（按动作类别取资源，由界面解析） */
+    fun impact(tool: AiTool): UiText =
+        UiText.StringResource(
+            when (tool.actionClass) {
+                AiActionClass.READ_META, AiActionClass.READ_CONTENT -> R.string.ai_approval_impact_read
+                AiActionClass.SETTINGS -> R.string.ai_approval_impact_settings
+                AiActionClass.WRITE_CONTENT -> R.string.ai_approval_impact_write
+                AiActionClass.DELETE -> R.string.ai_approval_impact_delete
+                AiActionClass.SYSTEM -> R.string.ai_approval_impact_system
+                AiActionClass.SEARCH -> R.string.ai_approval_impact_search
+                AiActionClass.DOWNLOAD -> R.string.ai_approval_impact_download
+                AiActionClass.SEND_OUT -> R.string.ai_approval_impact_send_out
+            },
+        )
 
     /**
      * 审批卡上要展示的参数摘要。
@@ -147,7 +181,7 @@ internal class ChatApprovalCoordinator(
      * 长值（文件正文）仍然不上卡：审批卡只有一屏，正文既读不完也不该
      * 留在通知/截图里。
      */
-    private fun target(call: AiToolCall): String? {
+    private fun target(call: AiToolCall): UiText? {
         val args =
             runCatching { Json.parseToJsonElement(call.arguments).jsonObject }
                 .getOrNull() ?: return null
@@ -166,18 +200,27 @@ internal class ChatApprovalCoordinator(
                     // 长参数（URL / 检索词 / 插件输入）**不能整条消失**：以前 >120 字符直接过滤，
                     // 审批卡只剩「AI 想联网查询」，用户看不到任何目标。
                     // 现在保留主机/首段 + 省略号 + 尾部片段，让用户至少看清这次要发去哪里、带了什么。
-                    val shown =
-                        if (text.length <= SHORT_VALUE_CHARS) {
-                            text
-                        } else {
-                            val head = text.take(SHORT_VALUE_CHARS)
-                            val tail = text.takeLast(LONG_VALUE_TAIL_CHARS)
-                            head + "…（共" + text.length + "字符）…" + tail
-                        }
-                    key to shown
-                }.map { (key, value) -> key + "=" + value }
+                    if (text.length <= SHORT_VALUE_CHARS) {
+                        UiText.DynamicString(key + "=" + text)
+                    } else {
+                        val head = text.take(SHORT_VALUE_CHARS)
+                        val tail = text.takeLast(LONG_VALUE_TAIL_CHARS)
+                        UiText.Concat(
+                            UiText.DynamicString(key + "=" + head),
+                            // 「…（共 N 字符）…」属于界面文案，按当前语言取；N 是参数长度
+                            UiText.Template(R.string.ai_approval_long_value, UiText.Param.Number(text.length)),
+                            UiText.DynamicString(tail),
+                        )
+                    }
+                }
         if (parts.isEmpty()) return null
-        // 多个参数按声明顺序展示；超长时截断，不把整串塞进卡片。
-        return parts.joinToString("、").take(MAX_TARGET_CHARS).ifBlank { null }
+        // 多个参数按声明顺序展示；分隔符属于界面文案；超长时由调用方截断到 MAX_TARGET_CHARS。
+        val sep = UiText.StringResource(R.string.ai_approval_param_separator)
+        val pieces = mutableListOf<UiText>()
+        parts.forEachIndexed { index, part ->
+            if (index > 0) pieces += sep
+            pieces += part
+        }
+        return UiText.Concat(*pieces.toTypedArray())
     }
 }

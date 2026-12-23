@@ -191,11 +191,14 @@ class ToolApprovalFlowTest {
             val request = service.pendingApproval.value
             assertNotNull("闸门裁决成「要问一次」时必须出现审批请求", request)
             assertEquals("write_cabinet_file", request!!.toolName)
+            // description/impact 是可延迟本地化的 UiText：在中文界面下解析后断言目标与影响说明可见
+            val description = request.description.asString(context)
+            val impact = request.impact.asString(context)
             assertTrue(
-                "审批卡必须显示具体对象，实际：${request.description}",
-                request.description.contains("docs/a.txt"),
+                "审批卡必须显示具体对象，实际：$description",
+                description.contains("docs/a.txt"),
             )
-            assertTrue("审批请求要说明影响", request.impact.isNotBlank())
+            assertTrue("审批请求要说明影响", impact.isNotBlank())
             assertTrue("批准之前工具不能执行", !tool.executed)
 
             // 用户允许

@@ -1,5 +1,8 @@
 package com.dhhxfggg.pjm.domain.plugin
 
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -49,37 +52,37 @@ data class PjmPluginManifest(
 
         const val MAX_DESCRIPTION_CHARS = 1024
 
-        /** 校验 manifest 自洽；返回问题列表（空 = 通过） */
-        fun validate(manifest: PjmPluginManifest): List<String> {
-            val problems = mutableListOf<String>()
+        /** 校验 manifest 自洽；返回类型化问题列表（空 = 通过），由界面按当前语言解析 */
+        fun validate(manifest: PjmPluginManifest): List<UiText> {
+            val problems = mutableListOf<UiText>()
             if (!ID_PATTERN.matches(manifest.id)) {
-                problems += "id 只能用小写字母、数字、点、下划线与连字符（实际是 ${manifest.id}）"
+                problems += AiFailureMessages.template(R.string.plugin_manifest_bad_id, AiFailureMessages.lit(manifest.id))
             }
-            if (manifest.name.isBlank()) problems += "缺少 name"
+            if (manifest.name.isBlank()) problems += AiFailureMessages.str(R.string.plugin_manifest_missing_name)
             if (manifest.description.isBlank()) {
-                problems += "缺少说明：用户靠它判断要不要装"
+                problems += AiFailureMessages.str(R.string.plugin_manifest_missing_desc)
             } else if (manifest.description.length > MAX_DESCRIPTION_CHARS) {
-                problems += "说明过长（上限 $MAX_DESCRIPTION_CHARS 字符）"
+                problems += AiFailureMessages.template(R.string.plugin_manifest_desc_too_long, AiFailureMessages.num(MAX_DESCRIPTION_CHARS))
             }
-            if (manifest.version.isBlank()) problems += "缺少 version"
+            if (manifest.version.isBlank()) problems += AiFailureMessages.str(R.string.plugin_manifest_missing_version)
             if (!ENTRY_PATTERN.matches(manifest.entryClass)) {
-                problems += "entryClass 不是合法的类名：${manifest.entryClass}"
+                problems += AiFailureMessages.template(R.string.plugin_manifest_bad_entry, AiFailureMessages.lit(manifest.entryClass))
             }
-            if (manifest.dexFiles.isEmpty()) problems += "dexFiles 不能为空"
+            if (manifest.dexFiles.isEmpty()) problems += AiFailureMessages.str(R.string.plugin_manifest_empty_dex)
             manifest.dexFiles.filterNot { DEX_PATTERN.matches(it) }.forEach {
-                problems += "dexFiles 里有不合法的文件名：$it（只允许包内 .dex 文件名，不能带路径）"
+                problems += AiFailureMessages.template(R.string.plugin_manifest_bad_dex_name, AiFailureMessages.lit(it))
             }
             val hosts = manifest.allowHosts.map { normalizeHost(it).orEmpty() }
-            if (hosts.any { it.isEmpty() }) problems += "allowHosts 里有空项"
+            if (hosts.any { it.isEmpty() }) problems += AiFailureMessages.str(R.string.plugin_manifest_host_empty)
             if (hosts.any { it.contains('*') }) {
-                problems += "allowHosts 不支持通配符，请逐个列出主机"
+                problems += AiFailureMessages.str(R.string.plugin_manifest_host_wildcard)
             }
             hosts.filter { it.isNotEmpty() && !isHostShaped(it) }.forEach { host ->
-                problems += "allowHosts 里的 $host 不是主机名：只写主机，不要带协议、路径或端口"
+                problems += AiFailureMessages.template(R.string.plugin_manifest_host_invalid, AiFailureMessages.lit(host))
             }
-            if (manifest.capabilities.isEmpty()) problems += "capabilities 不能为空"
+            if (manifest.capabilities.isEmpty()) problems += AiFailureMessages.str(R.string.plugin_manifest_empty_caps)
             val unknown = manifest.capabilities.filterNot { it == CAPABILITY_AI_PROVIDER }
-            if (unknown.isNotEmpty()) problems += "不支持的 capabilities：${unknown.joinToString("、")}"
+            if (unknown.isNotEmpty()) problems += AiFailureMessages.template(R.string.plugin_manifest_unknown_caps, AiFailureMessages.lit(unknown.joinToString(", ")))
             return problems
         }
 
@@ -125,7 +128,7 @@ object PjmPluginManifestCodec {
         ) : Parsed
 
         data class Invalid(
-            val problem: String,
+            val problem: UiText,
         ) : Parsed
     }
 
@@ -143,13 +146,13 @@ object PjmPluginManifestCodec {
 
     fun decode(raw: String): Parsed {
         val text = raw.trim()
-        if (text.isEmpty()) return Parsed.Invalid("manifest 是空的")
+        if (text.isEmpty()) return Parsed.Invalid(AiFailureMessages.str(R.string.plugin_manifest_empty))
         val obj =
             runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
-                ?: return Parsed.Invalid("manifest 必须是 JSON 对象")
+                ?: return Parsed.Invalid(AiFailureMessages.str(R.string.plugin_manifest_not_object))
         val unknown = obj.keys - FIELDS
         if (unknown.isNotEmpty()) {
-            return Parsed.Invalid("manifest 里有不认识的字段：${unknown.sorted().joinToString("、")}（字段名拼错了？）")
+            return Parsed.Invalid(AiFailureMessages.template(R.string.plugin_manifest_unknown_fields, AiFailureMessages.lit(unknown.sorted().joinToString(", "))))
         }
         val manifest =
             PjmPluginManifest(
@@ -158,12 +161,20 @@ object PjmPluginManifestCodec {
                 description = obj.string(F_DESCRIPTION).orEmpty(),
                 version = obj.string(F_VERSION).orEmpty(),
                 entryClass = obj.string(F_ENTRY_CLASS).orEmpty(),
-                dexFiles = obj.stringList(F_DEX_FILES) ?: return Parsed.Invalid("$F_DEX_FILES 必须是字符串数组"),
-                allowHosts = obj.stringList(F_ALLOW_HOSTS) ?: return Parsed.Invalid("$F_ALLOW_HOSTS 必须是字符串数组"),
-                capabilities = obj.stringList(F_CAPABILITIES) ?: return Parsed.Invalid("$F_CAPABILITIES 必须是字符串数组"),
+                dexFiles = obj.stringList(F_DEX_FILES) ?: return Parsed.Invalid(AiFailureMessages.template(R.string.plugin_manifest_field_not_array, AiFailureMessages.lit(F_DEX_FILES))),
+                allowHosts = obj.stringList(F_ALLOW_HOSTS) ?: return Parsed.Invalid(AiFailureMessages.template(R.string.plugin_manifest_field_not_array, AiFailureMessages.lit(F_ALLOW_HOSTS))),
+                capabilities = obj.stringList(F_CAPABILITIES) ?: return Parsed.Invalid(AiFailureMessages.template(R.string.plugin_manifest_field_not_array, AiFailureMessages.lit(F_CAPABILITIES))),
             )
         val problems = PjmPluginManifest.validate(manifest)
-        if (problems.isNotEmpty()) return Parsed.Invalid(problems.joinToString("；"))
+        if (problems.isNotEmpty()) {
+            val sep = AiFailureMessages.str(R.string.plugin_manifest_problem_separator)
+            val joined = mutableListOf<UiText>()
+            problems.forEachIndexed { index, item ->
+                if (index > 0) joined.add(sep)
+                joined.add(item)
+            }
+            return Parsed.Invalid(UiText.Concat(*joined.toTypedArray()))
+        }
         return Parsed.Ok(manifest)
     }
 

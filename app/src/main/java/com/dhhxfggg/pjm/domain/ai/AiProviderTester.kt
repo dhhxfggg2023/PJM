@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -55,10 +57,10 @@ class AiProviderTester
         ): TestResult =
             withContext(Dispatchers.IO) {
                 if (baseUrl.isBlank()) {
-                    return@withContext TestResult.Failed("服务地址为空")
+                    return@withContext TestResult.Failed(AiFailureMessages.str(R.string.ai_err_tester_blank_url))
                 }
                 if (model.isBlank()) {
-                    return@withContext TestResult.Failed("模型名为空")
+                    return@withContext TestResult.Failed(AiFailureMessages.str(R.string.ai_err_tester_blank_model))
                 }
                 val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
                 // 整段（**包括建请求**）都包在 runCatching 里：
@@ -82,14 +84,18 @@ class AiProviderTester
                             // 换成自己的话术只会让用户更困惑。
                             val detail = text.take(200).trim()
                             return@use TestResult.Failed(
-                                "服务返回 ${response.code}" + if (detail.isNotBlank()) "：$detail" else "",
+                                if (detail.isNotBlank()) {
+                                    AiFailureMessages.template(R.string.ai_err_tester_http_detail, AiFailureMessages.num(response.code), AiFailureMessages.lit(detail))
+                                } else {
+                                    AiFailureMessages.template(R.string.ai_err_tester_http, AiFailureMessages.num(response.code))
+                                },
                             )
                         }
                         TestResult.Success(parseReply(text))
                     }
                 }.getOrElse {
                     PjmLogger.w(TAG, "连通性自检失败", it)
-                    TestResult.Failed(it.message ?: it.javaClass.simpleName)
+                    TestResult.Failed(AiFailureMessages.raw(it.message ?: it.javaClass.simpleName))
                 }
             }
 
@@ -132,9 +138,9 @@ class AiProviderTester
                 val reply: String,
             ) : TestResult()
 
-            /** 没通；[reason] 直接给用户看 */
+            /** 没通；[reason] 可延迟本地化：宿主原因走资源，服务端原文/异常原样透传 */
             data class Failed(
-                val reason: String,
+                val reason: UiText,
             ) : TestResult()
         }
 

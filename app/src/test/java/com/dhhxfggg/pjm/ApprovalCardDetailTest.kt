@@ -31,9 +31,21 @@ class ApprovalCardDetailTest {
 
     private fun call(json: String) = AiToolCall(id = "c1", name = "update_setting", arguments = json)
 
+    /**
+     * 审批说明现在是可延迟本地化的 UiText（宿主基句走资源、参数摘要原样保留）。
+     * 测试在中文环境下解析成最终文案，断言的内容不变：目标与值都必须可见。
+     */
     private fun describe(json: String): String {
         val ctx = ApplicationProvider.getApplicationContext<Application>()
-        return coord.describe(SettingsWriteTool(SettingsManager(ctx)), call(json))
+        return coord.describe(SettingsWriteTool(SettingsManager(ctx)), call(json)).asString(ctx)
+    }
+
+    private fun describeTool(
+        tool: AiTool,
+        call: AiToolCall,
+    ): String {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        return coord.describe(tool, call).asString(ctx)
     }
 
     @Test
@@ -55,7 +67,7 @@ class ApprovalCardDetailTest {
                 override suspend fun execute(args: Map<String, JsonElement>) = ToolEnvelope.Ok(toolName = name, payload = kotlinx.serialization.json.JsonNull)
             }
         val text =
-            coord.describe(
+            describeTool(
                 tool,
                 AiToolCall(id = "c2", name = "delete_duplicates", arguments = "{\"scope\":\"similar\"}"),
             )
@@ -76,7 +88,7 @@ class ApprovalCardDetailTest {
             }
         val secret = "这是我的身份证号 110101199001011234"
         val text =
-            coord.describe(
+            describeTool(
                 tool,
                 AiToolCall(id = "c3", name = "send_file_to_user", arguments = "{\"filename\":\"a.txt\",\"content\":\"$secret\"}"),
             )

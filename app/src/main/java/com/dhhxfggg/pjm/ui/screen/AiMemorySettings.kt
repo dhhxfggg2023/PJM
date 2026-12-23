@@ -415,9 +415,11 @@ internal fun AiMemorySettings(
 private fun packageNoticeText(notice: PackageNotice): String =
     when (notice.kind) {
         PackageNotice.Kind.EXPORT_EMPTY -> stringResource(R.string.ai_backup_export_empty)
-        PackageNotice.Kind.EXPORT_FAILED -> stringResource(R.string.ai_backup_export_failed, notice.arg.orEmpty())
+        PackageNotice.Kind.EXPORT_FAILED ->
+            stringResource(R.string.ai_backup_export_failed, notice.failure?.let { packageFailureText(it) } ?: notice.arg.orEmpty())
         PackageNotice.Kind.IMPORT_INVALID -> stringResource(R.string.ai_backup_import_invalid)
-        PackageNotice.Kind.IMPORT_FAILED -> stringResource(R.string.ai_backup_import_failed, notice.arg.orEmpty())
+        PackageNotice.Kind.IMPORT_FAILED ->
+            stringResource(R.string.ai_backup_import_failed, notice.failure?.let { packageFailureText(it) } ?: notice.arg.orEmpty())
         PackageNotice.Kind.IMPORT_DONE -> stringResource(R.string.ai_backup_import_done, notice.arg.orEmpty())
         PackageNotice.Kind.ARCHIVE_EMPTY -> stringResource(R.string.ai_backup_archive_empty)
         PackageNotice.Kind.ARCHIVE_RESTORED -> stringResource(R.string.ai_backup_archive_restored, notice.arg.orEmpty())

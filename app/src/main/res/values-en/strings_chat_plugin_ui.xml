@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Chat end notes, display-layer localization for stored answer text, and host-owned plugin account/credits/sign-in errors (English).
+  Mirrors values/strings_chat_plugin_ui.xml key for key and keeps the same numbered placeholders.
+-->
+<resources>
+    <!-- Chat end notes (mapped from the ChatEndNote enum) -->
+    <string name="chat_end_note_reasoning_only">The model spent its whole budget on thinking and produced no answer text. Try lowering the reasoning effort, or ask again.</string>
+    <string name="chat_end_note_max_steps">The AI stopped after calling tools over and over; this is not a complete answer. You can keep asking based on the information it already has.</string>
+    <string name="chat_end_note_truncated">The network dropped before this answer was finished; only the part received so far is shown below. You can regenerate it.</string>
+
+    <!-- Display-layer localization of stored answer text. The canonical stored strings stay Chinese; these are only substituted while rendering. -->
+    <string name="chat_stored_answer_no_answer">(The model only produced its reasoning this time and no answer text. Tap Regenerate below, or lower the reasoning effort.)</string>
+    <string name="chat_stored_answer_truncated_mark">\n\n… (The answer was interrupted by a network error here; the text above may be incomplete)</string>
+
+    <!-- Plugin profile reasoning-effort hint: the plugin/model service decides the default level -->
+    <string name="ai_providers_plugin_reasoning_hint">Leave it as “Not specified” to let the plugin/model service decide. Supported levels vary by model; picking an unsupported level may make the call fail.</string>
+
+    <!-- Plugin account pool / device-code sign-in / credits: host-generated errors (plugin-returned text passes through as UiText.DynamicString untranslated) -->
+    <string name="plugin_ui_account_list_read_failed">Failed to read the account list</string>
+    <string name="plugin_ui_switch_account_failed">Failed to switch account</string>
+    <string name="plugin_ui_remove_account_failed">Failed to remove account</string>
+    <string name="plugin_ui_plugin_disabled_or_unloaded">The plugin is disabled or not loaded yet</string>
+    <string name="plugin_ui_device_code_request_failed">Failed to request a device code</string>
+    <string name="plugin_ui_device_code_expired">The device code has expired. Please start signing in again.</string>
+    <string name="plugin_ui_device_code_denied">The sign-in request was denied</string>
+    <string name="plugin_ui_device_code_poll_failed">Failed to poll the sign-in status</string>
+    <string name="plugin_ui_device_code_poll_unknown">Sign-in was not completed. Please start again.</string>
+    <string name="plugin_ui_models_unparsable">The plugin returned an unparsable model list</string>
+    <string name="plugin_ui_models_fetch_failed">Failed to fetch the model list</string>
+    <string name="plugin_ui_device_code_unparsable">The plugin returned an unparsable device code</string>
+    <string name="plugin_ui_device_code_missing_user_code">The device code response is missing userCode</string>
+    <string name="plugin_ui_device_code_missing_verification_uri">The device code response is missing verificationUri</string>
+    <string name="plugin_ui_poll_result_unparsable">The plugin returned an unparsable polling result</string>
+    <string name="plugin_ui_credits_unsupported">This plugin does not support credit balance queries</string>
+    <string name="plugin_ui_credits_invalid_format">The credit balance response has an invalid format</string>
+    <string name="plugin_ui_credits_fetch_failed">Failed to query the credit balance</string>
+    <string name="plugin_ui_account_id_empty">The account id cannot be empty</string>
+    <string name="plugin_ui_empty_result">The plugin returned an empty result</string>
+
+    <!-- Plugin load failure reasons (PjmPluginManager.lastError flowing into the sign-in status error) -->
+    <string name="plugin_ui_plugin_dex_missing">The plugin package is incomplete (DEX files missing)</string>
+    <string name="plugin_ui_plugin_dex_not_readonly">Could not make the plugin DEX read-only (ART refuses writable dex): %1$s</string>
+    <string name="plugin_ui_plugin_entry_bad_factory">The entry factory did not return a PjmPlugin instance</string>
+    <string name="plugin_ui_plugin_entry_threw">The plugin entry threw an exception: %1$s</string>
+    <string name="plugin_ui_plugin_load_failed">Failed to load the plugin: %1$s</string>
+</resources>

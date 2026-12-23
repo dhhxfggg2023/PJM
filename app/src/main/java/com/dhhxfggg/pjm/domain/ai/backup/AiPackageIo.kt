@@ -27,7 +27,32 @@ object AiPackageIo {
     /** 读上限 16 MB：知识包按 40 万字/份、两百份算也远到不了这个量 */
     const val MAX_BYTES = 16 * 1024 * 1024
 
-    /** 读一个文本文件；失败时给出可执行的原因 */
+    /**
+     * 记忆包/知识包读写的**类型化失败**。
+     *
+     * 宿主原因（太大、读不出来、写不进去）只描述类别，文案由界面按当前语言取资源
+     * （见 `ui/screen/AiPackageErrorText.kt`）；[Technical] 保留外部异常原文供排查。
+     */
+    sealed interface PackageFailure {
+        /** 文件超过 [MAX_BYTES] */
+        data object TooLarge : PackageFailure
+
+        /** 文件选择器给的位置没有可读内容 */
+        data object Unreadable : PackageFailure
+
+        /** 创建导出缓存目录失败 */
+        data object CreateExportDirFailed : PackageFailure
+
+        /** 写入导出文件失败 */
+        data object WriteExportFailed : PackageFailure
+
+        /** 读写过程中抛出的外部异常（IO、权限、SAF provider 问题等） */
+        data class Technical(
+            val detail: String,
+        ) : PackageFailure
+    }
+
+    /** 读一个文本文件；失败时返回类型化原因（不在此处拼界面文案） */
     suspend fun readText(
         context: Context,
         uri: Uri,
@@ -40,11 +65,11 @@ object AiPackageIo {
                     runCatching {
                         resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                     }.getOrDefault(-1L)
-                if (declared > MAX_BYTES) throw IllegalArgumentException("文件太大（" + declared + " 字节）")
+                if (declared > MAX_BYTES) throw PackageIoException(PackageFailure.TooLarge)
 
                 val input =
                     resolver.openInputStream(uri)
-                        ?: throw IllegalArgumentException("读不出来：这个位置没有可读内容")
+                        ?: throw PackageIoException(PackageFailure.Unreadable)
                 input.use {
                     val buffer = ByteArray(64 * 1024)
                     val out = java.io.ByteArrayOutputStream()
@@ -53,7 +78,7 @@ object AiPackageIo {
                         val read = it.read(buffer)
                         if (read <= 0) break
                         total += read
-                        if (total > MAX_BYTES) throw IllegalArgumentException("文件太大")
+                        if (total > MAX_BYTES) throw PackageIoException(PackageFailure.TooLarge)
                         out.write(buffer, 0, read)
                     }
                     out.toString("UTF-8")
@@ -83,7 +108,7 @@ object AiPackageIo {
             runCatching {
                 val dir = File(context.cacheDir, EXPORT_DIR)
                 if (!dir.exists() && !dir.mkdirs()) {
-                    throw IllegalStateException("无法创建导出缓存目录")
+                    throw PackageIoException(PackageFailure.CreateExportDirFailed)
                 }
                 val now = System.currentTimeMillis()
                 dir.listFiles()?.forEach { old ->
@@ -95,7 +120,7 @@ object AiPackageIo {
                 temp.writeText(text, Charsets.UTF_8)
                 if (!temp.renameTo(target)) {
                     temp.delete()
-                    throw IllegalStateException("无法写入导出文件")
+                    throw PackageIoException(PackageFailure.WriteExportFailed)
                 }
                 target
             }.onFailure { PjmLogger.w(TAG, "写导出文件失败", it as? Exception) }
@@ -107,6 +132,16 @@ object AiPackageIo {
         return prefix + "-" + format.format(Date()) + ".json"
     }
 
+    /**
+     * 把 [Result] 里的异常收敛成 [PackageFailure]：
+     * 宿主自带的 [PackageIoException] 按类型取；其余外部异常保留 message（不翻译）。
+     */
+    fun failureOf(error: Throwable): PackageFailure =
+        when (error) {
+            is PackageIoException -> error.failure
+            else -> PackageFailure.Technical(error.message ?: error.javaClass.simpleName)
+        }
+
     private const val TAG = "AiPackageIo"
 
     /** 导出文件目录：已经在 file_paths.xml 里单独暴露给 FileProvider */
@@ -115,3 +150,8 @@ object AiPackageIo {
     /** 导出缓存保留 24 小时：给接收方留足读取时间，又不会无限堆积 */
     private const val EXPORT_TTL_MS = 24L * 60 * 60 * 1000
 }
+
+/** AI 包读写内部的类型化异常（不直接展示给用户；由 [AiPackageIo.failureOf] 转成 [AiPackageIo.PackageFailure]） */
+internal class PackageIoException(
+    val failure: AiPackageIo.PackageFailure,
+) : Exception(failure.toString())

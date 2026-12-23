@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.ChatDao
 import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
@@ -14,10 +15,6 @@ internal class ChatAnswerStore(
     private val attachmentStore: ChatAttachmentStore,
     private val imageStore: ChatImageStore,
 ) {
-    private companion object {
-        const val NO_ANSWER_PLACEHOLDER = "（模型这次只产出了思考过程，没有生成正文。可点下方重新生成，或把思考强度调低。）"
-    }
-
     /**
      * 把 AI 的回复落库并返回结果。
      *
@@ -125,7 +122,7 @@ internal class ChatAnswerStore(
             }
             // 正文与推理都空：这时**不能**删旧回答。
             // 旧回答是上一次的成果，而这次什么都没换来 —— 保留它，只报失败。
-            return ChatService.ChatResult.Failed("服务返回了空内容")
+            return ChatService.ChatResult.Failed(AiFailureMessages.str(R.string.ai_err_empty_response))
         }
         chatDao.touchSession(sessionId, System.currentTimeMillis())
         return ChatService.ChatResult.Success(content, endReason, usage = usage, contextUsage = contextUsage, rounds = rounds)

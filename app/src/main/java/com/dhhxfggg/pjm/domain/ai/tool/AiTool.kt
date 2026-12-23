@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai.tool
 
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -182,6 +183,15 @@ interface AiTool {
      * 默认空 —— 绝大多数工具不需要它。
      */
     fun approvalHighlights(args: Map<String, JsonElement>): List<String> = emptyList()
+
+    /**
+     * 与 [approvalHighlights] 同义、但返回可延迟本地化的文本。
+     *
+     * 默认把 [approvalHighlights] 的短句原样透传（绝大多数工具返回的是参数值/外部数据）；
+     * 含宿主固定措辞的工具（例如插件安装的权限清单）覆写本方法，让标签走字符串资源、
+     * 插件名/主机名等外部数据作为模板参数保留。
+     */
+    fun approvalHighlightTexts(args: Map<String, JsonElement>): List<UiText> = approvalHighlights(args).map { UiText.DynamicString(it) }
 
     companion object {
         /** 默认执行上限：够慢工具跑完，又不至于让一次卡死变成永久挂起 */

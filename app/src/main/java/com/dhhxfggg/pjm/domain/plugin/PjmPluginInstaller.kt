@@ -1,6 +1,9 @@
 package com.dhhxfggg.pjm.domain.plugin
 
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.UiText
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -34,7 +37,7 @@ class PjmPluginInstaller(
                 if (!manifestFile.isFile) return@mapNotNull null
                 val parsed =
                     runCatching { PjmPluginManifestCodec.decode(manifestFile.readText(Charsets.UTF_8)) }
-                        .getOrElse { PjmPluginManifestCodec.Parsed.Invalid(it.message ?: "读取失败") }
+                        .getOrElse { PjmPluginManifestCodec.Parsed.Invalid(AiFailureMessages.raw(it.message ?: "read failed")) }
                 when (parsed) {
                     is PjmPluginManifestCodec.Parsed.Ok ->
                         if (parsed.manifest.id == dir.name) {
@@ -44,7 +47,7 @@ class PjmPluginInstaller(
                             null
                         }
                     is PjmPluginManifestCodec.Parsed.Invalid -> {
-                        PjmLogger.w(TAG, "插件 ${dir.name} 的 manifest 无法解析：${parsed.problem}")
+                        PjmLogger.w(TAG, "插件 ${dir.name} 的 manifest 无法解析")
                         null
                     }
                 }
@@ -63,10 +66,10 @@ class PjmPluginInstaller(
     fun installFrom(input: InputStream): Result {
         val staging = File(rootDir, ".staging-" + System.nanoTime())
         try {
-            if (!staging.mkdirs() && !staging.isDirectory) return Result.Failed("无法创建插件暂存目录")
-            val entries = extractZip(input, staging) ?: return Result.Failed("插件包不是有效的 zip，或包含非法路径/超限文件")
-            val manifestBytes = entries[PjmPluginProtocol.MANIFEST_FILE] ?: return Result.Failed("插件包缺少 ${PjmPluginProtocol.MANIFEST_FILE}")
-            if (manifestBytes.size > MAX_MANIFEST_BYTES) return Result.Failed("manifest 过大")
+            if (!staging.mkdirs() && !staging.isDirectory) return Result.Failed(AiFailureMessages.str(R.string.plugin_install_staging_failed))
+            val entries = extractZip(input, staging) ?: return Result.Failed(AiFailureMessages.str(R.string.plugin_install_invalid_zip))
+            val manifestBytes = entries[PjmPluginProtocol.MANIFEST_FILE] ?: return Result.Failed(AiFailureMessages.template(R.string.plugin_install_missing_manifest, AiFailureMessages.lit(PjmPluginProtocol.MANIFEST_FILE)))
+            if (manifestBytes.size > MAX_MANIFEST_BYTES) return Result.Failed(AiFailureMessages.str(R.string.plugin_install_manifest_too_large))
             val parsed = PjmPluginManifestCodec.decode(String(manifestBytes, Charsets.UTF_8))
             val manifest =
                 when (parsed) {
@@ -75,25 +78,25 @@ class PjmPluginInstaller(
                 }
             manifest.dexFiles.forEach { dex ->
                 val file = File(staging, dex)
-                if (!file.isFile || file.length() <= 0L) return Result.Failed("插件包缺少声明的 DEX 文件：$dex")
+                if (!file.isFile || file.length() <= 0L) return Result.Failed(AiFailureMessages.template(R.string.plugin_install_missing_dex, AiFailureMessages.lit(dex)))
                 // DEX 文件头必须是 dex\n 或 cdex（压缩 DEX），防止把任意文件当代码加载。
                 val header = file.inputStream().use { readUpTo(it, 4) }
-                if (!isDexHeader(header)) return Result.Failed("$dex 不是有效的 DEX 文件")
+                if (!isDexHeader(header)) return Result.Failed(AiFailureMessages.template(R.string.plugin_install_bad_dex_header, AiFailureMessages.lit(dex)))
             }
             // 只保留 manifest 与声明的 dex，其它条目不进正式目录
             entries.keys.filter { it != PjmPluginProtocol.MANIFEST_FILE && it !in manifest.dexFiles }.forEach { name -> File(staging, name).delete() }
             val target = File(rootDir, manifest.id)
             val backup = File(rootDir, ".old-" + manifest.id + "-" + System.nanoTime())
-            if (target.exists() && !target.renameTo(backup)) return Result.Failed("无法替换已安装的同名插件")
+            if (target.exists() && !target.renameTo(backup)) return Result.Failed(AiFailureMessages.str(R.string.plugin_install_replace_failed))
             if (!staging.renameTo(target)) {
                 backup.renameTo(target)
-                return Result.Failed("无法写入插件目录")
+                return Result.Failed(AiFailureMessages.str(R.string.plugin_install_write_failed))
             }
             backup.deleteRecursively()
             return Result.Ok(manifest)
         } catch (e: Exception) {
             PjmLogger.w(TAG, "插件导入失败", e)
-            return Result.Failed("插件导入失败：${e.message ?: e.javaClass.simpleName}")
+            return Result.Failed(AiFailureMessages.template(R.string.plugin_install_exception, AiFailureMessages.lit(e.message ?: e.javaClass.simpleName)))
         } finally {
             staging.deleteRecursively()
         }
@@ -176,7 +179,7 @@ class PjmPluginInstaller(
         ) : Result
 
         data class Failed(
-            val reason: String,
+            val reason: UiText,
         ) : Result
     }
 

@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
-import com.dhhxfggg.pjm.domain.ai.AiEndReason
 import com.dhhxfggg.pjm.domain.ai.AiPersona
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
@@ -19,6 +18,7 @@ import com.dhhxfggg.pjm.domain.ai.memory.MemoryEntry
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
 import com.dhhxfggg.pjm.domain.ai.mood.MoodAnalyzer
 import com.dhhxfggg.pjm.domain.ai.mood.MoodState
+import com.dhhxfggg.pjm.domain.util.UiText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -565,13 +565,8 @@ class ChatViewModel
                             // 推理模型把额度全花在思考上、正文为空时，
                             // 必须明确告诉用户「这不是完整答案」，而不是让他对着
                             // 一段思考草稿猜「回答呢？」。
-                            endNote =
-                                when (result.endReason) {
-                                    AiEndReason.REASONING_ONLY -> END_NOTE_REASONING_ONLY
-                                    AiEndReason.MAX_STEPS -> END_NOTE_MAX_STEPS
-                                    AiEndReason.TRUNCATED -> END_NOTE_TRUNCATED
-                                    else -> null
-                                },
+                            // 状态里只放枚举；中文/英文文案由界面按当前语言取字符串资源。
+                            endNote = ChatEndNote.fromEndReason(result.endReason),
                         )
                     }
                 }
@@ -820,10 +815,10 @@ class ChatViewModel
             val memoryDraft: String? = null,
             /** 是否在等待模型 */
             val isBusy: Boolean = false,
-            /** 错误信息（面向用户） */
-            val error: String? = null,
-            /** AI 不可用的原因（与失败区分：前者隐藏入口，后者提示重试） */
-            val unavailable: String? = null,
+            /** 错误信息（面向用户）；可延迟本地化，界面按当前语言解析 */
+            val error: UiText? = null,
+            /** AI 不可用的原因（与失败区分：前者隐藏入口，后者提示重试）；同样按当前语言解析 */
+            val unavailable: UiText? = null,
             /** 最近一次回答的 token 用量；null = 服务端没给或还没问过 */
             val lastUsage: AiTokenUsage? = null,
             /** 最近一次回答发了几次请求（多步工具调用会 > 1） */
@@ -843,8 +838,9 @@ class ChatViewModel
              *
              * 「推理过程有、正文空」「工具轮次用尽」这两类结局都没有完整答案，
              * 但也不是失败 —— 用一条独立提示告诉用户，而不是假装答完了。
+             * 状态只携带 [ChatEndNote] 枚举，界面按当前语言映射到字符串资源。
              */
-            val endNote: String? = null,
+            val endNote: ChatEndNote? = null,
             /**
              * 需要还给用户的内容（输入框草稿）。
              *
@@ -864,17 +860,6 @@ class ChatViewModel
         }
 
         companion object {
-            /**
-             * 正文为空、只有推理过程时的说明。
-             *
-             * 由 ViewModel 直接持有文案而不是界面取 stringResource：
-             * 这条提示是状态的一部分（跟 endReason 绑定），
-             * 界面读它时不需要再判断枚举 —— 也避免切换语言后枚举没重新翻译。
-             */
-            private const val END_NOTE_REASONING_ONLY = "模型把额度全花在思考上，没有生成正文。试试把思考强度调低，或再问一次。"
-            private const val END_NOTE_MAX_STEPS = "AI 反复调用工具后已停止，这不是完整答案。可以基于已有信息继续追问。"
-            private const val END_NOTE_TRUNCATED = "网络中断，这条回答没有写完，下面只是收到的那一部分。可以重新生成。"
-
             /**
              * 只发附件、没打字时的会话标题。
              *

@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
@@ -101,7 +102,11 @@ internal fun AiProvidersScreen(
     // 插件页的「在模型服务中使用」会在 ViewModel 之外新建/复用档案（PjmPluginManager.ensureProfile）。
     // 本页与插件页共用一个 Activity 级 ViewModel，离开再回到本页时必须重读档案列表，
     // 否则删除插件服务后重建的新档案不在旧快照里，点进去只会停在列表页。
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    // 每次回到本页/切回前台都重读档案列表：层内页面一直留在组合中，LaunchedEffect(Unit) 只跑首次。
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refresh()
+        onPauseOrDispose { }
+    }
 
     // 详情页始终读「列表里那一份的最新值」：用快照的话，
     // 改完名字返回列表再点进来会看到旧名字。
@@ -153,6 +158,7 @@ internal fun AiProvidersScreen(
             pluginAccounts = if (detail.isPluginProfile) state.pluginAccounts else emptyList(),
             pluginActiveId = state.pluginActiveId,
             pluginAccountError = if (detail.isPluginProfile) state.pluginAccountError else null,
+            pluginAuthError = if (detail.isPluginProfile) state.pluginAuthError else null,
             onSelectPluginAccount = { viewModel.selectPluginAccount(detail.id, it) },
             onRemovePluginAccount = { viewModel.removePluginAccount(detail.id, it) },
             pluginCredits = if (detail.isPluginProfile) state.pluginCredits else null,

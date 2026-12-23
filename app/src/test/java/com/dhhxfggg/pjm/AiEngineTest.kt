@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.ai.AiTask
 import com.dhhxfggg.pjm.domain.ai.RegistryAiEngine
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,7 +33,7 @@ class AiEngineTest {
             AiCapabilities(
                 availability = if (available) AiAvailability.ON_DEVICE else AiAvailability.UNAVAILABLE,
                 providerId = id,
-                reason = if (available) null else "不可用",
+                reason = if (available) null else UiText.DynamicString("不可用"),
             )
 
         override suspend fun generate(
@@ -83,7 +84,8 @@ class AiEngineTest {
         val engine = RegistryAiEngine(registry)
         val result = runBlocking { engine.generate(AiRequest(AiTask.QA, "hi")) }
         assertTrue(result is AiResult.Failed)
-        assertEquals("boom", (result as AiResult.Failed).message)
+        // 提供方抛出的异常信息属于外部原文，原样透传（解析后仍是 "boom"）
+        assertEquals(UiText.DynamicString("boom"), (result as AiResult.Failed).message)
     }
 
     @Test

@@ -1,12 +1,14 @@
 package com.dhhxfggg.pjm.domain.ai.tool
 
 import android.content.Context
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.sandbox.SandboxCredentialStore
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPlugin
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginCodec
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginRunner
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginStore
+import com.dhhxfggg.pjm.domain.util.UiText
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -176,34 +178,96 @@ class InstallPluginTool
          * 空表的意思是「不访问网络」，与「我们看不懂」是两件完全不同的事，
          * 混在一起会让用户在完全不知情的情况下批准。
          */
-        override fun approvalHighlights(args: Map<String, JsonElement>): List<String> {
+        override fun approvalHighlights(args: Map<String, JsonElement>): List<String> = approvalHighlightTexts(args).map { plainHighlightText(it) }
+
+        /**
+         * 审批卡要点的**本地化版本**：宿主标签走字符串资源，插件名/说明/主机名等
+         * 来自 manifest（外部数据）作为模板参数原样保留。相对行数/顺序与旧实现逐行对应。
+         */
+        override fun approvalHighlightTexts(args: Map<String, JsonElement>): List<UiText> {
             val raw = args["manifest"]?.let { (it as? JsonPrimitive)?.content }.orEmpty()
             val plugin =
                 when (val parsed = parse(raw)) {
                     is SandboxPluginCodec.Parsed.Invalid ->
-                        return listOf("manifest 有问题，不要批准：" + parsed.problem)
+                        return listOf(
+                            UiText.Template(R.string.ai_highlight_manifest_invalid, UiText.Param.Literal(parsed.problem)),
+                        )
                     is SandboxPluginCodec.Parsed.Ok -> parsed.plugin
                 }
 
             val hosts = plugin.normalizedAllowHosts().sorted()
             val creds = plugin.normalizedCredentialHosts().sorted()
-            val lines = mutableListOf<String>()
-            lines += "插件：" + plugin.name.ifBlank { plugin.id }
-            lines += "说明：" + plugin.description.ifBlank { "（没有写说明）" }
-            lines +=
+            return listOf(
+                UiText.Template(R.string.ai_highlight_plugin_name, UiText.Param.Literal(plugin.name.ifBlank { plugin.id })),
+                UiText.Template(
+                    R.string.ai_highlight_plugin_desc,
+                    UiText.Param.Nested(
+                        if (plugin.description.isBlank()) {
+                            UiText.StringResource(R.string.ai_highlight_plugin_desc_empty)
+                        } else {
+                            UiText.DynamicString(plugin.description)
+                        },
+                    ),
+                ),
                 if (hosts.isEmpty()) {
-                    "可访问：不访问网络"
+                    UiText.StringResource(R.string.ai_highlight_hosts_none)
                 } else {
-                    "可访问：" + hosts.joinToString("、")
-                }
-            lines +=
+                    UiText.Template(
+                        R.string.ai_highlight_hosts_list,
+                        UiText.Param.Nested(UiText.Join(hosts, R.string.ai_highlight_list_separator)),
+                    )
+                },
                 if (creds.isEmpty()) {
-                    "可使用凭据：无"
+                    UiText.StringResource(R.string.ai_highlight_creds_none)
                 } else {
-                    "可使用凭据：" + creds.joinToString("、") + "（会带着已保存的登录信息请求这些站点）"
-                }
-            return lines
+                    UiText.Template(
+                        R.string.ai_highlight_creds_list,
+                        UiText.Param.Nested(UiText.Join(creds, R.string.ai_highlight_list_separator)),
+                    )
+                },
+            )
         }
+
+        /** 无 Context 时的纯文本回退（中文标签，与旧输出一致）：给仍按字符串消费的调用方/测试。 */
+        private fun plainHighlightText(text: UiText): String =
+            when (text) {
+                is UiText.DynamicString -> text.value
+                is UiText.StringResource -> plainRes(text.resId)
+                is UiText.Template -> {
+                    var out = plainRes(text.resId)
+                    text.paramList.forEachIndexed { index, p ->
+                        val prefix = "%" + (index + 1) + "$"
+                        val placeholder = Regex(Regex.escape(prefix) + "[sd]").find(out) ?: return@forEachIndexed
+                        val value =
+                            when (p) {
+                                is UiText.Param.Literal -> p.value
+                                is UiText.Param.Number -> p.value.toString()
+                                is UiText.Param.Nested -> plainHighlightText(p.text)
+                            }
+                        out = out.replaceRange(placeholder.range, value)
+                    }
+                    out
+                }
+                is UiText.Concat -> text.parts.joinToString("") { plainHighlightText(it) }
+                is UiText.Clamp -> plainHighlightText(text.inner).take(text.maxChars)
+                is UiText.Join -> text.items.joinToString(plainRes(text.separatorRes))
+            }
+
+        private fun plainRes(
+            @androidx.annotation.StringRes id: Int,
+        ): String =
+            when (id) {
+                R.string.ai_highlight_manifest_invalid -> "manifest 有问题，不要批准：%1\$s"
+                R.string.ai_highlight_plugin_name -> "插件：%1\$s"
+                R.string.ai_highlight_plugin_desc -> "说明：%1\$s"
+                R.string.ai_highlight_plugin_desc_empty -> "（没有写说明）"
+                R.string.ai_highlight_hosts_none -> "可访问：不访问网络"
+                R.string.ai_highlight_hosts_list -> "可访问：%1\$s"
+                R.string.ai_highlight_creds_none -> "可使用凭据：无"
+                R.string.ai_highlight_creds_list -> "可使用凭据：%1\$s（会带着已保存的登录信息请求这些站点）"
+                R.string.ai_highlight_list_separator -> "、"
+                else -> ""
+            }
 
         /**
          * 解析 + 自检。

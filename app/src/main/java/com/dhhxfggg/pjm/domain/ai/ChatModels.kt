@@ -56,6 +56,15 @@ enum class AiEndReason {
 internal const val TRUNCATED_STREAM_MARK = "\n\n…（回答在这里被网络中断，以上可能不完整）"
 
 /**
+ * 模型只产出思考过程、没有正文时落库的规范占位符。
+ *
+ * 这是**落库文本**（也会回喂模型），契约是不可变的规范串；界面按当前语言显示本地化文案时，
+ * 用 [StoredAnswerText.localized] 在渲染层替换，不改变历史记录与模型看到的文本。
+ * 放在 [ChatModels] 而不是 `ChatAnswerStore` 的私有常量里，是为了让界面层能按规范串做精确匹配。
+ */
+internal const val NO_ANSWER_PLACEHOLDER = "（模型这次只产出了思考过程，没有生成正文。可点下方重新生成，或把思考强度调低。）"
+
+/**
  * 给回答正文补上截断标记（只有 [AiEndReason.TRUNCATED] 才补）。
  *
  * 单独成形是为了能被单测钉住：这个标记决定「历史里那条回答看起来完不完整」，
@@ -65,6 +74,33 @@ internal fun withTruncationMark(
     text: String,
     endReason: AiEndReason,
 ): String = if (endReason == AiEndReason.TRUNCATED) text + TRUNCATED_STREAM_MARK else text
+
+/**
+ * 落库回答正文的**显示层**本地化映射（纯函数，不改落库内容）。
+ *
+ * 落库契约：正文可能精确等于 [NO_ANSWER_PLACEHOLDER]，或以 [TRUNCATED_STREAM_MARK] 结尾。
+ * 这两个规范串始终是中文，历史消息与模型回喂都依赖它们；直接改常量会让老消息失去识别，
+ * 让模型看到随界面语言变化的文本。所以只在渲染层替换成当前语言的资源串：
+ *  - 精确等于规范占位符 → 本地化占位符；
+ *  - 以规范截断标记结尾 → 保留正文前缀，把结尾标记换成本地化标记；
+ *  - 其他内容（包括只是相似、但并不精确/结尾匹配的文本）原样返回，避免误改正常回答。
+ *
+ * @param content 落库正文（数据库里的原文）
+ * @param placeholder 当前语言的占位符资源串（中文下与 [NO_ANSWER_PLACEHOLDER] 逐字一致）
+ * @param truncatedMark 当前语言的截断标记资源串（中文下与 [TRUNCATED_STREAM_MARK] 逐字一致）
+ */
+object StoredAnswerText {
+    fun localized(
+        content: String,
+        placeholder: String,
+        truncatedMark: String,
+    ): String =
+        when {
+            content == NO_ANSWER_PLACEHOLDER -> placeholder
+            content.endsWith(TRUNCATED_STREAM_MARK) -> content.removeSuffix(TRUNCATED_STREAM_MARK) + truncatedMark
+            else -> content
+        }
+}
 
 /**
  * 重复工具调用检测。

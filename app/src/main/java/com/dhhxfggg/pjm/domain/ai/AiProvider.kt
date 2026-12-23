@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.util.UiText
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,7 +40,7 @@ interface AiProvider {
         request: AiRequest,
         onDelta: (String) -> Unit,
         toolsJson: String? = null,
-    ): AiResult = AiResult.Unavailable("该提供方不支持流式输出")
+    ): AiResult = AiResult.Unavailable(AiFailureMessages.streamUnsupported())
 }
 
 /**
@@ -104,7 +106,7 @@ class AiProviderRegistry
             if (list.isEmpty()) {
                 return Selection(
                     provider = null,
-                    capabilities = AiCapabilities(reason = "未注册任何 AI 提供方"),
+                    capabilities = AiCapabilities(reason = AiFailureMessages.str(R.string.ai_err_no_provider_registered)),
                 )
             }
             val route = profileRoute.get()
@@ -117,7 +119,7 @@ class AiProviderRegistry
                     }
                 if (active == null) {
                     // 没有生效档案：只报原因，不擅自选一个插件或远端顶上。
-                    var reason: String? = null
+                    var reason: UiText? = null
                     for (provider in list) {
                         val caps =
                             try {
@@ -130,7 +132,10 @@ class AiProviderRegistry
                             break
                         }
                     }
-                    return Selection(provider = null, capabilities = AiCapabilities(reason = reason ?: "尚未配置 AI 服务"))
+                    return Selection(
+                        provider = null,
+                        capabilities = AiCapabilities(reason = reason ?: AiFailureMessages.str(R.string.ai_err_not_configured)),
+                    )
                 }
                 val targetId =
                     if (active.isPluginProfile) {
@@ -146,9 +151,9 @@ class AiProviderRegistry
                                 AiCapabilities(
                                     reason =
                                         if (active.isPluginProfile) {
-                                            "插件未启用或已卸载"
+                                            AiFailureMessages.str(R.string.ai_err_plugin_unloaded)
                                         } else {
-                                            "AI 提供方尚未就绪"
+                                            AiFailureMessages.str(R.string.ai_err_provider_not_ready)
                                         },
                                 ),
                         )
@@ -156,11 +161,11 @@ class AiProviderRegistry
                     try {
                         target.capabilities()
                     } catch (e: Throwable) {
-                        return Selection(provider = null, capabilities = AiCapabilities(reason = "AI 提供方状态读取失败"))
+                        return Selection(provider = null, capabilities = AiCapabilities(reason = AiFailureMessages.str(R.string.ai_err_provider_status_failed)))
                     }
                 return Selection(provider = if (caps.isAvailable) target else null, capabilities = caps)
             }
-            var firstReason: String? = null
+            var firstReason: UiText? = null
             for (provider in list) {
                 val caps = runCatching { provider.capabilities() }.getOrNull() ?: continue
                 if (caps.isAvailable) return Selection(provider = provider, capabilities = caps)
@@ -168,7 +173,7 @@ class AiProviderRegistry
             }
             return Selection(
                 provider = null,
-                capabilities = AiCapabilities(reason = firstReason ?: "AI 提供方均不可用"),
+                capabilities = AiCapabilities(reason = firstReason ?: AiFailureMessages.str(R.string.ai_err_all_providers_unavailable)),
             )
         }
 

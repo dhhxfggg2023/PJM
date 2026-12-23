@@ -1,13 +1,16 @@
 package com.dhhxfggg.pjm.domain.plugin
 
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
+import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
 import com.dhhxfggg.pjm.domain.ai.AiProvider
 import com.dhhxfggg.pjm.domain.ai.AiProviderProfile
 import com.dhhxfggg.pjm.domain.ai.AiProviderRegistry
 import com.dhhxfggg.pjm.domain.ai.AiRequest
 import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -45,9 +48,9 @@ class PjmPluginProvider(
         withContext(Dispatchers.IO) {
             val profile =
                 activeProfile()
-                    ?: return@withContext AiCapabilities(reason = "尚未启用这个插件的模型服务")
+                    ?: return@withContext AiCapabilities(reason = AiFailureMessages.str(R.string.ai_err_plugin_service_disabled))
             if (profile.currentModelName.isBlank()) {
-                return@withContext AiCapabilities(reason = "尚未为这个插件选择模型")
+                return@withContext AiCapabilities(reason = AiFailureMessages.str(R.string.ai_err_plugin_no_model))
             }
             val status =
                 try {
@@ -55,13 +58,16 @@ class PjmPluginProvider(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    return@withContext AiCapabilities(reason = "插件状态读取失败：${e.message ?: e.javaClass.simpleName}")
+                    return@withContext AiCapabilities(
+                        reason = AiFailureMessages.template(R.string.ai_err_plugin_status_read_failed, AiFailureMessages.lit(e.message ?: e.javaClass.simpleName)),
+                    )
                 }
+            // status.error：宿主兜底走资源，插件 error 原文原样透传（见 decodeAuthStatus）。
             if (status.error != null) {
                 return@withContext AiCapabilities(reason = status.error)
             }
             if (!status.loggedIn) {
-                return@withContext AiCapabilities(reason = "插件尚未登录")
+                return@withContext AiCapabilities(reason = AiFailureMessages.str(R.string.ai_err_plugin_not_logged_in))
             }
             AiCapabilities(availability = AiAvailability.REMOTE, providerId = id)
         }
@@ -71,7 +77,7 @@ class PjmPluginProvider(
         toolsJson: String?,
     ): AiResult =
         withContext(Dispatchers.IO) {
-            val profile = activeProfile() ?: return@withContext AiResult.Unavailable("尚未启用这个插件的模型服务")
+            val profile = activeProfile() ?: return@withContext AiResult.Unavailable(AiFailureMessages.str(R.string.ai_err_plugin_service_disabled))
             val args = PjmPluginWireCodec.encodeChatArgs(profile.currentModelName, profile.currentModel?.reasoningEffort, request, toolsJson)
             try {
                 PjmPluginWireCodec.decodeChatResult(callPlugin(PjmPluginProtocol.PLUGIN_CHAT, args), id)
@@ -80,7 +86,7 @@ class PjmPluginProvider(
                 // 已落库的提问与工具回执残留。必须原样抛出。
                 throw e
             } catch (e: Exception) {
-                AiResult.Failed(e.message ?: e.javaClass.simpleName)
+                AiResult.Failed(AiFailureMessages.raw(e.message ?: e.javaClass.simpleName))
             }
         }
 
@@ -90,7 +96,7 @@ class PjmPluginProvider(
         toolsJson: String?,
     ): AiResult =
         withContext(Dispatchers.IO) {
-            val profile = activeProfile() ?: return@withContext AiResult.Unavailable("尚未启用这个插件的模型服务")
+            val profile = activeProfile() ?: return@withContext AiResult.Unavailable(AiFailureMessages.str(R.string.ai_err_plugin_service_disabled))
             val args = PjmPluginWireCodec.encodeChatArgs(profile.currentModelName, profile.currentModel?.reasoningEffort, request, toolsJson)
             val sink = AtomicReference<(String) -> Unit>(onDelta)
             // tool_delta（Anthropic 的 input_json_delta）按 id 拼起来：最终结果里的 arguments 可能带着
@@ -122,7 +128,7 @@ class PjmPluginProvider(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                AiResult.Failed(e.message ?: e.javaClass.simpleName)
+                AiResult.Failed(AiFailureMessages.raw(e.message ?: e.javaClass.simpleName))
             } finally {
                 // 先撤掉自己的转发再结束流：结束瞬间迟到的回调不会漏进这一轮，
                 // 也不会动到其它并发调用的接收者。
@@ -138,13 +144,13 @@ class PjmPluginProvider(
         }
 
     /** 申请设备码（给设置页展示与轮询） */
-    suspend fun beginDeviceAuth(): Pair<PjmPluginWireCodec.DeviceAuth?, String?> =
+    suspend fun beginDeviceAuth(): Pair<PjmPluginWireCodec.DeviceAuth?, UiText?> =
         withContext(Dispatchers.IO) {
             val raw =
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_AUTH_BEGIN, "{}")
                 } catch (e: Exception) {
-                    return@withContext null to (e.message ?: e.javaClass.simpleName)
+                    return@withContext null to throwableText(e)
                 }
             PjmPluginWireCodec.decodeDeviceAuth(raw)
         }
@@ -156,7 +162,7 @@ class PjmPluginProvider(
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_AUTH_POLL, "{}")
                 } catch (e: Exception) {
-                    return@withContext PjmPluginWireCodec.PollResult("error", e.message ?: e.javaClass.simpleName)
+                    return@withContext PjmPluginWireCodec.PollResult("error", throwableText(e))
                 }
             PjmPluginWireCodec.decodePoll(raw)
         }
@@ -181,74 +187,74 @@ class PjmPluginProvider(
         }
 
     /** 账号池：切换当前生效账号（token 变化后由调用方刷新模型） */
-    suspend fun selectAccount(id: String): Pair<Boolean, String> =
+    suspend fun selectAccount(id: String): Pair<Boolean, UiText?> =
         withContext(Dispatchers.IO) {
             val args = buildJsonObject { put("id", JsonPrimitive(id)) }.toString()
             val raw =
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_AUTH_SELECT, args)
                 } catch (e: Exception) {
-                    return@withContext false to (e.message ?: e.javaClass.simpleName)
+                    return@withContext false to throwableText(e)
                 }
             val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
             val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
-            val error = if (ok) "" else (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val error = if (ok) null else (obj?.get("error") as? JsonPrimitive)?.contentOrNull?.let(AiFailureMessages::raw)
             ok to error
         }
 
     /** 账号池：移除一个账号；空 id 或失败都返回 false + 原因 */
-    suspend fun removeAccount(id: String): Pair<Boolean, String> =
+    suspend fun removeAccount(id: String): Pair<Boolean, UiText?> =
         withContext(Dispatchers.IO) {
-            if (id.isBlank()) return@withContext false to "账号 id 不能为空"
+            if (id.isBlank()) return@withContext false to AiFailureMessages.str(R.string.plugin_ui_account_id_empty)
             val args = buildJsonObject { put("id", JsonPrimitive(id)) }.toString()
             val raw =
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_AUTH_REMOVE, args)
                 } catch (e: Exception) {
-                    return@withContext false to (e.message ?: e.javaClass.simpleName)
+                    return@withContext false to throwableText(e)
                 }
             val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
             val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
-            val error = if (ok) "" else (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val error = if (ok) null else (obj?.get("error") as? JsonPrimitive)?.contentOrNull?.let(AiFailureMessages::raw)
             ok to error
         }
 
     /** 拉取模型目录 */
-    suspend fun fetchModels(): Pair<List<com.dhhxfggg.pjm.domain.ai.AiModelEntry>?, String?> =
+    suspend fun fetchModels(): Pair<List<com.dhhxfggg.pjm.domain.ai.AiModelEntry>?, UiText?> =
         withContext(Dispatchers.IO) {
             val raw =
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_MODELS_FETCH, "{}")
                 } catch (e: Exception) {
-                    return@withContext null to (e.message ?: e.javaClass.simpleName)
+                    return@withContext null to throwableText(e)
                 }
             PjmPluginWireCodec.decodeModels(raw)
         }
 
     /** 拉取积分余额（可选能力；插件不支持时返回 null + 错误说明） */
-    suspend fun fetchCredits(): Pair<Long?, String?> =
+    suspend fun fetchCredits(): Pair<Long?, UiText?> =
         withContext(Dispatchers.IO) {
             val raw =
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_CREDITS_FETCH, "{}")
                 } catch (e: Exception) {
-                    return@withContext null to (e.message ?: e.javaClass.simpleName)
+                    return@withContext null to throwableText(e)
                 }
             val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
             val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
             if (!ok) {
-                val error = (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
-                return@withContext null to error.ifBlank { "插件不支持积分查询" }
+                val error = (obj?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                return@withContext null to (error?.let(AiFailureMessages::raw) ?: AiFailureMessages.str(R.string.plugin_ui_credits_unsupported))
             }
             val points = (obj?.get("points") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
-            if (points == null) null to "积分返回格式无效" else points to null
+            if (points == null) null to AiFailureMessages.str(R.string.plugin_ui_credits_invalid_format) else points to null
         }
 
     /** 连通性自检 */
     suspend fun test(
         model: String,
         effort: String?,
-    ): Pair<Boolean, String> =
+    ): Pair<Boolean, UiText?> =
         withContext(Dispatchers.IO) {
             val args =
                 buildJsonObject {
@@ -259,12 +265,12 @@ class PjmPluginProvider(
                 try {
                     callPlugin(PjmPluginProtocol.PLUGIN_TEST, args)
                 } catch (e: Exception) {
-                    return@withContext false to (e.message ?: e.javaClass.simpleName)
+                    return@withContext false to throwableText(e)
                 }
             val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
             val ok = (obj?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
-            val detail = (obj?.get(if (ok) "reply" else "error") as? JsonPrimitive)?.contentOrNull.orEmpty()
-            ok to detail
+            val detail = (obj?.get(if (ok) "reply" else "error") as? JsonPrimitive)?.contentOrNull
+            ok to detail?.let(AiFailureMessages::raw)
         }
 
     private fun callPlugin(
@@ -272,8 +278,15 @@ class PjmPluginProvider(
         argsJson: String,
     ): String {
         val result = instance.call(method, argsJson)
-        return result.ifBlank { throw IllegalStateException("插件返回了空结果") }
+        return result.ifBlank { throw PluginEmptyResultException() }
     }
+
+    private fun throwableText(e: Exception): UiText =
+        if (e is PluginEmptyResultException) {
+            AiFailureMessages.str(R.string.plugin_ui_empty_result)
+        } else {
+            AiFailureMessages.raw(e.message ?: e.javaClass.simpleName)
+        }
 
     private fun fillArguments(
         result: AiResult,
@@ -303,3 +316,6 @@ class PjmPluginProvider(
         const val TAG = "PjmPluginProvider"
     }
 }
+
+/** 插件调用返回空串：宿主自身原因，按当前语言给资源提示 */
+private class PluginEmptyResultException : IllegalStateException()

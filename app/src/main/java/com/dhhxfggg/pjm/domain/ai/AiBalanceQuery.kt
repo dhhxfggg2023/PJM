@@ -120,18 +120,50 @@ class AiBalanceQuery
             val available: Boolean,
             val lines: List<BalanceLine>,
         ) {
-            /** 一行摘要，给设置页那一行小字用；多币种用「|」分隔 */
-            val summary: String
-                get() =
-                    lines.joinToString("  |  ") { line ->
-                        val detail =
-                            buildList {
-                                line.toppedUp?.let { add("充值 $it") }
-                                line.granted?.let { add("赠送 $it") }
-                            }
-                        line.currency + " " + line.total +
-                            if (detail.isEmpty()) "" else "（" + detail.joinToString("，") + "）"
+            /**
+             * 一行摘要，给设置页那一行小字用；多币种用「|」分隔。
+             *
+             * 数值与币种来自服务端，原样保留；「充值 / 赠送」这类宿主标签属于界面文案，
+             * 按当前语言从字符串资源取（见 `BalanceText.kt`），领域层不再拼中文。
+             */
+            fun summary(labels: BalanceLabels): String =
+                lines.joinToString("  |  ") { line ->
+                    val detail =
+                        buildList {
+                            line.toppedUp?.let { add(labels.toppedUp(it)) }
+                            line.granted?.let { add(labels.granted(it)) }
+                        }
+                    val head = labels.total(line.currency, line.total)
+                    if (detail.isEmpty()) {
+                        head
+                    } else {
+                        head + labels.detailOpen + detail.joinToString(labels.detailSeparator) + labels.detailClose
                     }
+                }
+        }
+
+        /** 余额摘要里的界面文案提供者；由界面层按当前语言实现，纯逻辑测试可给假实现。 */
+        interface BalanceLabels {
+            /** 例如「充值 10.00」 */
+            fun toppedUp(amount: String): String
+
+            /** 例如「赠送 5.00」 */
+            fun granted(amount: String): String
+
+            /** 例如「CNY 120.00」 */
+            fun total(
+                currency: String,
+                amount: String,
+            ): String
+
+            /** 明细列表的左括号（如「（」/ " ("） */
+            val detailOpen: String
+
+            /** 明细列表各项之间的分隔符（如「，」/ ", "） */
+            val detailSeparator: String
+
+            /** 明细列表的右括号（如「）」/ ")"） */
+            val detailClose: String
         }
 
         /** 单个币种的余额 */

@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.ai
 
 import android.content.Context
+import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.callAwait
 import kotlinx.coroutines.CancellationException
@@ -94,13 +95,13 @@ class RemoteAiProvider(
         if (config.baseUrl.isBlank()) {
             return AiCapabilities(
                 availability = AiAvailability.UNAVAILABLE,
-                reason = "尚未配置 AI 服务地址",
+                reason = AiFailureMessages.str(R.string.ai_err_no_base_url),
             )
         }
         if (config.model.isBlank()) {
             return AiCapabilities(
                 availability = AiAvailability.UNAVAILABLE,
-                reason = "尚未配置模型名称",
+                reason = AiFailureMessages.str(R.string.ai_err_no_model),
             )
         }
         // 密钥库不可用且用户填了 key：明确报不可用，
@@ -108,7 +109,7 @@ class RemoteAiProvider(
         if (!AiCredentialStore.isAvailable && config.hasApiKey) {
             return AiCapabilities(
                 availability = AiAvailability.UNAVAILABLE,
-                reason = "设备密钥库不可用，无法安全保存 API Key",
+                reason = AiFailureMessages.str(R.string.ai_err_keystore_unavailable),
             )
         }
         return AiCapabilities(
@@ -124,12 +125,12 @@ class RemoteAiProvider(
         withContext(Dispatchers.IO) {
             val config = resolveConfig()
             if (config.baseUrl.isBlank() || config.model.isBlank()) {
-                return@withContext AiResult.Unavailable("尚未配置 AI 服务")
+                return@withContext AiResult.Unavailable(AiFailureMessages.str(R.string.ai_err_not_configured))
             }
             // 与流式共用同一条降级梯度（见 [STREAM_VARIANTS] 与 generateStreaming 的注释）：
             // 两条路径各自写一套请求装配，迟早出现「流式能用、非流式报错」这种
             // 只在某一种模式下复现的问题。这里只把 `stream` 强制关掉，其余完全一致。
-            var last: AiResult = AiResult.Failed("请求没有发出去")
+            var last: AiResult = AiResult.Failed(AiFailureMessages.str(R.string.ai_err_request_not_sent))
             var lastRejected = false
             // 服务端已经明确拒绝思考强度：后面带它的档位一律跳过
             var skipReasoning = false
@@ -192,9 +193,9 @@ class RemoteAiProvider(
         withContext(Dispatchers.IO) {
             val config = resolveConfig()
             if (config.baseUrl.isBlank() || config.model.isBlank()) {
-                return@withContext AiResult.Unavailable("尚未配置 AI 服务")
+                return@withContext AiResult.Unavailable(AiFailureMessages.str(R.string.ai_err_not_configured))
             }
-            var last: AiResult = AiResult.Failed("请求没有发出去")
+            var last: AiResult = AiResult.Failed(AiFailureMessages.str(R.string.ai_err_request_not_sent))
             var lastRejected = false
             // 服务端已经明确拒绝思考强度：后面带它的档位一律跳过
             var skipReasoning = false
@@ -311,7 +312,7 @@ class RemoteAiProvider(
                 PjmLogger.e(TAG, "服务地址非法，无法发起请求", it)
                 return Attempt(
                     AiResult.Failed(
-                        message = "服务地址不合法：" + (it.message ?: ""),
+                        message = AiFailureMessages.template(R.string.ai_err_invalid_base_url, AiFailureMessages.lit(it.message ?: "")),
                         cause = it,
                     ),
                 )
@@ -351,7 +352,7 @@ class RemoteAiProvider(
                     if (serverError != null) {
                         PjmLogger.w(TAG, "服务端 200 但返回错误体: $serverError")
                         Attempt(
-                            result = AiResult.Failed(message = "服务端在 200 响应里返回了错误：" + serverError),
+                            result = AiResult.Failed(message = AiFailureMessages.template(R.string.ai_err_server_error_in_body, AiFailureMessages.lit(serverError))),
                             // 让阶梯继续换形状重试：这类网关往往只在某个字段上翻脸
                             rejected = true,
                             rejectDetail = raw.take(300),
@@ -361,7 +362,7 @@ class RemoteAiProvider(
                         val text = RemoteAiResponseParser.parseNonStreaming(raw)
                         // 有工具提议时正文可能是空的：那是「模型要先查再答」，不是空响应。
                         if (calls.isEmpty() && text.isBlank()) {
-                            Attempt(AiResult.Failed(EMPTY_RESPONSE_MESSAGE))
+                            Attempt(AiResult.Failed(AiFailureMessages.str(R.string.ai_err_empty_response)))
                         } else {
                             val usage =
                                 runCatching {
@@ -446,7 +447,7 @@ class RemoteAiProvider(
          * @param emptyFailure 三者全空时返回的结果。失败分支手里有更具体的原因
          *   （HTTP 状态码、网络异常）就传进来，免得统一文案盖掉真正的线索。
          */
-        fun finishResult(emptyFailure: AiResult = AiResult.Failed(EMPTY_RESPONSE_MESSAGE)): AiResult = if (hasContent()) success() else emptyFailure
+        fun finishResult(emptyFailure: AiResult = AiResult.Failed(AiFailureMessages.str(R.string.ai_err_empty_response))): AiResult = if (hasContent()) success() else emptyFailure
 
         /**
          * 服务端明确给出的结束原因里，只有这些代表「模型说完了」。
@@ -544,7 +545,7 @@ class RemoteAiProvider(
                                 rejectDetail.set(chunk.error)
                                 PjmLogger.w(TAG, "流里返回错误体: ${chunk.error}")
                                 resumeOnce(
-                                    AiResult.Failed(message = "服务端在流里返回了错误：" + chunk.error),
+                                    AiResult.Failed(message = AiFailureMessages.template(R.string.ai_err_server_error_in_stream, AiFailureMessages.lit(chunk.error))),
                                 )
                                 activeSource?.cancel()
                                 return
@@ -621,7 +622,7 @@ class RemoteAiProvider(
                                         when {
                                             code > 0 -> RemoteAiErrorMessages.serverMessage(code, detail)
                                             t is Exception -> RemoteAiErrorMessages.describeNetworkFailure(t)
-                                            else -> t?.message ?: "连接失败"
+                                            else -> t?.message?.let { AiFailureMessages.raw(it) } ?: AiFailureMessages.str(R.string.ai_err_connect_failed)
                                         },
                                     cause = t,
                                 )
@@ -744,14 +745,6 @@ class RemoteAiProvider(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val TAG = "RemoteAiProvider"
         private const val DONE_MARKER = "[DONE]"
-
-        /**
-         * 一条响应里正文、推理、工具提议三者全空时的统一文案。
-         *
-         * 这种情况必须走失败而不是成功：空正文的成功结果在上层看起来和「模型回了空话」
-         * 一样，界面既没有回答也没有报错。
-         */
-        private const val EMPTY_RESPONSE_MESSAGE = "服务返回了空内容"
 
         /**
          * `max_tokens` 的下限。

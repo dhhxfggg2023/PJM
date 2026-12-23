@@ -39,18 +39,20 @@ class ApprovalCardLongParamTest {
 
     @Test
     fun longUrlStillShowsTargetOnApprovalCard() {
-        ApplicationProvider.getApplicationContext<Application>()
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
         val longUrl = "https://example.com/very/long/path?token=" + "a".repeat(300) + "&tail=end"
         val call = AiToolCall(id = "c1", name = "read_web_page", arguments = "{\"url\":\"$longUrl\"}")
-        val text = coord.describe(searchTool, call)
+        // describe 返回可延迟本地化的 UiText；在中文环境解析后断言目标与截断提示仍可见
+        val text = coord.describe(searchTool, call).asString(ctx)
         assertTrue("长 URL 必须仍可见主机与首段，实际：$text", text.contains("https://example.com"))
         assertTrue("应标明参数被截断/总长度，实际：$text", text.contains("…") || text.contains("共"))
     }
 
     @Test
     fun shortUrlStillShowsInFull() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
         val call = AiToolCall(id = "c2", name = "read_web_page", arguments = "{\"url\":\"https://example.com/a\"}")
-        val text = coord.describe(searchTool, call)
+        val text = coord.describe(searchTool, call).asString(ctx)
         assertTrue("短 URL 原样可见，实际：$text", text.contains("https://example.com/a"))
         assertFalse("不应给短参数加省略号", text.contains("…"))
     }

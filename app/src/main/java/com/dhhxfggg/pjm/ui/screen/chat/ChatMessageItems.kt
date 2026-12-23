@@ -45,6 +45,7 @@ import coil3.compose.AsyncImage
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
+import com.dhhxfggg.pjm.domain.ai.StoredAnswerText
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.MarkdownContent
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -262,14 +263,13 @@ internal fun MessageBubble(
 
         else ->
             Column(modifier = Modifier.fillMaxWidth()) {
-                // 自动解析正文中的 <think>...</think> 标签（如 DeepSeek-R1 / Ollama R1）
+                // 落库正文保持规范串，仅渲染时替换占位/截断标记并解析思考标签；资源串进 remember 键，切换语言重算
+                val noAnswerLabel = stringResource(R.string.chat_stored_answer_no_answer)
+                val truncatedLabel = stringResource(R.string.chat_stored_answer_truncated_mark)
                 val parsed =
-                    remember(message.content, message.reasoning) {
-                        if (!message.reasoning.isNullOrBlank()) {
-                            ParsedContent(message.reasoning, message.content)
-                        } else {
-                            parseThinkTags(message.content)
-                        }
+                    remember(message.content, message.reasoning, noAnswerLabel, truncatedLabel) {
+                        val shown = StoredAnswerText.localized(message.content, noAnswerLabel, truncatedLabel)
+                        if (!message.reasoning.isNullOrBlank()) ParsedContent(message.reasoning, shown) else parseThinkTags(shown)
                     }
 
                 parsed.reasoning?.takeIf { it.isNotBlank() && !hideReasoning }?.let { reasoning ->
