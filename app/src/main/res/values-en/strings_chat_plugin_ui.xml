@@ -44,4 +44,8 @@
     <string name="plugin_ui_plugin_entry_bad_factory">The entry factory did not return a PjmPlugin instance</string>
     <string name="plugin_ui_plugin_entry_threw">The plugin entry threw an exception: %1$s</string>
     <string name="plugin_ui_plugin_load_failed">Failed to load the plugin: %1$s</string>
+    <!-- Plugin call timeout / circuit open / busy rejection -->
+    <string name="plugin_ui_call_timeout">The plugin did not respond in time. Please try again.</string>
+    <string name="plugin_ui_call_circuit_open">The plugin timed out repeatedly and was paused. Disable and re-enable it in the plugin list, or reopen this page.</string>
+    <string name="plugin_ui_call_busy">The plugin is still busy with another request. Please try again shortly.</string>
 </resources>

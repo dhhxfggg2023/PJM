@@ -12,6 +12,7 @@ import com.dhhxfggg.pjm.domain.ai.AiResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -37,9 +38,13 @@ class PjmPluginProvider(
     val displayName: String,
     private val instance: PjmPlugin,
     private val host: PjmPluginHost,
+    private val callTimeoutOverrides: Map<String, Long> = emptyMap(),
     private val profileLookup: suspend () -> AiProviderProfile?,
 ) : AiProvider {
     override val id: String = AiProviderRegistry.PLUGIN_PROVIDER_PREFIX + pluginId
+
+    /** 本插件实例专属的有界调用执行器：坏插件死循环不会耗尽宿主 Dispatchers.IO */
+    private val callRunner = PluginCallRunner(name = pluginId)
 
     /** 解析当前生效的插件档案（只认属于本插件的档案） */
     private suspend fun activeProfile(): AiProviderProfile? = profileLookup()?.takeIf { it.pluginId == pluginId }
@@ -57,6 +62,8 @@ class PjmPluginProvider(
                     PjmPluginWireCodec.decodeAuthStatus(callPlugin(PjmPluginProtocol.PLUGIN_AUTH_STATUS, "{}"))
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
+                } catch (e: PluginCallRejectionException) {
+                    return@withContext AiCapabilities(reason = rejectionText(e))
                 } catch (e: Exception) {
                     return@withContext AiCapabilities(
                         reason = AiFailureMessages.template(R.string.ai_err_plugin_status_read_failed, AiFailureMessages.lit(e.message ?: e.javaClass.simpleName)),
@@ -86,7 +93,7 @@ class PjmPluginProvider(
                 // 已落库的提问与工具回执残留。必须原样抛出。
                 throw e
             } catch (e: Exception) {
-                AiResult.Failed(AiFailureMessages.raw(e.message ?: e.javaClass.simpleName))
+                AiResult.Failed(exceptionText(e))
             }
         }
 
@@ -128,7 +135,7 @@ class PjmPluginProvider(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                AiResult.Failed(AiFailureMessages.raw(e.message ?: e.javaClass.simpleName))
+                AiResult.Failed(exceptionText(e))
             } finally {
                 // 先撤掉自己的转发再结束流：结束瞬间迟到的回调不会漏进这一轮，
                 // 也不会动到其它并发调用的接收者。
@@ -140,7 +147,13 @@ class PjmPluginProvider(
     /** 取一次登录状态（给设置页用） */
     suspend fun authStatus(): PjmPluginWireCodec.AuthStatus =
         withContext(Dispatchers.IO) {
-            PjmPluginWireCodec.decodeAuthStatus(callPlugin(PjmPluginProtocol.PLUGIN_AUTH_STATUS, "{}"))
+            try {
+                PjmPluginWireCodec.decodeAuthStatus(callPlugin(PjmPluginProtocol.PLUGIN_AUTH_STATUS, "{}"))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PjmPluginWireCodec.AuthStatus(false, null, exceptionText(e))
+            }
         }
 
     /** 申请设备码（给设置页展示与轮询） */
@@ -273,19 +286,31 @@ class PjmPluginProvider(
             ok to detail?.let(AiFailureMessages::raw)
         }
 
-    private fun callPlugin(
+    private suspend fun callPlugin(
         method: String,
         argsJson: String,
     ): String {
-        val result = instance.call(method, argsJson)
+        val timeoutMs = callTimeoutOverrides[method] ?: defaultTimeoutFor(method)
+        val result = callRunner.call(method, timeoutMs) { instance.call(method, argsJson) }
         return result.ifBlank { throw PluginEmptyResultException() }
     }
 
     private fun throwableText(e: Exception): UiText =
         if (e is PluginEmptyResultException) {
             AiFailureMessages.str(R.string.plugin_ui_empty_result)
+        } else if (e is PluginCallRejectionException) {
+            rejectionText(e)
         } else {
             AiFailureMessages.raw(e.message ?: e.javaClass.simpleName)
+        }
+
+    private fun exceptionText(e: Exception): UiText = if (e is PluginCallRejectionException) rejectionText(e) else AiFailureMessages.raw(e.message ?: e.javaClass.simpleName)
+
+    private fun rejectionText(e: PluginCallRejectionException): UiText =
+        when (e) {
+            is PluginCallTimeoutException -> AiFailureMessages.str(R.string.plugin_ui_call_timeout)
+            is PluginCircuitOpenException -> AiFailureMessages.str(R.string.plugin_ui_call_circuit_open)
+            is PluginBusyException -> AiFailureMessages.str(R.string.plugin_ui_call_busy)
         }
 
     private fun fillArguments(
@@ -309,11 +334,21 @@ class PjmPluginProvider(
     }
 
     fun closeQuietly() {
-        runCatching { instance.close() }.onFailure { PjmLogger.w(TAG, "插件关闭失败：${it.message}") }
+        callRunner.close()
+        runCatching {
+            runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
+                    runCatching { instance.close() }
+                }
+            }
+        }.onFailure { PjmLogger.w(TAG, "插件关闭失败：${it.message}") }
     }
 
     private companion object {
         const val TAG = "PjmPluginProvider"
+        const val CLOSE_TIMEOUT_MS = 3_000L
+
+        fun defaultTimeoutFor(method: String): Long = if (method == PjmPluginProtocol.PLUGIN_CHAT) 180_000L else 45_000L
     }
 }
 
