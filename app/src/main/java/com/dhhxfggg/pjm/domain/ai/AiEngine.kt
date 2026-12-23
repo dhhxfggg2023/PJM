@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import androidx.compose.runtime.Immutable
 import com.dhhxfggg.pjm.domain.util.UiText
 
 /**
@@ -195,6 +196,7 @@ data class AiRequest(
  *   所以 0 一律按「没有可展示的缓存信息」处理，不显示。
  *   它是**省钱的关键指标**：命中部分通常按 1/10 even 更低计价。
  */
+@Immutable
 data class AiTokenUsage(
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,

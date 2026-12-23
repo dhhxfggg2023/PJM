@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +57,12 @@ import kotlinx.coroutines.withContext
  * @property cabinetEntity 非 null = 这个附件是库里的文件，只记引用
  * @property bytes 已读好的字节（库里选出来后又复制到本地的情况用不到，先留着口子）
  * @property uri 还没读的字节
+ *
+ * ### 为什么标 @Immutable（O11）
+ * `bytes` 只在构造时写入、发送时只读，绝不原地修改（相册入口也只放 uri 不放 bytes）。
+ * 标 `@Immutable` 让输入栏每敲一个字时未变的缩略图行都能跳过重组。
  */
+@Immutable
 internal data class PendingAttachment(
     val key: Long,
     val name: String,

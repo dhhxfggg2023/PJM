@@ -43,8 +43,6 @@ internal fun dragScrollDelta(
 }
 
 /**
- * 文件库的无状态动作与命中测试：不含任何 Compose 状态，只处理文件与坐标。
- *
  * 哪些类型交给应用内查看器（其余走系统应用）。
  *
  * 压缩包也算「可查看」：进去能列目录、图片与文本可直接预览。
@@ -62,6 +60,28 @@ internal fun isViewerSupported(entity: FileEntity): Boolean =
         FileUtils.isPdfFile(entity.name) ||
         FileUtils.isApkFile(entity.name) ||
         isBrowsableArchive(entity.name)
+
+/**
+ * 文件条目点击动作（O11 从 `FileViewerScreen` 抽出）。
+ *
+ * 把「读最新批量模式 / 进详情 / 打开外部应用」集中到一个闭包里只创建一次，
+ * 避免 LazyGrid / LazyColumn 每个可见格子在每次重组时各建一个新 lambda。
+ */
+internal fun fileItemClickAction(
+    isBatchMode: () -> Boolean,
+    onToggleSelection: (FileEntity) -> Unit,
+    onShowDetails: (FileEntity) -> Unit,
+    onOpenMedia: (String) -> Unit,
+    onOpenExternal: (FileEntity) -> Unit,
+): (FileEntity) -> Unit =
+    { entity ->
+        when {
+            isBatchMode() -> onToggleSelection(entity)
+            entity.extension == "pjm" -> onShowDetails(entity)
+            isViewerSupported(entity) -> onOpenMedia(entity.relativePath)
+            else -> onOpenExternal(entity)
+        }
+    }
 
 /**
  * 是否是可应用内浏览的压缩包（zip / 7z / rar）。

@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -206,7 +207,7 @@ internal fun AiProvidersScreen(
  * 让用户在列表上就看出哪份配好了、哪份还差东西，不用逐个点进去检查。
  */
 @Composable
-private fun ProviderListPage(
+internal fun ProviderListPage(
     profiles: List<AiProviderProfile>,
     activeId: String?,
     hasKeyOf: Map<String, Boolean>,
@@ -237,12 +238,25 @@ private fun ProviderListPage(
             verticalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
         ) {
             items(profiles, key = { it.id }) { profile ->
+                // 回调参数按 profile.id `remember`（O11）。
+                //
+                // 直接写 `onClick = { onOpen(profile) }` 时，每次组合都会新建一个 lambda
+                // 实例，而 lambda 的相等性判的是**实例**而非捕获值 —— ProviderCard 因此
+                // 永远判成「参数变了」，列表里每一行都会跟着任何一次重组重画。
+                // 现在捕获的是稳定字符串 id，同一份档案的回调在整个列表生命周期里
+                // 只有一份，行可以真正跳过重组。
+                // rememberUpdatedState 保证回调实例不变的同时，读到的仍是最新 profile / lambda（O11）
+                val latestProfile by rememberUpdatedState(profile)
+                val latestOnOpen by rememberUpdatedState(onOpen)
+                val latestOnSetActive by rememberUpdatedState(onSetActive)
+                val onClick = remember { { latestOnOpen(latestProfile) } }
+                val onSetActive = remember { { latestOnSetActive(latestProfile) } }
                 ProviderCard(
                     profile = profile,
                     isActive = profile.id == activeId,
                     hasKey = hasKeyOf[profile.id] == true,
-                    onClick = { onOpen(profile) },
-                    onSetActive = { onSetActive(profile) },
+                    onClick = onClick,
+                    onSetActive = onSetActive,
                 )
             }
             item(key = "add") {

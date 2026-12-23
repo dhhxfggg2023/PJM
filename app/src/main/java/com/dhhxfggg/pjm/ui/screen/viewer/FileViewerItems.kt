@@ -51,8 +51,8 @@ internal fun FileViewerGridCell(
     isSelected: Boolean,
     isBatchMode: Boolean,
     gridSpanCount: Int,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onClick: (FileEntity) -> Unit,
+    onLongClick: (FileEntity) -> Unit,
 ) {
     if (isBatchMode) {
         SelectableFileCard(
@@ -60,7 +60,7 @@ internal fun FileViewerGridCell(
             isSelected = isSelected,
             imageOnly = true,
             gridSpanCount = gridSpanCount,
-            onClick = onClick,
+            onClick = { onClick(entity) },
             modifier = Modifier.aspectRatio(1f),
         )
     } else {
@@ -68,11 +68,11 @@ internal fun FileViewerGridCell(
             fileEntity = entity,
             imageOnly = true,
             gridSpanCount = gridSpanCount,
-            onClick = onClick,
+            onClick = { onClick(entity) },
             isSelected = false,
             modifier = Modifier.aspectRatio(1f),
             // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
-            onLongClick = onLongClick,
+            onLongClick = { onLongClick(entity) },
         )
     }
 }
@@ -87,13 +87,13 @@ internal fun FileViewerGridCell(
 internal fun FileViewerListCell(
     entity: FileEntity,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onClick: (FileEntity) -> Unit,
+    onLongClick: (FileEntity) -> Unit,
 ) {
     FileCard(
         fileEntity = entity,
         isSelected = isSelected,
-        onLongClick = onLongClick,
-        onClick = onClick,
+        onLongClick = { onLongClick(entity) },
+        onClick = { onClick(entity) },
     )
 }

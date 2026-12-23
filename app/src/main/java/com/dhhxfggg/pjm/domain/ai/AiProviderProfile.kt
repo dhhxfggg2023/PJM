@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.ai
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -31,7 +32,15 @@ import kotlinx.serialization.json.buildJsonObject
  *   绝不猜一个数字：猜小了会让用户在还很宽裕时就开新会话，猜大了则相反。
  * @property supportsVision 服务端声明这个模型能读图；null = 没声明。
  *   只影响「允不允许发图」，不影响文字对话。
+ *
+ * ### 为什么标 @Immutable（O11）
+ * 这个类直接出现在模型列表的 Composable 参数里。`supportedEfforts: List<…>`
+ * 在编译器眼里不稳定（`List` 是接口，无法证明元素不可变），
+ * 于是整份档案被判成 `Unstable`，模型列表每帧都要重组一遍。
+ * 这里所有字段都是 `val`、且 `List` 只由本模块构造后不再修改 ——
+ * 标注 @Immutable 是**如实声明**，不是关闭检查。
  */
+@Immutable
 data class AiModelEntry(
     val id: String,
     val displayName: String? = null,
@@ -135,7 +144,14 @@ internal fun isEmbeddingModelId(id: String): Boolean {
  * @property models 该服务下已知的模型（**自动识别**得来，见 [AiModelCatalog]）
  * @property currentModelId 当前使用的模型 id
  * @property enabled 是否启用（停用的档案不参与挑选）
+ *
+ * ### 为什么标 @Immutable（O11）
+ * 与 [AiModelEntry] 同一个理由：`models: List<AiModelEntry>` 让整份档案被判成
+ * `Unstable`，而它正是模型服务列表每一行的参数。归档之后列表行在
+ * 「只是别的档案变了」时能整行跳过重组。字段全是 `val`，`models` 只在
+ * `copy()` 时整体替换，不存在原地修改。
  */
+@Immutable
 data class AiProviderProfile(
     val id: String,
     val name: String,

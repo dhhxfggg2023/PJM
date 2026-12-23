@@ -277,6 +277,31 @@ internal fun FileViewerScreen(
             }
         }
 
+    // O11：列表格子的回调在组合作用域只创建一次，内部通过 State 引用读最新状态。
+    // 原来每个格子内联 `onClick = { if (uiState.isBatchMode) ... }` 每次都产生新 lambda 实例，
+    // 任何一次重组（比如点选一个文件）都会让屏幕里所有格子跟着重画。
+    val onFileItemClick =
+        remember(scope, context, onNavigateToMediaDetail, fileViewModel) {
+            fileItemClickAction(
+                isBatchMode = { uiState.isBatchMode },
+                onToggleSelection = toggleSelection,
+                onShowDetails = { fileForDetails = it },
+                onOpenMedia = onNavigateToMediaDetail,
+                onOpenExternal = { entity -> scope.launch { openFile(context, entity) } },
+            )
+        }
+    val onFileItemLongClick =
+        remember(fileViewModel) {
+            { entity: FileEntity ->
+                if (!uiState.isBatchMode) {
+                    fileViewModel.setBatchMode(true)
+                    if (entity.relativePath !in selected) {
+                        selected = selected + entity.relativePath
+                    }
+                }
+            }
+        }
+
     val categoryDisplayName =
         when (category) {
             CabinetManager.CAT_PJM -> stringResource(R.string.cat_pjm_display)
@@ -527,26 +552,8 @@ internal fun FileViewerScreen(
                                         isSelected = item.entity.relativePath in selected,
                                         isBatchMode = uiState.isBatchMode,
                                         gridSpanCount = settings.gridSpanCount,
-                                        onClick = {
-                                            if (uiState.isBatchMode) {
-                                                toggleSelection(item.entity)
-                                            } else if (item.entity.extension == "pjm") {
-                                                fileForDetails = item.entity
-                                            } else if (isViewerSupported(item.entity)) {
-                                                onNavigateToMediaDetail(item.entity.relativePath)
-                                            } else {
-                                                scope.launch { openFile(context, item.entity) }
-                                            }
-                                        },
-                                        // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
-                                        onLongClick = {
-                                            if (!uiState.isBatchMode) {
-                                                fileViewModel.setBatchMode(true)
-                                                if (item.entity.relativePath !in selected) {
-                                                    selected = selected + item.entity.relativePath
-                                                }
-                                            }
-                                        },
+                                        onClick = onFileItemClick,
+                                        onLongClick = onFileItemLongClick,
                                     )
                             }
                         }
@@ -667,26 +674,8 @@ internal fun FileViewerScreen(
                                     FileViewerListCell(
                                         entity = item.entity,
                                         isSelected = item.entity.relativePath in selected,
-                                        // 长按 = 选中并进入多选；重命名移到多选工具条上的按钮
-                                        onLongClick = {
-                                            if (!uiState.isBatchMode) {
-                                                fileViewModel.setBatchMode(true)
-                                                if (item.entity.relativePath !in selected) {
-                                                    selected = selected + item.entity.relativePath
-                                                }
-                                            }
-                                        },
-                                        onClick = {
-                                            if (uiState.isBatchMode) {
-                                                toggleSelection(item.entity)
-                                            } else if (item.entity.extension == "pjm") {
-                                                fileForDetails = item.entity
-                                            } else if (isViewerSupported(item.entity)) {
-                                                onNavigateToMediaDetail(item.entity.relativePath)
-                                            } else {
-                                                scope.launch { openFile(context, item.entity) }
-                                            }
-                                        },
+                                        onLongClick = onFileItemLongClick,
+                                        onClick = onFileItemClick,
                                     )
                             }
                         }

@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +41,7 @@ import com.dhhxfggg.pjm.ui.viewmodel.ChatViewModel
  * 一轮里若用了工具或产生了思考过程，这些内容收成 [RoundProcess] 一行摘要，
  * 放在回答气泡上方；点开才看每一步。回答正文本身始终正常显示。
  */
+@Immutable
 internal sealed interface ChatDisplayItem {
     /** LazyColumn 的稳定 key */
     val key: String
@@ -59,6 +61,7 @@ internal sealed interface ChatDisplayItem {
 
     /** 一轮里的过程：工具回执 + 思考过程，折叠成一行 */
     data class RoundProcess(
+        // groupToolRuns 每次用 `tools.toList()` 生成全新只读列表，之后不再原地修改
         val tools: List<ChatMessageEntity>,
         val reasoning: String?,
         /** 用于稳定 key 与 rememberSaveable：这一轮回答的 id（可能暂无回答） */

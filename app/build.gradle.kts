@@ -136,6 +136,19 @@ android {
         aidl = true
     }
 
+    // Compose 编译器指标（O11）：只在显式传 `-PcomposeMetrics=true` 时打开。
+    // 报告落在 `build/compose-metrics/`（模块）与 `build/compose-reports/`（可组合性桶），
+    // 用来定位「哪些高频 Composable 因为参数不稳定而每帧重组」。
+    // 平时关着：每次构建多写几十个文件，CI 上用不到。
+    if (providers.gradleProperty("composeMetrics").orNull == "true") {
+        composeCompiler {
+            // 模块级指标：每个 Composable 是否 restartable/skippable、参数是否稳定
+            metricsDestination.set(layout.buildDirectory.dir("compose-metrics"))
+            // 报告：按「restartable/skippable」分组的可读清单，排查时先看这份
+            reportsDestination.set(layout.buildDirectory.dir("compose-reports"))
+        }
+    }
+
     lint {
         // 门禁：lint 报 error 就中断构建。之前这里两项都是 false，
         // 于是「导出的组件没有权限保护」这类 error 一路跟着包发出去，只能靠人肉审。

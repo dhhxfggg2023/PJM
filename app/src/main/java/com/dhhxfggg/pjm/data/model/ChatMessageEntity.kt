@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -57,6 +58,7 @@ import androidx.room.PrimaryKey
     ],
     indices = [Index("sessionId"), Index("createdAt")],
 )
+@Immutable
 data class ChatMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sessionId: String,

@@ -6,10 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -199,6 +196,19 @@ fun ChatScreen(
     val unsupportedMsg = stringResource(R.string.chat_attachment_unsupported)
     // 气泡里的音频播放器：整页一个，滚动不丢状态（见 ChatAudioController）
     val audio = remember(scope) { ChatAudioController(context.applicationContext, scope) }
+    // 列表项回调提升到 LazyColumn 外只创建一次（O11）：
+    // 放在 items{} 里直接写 `viewModel::imageOf` 或 `{ viewerItem = it }` 会每轮重组新建 lambda 实例，
+    // 导致所有可见气泡都无法跳过重组。`remember(viewModel)` 只随 ViewModel 实例（页面生命周期）失效。
+    val onLoadChatImage = remember(viewModel) { viewModel::imageOf }
+    val onRegenerateMessage = remember(viewModel) { viewModel::regenerate }
+    val onRememberText =
+        remember(viewModel) {
+            { text: String ->
+                viewModel.offerRemember(text)
+                Unit
+            }
+        }
+    val onOpenAttachmentPreview = remember { { item: AttachmentUi -> viewerItem = item } }
     DisposableEffect(audio) { onDispose { audio.release() } }
 
     // 相册只给图片：图片是模型**真的能看**的东西。
@@ -384,102 +394,25 @@ fun ChatScreen(
                 // 原来这里铺「示例问题 + 引导文案」，用户明确说过不要教他怎么问。
                 else ->
                     Box(modifier = Modifier.fillMaxSize()) {
-                        val copyCode = rememberCopyAction()
-                        // 连续的同名工具回执合成一组显示。
-                        //
-                        // ### 为什么必须合
-                        // 模型排查问题时会把同一个工具连着调很多次
-                        // （换个 keyword、换个行数再查一遍）。实测一次排查
-                        // 连出 10 行一模一样的「工具 read_app_log 的结果」——
-                        // 每行都只是一个可展开的壳，整屏被这些壳占满，
-                        // 真正的答案被顶到屏幕外。
-                        //
-                        // 合成一组后：一行「工具 read_app_log ×10」，点开是 10 段原始输出。
-                        // 信息一条没少，但视觉上只占一行。
-                        val displayItems = remember(state.messages) { groupToolRuns(state.messages) }
-                        // 只有**最后一条回答**能重新生成：服务层把「重新生成」实现成
-                        // 「删掉这条及其之后、再插新答案」，对中间某条点它会把后面
-                        // 十几轮对话整段删掉。服务层还有一道硬闸门，这里是第一道。
-                        val lastAssistantId =
-                            remember(state.messages) {
-                                state.messages.lastOrNull { it.role == ChatViewModel.ROLE_ASSISTANT }?.id
-                            }
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = PjmSpacing.ScreenGutter),
-                            // 底部留白随「回到底部」按钮出现与否变化：
-                            // 那个按钮是浮在列表上的圆形浮层，消息气泡是整行宽的 ——
-                            // 不留白时它正好压在最后一条回答的右边缘文字上。
-                            contentPadding =
-                                PaddingValues(
-                                    top = 12.dp,
-                                    bottom = if (!atBottom && !imeVisible) 64.dp else 12.dp,
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(PjmSpacing.Compact),
-                        ) {
-                            items(
-                                items = displayItems,
-                                key = { it.key },
-                                // contentType 让 Compose 知道哪些项可以复用：
-                                // 结构不同的项不能复用（否则会把用户气泡的约束套到模型消息上）。
-                                contentType = { it.contentType },
-                            ) { item ->
-                                when (item) {
-                                    is ChatDisplayItem.Single ->
-                                        MessageBubble(
-                                            message = item.message,
-                                            iconPack = iconPack,
-                                            hideReasoning = item.hideReasoning,
-                                            onRegenerate = if (item.message.id == lastAssistantId) viewModel::regenerate else null,
-                                            // 记忆关着时传 null：按钮根本不该出现
-                                            onRemember = if (state.memoryEnabled) ({ text -> viewModel.offerRemember(text) }) else null,
-                                            onCopyCode = copyCode,
-                                            onLoadImage = viewModel::imageOf,
-                                            attachments = state.attachments[item.message.id].orEmpty(),
-                                            audio = audio,
-                                            onOpenAttachment = { viewerItem = it },
-                                        )
-
-                                    is ChatDisplayItem.RoundProcess ->
-                                        RoundProcessBlock(
-                                            item = item,
-                                            iconPack = iconPack,
-                                        )
-                                }
-                            }
-                            if (streaming.isNotEmpty()) {
-                                item(key = "streaming", contentType = "streaming") {
-                                    StreamingBubble(text = streaming, iconPack = iconPack, onCopyCode = copyCode)
-                                }
-                            }
-                            if (state.isBusy && streaming.isEmpty()) {
-                                item(key = "thinking", contentType = "thinking") { ThinkingBubble() }
-                            }
-                            state.error?.let { error ->
-                                item(key = "error", contentType = "error") {
-                                    ErrorRow(error = error.asString(), iconPack = iconPack)
-                                }
-                            }
-                            // 补充说明：不是错误，不画红色错误卡 ——
-                            // 「只想到一半」「工具轮次用尽」都不是失败，用中性提示行区分。
-                            state.endNote?.let { note ->
-                                item(key = "end_note", contentType = "end_note") {
-                                    EndNoteRow(note = stringResource(note.titleRes))
-                                }
-                            }
-                            // 待批准的提议卡：闸门裁决成「要问一次」时出现在这里。
-                            // 工具执行在等用户的决定，所以这张卡必须显眼。
-                            pendingApproval?.takeIf { request -> request.sessionId == state.sessionId }?.let { request ->
-                                item(key = "approval", contentType = "approval") {
-                                    ApprovalCard(
-                                        request = request,
-                                        onApprove = { viewModel.respondToApproval(true) },
-                                        onApproveForSession = { viewModel.respondToApproval(true, rememberForSession = true) },
-                                        onReject = { viewModel.respondToApproval(false) },
-                                    )
-                                }
-                            }
-                        }
+                        val onOpenPreview = remember { { item: AttachmentUi -> viewerItem = item } }
+                        ChatMessageList(
+                            messages = state.messages,
+                            attachments = state.attachments,
+                            memoryEnabled = state.memoryEnabled,
+                            isBusy = state.isBusy,
+                            error = state.error,
+                            endNote = state.endNote,
+                            sessionId = state.sessionId,
+                            streaming = streaming,
+                            pendingApproval = pendingApproval,
+                            iconPack = iconPack,
+                            audio = audio,
+                            listState = listState,
+                            atBottom = atBottom,
+                            imeVisible = imeVisible,
+                            viewModel = viewModel,
+                            onOpenAttachment = onOpenPreview,
+                        )
 
                         // 「回到底部」：用户往上翻了才出现。
                         //
@@ -558,10 +491,12 @@ fun ChatScreen(
             }
 
             // 待发送附件排在输入卡上方：先看到「要发什么」，再看到输入框
+            // 移除回调同样只建一次（O11）：捕获的是 MutableState 的委托，读写 `pending` 始终最新。
+            val onRemovePending = remember { { item: PendingAttachment -> pending = pending.filterNot { it.key == item.key } } }
             PendingAttachmentStrip(
                 items = pending,
                 iconPack = iconPack,
-                onRemove = { item -> pending = pending.filterNot { it.key == item.key } },
+                onRemove = onRemovePending,
                 modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter),
             )
 

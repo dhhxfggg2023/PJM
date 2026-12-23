@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.composables.icons.lucide.*
 
@@ -10,7 +11,11 @@ import com.composables.icons.lucide.*
  * 统一采用 Lucide（ISC 许可）：描边风格一致（24 网格 / 2px / 圆头），
  * 与 Material Icons 的粗笔画混用会让同一张卡片上出现两种线条。
  * 该库已是项目依赖，换库只需要改本文件的一个实现。
+ *
+ * `@Immutable`：全 App 唯一实现是无状态单例 [LucideIconPack]，实例终生不变；
+ * 标在接口上让上百个接收 `iconPack: IconPack` 的组件直接拿到 `===` 快路径。
  */
+@Immutable
 interface IconPack {
     val home: ImageVector
     val discovery: ImageVector
@@ -130,6 +135,7 @@ interface IconPack {
  * 同一语义只保留一个图标。分类图标取「语义」而非「容器」：
  * B站视频用场记板（内容创作），本地视频用胶片，两者一眼可区分。
  */
+@Immutable
 object LucideIconPack : IconPack {
     // ---- 主导航 ----
     override val home = Lucide.House
