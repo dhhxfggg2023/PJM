@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Provider display names -->
+    <string name="ai_search_provider_deepseek">DeepSeek 官方搜索</string>
+    <string name="ai_search_provider_tavily">Tavily</string>
+    <string name="ai_search_provider_brave">Brave Search</string>
+    <string name="ai_search_provider_bocha">博查 AI 搜索</string>
+    <string name="ai_search_provider_firecrawl">Firecrawl</string>
+    <string name="ai_search_provider_exa">Exa</string>
+    <string name="ai_search_provider_serper">Serper</string>
+    <string name="ai_search_provider_searxng">SearXNG</string>
+    <string name="ai_search_provider_custom">自定义搜索</string>
+
+    <!-- Provider capability descriptions -->
+    <string name="ai_search_provider_desc_deepseek">搜索 + 网页正文提取。可复用官方 DeepSeek 对话服务的 Key，也可单独填写搜索专用 Key。</string>
+    <string name="ai_search_provider_desc_tavily">搜索 + 网页正文提取。需填写 Tavily 自己的 Key，不能使用对话模型的 Key。</string>
+    <string name="ai_search_provider_desc_firecrawl">搜索 + 网页正文提取。需填写 Firecrawl 自己的 Key。</string>
+    <string name="ai_search_provider_desc_exa">搜索 + 网页正文提取。需填写 Exa 自己的 Key。</string>
+    <string name="ai_search_provider_desc_brave">仅搜索，网页正文由应用直接抓取。需填写 Brave Search 的订阅令牌。</string>
+    <string name="ai_search_provider_desc_bocha">仅搜索，网页正文由应用直接抓取。需填写博查自己的 Key。</string>
+    <string name="ai_search_provider_desc_serper">仅搜索，网页正文由应用直接抓取。需填写 Serper 自己的 Key。</string>
+    <string name="ai_search_provider_desc_searxng">仅搜索，网页正文由应用直接抓取。填写自建或公共实例地址；访问令牌可选。</string>
+    <string name="ai_search_provider_desc_custom">仅搜索，网页正文由应用直接抓取。对接任意返回 JSON 的搜索接口，自定义请求与字段路径。</string>
+
+    <!-- Enable switch status -->
+    <string name="ai_search_will_reuse_chat_key">未填专用 Key：仅当当前对话服务是官方 DeepSeek 且已配置 Key 时可用（将复用它的 Key）</string>
+    <string name="ai_search_ready_off">配置完整，打开开关后即可使用</string>
+    <string name="ai_search_need_endpoint">还差服务地址</string>
+    <string name="ai_search_invalid_endpoint">服务地址无效，需要是 http/https 链接</string>
+    <string name="ai_search_custom_incomplete">自定义搜索配置不完整</string>
+
+    <!-- Key entry -->
+    <string name="ai_search_key_title_deepseek">DeepSeek 搜索专用 Key（可选）</string>
+    <string name="ai_search_key_title_searxng">访问令牌（可选）</string>
+    <string name="ai_search_key_optional_set">已保存</string>
+    <string name="ai_search_key_optional_unset_deepseek">未填写，将复用当前对话服务的 Key</string>
+    <string name="ai_search_key_optional_unset_searxng">未填写，以无令牌方式访问</string>
+    <string name="ai_search_key_desc_deepseek">这是 DeepSeek 官方的搜索专用 Key，只用于搜索与网页提取。留空则复用当前官方 DeepSeek 对话服务的 Key；填错会提示无权限。</string>
+    <string name="ai_search_key_desc_searxng">访问令牌不是搜索平台的 Key：仅当你的 SearXNG 实例配置了鉴权时才需要填写，公开实例可留空。</string>
+    <string name="ai_search_key_desc_platform">这里填的是所选搜索平台自己的专用 Key，不是对话模型的 Key，也不是其他搜索平台的 Key。填错会一直提示无权限。</string>
+
+    <!-- Endpoint -->
+    <string name="ai_search_endpoint_title_searxng">SearXNG 实例地址</string>
+    <string name="ai_search_endpoint_title_custom">请求地址模板</string>
+    <string name="ai_search_endpoint_unset">未填写</string>
+    <string name="ai_search_endpoint_clear">清除地址</string>
+    <string name="ai_search_endpoint_invalid">请输入有效的 http/https 地址</string>
+    <string name="ai_search_endpoint_desc_searxng">填写自建或公共 SearXNG 实例的地址，例如 https://searx.example.com，可带路径前缀，末尾斜杠会自动去掉。</string>
+    <string name="ai_search_endpoint_hint_searxng">自建实例需在 settings.yml 的 search.formats 中启用 json；公共实例可能限流或关闭 JSON。</string>
+    <string name="ai_search_endpoint_desc_custom">填写完整请求地址，可用占位符 {{query}}（检索词）、{{count}}（结果数量）、{{apiKey}}（已填写的 Key）。GET 时占位符会做 URL 编码；POST 时地址同样代入，请求体在下方单独填写。</string>
+    <string name="ai_search_endpoint_placeholder_custom">https://api.example.com/search?q={{query}}&amp;limit={{count}}</string>
+
+    <!-- Custom search -->
+    <string name="ai_search_custom_title">自定义接口配置</string>
+    <string name="ai_search_custom_method">请求方法</string>
+    <string name="ai_search_custom_auth">鉴权方式</string>
+    <string name="ai_search_custom_auth_none">无需鉴权</string>
+    <string name="ai_search_custom_auth_bearer">Bearer 令牌</string>
+    <string name="ai_search_custom_auth_x_api_key">X-API-KEY</string>
+    <string name="ai_search_custom_auth_x_subscription_token">X-Subscription-Token</string>
+    <string name="ai_search_custom_body">请求体模板（仅 POST）</string>
+    <string name="ai_search_custom_results_path">结果数组路径</string>
+    <string name="ai_search_custom_title_path">标题字段路径</string>
+    <string name="ai_search_custom_url_path">链接字段路径</string>
+    <string name="ai_search_custom_snippet_path">摘要字段路径</string>
+    <string name="ai_search_custom_key_note">Key 在主页面「搜索服务 Key」里填写；选好鉴权方式后，仅在填写了 Key 时发送对应请求头。</string>
+    <string name="ai_search_custom_need_key">当前鉴权方式或模板使用了 {{apiKey}}，请先填写搜索服务 Key。</string>
+    <string name="ai_search_custom_fill_key">去填写 Key</string>
+    <string name="ai_search_custom_key_optional_unset">未填写（当前配置无需 Key）</string>
+    <string name="ai_search_custom_invalid_url">地址模板代入示例值后不是有效的 http/https 链接</string>
+    <string name="ai_search_custom_invalid_body">请求体模板代入示例值后不是合法 JSON，请检查引号、逗号与占位符位置</string>
+    <string name="ai_search_custom_invalid_results_path">结果数组路径不能为空，只能是点号分隔的字段名或下标</string>
+    <string name="ai_search_custom_invalid_title_path">标题字段路径不能为空，只能是点号分隔的字段名或下标</string>
+    <string name="ai_search_custom_invalid_url_path">链接字段路径不能为空，只能是点号分隔的字段名或下标</string>
+    <string name="ai_search_custom_invalid_snippet_path">摘要字段路径不能为空，只能是点号分隔的字段名或下标</string>
+    <string name="ai_search_custom_help_placeholders">可用占位符：{{query}} 检索词、{{count}} 结果数量、{{apiKey}} 已填写的 Key。GET 时值做 URL 编码；POST 时请求模板里的值做 JSON 字符串转义（不含外侧引号），模板里请自行保留引号，例如 &quot;{{query}}&quot;。每个占位符只替换一次，值里即使出现占位符文本也不会被再次代入。</string>
+    <string name="ai_search_custom_help_paths">响应字段用点号路径：对象按字段名、数组按下标，例如 results、data.web、data.0.items。结果数组路径必须指向数组；链接为空的条目会被丢弃。</string>
+    <string name="ai_search_custom_url_required">请求地址模板不能为空</string>
+    <string name="ai_search_capability_extract">搜索 + 网页正文提取：由服务方抓取网页正文。</string>
+    <string name="ai_search_capability_search_only">仅搜索：网页正文由应用直接抓取。</string>
+    <string name="ai_search_save">保存</string>
+</resources>

@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.ai.search
 
 import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -15,83 +16,23 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * 可用的联网搜索服务。
- *
- * ### 为什么只有两家
- * 搜索服务本身很多（SerpApi、博查、百度、Brave、Firecrawl、Exa、AnySearch…），
- * 但它们对我们的**用处不一样**：AI 要能「查完再读那篇网页」，
- * 就必须有一家同时提供「搜索」和「按 URL 取正文」两个能力。
- *
- * 只提供搜索的那几家，回答里只能带标题和摘要 —— 用户说「总结这个链接」时
- * 无能为力。所以先只接同时具备两种能力的两家，其余等真有需求再加 ——
- * 加一个没有正文提取的提供商，等于把一个做不全的能力摆到用户面前。
- *
- * @property id 稳定标识（落库用，不要改）
- * @property title 界面显示名
- * @property needsKey 是否需要 API Key
- * @property keyUrl 去哪申请 Key
- */
-enum class SearchProvider(
-    val id: String,
-    val title: String,
-    val needsKey: Boolean,
-    val keyUrl: String,
-) {
-    /**
-     * DeepSeek 官方搜索。
-     *
-     * 用**对话服务同一个 Key**，用户不需要再单独申请一份 ——
-     * 这是它相对其他服务的最大优势。
-     */
-    DEEPSEEK(
-        id = "deepseek",
-        title = "DeepSeek 官方搜索",
-        // 不再要求单独填 Key：同一个平台的搜索与对话共用一个 Key，
-        // 由 [SearchAccessResolver] 从当前对话档案里取（见它的注释）。
-        // 旧配置里单独填过的 Key 仍然有效，优先级更高。
-        needsKey = false,
-        keyUrl = "https://platform.deepseek.com/api_keys",
-    ),
-
-    /**
-     * Tavily：专为 AI 设计的搜索 API，搜索与正文提取都很稳。
-     *
-     * Key 与对话模型的 Key 是**两回事**（不同平台的账号），界面上要写清楚，
-     * 否则用户会把对话 Key 填进来，然后一直 401。
-     */
-    TAVILY(
-        id = "tavily",
-        title = "Tavily",
-        needsKey = true,
-        keyUrl = "https://app.tavily.com/home",
-    ),
-    ;
-
-    companion object {
-        /** 按 id 找；认不出时返回 null（老数据里可能有已下线服务） */
-        fun byId(id: String?): SearchProvider? = entries.firstOrNull { it.id == id }
-    }
-}
-
 private val Context.aiSearchDataStore by contextScopedDataStore(
     name = "ai_search",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
 /**
- * 联网搜索的配置：用哪家、Key 是什么、开没开。
+ * 联网搜索配置的持久化：用哪家、Key、地址、自定义协议、开没开。
  *
- * ### 为什么 Key 单独存
- * Tavily 完全是另一个平台，它的 Key 不属于任何模型服务档案。
- * DeepSeek 不需要这一份：搜索与对话共用同一个 Key，
- * 由 [SearchAccessResolver] 从当前对话档案里解析（旧配置里单独填过的仍然优先）。
+ * ### 为什么 Key 单独存、并加密
+ * 搜索平台与对话模型平台不一定相同，Key 不属于任何模型档案；旧版本单独填过的 DeepSeek Key
+ * 也仍然有效，优先级更高。Key 与对话 Key 一样走 AndroidKeyStore AES-GCM（见 [SearchCredentialCipher]），
+ * 整条只加密一个值（保持旧数据可读）。旧版明文没有 `v1:` 前缀：读出时原样使用，
+ * 下一次保存或 [load] 时自动升级成密文；密钥库不可用时不落明文。
  *
- * ### 加密
- * 与对话 Key 一样走 AndroidKeyStore AES-GCM（见 [SearchCredentialCipher]）。
- * 旧版本写下的**明文**没有 `v1:` 前缀：读出时原样使用，下一次保存或
- * [load] 时自动升级成密文。密钥库不可用时**不落明文**，与对话 Key / 解压密码的
- * 「不可用就停用」口径一致。
+ * ### 非敏感字段
+ * 地址、鉴权方式、请求方法、请求体模板与字段路径都是普通配置，按独立 key 明文存；
+ * 空值 / 默认值直接移除，读回时恢复默认（老 DataStore 没有这些 key，自然兼容）。
  */
 @Singleton
 class SearchSettingsStore
@@ -108,6 +49,17 @@ class SearchSettingsStore
                     enabled = prefs[KEY_ENABLED] ?: false,
                     providerId = prefs[KEY_PROVIDER_ID],
                     apiKey = decodeKey(prefs[KEY_API_KEY]),
+                    endpoint = prefs[KEY_ENDPOINT]?.takeIf { it.isNotBlank() },
+                    custom =
+                        CustomSearchConfig(
+                            auth = enumOr(prefs[KEY_CUSTOM_AUTH], CustomAuth.BEARER),
+                            method = enumOr(prefs[KEY_CUSTOM_METHOD], CustomMethod.POST),
+                            bodyTemplate = prefs[KEY_CUSTOM_BODY]?.takeIf { it.isNotBlank() } ?: CustomSearchConfig.DEFAULT_BODY_TEMPLATE,
+                            resultsPath = prefs[KEY_CUSTOM_RESULTS_PATH] ?: CustomSearchConfig.DEFAULT_RESULTS_PATH,
+                            titlePath = prefs[KEY_CUSTOM_TITLE_PATH] ?: CustomSearchConfig.DEFAULT_TITLE_PATH,
+                            urlPath = prefs[KEY_CUSTOM_URL_PATH] ?: CustomSearchConfig.DEFAULT_URL_PATH,
+                            snippetPath = prefs[KEY_CUSTOM_SNIPPET_PATH] ?: CustomSearchConfig.DEFAULT_SNIPPET_PATH,
+                        ),
                 )
             }
 
@@ -148,11 +100,9 @@ class SearchSettingsStore
         suspend fun save(next: SearchSettings) {
             dataStore.edit { prefs ->
                 prefs[KEY_ENABLED] = next.enabled
-                if (next.providerId.isNullOrBlank()) {
-                    prefs.remove(KEY_PROVIDER_ID)
-                } else {
-                    prefs[KEY_PROVIDER_ID] = next.providerId
-                }
+                prefs.putOrRemove(KEY_PROVIDER_ID, next.providerId?.takeIf { it.isNotBlank() })
+                prefs.putOrRemove(KEY_ENDPOINT, next.endpoint?.trim()?.takeIf { it.isNotEmpty() })
+                saveCustom(prefs, next.custom)
                 if (next.apiKey.isNullOrBlank()) {
                     prefs.remove(KEY_API_KEY)
                 } else {
@@ -168,39 +118,52 @@ class SearchSettingsStore
             }
         }
 
+        /** 自定义协议：只落非默认、非空的值 */
+        private fun saveCustom(
+            prefs: MutablePreferences,
+            custom: CustomSearchConfig,
+        ) {
+            prefs.putOrRemove(KEY_CUSTOM_AUTH, custom.auth.takeIf { it != CustomAuth.BEARER }?.name)
+            prefs.putOrRemove(KEY_CUSTOM_METHOD, custom.method.takeIf { it != CustomMethod.POST }?.name)
+            val body = custom.bodyTemplate.trim()
+            prefs.putOrRemove(
+                KEY_CUSTOM_BODY,
+                body.takeIf { it.isNotEmpty() && it != CustomSearchConfig.DEFAULT_BODY_TEMPLATE },
+            )
+            prefs.putOrRemove(KEY_CUSTOM_RESULTS_PATH, custom.resultsPath.trim().takeIf { it.isNotEmpty() && it != CustomSearchConfig.DEFAULT_RESULTS_PATH })
+            prefs.putOrRemove(KEY_CUSTOM_TITLE_PATH, custom.titlePath.trim().takeIf { it.isNotEmpty() && it != CustomSearchConfig.DEFAULT_TITLE_PATH })
+            prefs.putOrRemove(KEY_CUSTOM_URL_PATH, custom.urlPath.trim().takeIf { it.isNotEmpty() && it != CustomSearchConfig.DEFAULT_URL_PATH })
+            prefs.putOrRemove(KEY_CUSTOM_SNIPPET_PATH, custom.snippetPath.trim().takeIf { it.isNotEmpty() && it != CustomSearchConfig.DEFAULT_SNIPPET_PATH })
+        }
+
+        private fun MutablePreferences.putOrRemove(
+            key: androidx.datastore.preferences.core.Preferences.Key<String>,
+            value: String?,
+        ) {
+            if (value == null) {
+                remove(key)
+            } else {
+                this[key] = value
+            }
+        }
+
+        private inline fun <reified T : Enum<T>> enumOr(
+            stored: String?,
+            default: T,
+        ): T = enumValues<T>().firstOrNull { it.name == stored } ?: default
+
         companion object {
             private const val TAG = "SearchSettingsStore"
             private val KEY_ENABLED = booleanPreferencesKey("enabled")
             private val KEY_PROVIDER_ID = stringPreferencesKey("provider_id")
             private val KEY_API_KEY = stringPreferencesKey("api_key")
+            private val KEY_ENDPOINT = stringPreferencesKey("endpoint")
+            private val KEY_CUSTOM_AUTH = stringPreferencesKey("custom_auth")
+            private val KEY_CUSTOM_METHOD = stringPreferencesKey("custom_method")
+            private val KEY_CUSTOM_BODY = stringPreferencesKey("custom_body")
+            private val KEY_CUSTOM_RESULTS_PATH = stringPreferencesKey("custom_results_path")
+            private val KEY_CUSTOM_TITLE_PATH = stringPreferencesKey("custom_title_path")
+            private val KEY_CUSTOM_URL_PATH = stringPreferencesKey("custom_url_path")
+            private val KEY_CUSTOM_SNIPPET_PATH = stringPreferencesKey("custom_snippet_path")
         }
     }
-
-/**
- * 搜索配置快照。
- *
- * @property enabled 用户是否开了联网搜索
- * @property providerId 用哪家；null = 还没选
- * @property apiKey 该家的 Key（读取时已解密）；DeepSeek 可以为空（复用对话服务的 Key）
- */
-data class SearchSettings(
-    val enabled: Boolean = false,
-    val providerId: String? = null,
-    val apiKey: String? = null,
-) {
-    /** 当前选中的服务 */
-    val provider: SearchProvider? get() = SearchProvider.byId(providerId)
-
-    /**
-     * 能不能真的搜。
-     *
-     * 三个条件缺一不可：开了、选了服务、Key 有值。
-     * 单独一个 `enabled` 不能让工具出现在清单里 —— 那会让模型调用一个
-     * 必然失败的工具，用户看到的是「AI 说它搜了，但什么都没查到」。
-     */
-    val isUsable: Boolean
-        get() {
-            val p = provider ?: return false
-            return enabled && (!p.needsKey || !apiKey.isNullOrBlank())
-        }
-}

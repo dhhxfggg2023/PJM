@@ -486,7 +486,7 @@
     <string name="ai_mood_pick_empty">No usable model yet — configure a service under Model services first (enter the URL, model and key for a built-in provider, or just sign in for a plugin service).</string>
     <string name="ai_mood_privacy">Detection sends your recent user messages to the selected service; assistant replies are not sent. The result stays in memory only and expires after 45 minutes.</string>
     <string name="ai_search_group">Web search</string>
-    <string name="ai_search_desc">When on, the AI can search the web and read page text itself. DeepSeek search reuses the chat service key, so no separate key is needed; Tavily is a different platform and needs its own key.</string>
+    <string name="ai_search_desc">When on, the AI can search the web; services with page extraction can also read page text. DeepSeek official search can reuse the key of the current official DeepSeek chat service; other services need their own key or URL. For search-only services (Brave, Bocha, Serper, SearXNG, Custom), the app fetches page text directly.</string>
     <string name="ai_search_enable">Enable web search</string>
     <string name="ai_search_provider">Search service</string>
     <string name="ai_search_not_configured">Not configured</string>
@@ -498,7 +498,7 @@
     <string name="ai_search_get_key">Get a key</string>
     <string name="ai_search_ready">Ready</string>
     <string name="ai_search_use_chat_key">Uses the chat service key</string>
-    <string name="ai_search_deepseek_reuse">DeepSeek search uses the current chat service address and key; no separate key is needed. If the chat service is not a DeepSeek-compatible gateway or does not support /tools/search, use Tavily instead.</string>
+    <string name="ai_search_deepseek_reuse">DeepSeek official search uses the dedicated search key entered above when present; otherwise it reuses the address and key of the current official DeepSeek chat service, so no separate key is needed. If the chat service is not official DeepSeek or does not support /tools/search, choose another search service or enter a dedicated search key above.</string>
     <string name="ai_search_need_provider">Pick a search service first</string>
     <string name="ai_search_need_key">A key is still missing</string>
     <string name="ai_group_history">Conversation history</string>

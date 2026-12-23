@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### 联网搜索
+
+- **联网搜索支持更多服务商**：在 DeepSeek 官方搜索之外，新增 Tavily、Brave Search、博查 AI 搜索、Firecrawl、Exa、Serper、SearXNG（自建/公共实例，访问令牌可选）。其中 DeepSeek、Tavily、Firecrawl、Exa 支持由服务方提取网页正文，其余搜索结果由应用直接抓取网页正文。
+- **支持自定义搜索接口**：任意返回 JSON 的搜索服务都可以接入——可配置 GET/POST、请求地址模板与 POST 请求体模板（`{{query}}`、`{{count}}`、`{{apiKey}}` 占位符，单趟代入并自动做 URL/JSON 转义）、无需鉴权 / Bearer / X-API-KEY / X-Subscription-Token 四种鉴权方式，以及结果数组、标题、链接、摘要的点号字段路径；配置不完整或模板有误会在界面直接指出。
+- **换服务不串 Key**：切换搜索服务商时自动清空原服务商的 Key 与地址，避免把 A 家的密钥发给 B 家。
+
 ### 声音与均衡器
 
 - **均衡器重做为 10 段自研音效链**：频点 31 Hz–16 kHz、每段 ±12 dB，带实时频响曲线、

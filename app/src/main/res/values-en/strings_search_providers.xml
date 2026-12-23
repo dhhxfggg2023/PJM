@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Provider display names -->
+    <string name="ai_search_provider_deepseek">DeepSeek official search</string>
+    <string name="ai_search_provider_tavily">Tavily</string>
+    <string name="ai_search_provider_brave">Brave Search</string>
+    <string name="ai_search_provider_bocha">Bocha AI Search</string>
+    <string name="ai_search_provider_firecrawl">Firecrawl</string>
+    <string name="ai_search_provider_exa">Exa</string>
+    <string name="ai_search_provider_serper">Serper</string>
+    <string name="ai_search_provider_searxng">SearXNG</string>
+    <string name="ai_search_provider_custom">Custom search</string>
+
+    <!-- Provider capability descriptions -->
+    <string name="ai_search_provider_desc_deepseek">Search + page text extraction. Reuses the official DeepSeek chat service key, or enter a dedicated search key.</string>
+    <string name="ai_search_provider_desc_tavily">Search + page text extraction. Needs its own Tavily key; the chat model key will not work.</string>
+    <string name="ai_search_provider_desc_firecrawl">Search + page text extraction. Needs its own Firecrawl key.</string>
+    <string name="ai_search_provider_desc_exa">Search + page text extraction. Needs its own Exa key.</string>
+    <string name="ai_search_provider_desc_brave">Search only; the app fetches page text directly. Needs a Brave Search subscription token.</string>
+    <string name="ai_search_provider_desc_bocha">Search only; the app fetches page text directly. Needs its own Bocha key.</string>
+    <string name="ai_search_provider_desc_serper">Search only; the app fetches page text directly. Needs its own Serper key.</string>
+    <string name="ai_search_provider_desc_searxng">Search only; the app fetches page text directly. Enter a self-hosted or public instance URL; the access token is optional.</string>
+    <string name="ai_search_provider_desc_custom">Search only; the app fetches page text directly. Connect any JSON search API with your own request and field paths.</string>
+
+    <!-- Enable switch status -->
+    <string name="ai_search_will_reuse_chat_key">No dedicated key: usable only when the current chat service is official DeepSeek with a key configured (its key will be reused)</string>
+    <string name="ai_search_ready_off">Fully configured; turn on the switch to use it</string>
+    <string name="ai_search_need_endpoint">A service URL is still missing</string>
+    <string name="ai_search_invalid_endpoint">Invalid service URL; it must be an http(s) link</string>
+    <string name="ai_search_custom_incomplete">The custom search setup is incomplete</string>
+
+    <!-- Key entry -->
+    <string name="ai_search_key_title_deepseek">Dedicated DeepSeek search key (optional)</string>
+    <string name="ai_search_key_title_searxng">Access token (optional)</string>
+    <string name="ai_search_key_optional_set">Saved</string>
+    <string name="ai_search_key_optional_unset_deepseek">Not set; the chat service key will be reused</string>
+    <string name="ai_search_key_optional_unset_searxng">Not set; the instance is accessed without a token</string>
+    <string name="ai_search_key_desc_deepseek">This is a dedicated official DeepSeek search key, used only for search and page extraction. Leave it empty to reuse the key of the current official DeepSeek chat service. A wrong key keeps reporting no permission.</string>
+    <string name="ai_search_key_desc_searxng">An access token is not a search platform key: enter it only if your SearXNG instance requires authentication. Public instances can leave it empty.</string>
+    <string name="ai_search_key_desc_platform">This is the dedicated key of the selected search platform, not the chat model key and not a key from another search platform. A wrong key keeps reporting no permission.</string>
+
+    <!-- Endpoint -->
+    <string name="ai_search_endpoint_title_searxng">SearXNG instance URL</string>
+    <string name="ai_search_endpoint_title_custom">Request URL template</string>
+    <string name="ai_search_endpoint_unset">Not set</string>
+    <string name="ai_search_endpoint_clear">Clear URL</string>
+    <string name="ai_search_endpoint_invalid">Enter a valid http(s) URL</string>
+    <string name="ai_search_endpoint_desc_searxng">Enter the URL of a self-hosted or public SearXNG instance, for example https://searx.example.com. A path prefix is kept; a trailing slash is removed.</string>
+    <string name="ai_search_endpoint_hint_searxng">Self-hosted instances must enable json in search.formats in settings.yml; public instances may rate-limit or disable JSON.</string>
+    <string name="ai_search_endpoint_desc_custom">Enter the full request URL with optional placeholders {{query}} (search terms), {{count}} (result count) and {{apiKey}} (the saved key). GET URL-encodes the placeholders; POST substitutes the URL the same way and uses the request body configured below.</string>
+    <string name="ai_search_endpoint_placeholder_custom">https://api.example.com/search?q={{query}}&amp;limit={{count}}</string>
+
+    <!-- Custom search -->
+    <string name="ai_search_custom_title">Custom API setup</string>
+    <string name="ai_search_custom_method">HTTP method</string>
+    <string name="ai_search_custom_auth">Authentication</string>
+    <string name="ai_search_custom_auth_none">No auth</string>
+    <string name="ai_search_custom_auth_bearer">Bearer token</string>
+    <string name="ai_search_custom_auth_x_api_key">X-API-KEY</string>
+    <string name="ai_search_custom_auth_x_subscription_token">X-Subscription-Token</string>
+    <string name="ai_search_custom_body">Request body template (POST only)</string>
+    <string name="ai_search_custom_results_path">Results array path</string>
+    <string name="ai_search_custom_title_path">Title field path</string>
+    <string name="ai_search_custom_url_path">URL field path</string>
+    <string name="ai_search_custom_snippet_path">Snippet field path</string>
+    <string name="ai_search_custom_key_note">Enter the key under Search service key on the main page. After you pick an authentication method, the matching header is sent only when a key is present.</string>
+    <string name="ai_search_custom_need_key">The selected authentication or template uses {{apiKey}}. Enter the search service key first.</string>
+    <string name="ai_search_custom_fill_key">Enter key</string>
+    <string name="ai_search_custom_key_optional_unset">Not set (not required by the current setup)</string>
+    <string name="ai_search_custom_invalid_url">The URL template is not a valid http(s) URL after substituting sample values</string>
+    <string name="ai_search_custom_invalid_body">The body template is not valid JSON after substituting sample values; check quotes, commas and placeholder placement</string>
+    <string name="ai_search_custom_invalid_results_path">The results array path must not be empty and may only use dot-separated field names or indexes</string>
+    <string name="ai_search_custom_invalid_title_path">The title field path must not be empty and may only use dot-separated field names or indexes</string>
+    <string name="ai_search_custom_invalid_url_path">The URL field path must not be empty and may only use dot-separated field names or indexes</string>
+    <string name="ai_search_custom_invalid_snippet_path">The snippet field path must not be empty and may only use dot-separated field names or indexes</string>
+    <string name="ai_search_custom_help_placeholders">Placeholders: {{query}} search terms, {{count}} result count, {{apiKey}} the saved key. GET URL-encodes values; POST JSON-escapes values inside the template without the surrounding quotes, so keep the quotes in the template, for example &quot;{{query}}&quot;. Each placeholder is replaced once, so placeholder text inside a value is never substituted again.</string>
+    <string name="ai_search_custom_help_paths">Use dotted paths for response fields: object keys by name, array items by index, for example results, data.web or data.0.items. The results array path must point to an array; items with an empty URL are dropped.</string>
+    <string name="ai_search_custom_url_required">The request URL template must not be empty</string>
+    <string name="ai_search_capability_extract">Search + page text extraction: the provider fetches page text.</string>
+    <string name="ai_search_capability_search_only">Search only: the app fetches page text directly.</string>
+    <string name="ai_search_save">Save</string>
+</resources>

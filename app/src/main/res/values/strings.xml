@@ -511,7 +511,7 @@
     <string name="ai_mood_pick_empty">还没有可用的模型 —— 先去「模型服务」里配置一项服务（内置服务商填地址、模型和 Key，插件服务登录账号即可）。</string>
     <string name="ai_mood_privacy">判断时会把最近几条用户发言发给你选的服务；助手的回答不会发。判断只留在本机内存，45 分钟后失效。</string>
     <string name="ai_search_group">联网搜索</string>
-    <string name="ai_search_desc">开启后 AI 可以自己上网查资料、读网页正文。DeepSeek 官方搜索与对话服务共用一个 Key，不用另填；Tavily 是另一个平台，需要单独填写。</string>
+    <string name="ai_search_desc">开启后 AI 可以自己上网查资料；支持正文提取的服务还能读取网页正文。DeepSeek 官方搜索可复用当前官方对话服务的 Key，其他服务需要自己填写 Key 或地址；仅支持搜索的服务（Brave、博查、Serper、SearXNG、自定义）会由应用直接抓取网页正文。</string>
     <string name="ai_search_enable">启用联网搜索</string>
     <string name="ai_search_provider">搜索服务</string>
     <string name="ai_search_not_configured">未配置</string>
@@ -523,7 +523,7 @@
     <string name="ai_search_get_key">去申请 Key</string>
     <string name="ai_search_ready">可用</string>
     <string name="ai_search_use_chat_key">使用当前对话服务的 Key</string>
-    <string name="ai_search_deepseek_reuse">DeepSeek 官方搜索使用当前对话服务的地址与 Key，不需要单独填写。若当前对话服务不是 DeepSeek 兼容网关、或不支持 /tools/search，请改用 Tavily。</string>
+    <string name="ai_search_deepseek_reuse">DeepSeek 官方搜索优先使用这里单独填写的搜索专用 Key；没填时复用当前官方 DeepSeek 对话服务的地址与 Key，不需要单独填写。若当前对话服务不是官方 DeepSeek、或不支持 /tools/search，请改用其他搜索服务，或在上方单独填写搜索专用 Key。</string>
     <string name="ai_search_need_provider">先选一个搜索服务</string>
     <string name="ai_search_need_key">还差一个 Key</string>
     <string name="ai_group_history">对话记录</string>

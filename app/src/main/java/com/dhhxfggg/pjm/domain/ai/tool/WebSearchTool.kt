@@ -2,17 +2,18 @@ package com.dhhxfggg.pjm.domain.ai.tool
 
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.ToolOutputLimit
+import com.dhhxfggg.pjm.domain.ai.search.SearchAccess
 import com.dhhxfggg.pjm.domain.ai.search.SearchAccessResolver
+import com.dhhxfggg.pjm.domain.ai.search.SearchApi
+import com.dhhxfggg.pjm.domain.ai.search.SearchHit
+import com.dhhxfggg.pjm.domain.ai.search.SearchParseResult
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.callAwait
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -38,14 +39,11 @@ import javax.inject.Singleton
  * 两者同属 [AiActionClass.SEARCH]，一次策略就能同时约束住这一对能力。
  *
  * ### 为什么未配置时直接报错
- * 没开启、没选服务或没填 Key 时**绝不编造任何结果** —— 若这里返回一段看似合理的
+ * 没开启、没选服务或配置不全时**绝不编造任何结果** —— 若这里返回一段看似合理的
  * 内容，用户会以为真的搜到了。报错并把「去哪开」说清楚，才是用户能自己修好的失败。
  *
- * ### 端点与参数以服务方官方文档为准
- * 搜索端点是 `POST https://api.deepseek.com/v1/tools/search`，参数用 `count`
- * （不是 `max_results`），返回 `results` 数组，字段为 `title` / `url` / `snippet` /
- * `summary` / `content`。解析**按宽容原则**做：取不到的字段填空串，
- * 不让整次调用失败。
+ * 各家请求报文与响应解析都在 [SearchApi]（纯函数）；这里只负责读参数、发 HTTP、组装载荷。
+ * 超时：connect 10s、整体 call 20s，统一走 callAwait 以支持取消。
  */
 @Singleton
 class WebSearchTool
@@ -54,9 +52,7 @@ class WebSearchTool
         private val searchAccess: SearchAccessResolver,
     ) : AiTool {
         // 两个超时各管一段：connectTimeout 管「连不上」，callTimeout 管「连上了但很久
-        // 都没完整结束」。整体上限比只卡读超时更符合用户预期 —— 连接、写请求、读响应
-        // 共用这 20 秒；超时后这次 call 会被自动取消，与 callAwait 的取消是同一套语义。
-        // 别把 readTimeout 加回来当兜底：两者同时存在时，整体时长会变得不可预期。
+        // 都没完整结束」。整体上限比只卡读超时更符合用户预期。
         private val client =
             OkHttpClient
                 .Builder()
@@ -132,149 +128,58 @@ class WebSearchTool
             query: String,
             maxResults: Int,
         ): ToolEnvelope {
-            // 凭据由 Resolver 统一解析：DeepSeek 会复用当前对话服务的 Key，
-            // 用户不需要为同一个平台再填一份搜索 Key。
-            // 解析不到时不去请求，也不返回看似空的「结果」：那会被误读成「网上没有」。
+            // 凭据由 Resolver 统一解析：DeepSeek 会复用当前官方对话服务的 Key，
+            // 其余服务用自己的 Key / 地址。解析不到时不去请求，也不返回看似空的「结果」。
             val access = searchAccess.resolve() ?: return notConfigured()
-            val provider = access.provider
-
-            val outcome =
-                when (provider) {
-                    SearchProvider.DEEPSEEK -> searchDeepSeek(access.searchUrl, access.apiKey, query, maxResults)
-                    SearchProvider.TAVILY -> searchTavily(access.searchUrl, access.apiKey, query, maxResults)
-                }
-
+            val outcome = request(access, query, maxResults)
             return when (outcome) {
-                is SearchOutcome.Failure -> ToolEnvelope.Error(toolName = name, message = outcome.reason)
-                is SearchOutcome.Success ->
+                is SearchParseResult.Failure -> ToolEnvelope.Error(toolName = name, message = outcome.reason)
+                is SearchParseResult.Success ->
                     ToolEnvelope.Ok(
                         toolName = name,
                         // 结构化裁剪：结果条数可能把上下文撑爆，按结构裁而不是按字符切
-                        payload = ToolOutputLimit.clipPayload(buildPayload(query, provider, outcome.hits)),
+                        payload = ToolOutputLimit.clipPayload(buildPayload(query, access.provider, outcome.hits)),
                     )
             }
         }
 
-        /** 按官方搜索接口取结果：`query` + `count` */
-        private suspend fun searchDeepSeek(
-            endpoint: String,
-            apiKey: String,
-            query: String,
-            maxResults: Int,
-        ): SearchOutcome {
-            val body =
-                buildJsonObject {
-                    put("query", JsonPrimitive(query))
-                    put("count", JsonPrimitive(maxResults))
-                    // 搜索阶段只要摘要：正文留给 read_web_page 去取，
-                    // 这里带上正文会让一次搜索的返回体积不可控
-                    put("need_content", JsonPrimitive(false))
-                }.toString()
-            return postSearch(endpoint, apiKey, body)
-        }
-
-        /** 按搜索接口取结果：`query` + `max_results` */
-        private suspend fun searchTavily(
-            endpoint: String,
-            apiKey: String,
-            query: String,
-            maxResults: Int,
-        ): SearchOutcome {
-            val body =
-                buildJsonObject {
-                    put("query", JsonPrimitive(query))
-                    put("max_results", JsonPrimitive(maxResults))
-                    // Key **只放鉴权头**。以前为了兼容旧账户还在 body 里塞了一份 api_key：
-                    // 同一次请求把凭据发两遍，服务端日志里就多一处明文 Key，收益为零。
-                }.toString()
-            return postSearch(endpoint, apiKey, body)
-        }
-
         /**
-         * 发一次搜索请求并解析。
+         * 发一次搜索请求并用 [SearchApi] 解析。
          *
          * 整段（**包括建请求**）都包在 runCatching 里：`Request.Builder().url(...)`
-         * 遇到非法地址会直接抛，而它是普通异常 —— 在协程里抛出就一路冒到调用方。
-         * 但取消必须放行：它同样以异常形式出现，却被接住就变成了假失败。
+         * 遇到非法地址会直接抛。但取消必须放行：它同样以异常形式出现，不能被接住变成假失败。
+         * HTTP 非 2xx 保留状态码 + 原文片段；403 的 SearXNG 额外提示启用 JSON 格式。
          */
-        private suspend fun postSearch(
-            endpoint: String,
-            apiKey: String,
-            body: String,
-        ): SearchOutcome =
+        private suspend fun request(
+            access: SearchAccess,
+            query: String,
+            maxResults: Int,
+        ): SearchParseResult =
             runCatching {
-                val request =
-                    Request
-                        .Builder()
-                        .url(endpoint)
-                        .header("Authorization", "Bearer " + apiKey)
-                        .header("Content-Type", "application/json")
-                        .post(body.toRequestBody(JSON_MEDIA_TYPE))
-                        .build()
+                val spec = SearchApi.buildRequest(access, query, maxResults)
+                val builder = Request.Builder().url(spec.url)
+                spec.headers.forEach { (name, value) -> builder.header(name, value) }
+                val body = spec.body
+                if (body != null) {
+                    builder.post(body.toRequestBody(JSON_MEDIA_TYPE))
+                } else {
+                    builder.get()
+                }
                 // 必须用 callAwait：它能在协程取消时把这次请求真正取消掉，
                 // 用户点「停止」后不会继续跑到超时、也不会再写一条结果。
-                client.callAwait(request).use { response ->
+                client.callAwait(builder.build()).use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        return@use SearchOutcome.Failure(failureReason(response.code, text))
+                        SearchParseResult.Failure(SearchApi.httpFailureReason(access.provider, response.code, text))
+                    } else {
+                        SearchApi.parse(access, text)
                     }
-                    // 解析不出来要**报错**，不能当成「没搜到」：
-                    // 静默返回空数组会让模型以为网上真的没有，而真实原因是格式变了。
-                    val hits = parseHits(text) ?: return@use SearchOutcome.Failure(unparsableReason())
-                    SearchOutcome.Success(hits)
                 }
             }.getOrElse { e ->
                 if (e is CancellationException) throw e
                 PjmLogger.w(TAG, "搜索请求失败", e)
-                SearchOutcome.Failure("搜索请求失败：" + (e.message ?: e.javaClass.simpleName))
+                SearchParseResult.Failure("搜索请求失败：" + (e.message ?: e.javaClass.simpleName))
             }
-
-        /**
-         * 宽容地解析结果数组。
-         *
-         * 两家的字段名不完全一致（数组可能叫 `results` 或 `data`，
-         * 摘要可能在 `snippet` / `content` / `summary`），而且这些接口会改。
-         * **单个字段取不到就填空串，不让整次调用失败** —— 一条结果少个标题，
-         * 比整次搜索报错有用得多。
-         *
-         * @return 命中项；响应根本不像搜索结果（不是 JSON、没有结果数组）时返回 null，
-         *   由调用方转成错误 —— 「解析不了」和「没搜到」必须能分辨。
-         */
-        private fun parseHits(body: String): List<SearchHit>? =
-            runCatching {
-                val root = Json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
-                val items =
-                    (root["results"] as? JsonArray)
-                        ?: (root["data"] as? JsonArray)
-                        ?: return@runCatching null
-                items.mapNotNull { item ->
-                    val obj = item as? JsonObject ?: return@mapNotNull null
-                    SearchHit(
-                        title = obj.rawText("title"),
-                        url = obj.rawText("url"),
-                        snippet = obj.rawText("snippet", "content", "summary"),
-                    )
-                }
-            }.getOrElse { e ->
-                // 取消不能当成「解析失败」返回 null：那样调用方会报一条假的格式错误
-                if (e is CancellationException) throw e
-                PjmLogger.w(TAG, "解析搜索结果失败", e)
-                null
-            }
-
-        /** 响应格式和预期不符时的说明 */
-        private fun unparsableReason(): String = "搜索服务返回的内容无法解析（不是预期的 JSON 结构），请检查所选服务与 Key 是否匹配。"
-
-        /** 取对象里第一个非空文本字段；都没有就返回空串 */
-        private fun JsonObject.rawText(vararg keys: String): String {
-            keys.forEach { key ->
-                val text = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                // 非文本节点（数字、嵌套对象）一律跳过：宁可空着，也不能把
-                // 结构化的东西硬转成字符串塞进摘要
-                if (!text.isNullOrBlank()) return text
-            }
-            return ""
-        }
 
         /** 组载荷：结构化字段，模型伪造不出一个「结构化字段」 */
         private fun buildPayload(
@@ -303,49 +208,15 @@ class WebSearchTool
                 )
             }
 
-        /**
-         * 失败的说明。
-         *
-         * 把服务端原文带回来：401 / 402 / 429 的原因就在里面，
-         * 换成自己的话术只会让用户更困惑。
-         */
-        private fun failureReason(
-            code: Int,
-            body: String,
-        ): String {
-            val detail = body.take(200).trim()
-            return "搜索服务返回 HTTP $code" + if (detail.isEmpty()) "" else "：$detail"
-        }
-
-        /** 配置不全时的统一错误：说清缺什么、去哪开 */
+        /** 配置不全时的统一错误：说清缺什么、去哪配（不再只提某两家服务） */
         private fun notConfigured(): ToolEnvelope.Error =
             ToolEnvelope.Error(
                 toolName = name,
                 message =
-                    "联网搜索不可用：请到「设置 → AI → 联网搜索」里选择服务并打开开关。" +
-                        "选 DeepSeek 官方搜索时会复用当前对话服务的 Key（当前对话服务需要已配置 Key 且支持该接口）；" +
-                        "选 Tavily 时需要单独填写它的 Key。",
+                    "联网搜索不可用：请到「设置 → AI → 联网搜索」里选择搜索服务，并填写它需要的地址或 Key。" +
+                        "DeepSeek 官方搜索可复用当前官方对话服务的 Key；有搜索专用 Key 或自建服务时按所选服务填写。" +
+                        "填好后打开开关即可使用。",
             )
-
-        /** 一条搜索结果 */
-        private data class SearchHit(
-            val title: String,
-            val url: String,
-            val snippet: String,
-        )
-
-        /** 一次搜索请求的结果：要么拿到命中项，要么拿到给用户看的失败原因 */
-        private sealed class SearchOutcome {
-            /** 拿到了结果数组（可能是空的：确实没有匹配） */
-            data class Success(
-                val hits: List<SearchHit>,
-            ) : SearchOutcome()
-
-            /** 请求或解析失败，[reason] 直接给用户看 */
-            data class Failure(
-                val reason: String,
-            ) : SearchOutcome()
-        }
 
         companion object {
             private const val TAG = "WebSearchTool"

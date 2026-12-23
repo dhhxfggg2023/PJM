@@ -17,10 +17,12 @@ import javax.inject.Singleton
  * 动作类别是 [AiActionClass.SEARCH] —— 它主动访问外部网络，与 [WebSearchTool] 同属一类：
  * 一次「联网」策略就能同时约束住「搜」和「读」这一对能力，不用分别授权。
  *
- * ### 正文由服务方去抓，不准应用直连
+ * ### 正文从哪来
  * 抓取与提取都在 [PageFetcher] 里，这里只做三件事：校验地址、调一次抓取、把结果装成载荷。
- * 调用时**固定** `allowDirectFallback = false`：模型不能绕过「联网搜索」开关去让应用直连 ——
- * 那等于给 AI 开了一个不受授权约束的出口。直连只留给用户手动导入链接（见知识库）。
+ * 调用时**固定** `allowDirectFallback = false`：所选服务支持正文提取（DeepSeek / Tavily /
+ * Firecrawl / Exa）时只走服务方接口，不会回退到应用直连；所选服务**只支持搜索**
+ * （Brave / 博查 / Serper / SearXNG / 自定义）时，联网搜索已启用且 SEARCH 授权通过，由应用直连取正文。
+ * 未开启联网搜索时仍报 NOT_CONFIGURED，不给模型绕过开关的直连出口。
  *
  * ### 正文长度
  * 正文先按 [CONTENT_MAX_CHARS] 截断，再按 [ToolOutputLimit.MAX_CHARS] 收紧到上下文放得下，
@@ -116,10 +118,11 @@ class ReadWebPageTool
             return when (page.reason) {
                 PageFetch.Failure.Reason.NOT_CONFIGURED ->
                     // 读网页与联网搜索共用同一份配置，用户容易只看到页面上的「搜索」两个字，
-                    // 所以这里把「同一份配置」说出来，免得他以为另有一处开关没找到
-                    "联网搜索不可用（读网页与搜索共用同一份配置）：" +
-                        "请到「设置 → AI → 联网搜索」里选择服务并打开开关。" +
-                        "DeepSeek 官方搜索会复用当前对话服务的 Key；Tavily 需要单独填写。"
+                    // 所以这里把「同一份配置」说出来，免得他以为另有一处开关没找到。
+                    "联网搜索不可用（读网页与联网搜索共用同一份配置）：" +
+                        "请到「设置 → AI → 联网搜索」里选择搜索服务并打开开关。" +
+                        "仅支持搜索的服务（Brave、博查、Serper、SearXNG、自定义）会由应用直接抓取网页正文；" +
+                        "支持正文提取的服务（DeepSeek、Tavily、Firecrawl、Exa）则由服务方抓取。"
                 PageFetch.Failure.Reason.HTTP ->
                     if (detail.startsWith("HTTP 404")) {
                         "没能从这个链接取到正文（页面不可访问、被站点拦截，或没有可提取的正文）。"
