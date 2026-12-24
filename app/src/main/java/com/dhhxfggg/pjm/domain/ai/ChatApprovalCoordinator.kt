@@ -6,6 +6,8 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.domain.ai.tool.isSessionGrantable
 import com.dhhxfggg.pjm.domain.util.UiText
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,13 +45,16 @@ internal class ChatApprovalCoordinator(
     @Volatile
     private var responder: CompletableDeferred<Boolean>? = null
 
+    @Volatile
+    private var activeSessionId: String? = null
+
     suspend fun await(
         sessionId: String,
         tool: AiTool,
         call: AiToolCall,
     ): Boolean =
         mutex.withLock {
-            val deferred = CompletableDeferred<Boolean>()
+            val deferred = CompletableDeferred<Boolean>(currentCoroutineContext()[Job])
             _pendingApproval.value =
                 ChatService.ApprovalRequest(
                     id = UUID.randomUUID().toString(),
@@ -62,10 +67,14 @@ internal class ChatApprovalCoordinator(
                     highlights = highlights(tool, call),
                 )
             responder = deferred
+            activeSessionId = sessionId
+            // deferred 以当前协程 Job 为父：外层取消会立即取消 deferred，await() 抛出 CancellationException，
+            // finally 释放 mutex 并清空待批槽，后续审批不会再被孤儿请求挂住。
             try {
                 deferred.await()
             } finally {
                 responder = null
+                activeSessionId = null
                 _pendingApproval.value = null
             }
         }
@@ -81,6 +90,16 @@ internal class ChatApprovalCoordinator(
             grants.grant(request.sessionId, request.grantKey)
         }
         responder?.complete(approved)
+    }
+
+    /**
+     * 取消指定会话（或全部会话）正在挂起的审批。
+     * 删除会话、清空历史或切换会话时调用，避免单槽被孤儿请求占住。
+     */
+    fun cancelPending(sessionId: String? = null) {
+        if (sessionId != null && activeSessionId != sessionId) return
+        responder?.complete(false)
+        _pendingApproval.value = null
     }
 
     /**

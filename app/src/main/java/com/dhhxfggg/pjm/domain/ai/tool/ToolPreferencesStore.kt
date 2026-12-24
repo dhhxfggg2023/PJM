@@ -86,7 +86,12 @@ class ToolPreferencesStore
 
         /** 全部恢复（设置页的「全部启用」） */
         suspend fun enableAll() {
-            dataStore.edit { it.remove(KEY_DISABLED) }
+            dataStore.edit { prefs ->
+                val hadDisabled = !prefs[KEY_DISABLED].isNullOrEmpty()
+                prefs.remove(KEY_DISABLED)
+                // 恢复启用也必须推进策略代数，与「任何停用路径都失效旧授权」保持一致
+                if (hadDisabled) prefs[KEY_POLICY_EPOCH] = (prefs[KEY_POLICY_EPOCH] ?: 0L) + 1L
+            }
         }
 
         private companion object {

@@ -69,7 +69,7 @@ if (-not (Test-Jdk $javaHome)) {
     }
 }
 if (-not (Test-Jdk $javaHome)) {
-    Write-Error 'JAVA_HOME not found. Set JAVA_HOME or PJM_JDK_HOME to a JDK 21+ home.'
+    Write-Error 'JAVA_HOME not found. Set JAVA_HOME or PJM_JDK_HOME to a JDK 17+ home.'
     exit 1
 }
 $env:JAVA_HOME = $javaHome

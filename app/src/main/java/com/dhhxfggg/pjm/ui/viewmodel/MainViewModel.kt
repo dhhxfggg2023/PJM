@@ -80,18 +80,14 @@ class MainViewModel
             // 1) 预热分类列表：点进任一分类前就查好，切换时直接命中缓存，几乎瞬间打开。
             //    顺序按使用频率排：图片最大也最常用，先查；其余分类数据量很小。
             viewModelScope.launch(Dispatchers.IO) {
-                // 首屏优先可用：读完大库列表要建大量对象，会触发一次明显的 GC。
-                // 等界面稳定 1.2s 再预热，冷启动的点击与转场才不会被抢 CPU。
-                delay(1200)
+                // 首屏优先可用：全量物化图片/视频等数万实体列表会触发明显 GC。
+                // 推迟到首屏稳定 5s 后仅预热轻量分类；大图库分类改由点入分类页按需查询（Flow 缓存）。
+                delay(5000)
                 // 音频显示名：库里仍是磁盘 UUID 的，用标签标题替换（只改库内显示名，磁盘不动）
                 maybeBackfillAudioNames()
                 listOf(
-                    CabinetManager.CAT_IMAGES,
-                    CabinetManager.CAT_VIDEOS,
-                    CabinetManager.CAT_BILI_VIDEOS,
                     CabinetManager.CAT_TEXTS,
                     CabinetManager.CAT_AUDIOS,
-                    CabinetManager.CAT_OTHERS,
                 ).forEach { category ->
                     runCatching {
                         // 版本号必须在**查询之前**取：查询期间若发生入库/删除，

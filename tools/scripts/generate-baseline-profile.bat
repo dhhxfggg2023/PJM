@@ -10,25 +10,25 @@ rem   Pinning ANDROID_SERIAL is the only way to make the choice deterministic.
 rem
 rem Hard rules mirrored from gate-device.bat:
 rem   - only emulator-5554 is allowed;
-rem   - MuMu (127.0.0.1:16416) is never read or written;
+rem   - MuMu (127.0.0.1:16416) is never read or written (adb.bat enforces it).
 rem   - refuse to run when the emulator is offline instead of falling back.
 setlocal EnableExtensions
 set SERIAL=emulator-5554
-set ADB=D:\Android\Sdk\platform-tools\adb.exe
+set ADB=%~dp0adb.bat
 if not exist "%ADB%" (echo X_DEVICE=1 & echo adb not found: %ADB% & exit /b 1)
 
-"%ADB%" -s %SERIAL% get-state >nul 2>&1
+call "%ADB%" get-state >nul 2>&1
 if errorlevel 1 (
   echo X_DEVICE=1
   echo %SERIAL% is not connected. Start it first, e.g.:
-  echo   D:\Android\Sdk\emulator\emulator.exe -avd pjm5554 -port 5554 -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-window -skin 1080x2340
+  echo   app\build\start_p6.bat Pixel_6
   exit /b 1
 )
 
 rem Wait for full boot: package installs fail during boot animation.
 set /a TRIES=0
 :waitboot
-for /f "usebackq delims=" %%b in (`"%ADB%" -s %SERIAL% shell getprop sys.boot_completed 2^>nul`) do set BOOT=%%b
+for /f "usebackq delims=" %%b in (`call "%ADB%" shell "getprop sys.boot_completed" 2^>nul`) do set BOOT=%%b
 if "%BOOT%"=="1" goto ready
 set /a TRIES+=1
 if %TRIES% GEQ 120 (echo X_DEVICE=1 & echo %SERIAL% did not finish booting & exit /b 1)

@@ -122,8 +122,8 @@ internal object RemoteAiResponseParser {
                 finishReason = finishReason,
             )
         }.getOrElse {
-            PjmLogger.w(TAG, "解析流式增量失败（跳过该块）", it)
-            Chunk.EMPTY
+            PjmLogger.w(TAG, "解析流式增量失败（坏块）", it)
+            Chunk(content = "", toolCalls = emptyList(), malformed = true, malformedDetail = it.message?.take(120))
         }
 
     /**
@@ -215,6 +215,12 @@ internal object RemoteAiResponseParser {
          * 为空且流被干净关闭时，内容可能只是被网关提前掐断的半截。
          */
         val finishReason: String? = null,
+        /**
+         * 分块本身损坏（非合法 JSON / 字段类型不符）。
+         * 与正常心跳块（`choices:[]`）区分：调用方不应把持续坏块当成普通空增量无限等待。
+         */
+        val malformed: Boolean = false,
+        val malformedDetail: String? = null,
     ) {
         companion object {
             val EMPTY = Chunk("", emptyList())

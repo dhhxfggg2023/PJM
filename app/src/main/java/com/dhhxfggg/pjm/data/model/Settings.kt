@@ -80,6 +80,7 @@ object Settings {
     val KEY_HIDDEN_NAV_TABS = SettingKeys.HIDDEN_NAV_TABS.name
 
     /** 设置的内存快照；各字段默认值即首次安装时的行为 */
+    @androidx.compose.runtime.Immutable
     data class AppSettings(
         val theme: String = "system",
         /** 应用内语言：system = 跟随系统，zh-CN = 简体中文，en = English */

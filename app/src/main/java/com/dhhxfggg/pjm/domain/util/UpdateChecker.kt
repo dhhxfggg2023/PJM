@@ -382,7 +382,7 @@ object UpdateChecker {
                             when (result.reason) {
                                 DownloadFailure.INVALID_URL -> UiText.StringResource(R.string.update_err_untrusted_url)
                                 DownloadFailure.HTTP_ERROR -> result.detail?.let { UiText.Template(R.string.update_err_download_http_detail, UiText.Param.Literal(it)) } ?: UiText.StringResource(R.string.update_err_download_http)
-                                DownloadFailure.NETWORK -> result.detail?.let { UiText.Template(R.string.update_err_download_network_detail, UiText.Param.Literal(it)) } ?: UiText.StringResource(R.string.update_err_download_network)
+                                DownloadFailure.NETWORK -> result.detail?.let { UiText.Template(R.string.update_err_download_detail, UiText.Param.Literal(it)) } ?: UiText.StringResource(R.string.update_err_download_network)
                                 DownloadFailure.TOO_LARGE -> UiText.StringResource(R.string.update_err_apk_too_large)
                                 DownloadFailure.EMPTY -> UiText.StringResource(R.string.update_err_download_empty)
                             }

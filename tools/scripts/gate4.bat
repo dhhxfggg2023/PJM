@@ -17,7 +17,7 @@ call :run_group guards
 call :run_group tests
 call :run_group tail
 
-for %%M in (X_COMPILE X_KTLINT X_GUARD X_ENCODING X_ARCH X_DESIGN X_CLASS_SIZE X_TEST X_TEST_RELEASE X_LINT X_COVERAGE X_RELEASE_R8) do call :print_marker %%M
+for %%M in (X_COMPILE X_KTLINT X_GUARD X_ENCODING X_ARCH X_DESIGN X_CLASS_SIZE X_TEST X_TEST_RELEASE X_COVERAGE X_LINT X_RELEASE_R8) do call :print_marker %%M
 
 echo ALL_DONE
 exit /b %RC%

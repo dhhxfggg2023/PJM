@@ -227,19 +227,6 @@ internal fun pageBounds(
 internal fun isContinuationChunk(range: Pair<Int, Int>?): Boolean = range != null && range.first > 0
 
 /**
- * 取出第 [pageIndex] 页的段落视图。
- */
-internal fun pageSlice(
-    paragraphs: List<String>,
-    starts: List<Int>,
-    pageIndex: Int,
-): List<String> {
-    val bounds = pageBounds(paragraphs.size, starts, pageIndex)
-    if (bounds.isEmpty()) return emptyList()
-    return paragraphs.subList(bounds.first, bounds.last + 1)
-}
-
-/**
  * 段落下标 → 页下标，用于章节跳转。对页起始点做二分，复杂度 O(log n)。
  */
 internal fun paragraphToPage(

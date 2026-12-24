@@ -185,7 +185,7 @@ android {
     //
     // 根因已在 `domain/util/ContextDataStore.kt` 修掉：DataStore 改成按 Context
     // 实例缓存，每个测试类自己的 Application 都有自己的 DataStore，进程内隔离就够了。
-    // 实测：全量单测 6m50s → 1m58s（930 条、136 个类，改前要 136 次 JVM 启动）。
+    // 实测：全量单测 6m50s → 1m58s（当时为 930 条、136 个类，改前要 136 次 JVM 启动）。
     //
     // 若将来又出现「单跑过、合跑挂」，先怀疑有新代码用了 `preferencesDataStore`
     // 或别的进程级单例，而不是把 forkEvery 加回来。
@@ -835,7 +835,7 @@ tasks.register<SourceEncodingGuard>("checkSourceEncoding") {
  * 设计令牌守卫：**棘轮**（ratchet）。
  *
  * ### 为什么是棘轮而不是一句「不许写裸 dp」
- * 全应用 UI 现状：1164 处裸 dp 字面量、241 处令牌引用、150 个文件里 57 个
+ * 全应用 UI 迁移前历史快照（现基线以 app/design-tokens-baseline.txt 为准）：1164 处裸 dp、241 处令牌引用
  * 一处令牌都没用。直接开成「不许新增」会把门禁全线打红，
  * 然后就只剩「关掉它」这一条路 —— 一个永远红的守卫等于没有守卫。
  *
@@ -1000,7 +1000,7 @@ abstract class DesignTokenGuard : DefaultTask() {
      * 基线文件的内容。
      *
      * 带注释是刻意的：这个文件会被提交、会在 diff 里出现，
-     * 看到 `rawDp=1164` 的人必须能当场知道「这个数是什么意思、
+     * 看到基线里的 `rawDp=404`（以 `app/design-tokens-baseline.txt` 为准） 的人必须能当场知道「这个数是什么意思、
      * 为什么它只能变小」，否则下一次有人会让它变大而不是去改代码。
      */
     private fun baselineContent(

@@ -30,7 +30,7 @@ app/src/main/java/com/dhhxfggg/pjm/
     ├── theme/           #   设计令牌与主题
     └── viewmodel/       #   页面状态与控制器
 app/src/main/cpp/        # JNI 字节变换实现
-app/src/test/            # JVM / Robolectric 单测（当前 195 个 *Test.kt，约 1341 条）
+app/src/test/            # JVM / Robolectric 单测（当前 282 个 *Test.kt；测试条数以 test-results XML 为准）
 app/src/androidTest/     # 设备测试（原生路径、数据库迁移）
 app/schemas/             # Room schema JSON（入库，迁移测试使用）
 tools/                   # 仓库级辅助脚本（见 tools/verify.bat）
@@ -61,7 +61,7 @@ core/domain/              # 纯 Kotlin/JVM 模块 :core:domain（O17）：自定
 ### 3.1 本机命令
 
 - **统一用 `app\build\g.bat :app:<task>`**（转发到 `tools/scripts/g.bat` → `Invoke-Gate.ps1`，自动解析 JDK 并走标准 wrapper）。`app/build/` 只是转发副本，权威脚本在 **`tools/scripts/`**（已纳入 Git，含本机自愈 `restore.bat`）；根 `gradlew.bat` 的 `CLASSPATH` 已修复也可直接调用。
-- **完整门禁**：`app\build\gate4.bat`，**必须串行**（并行会破坏 jacoco `.exec`）。结果看 `X_*` marker，不要只看控制台末尾。为减少 Gradle 守护进程/配置开销，脚本把任务合并为 **4 次串行 Gradle 调用**（分组配置在 `tools/scripts/gate4-groups/*.json`，分别对应编译+ktlint、5 项守卫、Debug/Release 单测+覆盖率、Lint+Release 打包；分组内带 `--continue` 保证后续检查照常执行，不加 `--parallel`），再由 `Run-GateGroup.ps1` 解析每个 Gradle 任务的实际执行状态，按固定顺序输出全部 12 个 `X_*` marker。完整覆盖：编译 → ktlint → 统一组件 → 编码 → 架构 → 设计令牌 → 类大小 → Debug 单测 → Release 单测 → 覆盖率 → Lint → Release R8 打包。
+- **完整门禁**：`app\build\gate4.bat`，**必须串行**（并行会破坏 jacoco `.exec`）。结果看 `X_*` marker，不要只看控制台末尾。为减少 Gradle 守护进程/配置开销，脚本把任务合并为 **4 次串行 Gradle 调用**（分组配置在 `tools/scripts/gate4-groups/*.json`，分别对应编译+ktlint、5 项守卫、Debug/Release 单测+覆盖率、Lint+Release 打包；分组内带 `--continue` 保证后续检查照常执行，不加 `--parallel`），再由 `Run-GateGroup.ps1` 解析每个 Gradle 任务的实际执行状态，按固定顺序输出全部 12 个 `X_*` marker。完整覆盖：编译 → ktlint → 统一组件 → 编码 → 架构 → 设计令牌 → 类大小 → Debug 单测 → Release 单测 → 覆盖率 → Lint → Release R8 打包（marker 顺序与 `tools/scripts/gate4.bat` 一致）。
 - **定向验证（推荐日常用）**：`tools\verify.bat`（Gradle 失败时正确返回非 0 退出码，可用 `test --tests "完整包名.类名"` 跑单类）
   - `tools\verify.bat compile` — 编译 Debug 主/单测源码 + ktlint
   - `tools\verify.bat guards` — 架构/类大小/统一组件/编码/设计令牌守卫
@@ -92,7 +92,7 @@ core/domain/              # 纯 Kotlin/JVM 模块 :core:domain（O17）：自定
 | `:app:checkSourceEncoding` | 源文件编码 | 必须合法 UTF-8，无 U+FFFD / 私用区 / 欧元符号残留，不混用 CRLF/LF |
 | `:app:checkDesignTokens` | 设计令牌棘轮 | 裸 dp 总数不得高于 `app/design-tokens-baseline.txt`；间距/圆角/图标尺寸用 `PjmSpacing` 等令牌。迁移降低后用 `-PdesignTokensUpdateBaseline=true` 更新基线 |
 
-**类大小棘轮怎么用**：新增逻辑优先放到已有协作者或新文件；确需改动基线内大文件时，尽量同时拆出等量逻辑让行数不增长。拆小/删除文件后跑 `cmd /c "app\build\g.bat :app:checkClassSizes -PclassSizesUpdateBaseline=true"` 收紧基线。当前基线是存量债务清单（46 个文件），不是新增大文件的许可证。
+**类大小棘轮怎么用**：新增逻辑优先放到已有协作者或新文件；确需改动基线内大文件时，尽量同时拆出等量逻辑让行数不增长。拆小/删除文件后跑 `cmd /c "app\build\g.bat :app:checkClassSizes -PclassSizesUpdateBaseline=true"` 收紧基线。当前基线是存量债务清单（43 个文件，以 `app/class-sizes-baseline.txt` 为准），不是新增大文件的许可证。
 
 ## 5. 编码与工具约定
 

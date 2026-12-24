@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import java.net.URLDecoder
 import java.text.Normalizer
 import java.util.Locale
@@ -89,12 +88,27 @@ internal object OutboundLeakDetector {
         protectedTexts: List<String>,
     ): String? {
         if (protectedTexts.isEmpty()) return null
+        val parsedArgs = runCatching { Json.parseToJsonElement(call.arguments) as? JsonObject }.getOrNull()
+        // 解析失败 fail-closed：已读到的受保护正文在场时，畸形参数不能绕过审查
+        // （即便放行，下游 executeTool 也会拒绝畸形 JSON，不会执行成功）。
+        if (parsedArgs == null) return BLOCKED_REASON
+        val args = parsedArgs.toMap()
+        val declared = runCatching { tool.outboundPayload(args) }.getOrNull()
+        // 只有真正会把参数送离本机的工具才默认扫描全部参数：
+        // 本地写文件（如「把刚读到的总结存进笔记.txt」）不应被当成外发泄漏误伤。
+        val isNetworkFacing =
+            tool.actionClass == AiActionClass.SEARCH ||
+                tool.actionClass == AiActionClass.SEND_OUT ||
+                tool.actionClass == AiActionClass.DOWNLOAD
+        val scansArgs = declared != null || isNetworkFacing || tool.name == "run_app_action"
+        if (!scansArgs) return null
+        // 工具自己声明的载荷 + 原始参数文本一起查：防止只声明 url、却把正文塞进 body/headers。
         val outbound =
-            runCatching {
-                val args = Json.parseToJsonElement(call.arguments).jsonObject.toMap()
-                tool.outboundPayload(args)
-            }.getOrNull() ?: return null
-        if (outbound.isBlank()) return null
+            buildString {
+                if (!declared.isNullOrBlank()) append(declared).append('\n')
+                append(collectStrings(parsedArgs).joinToString("\n")).append('\n')
+                append(call.arguments)
+            }
         return if (containsProtected(outbound, protectedTexts)) BLOCKED_REASON else null
     }
 

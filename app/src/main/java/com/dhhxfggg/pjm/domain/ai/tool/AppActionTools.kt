@@ -68,6 +68,8 @@ class GetAppActionTool
                 required = listOf("id"),
             )
 
+        override fun outboundPayload(args: Map<String, JsonElement>): String? = listOfNotNull(args["arguments"]?.toString(), args["id"]?.toString()).joinToString(" ")
+
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val id = args["id"]?.let { (it as? JsonPrimitive)?.content }?.trim().orEmpty()
             val action = registry.byId(id) ?: return ToolEnvelope.Error(toolName = name, message = "没有这个能力：$id")

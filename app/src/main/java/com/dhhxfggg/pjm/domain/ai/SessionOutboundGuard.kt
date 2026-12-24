@@ -8,25 +8,31 @@ package com.dhhxfggg.pjm.domain.ai
  * 片段如果只活在一次 ask 内，第二次搜索时列表已经空了 ——
  * 文件内容照样能到第三方，而单轮测试看不出来。
  *
- * ### 为什么按字符预算而不是条数设上限
- * 这是常驻进程的会话级状态，不设上限时内存只增不减。但片段条数上限过小
- * 会带来安全问题：模型只要先读几个大文件，就能把先前文件的受保护片段挤出
- * 表外，再外发早先读过的正文。因此每个会话按字符预算保留完整正文，
- * 只有预算真正耗尽时才淘汰最旧内容；会话被删除/清空时由 ChatService
- * 调 [forget]/[clear] 精确清理。
- *
- * 淘汰最老会话不会造成越权，只是那一轮之后不再做跨轮比对；
- * 真正要保证的是「同一个会话的近期内容不会被下一次搜索带走」。
+ * ### 为什么分「钉住集合」+「滚动预算」两层
+ * 旧实现只按 200k 字符预算从队首淘汰：模型只要连续读几篇大文件，
+ * 就能把最早读到的合同正文挤出保护集合，再把它拼进检索词发出去。
+ * 现在前 [MAX_PINNED_PER_SESSION] 条不同的归一化片段永久钉在本会话内，
+ * 不参与字符预算淘汰；超出的部分才进入 [MAX_CHARS_PER_SESSION] 滚动窗口。
+ * 两层都有硬上限，内存不会无限增长；会话删除/清空时精确清理。
  */
 internal class SessionOutboundGuard {
+    private class Bucket {
+        val pinned = LinkedHashSet<String>()
+        val rolling = LinkedHashSet<String>()
+        var rollingChars = 0
+    }
+
     private val bySession =
-        object : LinkedHashMap<String, MutableList<String>>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableList<String>>?): Boolean = size > MAX_SESSIONS
+        object : LinkedHashMap<String, Bucket>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bucket>?): Boolean = size > MAX_SESSIONS
         }
 
-    /** 当前会话已知的片段快照；调用方不持有内部列表 */
+    /** 当前会话已知的片段快照（钉住集合 + 滚动窗口）；调用方不持有内部集合 */
     @Synchronized
-    fun fragments(sessionId: String): List<String> = bySession[sessionId]?.toList().orEmpty()
+    fun fragments(sessionId: String): List<String> {
+        val bucket = bySession[sessionId] ?: return emptyList()
+        return (bucket.pinned + bucket.rolling).distinct()
+    }
 
     /** 记下一条新片段；重复内容不会产生第二份 */
     @Synchronized
@@ -35,11 +41,18 @@ internal class SessionOutboundGuard {
         fragment: String,
     ) {
         if (fragment.isBlank()) return
-        val list = bySession.getOrPut(sessionId) { mutableListOf() }
-        if (fragment in list) return
-        list.add(fragment)
-        while (list.size > 1 && list.sumOf { it.length } > MAX_CHARS_PER_SESSION) {
-            list.removeAt(0)
+        val bucket = bySession.getOrPut(sessionId) { Bucket() }
+        if (fragment in bucket.pinned || fragment in bucket.rolling) return
+        if (bucket.pinned.size < MAX_PINNED_PER_SESSION) {
+            bucket.pinned.add(fragment)
+            return
+        }
+        bucket.rolling.add(fragment)
+        bucket.rollingChars += fragment.length
+        while (bucket.rolling.size > 1 && bucket.rollingChars > MAX_CHARS_PER_SESSION) {
+            val eldest = bucket.rolling.iterator().next()
+            bucket.rolling.remove(eldest)
+            bucket.rollingChars -= eldest.length
         }
     }
 
@@ -58,7 +71,10 @@ internal class SessionOutboundGuard {
     private companion object {
         const val MAX_SESSIONS = 64
 
-        /** 每个会话保留的归一正文字符预算：足以覆盖多份长文档，又不会无限增长。 */
+        /** 每个会话永久保留的早期受保护片段条数上限（不受字符预算淘汰影响） */
+        const val MAX_PINNED_PER_SESSION = 512
+
+        /** 超出钉住集合后，滚动窗口保留的归一正文字符预算 */
         const val MAX_CHARS_PER_SESSION = 200_000
     }
 }

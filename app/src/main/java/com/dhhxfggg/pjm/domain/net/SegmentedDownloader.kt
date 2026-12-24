@@ -36,7 +36,6 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * 一次下载的目标与参数。
  *
  * @property url 地址；必须是 http/https 且通过 [WebUrlGuard]（校验发生在 [SegmentedDownloader] 内，
  *   调用方绕不过去 —— 否则「AI 能不能下载任意地址」就取决于每个调用点有没有记得检查）
@@ -355,8 +354,9 @@ class SegmentedDownloader(
             temp.delete()
             return DownloadResult.Failure(DownloadFailure.EMPTY)
         }
-        if (request.target.exists()) request.target.delete()
-        if (!temp.renameTo(request.target)) {
+        val replace = com.dhhxfggg.pjm.domain.util.DurableFiles::replaceFile
+        val moved = runCatching { replace(temp, request.target) }.isSuccess
+        if (!moved && !temp.renameTo(request.target)) {
             // 改名失败（跨分区、目标被占用）：退回复制，别把已经下好的内容丢掉
             temp.copyTo(request.target, overwrite = true)
             temp.delete()

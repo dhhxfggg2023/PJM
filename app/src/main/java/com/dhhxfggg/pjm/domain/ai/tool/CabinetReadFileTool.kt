@@ -42,7 +42,7 @@ class CabinetReadFileTool
         override val name: String = "read_cabinet_file"
 
         override val description: String =
-            "读取资源柜里某个文本文件的正文。文件必须是库内的（用 list_cabinet 拿到的 name 或路径），" +
+            "读取资源柜里某个文本文件的正文。文件必须是库内的（用 list_cabinet 拿到的 path 相对路径），" +
                 "且必须是文本类文件（txt/md/json/log/代码等）。图片、视频、音频无法读取正文。" +
                 "文件比单次上限长时按 offset 翻页继续读（返回里的 truncated 表示后面还有）。"
 
@@ -59,10 +59,15 @@ class CabinetReadFileTool
             )
 
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
+            val pathArgs =
+                listOf("path", "relativePath", "name").mapNotNull { key ->
+                    (args[key] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+                }
+            if (pathArgs.distinct().size > 1) {
+                return ToolEnvelope.Error(toolName = name, message = "path 参数存在冲突（path / relativePath / name 指向不同目标），请只保留 path。")
+            }
             val path =
-                args["path"]
-                    ?.let { (it as? JsonPrimitive)?.content }
-                    ?.takeIf { it.isNotBlank() }
+                pathArgs.firstOrNull()
                     ?: return ToolEnvelope.Error(toolName = name, message = "缺少 path")
             val maxChars =
                 args["maxChars"]
@@ -75,9 +80,12 @@ class CabinetReadFileTool
                     ?.coerceAtLeast(0)
                     ?: 0
 
+            // 只按 relativePath 精确查找，不再回退 getFileByName：
+            // 审批键只绑定 relativePath，回退按名字命中同名/同名不同目录文件会绕过按路径授权。
+            // 只按 relativePath 精确查找，不再回退 getFileByName：
+            // 审批键只绑定 relativePath，回退按名字命中同名不同目录文件会绕过按路径授权。
             val entity =
                 repository.getFileByPath(path)
-                    ?: repository.getFileByName(path)
                     ?: return ToolEnvelope.Error(
                         toolName = name,
                         message = "资源柜里没有这个文件：$path",

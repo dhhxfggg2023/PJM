@@ -284,7 +284,7 @@ object BackupRestoreEngine {
             for ((name, expectedHash) in manifest.entrySha256) {
                 val f = File(unzipped, name)
                 if (!f.isFile) throw InvalidBackupException("manifest 引用的条目不存在：$name")
-                if (sha256Hex(f.readBytes()) != expectedHash) throw InvalidBackupException("条目校验和不匹配（备份不完整或被修改）：$name")
+                if (sha256HexFile(f) != expectedHash) throw InvalidBackupException("条目校验和不匹配（备份不完整或被修改）：$name")
             }
 
             val dbFile = File(unzipped, BackupSnapshotFormat.ROOM_DB_ENTRY)
@@ -481,4 +481,14 @@ object BackupRestoreEngine {
     }
 
     private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    internal fun sha256HexFile(file: java.io.File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buf = ByteArray(64 * 1024)
+            var n: Int
+            while (input.read(buf).also { n = it } >= 0) digest.update(buf, 0, n)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 }

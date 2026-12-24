@@ -4,7 +4,6 @@ import androidx.annotation.StringRes
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.search.CustomAuth
 import com.dhhxfggg.pjm.domain.ai.search.CustomIssue
-import com.dhhxfggg.pjm.domain.ai.search.CustomSearchConfig
 import com.dhhxfggg.pjm.domain.ai.search.SearchMissing
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
@@ -105,9 +104,3 @@ internal fun searchKeyDescRes(provider: SearchProvider): Int =
         SearchProvider.SEARXNG -> R.string.ai_search_key_desc_searxng
         else -> R.string.ai_search_key_desc_platform
     }
-
-/** 自定义搜索当前配置是否需要 Key（鉴权方式非 NONE 或模板引用了 {{apiKey}}） */
-internal fun customNeedsKey(
-    settings: SearchSettings,
-    custom: CustomSearchConfig = settings.custom,
-): Boolean = custom.requiresKey(settings.endpoint)

@@ -29,10 +29,7 @@ import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * 聊天编排：把「模型提议 → 闸门裁决 → 工具执行 → 结果回喂模型」串起来。
  *
- * ### 不变式
- * 模型**只提议**工具调用，不直接产生副作用；
  * 裁决由 [PolicyGate] 做（确定性本地规则，不依赖模型判断）；
  * 执行只走已注册的工具 —— 第一阶段全是只读的。
  *
@@ -236,6 +233,7 @@ class ChatService
             // 会话没了，它的「本次允许」也就没有意义了；留着只是让 Map 长大
             sessionGrants.forget(sessionId)
             outboundGuard.forget(sessionId)
+            approvals.cancelPending(sessionId)
         }
 
         /** 清空全部聊天记录 */
@@ -247,6 +245,7 @@ class ChatService
             digestStore.clearAll()
             sessionGrants.clear()
             outboundGuard.clear()
+            approvals.cancelPending(null)
         }
 
         /**

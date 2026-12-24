@@ -140,9 +140,3 @@ internal fun AttachmentViewerDialog(
         }
     }
 }
-
-/** 与文件库同一判据：能列目录的三种压缩包才进浏览界面 */
-private fun isBrowsableArchiveCompat(name: String): Boolean {
-    val ext = name.substringAfterLast('.', "").lowercase()
-    return ext == "zip" || ext == "7z" || ext == "rar"
-}

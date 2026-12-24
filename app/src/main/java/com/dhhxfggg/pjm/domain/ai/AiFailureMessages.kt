@@ -81,7 +81,7 @@ object AiFailureMessages {
         return when {
             hint == null && body.isBlank() -> template(R.string.ai_err_http_code_only, num(code))
             hint == null -> template(R.string.ai_err_http_detail, num(code), lit(body))
-            body.isBlank() -> template(R.string.ai_err_http_with_hint, num(code), nested(hint))
+            body.isBlank() -> template(R.string.ai_err_http_detail, num(code), nested(hint))
             else -> template(R.string.ai_err_http_with_hint_detail, num(code), nested(hint), lit(body))
         }
     }

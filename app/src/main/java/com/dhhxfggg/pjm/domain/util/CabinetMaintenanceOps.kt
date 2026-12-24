@@ -26,6 +26,7 @@ internal object CabinetMaintenanceOps {
         entity: FileEntity,
         fileDao: FileDao,
     ) = withContext(CabinetManager.PjmDispatchers.IO) {
+        CabinetManager.registerTaskJob(CabinetManager.TASK_EXTRACT, currentCoroutineContext()[kotlinx.coroutines.Job])
         val file = CabinetManager.getFileFromEntity(context, entity)
         // 提取过程必须有可见反馈：否则点击「立即提取」后静默执行，成功与失败都无从感知
         CabinetManager.updateProgress(0.1f, context.getString(R.string.status_extracting, entity.name), taskId = CabinetManager.TASK_EXTRACT)
@@ -63,6 +64,9 @@ internal object CabinetMaintenanceOps {
                         }
                     }
             }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            CabinetManager.clearProgress(CabinetManager.TASK_EXTRACT)
+            throw cancel
         } catch (e: Exception) {
             failed = true
             PjmLogger.e(TAG, "Extract failed for ${entity.name}", e)

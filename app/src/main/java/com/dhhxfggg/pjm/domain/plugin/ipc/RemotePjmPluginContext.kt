@@ -12,8 +12,6 @@ import java.util.WeakHashMap
 class RemotePjmPluginContext(
     private val bridge: IPjmContextBridge,
 ) : PjmPluginContext {
-    private val listeners = Collections.synchronizedMap(WeakHashMap<IPjmSseListener, PjmStreamSink>())
-
     override fun pluginId(): String = bridge.pluginId()
 
     override fun httpRequest(requestJson: String): String = bridge.httpRequest(requestJson)

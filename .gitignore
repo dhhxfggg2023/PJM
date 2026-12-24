@@ -86,3 +86,9 @@ skills/
 .github/
 .dsh/
 .agents/
+
+# 脚本未展开环境变量产生的空目录与 JVM 崩溃回放日志
+%SystemDrive%/
+undefined/
+replay_pid*.log
+hs_err_pid*.log

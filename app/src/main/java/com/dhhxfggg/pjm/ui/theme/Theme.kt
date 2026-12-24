@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -177,7 +178,7 @@ fun PJMTheme(
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
 
     val textColor = colorScheme.onBackground
-    val typography = pjmTypography(textColor)
+    val typography = remember(textColor) { pjmTypography(textColor) }
 
     val view = LocalView.current
     if (!view.isInEditMode) {

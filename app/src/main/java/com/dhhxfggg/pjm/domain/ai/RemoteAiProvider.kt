@@ -29,23 +29,19 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
- * 远端 AI 提供方：OpenAI 兼容协议（POST {base_url}/chat/completions）。
  *
- * ### base_url 怎么拼（**不能自作聪明**）
  * 协议是「用户填的 base_url + /chat/completions」，**绝不自动补 /v1**：
- * DeepSeek 的官方 base_url 本来就没有 /v1，自动补会打到不存在的路径。
  * 但要先 trimEnd 斜杠 —— 智谱官方示例的 base_url 带尾斜杠，
- * 不裁剪会拼出 /v4//chat/completions。
  *
- * ### 凭据可以为空
  * Ollama 官方明说「客户端要求填 API key，但 Ollama 会忽略它」，
- * 所以 key 为空时**不发** Authorization 头，而不是判定成「不可用」。
  *
- * ### 流式里的工具提议是分片的
  * SSE 的 tool_calls 会被拆成多帧：工具名与参数分多次到达，按 index 排列。
- * 必须**整轮累加完**再交给闸门 —— 拿到半帧就执行会拿半个参数去调工具。
  * 累加结果放在 [pendingToolCalls]，由调用方在拿到结果之后读取。
  */
+internal fun remoteStreamHardCap(): Int = RemoteStreamLimits.MAX_STREAM_CHARS
+
+internal fun remoteToolArgumentsHardCap(): Int = RemoteStreamLimits.MAX_TOOL_ARGUMENTS_CHARS
+
 class RemoteAiProvider(
     private val context: Context,
     private val providerStore: AiProviderStore,
@@ -61,11 +57,8 @@ class RemoteAiProvider(
     override val id: String = ID
 
     /**
-     * 当前生效的服务配置。
      *
-     * ### 档案是**唯一**的所有者
      * 「现在用哪个服务、哪个模型、哪个 Key」只有 [AiProviderStore] 知道。
-     * 这里不读第二份配置 —— 两个来源迟早不一致，
      * 而不一致的表现是「设置页显示 A，聊天时用的却是 B」。
      */
     private suspend fun resolveConfig(): ResolvedConfig {
@@ -166,23 +159,14 @@ class RemoteAiProvider(
         }
 
     /**
-     * 流式调用：逐块把增量文本回调给界面。
      *
-     * 与 [generate] 分开而不是加参数：非流式路径不需要持有 SSE 连接，
      * 混在一起会让「关掉流式」变成运行时分支而不是两个明确入口。
-     *
      * ### 请求被拒时逐级降级
-     * OpenAI 兼容协议只是**接口形状**的约定，各家对可选字段的容忍度差得很远：
      * 有的网关收到不认识的 `stream_options` 直接 400；有的模型不支持 `tools`，
-     * 带工具清单就报「该模型不支持函数调用」；新版推理模型还要求
      * `max_completion_tokens` 而不是 `max_tokens`。
-     *
      * 把最完整的那一版请求**只发一次**行不通：任何一个字段不被接受就是一次失败 ——
-     * 表现就是「聊天一直报错」，而错误里只有一串服务端原文，看不出是哪个字段的问题。
      * 所以按「能力从全到简」依次尝试，**只有 4xx（请求被拒）才降级**；
-     * 网络错误、超时、5xx 换什么形状都一样，直接返回。
      *
-     * 降级不丢用户内容：变化只发生在可选字段（工具清单、用量统计、思考强度、
      * 输出上限），`messages` 与 system prompt 一个字节都不动。
      */
     override suspend fun generateStreaming(
@@ -231,13 +215,9 @@ class RemoteAiProvider(
         }
 
     /**
-     * 视觉能力降级：请求带图、但所有档位都被服务端明确拒绝（4xx）时，
      * 去掉图片用最保守的非流式请求再试一次，让模型基于文字回答并如实说明看不到图。
-     *
      * ### 为什么只处理 4xx
-     * 网络断开、超时、5xx 的 `rejected=false` —— 去掉图片也救不回来，
      * 不能把它误判成「模型不支持看图」。那些错误原样返回给用户。
-     * 只有服务端明确说「这个请求我不收」（4xx）才可能是视觉格式不被支持。
      */
     private suspend fun retryWithoutVision(
         config: ResolvedConfig,
@@ -266,9 +246,7 @@ class RemoteAiProvider(
     }
 
     /**
-     * 一次请求的尝试结果。
      *
-     * @property rejected 是否属于「服务端拒绝了请求的形状」（4xx）。
      *   网络错误、超时、5xx 都不算 —— 换个请求体也救不回来。
      */
     private data class Attempt(
@@ -276,11 +254,8 @@ class RemoteAiProvider(
         val rejected: Boolean = false,
         val status: Int = 0,
         /**
-         * 被拒时服务端原文（截断）。
          *
-         * 阶梯靠它**跳档**而不是逐级撞：服务端说 `reasoning` 不接受时，
          * 后面每一档只要还带着思考强度就必然同样被拒 —— 白撞两三次 400，
-         * 而这几次请求里任何一次换成 5xx/断流，都会让阶梯提前返回那条错误，
          * 表现为「时不时提示不支持思考强度」。
          */
         val rejectDetail: String = "",
@@ -321,11 +296,8 @@ class RemoteAiProvider(
     }
 
     /**
-     * 非流式的一次调用：降级的最后一档用它（个别网关根本不支持 SSE）。
      *
-     * 走 [callAwait] 而不是阻塞式的 `execute()`：取消要能真的落到连接上。
      * 协程取消本身是 [CancellationException]，它必须**原样抛出** ——
-     * 被下面的 catch 转成 [AiResult.Failed] 就成了「用户已放弃、界面却收到一条错误」。
      */
     private suspend fun nonStreamOnce(httpRequest: Request): Attempt =
         try {
@@ -382,11 +354,8 @@ class RemoteAiProvider(
         }
 
     /**
-     * 流式的一次调用。
      *
-     * 返回 [Attempt] 而不是裸 [AiResult]：调用方要靠 `rejected` 判断
      * 「换个请求形状再试有没有意义」。SSE 的 `onOpen` 拿到的是**响应头**，
-     * 那里就能看到 4xx —— 此时正文流还没开始，降级重试不会重复吐字。
      */
     private suspend fun streamOnce(
         httpRequest: Request,
@@ -414,6 +383,10 @@ class RemoteAiProvider(
         // 被网关提前掐断（没说完）。只按「有没有内容」判定的话，第二种会被
         // 落库成完整回答 —— 历史里一条停在半句话的回答看起来与正常回答一模一样。
         val finishReason = AtomicReference<String?>(null)
+        var malformedCount = 0
+        val activeSource = AtomicReference<EventSource?>(null)
+        val cancelledByLimit = AtomicBoolean(false)
+        val streamDeadlineMs = System.currentTimeMillis() + RemoteStreamLimits.MAX_STREAM_DURATION_MS
 
         // 整轮结束才发布工具提议：半帧的参数不能拿去执行。
         // 工具提议随 [AiResult.Success] 一起返回 —— 不再挂在 Provider 的可变状态上
@@ -438,19 +411,14 @@ class RemoteAiProvider(
         fun hasContent(): Boolean = collected.isNotEmpty() || reasoning.isNotEmpty() || finishCalls().isNotEmpty()
 
         /**
-         * 一轮结束时的统一判定：正文、推理、工具提议三者**全空**才算空响应。
          *
-         * `[DONE]`、正常断开、失败三处收尾都走这里，条件只写一份，不会三处漂移。
          * 全空时**不能**交 [AiResult.Success]：正文是空串的成功结果在上层看来和
-         * 「模型回了空话」无法区分，界面既没有回答也没有报错。
          *
-         * @param emptyFailure 三者全空时返回的结果。失败分支手里有更具体的原因
          *   （HTTP 状态码、网络异常）就传进来，免得统一文案盖掉真正的线索。
          */
         fun finishResult(emptyFailure: AiResult = AiResult.Failed(AiFailureMessages.str(R.string.ai_err_empty_response))): AiResult = if (hasContent()) success() else emptyFailure
 
         /**
-         * 服务端明确给出的结束原因里，只有这些代表「模型说完了」。
          * length / content_filter / 未知值都意味着输出不完整，不能按正常完成落库。
          * 工具调用只有在 finish_reason 为 tool_calls（或网关省略原因但已给出完整工具提议）时可用；
          * length 截断在工具参数中间时绝不能把半截参数交给执行器。
@@ -471,7 +439,6 @@ class RemoteAiProvider(
         // 当前这条 SSE 连接。收到 `[DONE]` 后要主动 cancel()：服务端发完 `[DONE]`
         // 未必立刻断开，不关就一直挂到 readTimeout；服务端之后再推事件，
         // 还会往一个已经结束的会话里追加内容。
-        var activeSource: EventSource? = null
 
         val outcome =
             suspendCancellableCoroutine { continuation ->
@@ -524,10 +491,27 @@ class RemoteAiProvider(
                                 // 不关就一直挂到 readTimeout，之后推的事件还会落到已结束的会话上。
                                 // cancel() 会回调 onFailure，但 resumeOnce 的 CAS 已经占住恢复权，
                                 // 已经恢复的协程不会被第二次恢复。
-                                activeSource?.cancel()
+                                activeSource.get()?.cancel()
                                 return
                             }
                             val chunk = RemoteAiResponseParser.parseChunk(data)
+                            if (chunk.malformed) {
+                                malformedCount++
+                                PjmLogger.w(TAG, "跳过损坏的 SSE 分片（第 $malformedCount 次）：${chunk.malformedDetail}")
+                                if (malformedCount >= RemoteStreamLimits.MAX_MALFORMED_CHUNKS && collected.isEmpty() && reasoning.isEmpty()) {
+                                    rejectedByBody.set(true)
+                                    resumeOnce(AiResult.Failed(message = AiFailureMessages.raw("模型服务连续返回无法解析的数据块，已中止本次流式请求")))
+                                    activeSource.get()?.cancel()
+                                }
+                                return
+                            }
+                            if (System.currentTimeMillis() > streamDeadlineMs) {
+                                cancelledByLimit.set(true)
+                                PjmLogger.w(TAG, "流式请求超过整轮时长上限，已主动结束")
+                                resumeOnce(streamCompleteResult())
+                                activeSource.get()?.cancel()
+                                return
+                            }
                             // 服务端在 200 的流里塞了一条错误（`data: {"error":…}`）：
                             // 它不是回答，必须按「请求被拒」收场 —— 一是把真正的理由
                             // 交给用户，二是让降级阶梯继续换请求形状重试。
@@ -538,7 +522,7 @@ class RemoteAiProvider(
                                 if (collected.isNotEmpty() || reasoning.isNotEmpty()) {
                                     PjmLogger.w(TAG, "流已输出部分内容后收到错误体，按截断收尾：${chunk.error}")
                                     resumeOnce(success().copy(truncated = true))
-                                    activeSource?.cancel()
+                                    activeSource.get()?.cancel()
                                     return
                                 }
                                 rejectedByBody.set(true)
@@ -547,26 +531,31 @@ class RemoteAiProvider(
                                 resumeOnce(
                                     AiResult.Failed(message = AiFailureMessages.template(R.string.ai_err_server_error_in_stream, AiFailureMessages.lit(chunk.error))),
                                 )
-                                activeSource?.cancel()
+                                activeSource.get()?.cancel()
                                 return
                             }
                             // 用量必须**先**收下：带用量的 chunk 没有 choices，
                             // 也不会有正文/工具分片，走到下面任何一支都不会再处理它。
                             if (chunk.finishReason != null) finishReason.set(chunk.finishReason)
                             if (chunk.usage.hasData) usage.set(chunk.usage)
-                            if (chunk.content.isNotEmpty()) {
-                                collected.append(chunk.content)
-                                onDelta(chunk.content)
+                            if (chunk.content.isNotEmpty() && RemoteStreamLimits.appendBounded(collected, chunk.content, onDelta)) {
+                                cancelledByLimit.set(true)
+                                PjmLogger.w(TAG, "流式正文超过字符硬上限，已截断收尾")
+                                resumeOnce(success().copy(truncated = true))
+                                activeSource.get()?.cancel()
+                                return
                             }
-                            if (chunk.reasoning.isNotEmpty()) {
-                                reasoning.append(chunk.reasoning)
-                            }
+                            if (chunk.reasoning.isNotEmpty()) RemoteStreamLimits.appendBounded(reasoning, chunk.reasoning) {}
                             chunk.toolCalls.forEach { piece ->
-                                val builder =
-                                    builders.computeIfAbsent(piece.index) { RemoteAiResponseParser.ToolCallBuilder() }
-                                if (piece.id.isNotEmpty()) builder.id = piece.id
-                                if (piece.name.isNotEmpty()) builder.name = piece.name
-                                builder.arguments.append(piece.argumentsDelta)
+                                if (builders.size >= RemoteStreamLimits.MAX_TOOL_CALLS_PER_STREAM && !builders.containsKey(piece.index)) return@forEach
+                                val builder = builders.computeIfAbsent(piece.index) { RemoteAiResponseParser.ToolCallBuilder() }
+                                if (piece.id.isNotEmpty()) builder.id = piece.id.take(256)
+                                if (piece.name.isNotEmpty()) builder.name = piece.name.take(256)
+                                if (RemoteStreamLimits.appendToolArgs(builder.arguments, piece.argumentsDelta)) cancelledByLimit.set(true)
+                            }
+                            if (cancelledByLimit.get() && finishCalls().isNotEmpty()) {
+                                resumeOnce(AiResult.Success(collected.toString(), ID, reasoning = reasoning.takeIf { it.isNotEmpty() }?.toString(), usage = usage.get(), truncated = true))
+                                activeSource.get()?.cancel()
                             }
                         }
 
@@ -632,8 +621,9 @@ class RemoteAiProvider(
                     }
                 val factory = EventSources.createFactory(client)
                 val eventSource = factory.newEventSource(httpRequest, listener)
-                activeSource = eventSource
+                activeSource.set(eventSource)
                 continuation.invokeOnCancellation { eventSource.cancel() }
+                if (resumeGate.get()) eventSource.cancel()
             }
         val status = rejectStatus.get()
         return Attempt(

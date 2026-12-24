@@ -27,8 +27,8 @@ class Gate4ScriptContractTest {
             "X_CLASS_SIZE",
             "X_TEST",
             "X_TEST_RELEASE",
-            "X_LINT",
             "X_COVERAGE",
+            "X_LINT",
             "X_RELEASE_R8",
         )
 
@@ -40,6 +40,13 @@ class Gate4ScriptContractTest {
             assertTrue("gate4 must emit marker $m", script.contains(m))
         }
         assertTrue("gate4 must still print ALL_DONE", script.contains("ALL_DONE"))
+        val forLine = script.lineSequence().first { it.trimStart().startsWith("for %%M in (") }
+        val positions = allMarkers.map { m -> forLine.indexOf(m) }
+        assertTrue("every marker must appear in the for-line: $forLine", positions.all { it >= 0 })
+        assertEquals("gate4 marker order must match execution order (X_COVERAGE before X_LINT)", allMarkers.sortedBy { forLine.indexOf(it) }, allMarkers)
+        val xCov = forLine.indexOf("X_COVERAGE")
+        val xLint = forLine.indexOf("X_LINT")
+        assertTrue("X_COVERAGE must be printed before X_LINT", xCov in 0 until xLint)
         val groupSpecs = File(rootDir, "tools/scripts/gate4-groups").listFiles { f -> f.extension == "json" }.orEmpty()
         assertTrue("expected 4 merged group spec files, got ${groupSpecs.size}", groupSpecs.size in 1..5)
         assertTrue("gate4.bat must reference group runner", script.contains("Run-GateGroup.ps1"))

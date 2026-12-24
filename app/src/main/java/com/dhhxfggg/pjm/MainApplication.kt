@@ -59,8 +59,6 @@ import kotlinx.coroutines.launch
 import okio.Path.Companion.toPath
 
 /**
- * 应用程序主入口，负责初始化全局组件和第三方 SDK。
- * 实现了 [SingletonImageLoader.Factory] 以提供高性能的 Coil 3 图片加载器。
  */
 @HiltAndroidApp
 class MainApplication :
@@ -199,9 +197,11 @@ class MainApplication :
         super.onCreate()
         // 显式初始化日志引擎，确保文件物理落盘
         PjmLogger.init(this)
-        // 音效设置必须在任何播放器创建前就绪：加载 10 段均衡配置、迁移旧版 5 段设置、
-        // 发布运行时快照（处理器在音频线程读它）
-        AudioSettings.init(this)
+        // 音效设置迁移/读取移到 IO 线程，避免冷启动主线程做 SharedPreferences 迁移 commit() 与 Equalizer IPC；
+        // 播放器创建时由 AudioSettings.ensureReady() 保证已就绪。
+        if (!Build.FINGERPRINT.contains("robolectric")) {
+            applicationScope.launch(Dispatchers.IO) { runCatching { AudioSettings.init(this@MainApplication) } }
+        }
         // 单元测试（Robolectric）不跑冷启动维护任务：它们会对真实磁盘/偏好文件做读写，
         // 与同一 JVM 里并发的用例互相干扰（例如完整性抽查用真实时间写 last_run_at，
         // 会让「24 小时门控」这类用例变得不确定）。生产构建永远不满足该条件。
@@ -282,11 +282,14 @@ class MainApplication :
         // 冷启动后自动补齐缺失缩略图（半永久缓存，空闲时后台生成，不抢进度条）。
         // EntryPointAccessors 会实例化 Hilt 图，挪到后台；scheduleSync 自己会再延迟。
         applicationScope.launch(Dispatchers.Default) {
+            if (Build.FINGERPRINT.contains("robolectric")) return@launch
+            delay(12_000L)
+            while (CabinetManager.isOperationActive) delay(2000L)
             runCatching {
                 EntryPointAccessors
                     .fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
                     .thumbnailSyncManager()
-                    .scheduleSync(initialDelayMs = 3000)
+                    .scheduleSync(initialDelayMs = 1000)
             }.onFailure { e -> PjmLogger.w("MainApplication", "ThumbnailSyncManager 初始化失败: ${e.message}") }
         }
 
@@ -390,6 +393,8 @@ class MainApplication :
         // 这里兜住历史数据与算失败的部分：空闲时慢速推进、断点续跑、只写一列、不删文件。
         applicationScope.launch(CabinetManager.PjmDispatchers.IO) {
             if (isUnitTest) return@launch
+            delay(15_000L)
+            while (CabinetManager.isOperationActive) delay(2000L)
             runCatching {
                 val entry = EntryPointAccessors.fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
                 FingerprintBackfill.start(this@MainApplication, entry.fileDao())

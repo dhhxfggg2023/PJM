@@ -35,8 +35,9 @@ import java.io.File
 /**
  * PJM 终端控制器 - 安全与稳定性核心。
  *
- * 这里只放 Activity 必须自己做的事：生命周期与隐私盾（后台时屏蔽最近任务快照）、权限门、
+ * 这里只放 Activity 必须自己做的事：生命周期与隐私盾（后台时屏蔽最近任务快照）、
  * 系统删除授权 launcher、外部 Intent 的入口，以及 `setContent` 的入口。
+ * 权限按需申请，不在启动时弹权限门（见 MainActivityIntentHandler 与具体功能入口）。
  * 具体实现见：
  * - 界面装配：`MainActivityRoot.kt`
  * - 浮层与对话框：`ui/component/MainOverlays.kt`
@@ -181,9 +182,6 @@ class MainActivity : ComponentActivity() {
 
         // 启动不做任何权限拦截或自动申请：本地资源柜/导入/阅读/播放均无需存储权限，
         // 存储类权限只在用户主动使用接管或目录扫描等具体功能时按需申请。
-        // 不在 onCreate 里直接跳系统设置页：此时 Activity 还没可见，冷启动会被设置页覆盖，
-        // 部分 ROM 上表现为「白屏闪一下再跳走」，也会打乱紧随其后的 handleIntent。
-        // 真正的跳转放在 onResume（见 requestMissingPermissions 的调用点）。
         intentHandler.handleIntent(intent)
 
         setContent {

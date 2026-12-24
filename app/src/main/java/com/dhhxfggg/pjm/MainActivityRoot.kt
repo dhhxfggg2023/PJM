@@ -1,19 +1,19 @@
 package com.dhhxfggg.pjm
 
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.LockKeyholeOpen
 import com.composables.icons.lucide.Lucide
@@ -84,11 +84,6 @@ internal fun MainActivityRoot(
 
     // 实时同步全局焦点
     val isShieldVisible = isShieldActive
-
-    // 后台/隐私盾开启时对内容层做高强度磨砂。
-    // 不做 0→80dp 的过渡动画：blur 的半径每帧变化都要重绘整棵内容树，
-    // 而这个遮罩只需要「盖住或撤掉」两种状态，直接切换既省帧也不会闪。
-    val contentBlur = if (isShieldVisible) 80.dp else 0.dp
 
     // 回调可能随重组更新（Activity 每帧新建 lambda）；协程里读最新值用 rememberUpdatedState，
     // 避免把回调塞进 LaunchedEffect 的 key 导致「回调一变就重启事件流」。
@@ -206,23 +201,21 @@ internal fun MainActivityRoot(
         //
         // 隐私盾相关：FLAG_SECURE 现在**只在后台**由 MainActivity 加（最近任务快照保护），
         // 前台会清掉 —— 所以前台截图、投屏、弹窗背景都正常。
-        // 后台时内容层还会再做一层高斯模糊（见下方 contentBlur），双保险。
+        // 后台时由 PrivacyShieldOverlay 用不透明遮罩盖住内容，
+        // 不再对整个导航树做离屏高斯模糊（80.dp blur 会让每次切换都重绘整棵树）。
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // 终极隐私加固：当处于后台或隐私盾开启时，直接在内容层应用高强度模糊
-                Box(modifier = Modifier.fillMaxSize().blur(radius = contentBlur)) {
-                    AppNavHost(
-                        startDestination = Screen.Main.route,
-                        pendingRoute = initialRoute,
-                        // 一次性导航事件**必须**被消费掉：StateFlow 对相同值不发新值，
-                        // 不清空的话第二次用同一个快捷方式 / 分享进来，
-                        // `LaunchedEffect(pending)` 不会重启，界面停在原地不动。
-                        onPendingRouteConsumed = onInitialRouteConsumed,
-                        // 底栏页签可见性由设置页控制：隐藏的页面不占底栏位置，
-                        // 以后功能页变多时用户能自己收起来。
-                        hiddenTabIds = settings.hiddenNavTabs,
-                    )
-                }
+                AppNavHost(
+                    startDestination = Screen.Main.route,
+                    pendingRoute = initialRoute,
+                    // 一次性导航事件**必须**被消费掉：StateFlow 对相同值不发新值，
+                    // 不清空的话第二次用同一个快捷方式 / 分享进来，
+                    // `LaunchedEffect(pending)` 不会重启，界面停在原地不动。
+                    onPendingRouteConsumed = onInitialRouteConsumed,
+                    // 底栏页签可见性由设置页控制：隐藏的页面不占底栏位置，
+                    // 以后功能页变多时用户能自己收起来。
+                    hiddenTabIds = settings.hiddenNavTabs,
+                )
 
                 // 顶部全局进度卡片（并行的多个任务各自独立显示进度条）
                 GlobalProgressHost(tasks = opTasks)
@@ -247,8 +240,15 @@ internal fun MainActivityRoot(
                     )
                 }
 
-                // 终极隐私层 (覆盖所有内容)
+                // 后台隐私层：先用不透明底色盖住整棵导航树（旧的 80.dp 全树模糊已移除），
+                // 再叠 PrivacyShieldOverlay 的盾牌图标。FLAG_SECURE 同时负责最近任务快照。
                 if (isShieldVisible) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.surface),
+                    )
                     PrivacyShieldOverlay()
                 }
             }

@@ -4,7 +4,9 @@ import android.content.Context
 import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.callAwait
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -21,6 +23,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -118,34 +121,46 @@ class OneShotCompletion
                     }.toString()
 
                 val request =
-                    Request
-                        .Builder()
-                        .url(profile.baseUrl.trimEnd('/') + "/chat/completions")
-                        .apply {
-                            // 本机 Ollama 这类服务不要 Key；空 Key 时不发 Authorization 头，
-                            // 否则某些网关会因为「有个空令牌」直接 401
-                            val key = AiCredentialStore.loadForProfile(context, profile.id)
-                            if (key.isNotBlank()) header("Authorization", "Bearer " + key)
-                        }.post(body.toRequestBody(JSON_MEDIA_TYPE))
-                        .build()
+                    try {
+                        Request
+                            .Builder()
+                            .url(profile.baseUrl.trimEnd('/') + "/chat/completions")
+                            .apply {
+                                // 本机 Ollama 这类服务不要 Key；空 Key 时不发 Authorization 头，
+                                // 否则某些网关会因为「有个空令牌」直接 401
+                                val key = AiCredentialStore.loadForProfile(context, profile.id)
+                                if (key.isNotBlank()) header("Authorization", "Bearer " + key)
+                            }.post(body.toRequestBody(JSON_MEDIA_TYPE))
+                            .build()
+                    } catch (e: Exception) {
+                        PjmLogger.w(TAG, "补全请求地址非法", e)
+                        return@withContext CompletionOutcome.Failure(e.message ?: "服务地址格式不正确")
+                    }
 
                 try {
-                    val call = client.newCall(request)
-                    // 每条通道可以有自己的硬超时：心情判断只等 3.5 秒，
-                    // 不能让一个卡住的服务把用户的下一条消息一起拖住。
-                    call.timeout().timeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                    call.execute().use { response ->
-                        val raw = response.body?.string().orEmpty()
-                        if (!response.isSuccessful) {
-                            PjmLogger.w(TAG, "补全失败：HTTP " + response.code + " " + raw.take(200))
-                            return@use CompletionOutcome.Failure("HTTP " + response.code)
+                    // 用可取消的 enqueue 而不是阻塞 execute()：停止/删会话时立即断开连接释放线程。
+                    val callRequest = request.newBuilder().build()
+                    kotlinx.coroutines.withTimeout(timeoutMillis) {
+                        client.callAwait(callRequest).use { response ->
+                            val raw = response.body?.string().orEmpty()
+                            if (!response.isSuccessful) {
+                                PjmLogger.w(TAG, "补全失败：HTTP " + response.code + " " + raw.take(200))
+                                return@withTimeout CompletionOutcome.Failure("HTTP " + response.code)
+                            }
+                            val text = extractText(raw)
+                            if (text.isNullOrBlank()) {
+                                return@withTimeout CompletionOutcome.Failure("模型没有返回内容")
+                            }
+                            CompletionOutcome.Success(text.trim())
                         }
-                        val text = extractText(raw)
-                        if (text.isNullOrBlank()) {
-                            return@use CompletionOutcome.Failure("模型没有返回内容")
-                        }
-                        CompletionOutcome.Success(text.trim())
                     }
+                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    PjmLogger.w(TAG, "补全请求超过硬超时 " + timeoutMillis + "ms")
+                    CompletionOutcome.Failure("请求超时（" + timeoutMillis + "ms）")
+                } catch (e: TimeoutException) {
+                    CompletionOutcome.Failure(e.message ?: "请求超时")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: IOException) {
                     PjmLogger.w(TAG, "补全请求失败", e)
                     CompletionOutcome.Failure(e.message ?: "网络错误")

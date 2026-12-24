@@ -107,14 +107,21 @@ class TransferServerRuntime
         private val _state = MutableStateFlow(TransferServerState())
         override val state: StateFlow<TransferServerState> = _state.asStateFlow()
 
+        private val refreshThrottle = RefreshThrottle()
+
         init {
-            // 库变了就刷新服务端索引：服务跑起来之后新入库/删除的文件，
-            // 电脑端必须立刻能看到。刷新与页面是否在前台无关。
             scope.launch {
-                CabinetManager.refreshSignal.debounce(300).collect {
-                    // 服务没开时不必读全库：这个单例活整进程，否则每次入库都会
-                    // 白跑一次四万行的分类查询。
-                    if (_state.value.running) refreshFiles()
+                CabinetManager.refreshSignal.debounce(500).collect {
+                    if (!_state.value.running) return@collect
+                    val wait = refreshThrottle.delayBeforeNext(System.currentTimeMillis())
+                    if (wait > 0L) kotlinx.coroutines.delay(wait)
+                    if (_state.value.running && refreshThrottle.tryAcquire(System.currentTimeMillis())) {
+                        try {
+                            refreshFiles()
+                        } finally {
+                            refreshThrottle.release()
+                        }
+                    }
                 }
             }
         }
@@ -263,5 +270,6 @@ class TransferServerRuntime
             const val TAG = "TransferServerRuntime"
             const val TOKEN_FILE_NAME = "pjm_transfer_token"
             const val POLL_INTERVAL_MS = 1200L
+            const val MIN_REFRESH_INTERVAL_MS = 2_000L
         }
     }

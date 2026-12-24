@@ -13,19 +13,9 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 内置的「传到电脑」服务：手机自己当服务器，电脑用浏览器就能把库拉走。
  *
- * 不依赖任何第三方 Web 框架，只用 JDK 的 ServerSocket：
- * · 支持 Range（bytes=a-b）→ 断点续传、下载器多线程分段都能用；
- * · 每个连接一个线程（固定 8 个），多个文件并行下载不会互相卡；
- * · 目录页带分类/时间段筛选，点条目直接下载，文件名用库内显示名。
- *
- * 只监听 127.0.0.1，且**只绑 preferredPort（默认 8787）**：电脑端执行一次
- * `adb forward tcp:8787 tcp:8787` 后访问 http://127.0.0.1:8787/。端口被占用时 [start] 直接
- * 返回 false（不再漂移到 8788+，否则 PC 端 forward 到 8787 永远连不上）。
  *
  * 安全边界说明：回环地址**不按 UID 隔离**，同机任意应用都能连 127.0.0.1:8787。
  * 鉴权：数据接口（`/`、`/file`、`/api/…`）要求请求头 `X-PJM-Token` 或查询参数 `?token=` 与
@@ -132,7 +122,6 @@ class CabinetTransferServer(
 
     @Volatile
     private var pool = newPool()
-    private val connectionId = AtomicInteger(0)
 
     private companion object {
         /** 并发下载连接数上限 */
@@ -280,10 +269,14 @@ class CabinetTransferServer(
         }
     }
 
+    private val activeSockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
+
     fun stop() {
         isRunning = false
         runCatching { serverSocket?.close() }
         serverSocket = null
+        for (s in activeSockets) runCatching { s.close() }
+        activeSockets.clear()
         // 不关池会一直挂着 8 个线程：反复开关服务会把线程越堆越多
         runCatching { pool.shutdownNow() }
         // accept 线程也要 join：它阻塞在 accept() 上，只有关掉 socket 才会醒。
@@ -294,42 +287,47 @@ class CabinetTransferServer(
     }
 
     private fun handle(socket: Socket) {
-        socket.use { client ->
-            client.soTimeout = 15000
-            val input = client.getInputStream().bufferedReader(Charsets.UTF_8)
-            val requestLine = readLineLimited(input, MAX_LINE_CHARS) ?: return
-            val parts = requestLine.split(' ')
-            if (parts.size < 2) return
-            val method = parts[0]
-            val target = parts[1]
-            // 读掉请求头
-            val headers = HashMap<String, String>()
-            while (true) {
-                val line = readLineLimited(input, MAX_LINE_CHARS) ?: return
-                if (line.isEmpty()) break
-                val idx = line.indexOf(':')
-                if (idx > 0) headers[line.substring(0, idx).trim().lowercase(Locale.US)] = line.substring(idx + 1).trim()
-            }
-            val out = BufferedOutputStream(client.getOutputStream())
-            val path = target.substringBefore('?')
-            val query = parseQuery(target.substringAfter('?', ""))
+        activeSockets.add(socket)
+        try {
+            socket.use { client ->
+                client.soTimeout = 15000
+                val input = client.getInputStream().bufferedReader(Charsets.UTF_8)
+                val requestLine = readLineLimited(input, MAX_LINE_CHARS) ?: return
+                val parts = requestLine.split(' ')
+                if (parts.size < 2) return
+                val method = parts[0]
+                val target = parts[1]
+                // 读掉请求头
+                val headers = HashMap<String, String>()
+                while (true) {
+                    val line = readLineLimited(input, MAX_LINE_CHARS) ?: return
+                    if (line.isEmpty()) break
+                    val idx = line.indexOf(':')
+                    if (idx > 0) headers[line.substring(0, idx).trim().lowercase(Locale.US)] = line.substring(idx + 1).trim()
+                }
+                val out = BufferedOutputStream(client.getOutputStream())
+                val path = target.substringBefore('?')
+                val query = parseQuery(target.substringAfter('?', ""))
 
-            // 数据端点必须带令牌（/api/hello 保持开放，供 PC 探测版本与鉴权能力）。
-            // 老版 PJM-Link 不带令牌会收到 401 + upgrade 提示；浏览器访问用 ?token=<令牌>。
-            if (isTokenRequired(path) && !isAuthorized(headers, query)) {
-                writeUnauthorized(out)
+                // 数据端点必须带令牌（/api/hello 保持开放，供 PC 探测版本与鉴权能力）。
+                // 老版 PJM-Link 不带令牌会收到 401 + upgrade 提示；浏览器访问用 ?token=<令牌>。
+                if (isTokenRequired(path) && !isAuthorized(headers, query)) {
+                    writeUnauthorized(out)
+                    out.flush()
+                    return
+                }
+
+                when {
+                    path == "/" || path == "/index.html" -> writeIndex(out, query, query["token"] ?: headers["x-pjm-token"])
+                    path == "/file" || path == "/api/file" -> writeFile(out, method, query["path"].orEmpty(), headers["range"])
+                    path == "/api/hello" -> writeHello(out)
+                    path == "/api/files" -> writeFilesJson(out, query)
+                    else -> writeText(out, 404, "text/plain; charset=utf-8", "404")
+                }
                 out.flush()
-                return
             }
-
-            when {
-                path == "/" || path == "/index.html" -> writeIndex(out, query, query["token"] ?: headers["x-pjm-token"])
-                path == "/file" || path == "/api/file" -> writeFile(out, method, query["path"].orEmpty(), headers["range"])
-                path == "/api/hello" -> writeHello(out)
-                path == "/api/files" -> writeFilesJson(out, query)
-                else -> writeText(out, 404, "text/plain; charset=utf-8", "404")
-            }
-            out.flush()
+        } finally {
+            activeSockets.remove(socket)
         }
     }
 

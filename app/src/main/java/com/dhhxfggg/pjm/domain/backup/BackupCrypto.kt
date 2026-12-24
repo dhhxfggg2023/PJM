@@ -54,7 +54,6 @@ object BackupCrypto {
     const val CHUNK_SIZE = 256 * 1024
     private const val SALT_BYTES = 16
     private const val NONCE_PREFIX_BYTES = 8
-    private const val GCM_IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
     private const val GCM_TAG_BYTES = 16
     private const val MAX_HEADER_BYTES = 16 * 1024

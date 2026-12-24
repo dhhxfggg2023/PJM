@@ -97,12 +97,9 @@ internal val READER_TOP_BAR_HEIGHT = 52.dp
 
 /** 页脚（章节名 + 页码）占用的底部留白；真正的底部还要叠加系统导航条高度 */
 internal val READER_FOOTER_BAND = 28.dp
-private const val TAG_READER = "Reader"
 
 /**
- * 翻页/翻一屏的时长。
  *
- * 不用默认弹簧：`animateScrollToPage` / `animateScrollBy` 的默认 spec 带弹性，
  * 一次翻页会冲过头再弹回来 —— 阅读时这会让人以为「翻多了」。
  * 220ms 的线性收尾与其它页面的位移节奏一致，也足够快。
  */
@@ -272,8 +269,11 @@ fun ReaderScreen(
 
     // 1) 加载书籍并解析章节
     LaunchedEffect(file.absolutePath) {
-        cleanStalePageCaches(context)
-        val loaded = withContext(Dispatchers.IO) { BookLoader.loadWithReason(file) }
+        val loaded =
+            withContext(Dispatchers.IO) {
+                cleanStalePageCaches(context)
+                BookLoader.loadWithReason(file)
+            }
         when (loaded) {
             is BookLoadResult.Success -> {
                 val doc = loaded.book

@@ -282,7 +282,18 @@ class ThumbnailSyncManager
          *
          * @return 是否仍有缺失（达到本批上限说明后面还有，需要下一轮继续）
          */
-        private suspend fun backfillMissingFingerprints(images: List<com.dhhxfggg.pjm.data.model.FileEntity>): Boolean {
+        private var fingerprintCursorId: Long = 0L
+        private var lastCheckedId: Long = 0L
+
+        private suspend fun backfillMissingFingerprints(allImages: List<com.dhhxfggg.pjm.data.model.FileEntity>): Boolean {
+            // 游标轮转：即使后面有解码失败的图片或前列一直缺指纹，也不会每轮都从第 0 行重复检查同一段。
+            val images =
+                if (allImages.isEmpty()) {
+                    allImages
+                } else {
+                    val from = allImages.indexOfFirst { it.id > fingerprintCursorId }.let { if (it < 0) 0 else it }
+                    allImages.drop(from) + allImages.take(from)
+                }
             var processed = 0
             for (e in images) {
                 if (!ImageThumbnailGenerator.isEligible(e)) continue
@@ -292,10 +303,15 @@ class ThumbnailSyncManager
                 ) {
                     continue
                 }
-                if (processed >= FINGERPRINT_BATCH) return true
+                if (processed >= FINGERPRINT_BATCH) {
+                    fingerprintCursorId = lastCheckedId
+                    return true
+                }
                 processed++
+                lastCheckedId = e.id
                 ImageThumbnailGenerator.ensureFingerprintFromCachedThumbnail(context, e)
             }
+            fingerprintCursorId = 0L
             return false
         }
     }

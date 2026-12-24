@@ -137,15 +137,33 @@ class SessionDigestStore
          */
         private fun decode(raw: String?): Map<String, SessionDigest> {
             if (raw.isNullOrBlank()) return emptyMap()
-            val root = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptyMap()
+            val root =
+                runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrElse {
+                    logDecodeFailure(IllegalStateException("整段摘要不是合法 JSON 对象", it))
+                    null
+                } ?: return emptyMap()
             val version = (root["v"] as? JsonPrimitive)?.longOrNull ?: VERSION.toLong()
-            if (version != VERSION.toLong()) return emptyMap()
-            val items = root["items"] as? JsonObject ?: return emptyMap()
+            if (version != VERSION.toLong()) {
+                logDecodeFailure(IllegalStateException("摘要版本不匹配：$version（期望 $VERSION），整段忽略"))
+                return emptyMap()
+            }
+            val items =
+                (root["items"] as? JsonObject) ?: run {
+                    logDecodeFailure(IllegalStateException("摘要缺少 items 对象，整段忽略"))
+                    return emptyMap()
+                }
             val out = mutableMapOf<String, SessionDigest>()
             items.forEach { (sessionId, element) ->
-                val obj = element as? JsonObject ?: return@forEach
+                val obj = element as? JsonObject
+                if (obj == null) {
+                    logDecodeFailure(IllegalStateException("会话 $sessionId 的摘要不是 JSON 对象，已跳过该条"))
+                    return@forEach
+                }
                 val summary = (obj["summary"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                if (summary.isBlank()) return@forEach
+                if (summary.isBlank()) {
+                    logDecodeFailure(IllegalStateException("会话 $sessionId 的摘要正文为空，已跳过该条"))
+                    return@forEach
+                }
                 out[sessionId] =
                     SessionDigest(
                         summary = summary,

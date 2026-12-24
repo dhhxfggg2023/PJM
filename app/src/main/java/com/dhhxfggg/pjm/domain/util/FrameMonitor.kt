@@ -62,7 +62,10 @@ object FrameMonitor {
 
     fun start(context: Context) {
         if (started) return
-        // 不限定 debug 构建：日常安装的是 release 包，掉帧数据同样需要采集（每条日志间隔至少 5 秒）
+        // 仅可调试构建启用逐帧 Choreographer 采样；Release 包不挂常驻每帧回调。
+        // 用 ApplicationInfo.FLAG_DEBUGGABLE 而非 BuildConfig（本模块未生成 BuildConfig）。
+        val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable) return
         started = true
         Choreographer.getInstance().postFrameCallback(callback)
     }

@@ -3,43 +3,17 @@ package com.dhhxfggg.pjm.ui.screen.discovery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.dhhxfggg.pjm.ui.component.PjmIconButton
 
 /**
- * 发现页的小型纯展示组件：操作图标与模式切换分类标签。
- *
- * 圆形操作图标，用于分享或删除条目。
- */
-@Composable
-internal fun DiscoveryActionIcon(
-    icon: ImageVector,
-    label: String,
-    tint: Color = Color.White,
-    onClick: () -> Unit,
-) {
-    // 圆形半透明底衬保留在调用方：这是压在封面上的「浮层」外观，
-    // 不属于统一图标按钮的职责（组件是纯图标无底色）。
-    PjmIconButton(
-        icon = icon,
-        contentDescription = label,
-        onClick = onClick,
-        tint = tint,
-        modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), CircleShape),
-    )
-}
-
-/**
- * 发现模式切换的分类标签。
+ * 发现页的小型纯展示组件：模式切换分类标签。
  *
  * 选中项**垫一层主色胶囊**，未选中只留文字 —— 与底栏选中态的
  * 「靠形状而非仅靠颜色」同一套语言，弱视用户也能分辨。

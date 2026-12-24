@@ -158,7 +158,13 @@ internal class HostHttpBridge(
                         .parseToJsonElement(headersJson)
                         .jsonObject
                         .mapValues { (_, v) -> v.jsonPrimitive.content }
-                }.getOrDefault(emptyMap())
+                }.getOrElse {
+                    // 请求头解析失败必须拒绝本次请求，绝不能静默丢掉 headers（包括凭据头）后照发。
+                    return@runBlocking buildJsonObject {
+                        put("ok", false)
+                        put("error", "请求头格式错误：headers 必须是字符串到字符串的 JSON 对象（" + it.javaClass.simpleName + "）")
+                    }.toString()
+                }
 
             val outcome =
                 withTimeoutOrNull(remainingMs) {

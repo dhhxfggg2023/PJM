@@ -20,13 +20,19 @@ internal fun sessionGrantKey(
     call: AiToolCall,
 ): String {
     if (tool.actionClass != AiActionClass.READ_CONTENT) return tool.name
-    val path =
+    // 安全边界：工具执行与审批键必须只认同一个 path 字段。
+    // 模型若同时传 path=a.txt 与 name=secret.txt，绝不能按 a.txt 放行、按 name 读 secret.txt。
+    // 因此：同时出现多个非空路径别名时，给每个别名各自记账（取并集之外的组合键），
+    // 任何一份参数的授权都无法覆盖另一份；而单 path 调用保持 `工具名|path` 兼容既有授权。
+    val paths =
         runCatching {
             val args = Json.parseToJsonElement(call.arguments).jsonObject
             listOf("path", "relativePath", "name")
-                .firstNotNullOfOrNull { key ->
+                .mapNotNull { key ->
                     (args[key] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
-                }
-        }.getOrNull()
-    return if (path == null) tool.name else tool.name + "|" + path
+                }.distinct()
+        }.getOrNull().orEmpty()
+    if (paths.isEmpty()) return tool.name
+    if (paths.size == 1) return tool.name + "|" + paths.single()
+    return tool.name + "|" + paths.sorted().joinToString("|")
 }

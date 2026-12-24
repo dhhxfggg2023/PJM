@@ -82,7 +82,7 @@ class BackupSnapshotCoordinator
                                 // 1. Room 一致性快照
                                 val dbSnap = File(staging, "pjm_room_snapshot.db")
                                 writeRoomConsistentSnapshot(dbSnap)
-                                writeBytesEntry(zip, BackupSnapshotFormat.ROOM_DB_ENTRY, dbSnap.readBytes(), hashes)
+                                writeFileEntry(zip, BackupSnapshotFormat.ROOM_DB_ENTRY, dbSnap, hashes)
                                 dbSnap.delete()
 
                                 // 2. 记忆冷库
@@ -203,6 +203,7 @@ class BackupSnapshotCoordinator
             // 确保在线库已初始化（Room 懒打开）
             val openHelper = database.openHelper
             val livePath = openHelper.databaseName ?: appContext.getDatabasePath("pjm_app_database").absolutePath
+            // 在 Room 写锁内执行 TRUNCATE checkpoint 并随后立即复制主库，避免在线写导致撕裂快照。
             openHelper.writableDatabase // touch 确保主文件与 WAL 已建
             val liveDb = File(livePath)
             val liveWal = File(livePath + "-wal")
@@ -212,9 +213,22 @@ class BackupSnapshotCoordinator
             val workDir = File(outDb.parentFile, "p").apply { mkdirs() }
             val workDb = File(workDir, "snapshot.db")
             try {
-                liveDb.copyTo(workDb, overwrite = true)
-                if (liveWal.isFile && liveWal.length() > 0L) {
-                    liveWal.copyTo(File(workDir, "snapshot.db-wal"), overwrite = true)
+                // 先跑一次 TRUNCATE checkpoint，并在复制期间持有 SQLite 写事务阻止并发 WAL 写/checkpoint。
+                val locker = SQLiteDatabase.openDatabase(livePath, null, SQLiteDatabase.OPEN_READWRITE)
+                try {
+                    locker.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+                    locker.beginTransaction()
+                    try {
+                        liveDb.copyTo(workDb, overwrite = true)
+                        // WAL 已在写事务下冻结；若 checkpoint 后仍有新事务页，复制 WAL 一并带回一致点
+                        if (liveWal.isFile && liveWal.length() > 0L) {
+                            liveWal.copyTo(File(workDir, "snapshot.db-wal"), overwrite = true)
+                        }
+                    } finally {
+                        locker.endTransaction()
+                    }
+                } finally {
+                    locker.close()
                 }
                 val copy =
                     SQLiteDatabase.openDatabase(
@@ -263,6 +277,26 @@ class BackupSnapshotCoordinator
                     if (BackupSnapshotFormat.isForbiddenPreferenceKey(key.name)) remove(key)
                 }
             }
+
+        private fun writeFileEntry(
+            zip: ZipOutputStream,
+            name: String,
+            file: File,
+            hashes: MutableMap<String, String>?,
+        ) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            zip.putNextEntry(ZipEntry(name))
+            file.inputStream().buffered().use { input ->
+                val buf = ByteArray(64 * 1024)
+                var n: Int
+                while (input.read(buf).also { n = it } >= 0) {
+                    zip.write(buf, 0, n)
+                    digest.update(buf, 0, n)
+                }
+            }
+            zip.closeEntry()
+            if (hashes != null) hashes[name] = digest.digest().joinToString("") { "%02x".format(it) }
+        }
 
         private fun writeBytesEntry(
             zip: ZipOutputStream,

@@ -2,6 +2,8 @@ package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.zip.Zip64Mode
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
@@ -21,10 +23,7 @@ import java.nio.charset.StandardCharsets
 import java.util.zip.Deflater
 
 /**
- * PJM 容器的读写实现：XOR 流变换、容器头解析与原子落盘。
  *
- * 全部位置计算使用 64 位偏移，支持 2GB 以上的文件。
- * 写端产出 `magic(4) + version(1) + XOR 后的 ZIP`，读端兼容所有历史布局。
  */
 object CryptoUtils {
     private const val TAG = "CryptoUtils"
@@ -39,12 +38,7 @@ object CryptoUtils {
     private const val HEADER_PEEK_SIZE = MAGIC_SIZE + 1
 
     /**
-     * 写端使用的容器版本号。
      *
-     * 布局沿革：
-     * - 无版本字节（历史格式）：`magic(4)` 之后直接是 XOR 后的 ZIP，密钥流位置从 4 起，
-     *   取字节方式为 [KeyStreamMode.LEGACY_MASK]
-     * - 0x02：预留给「有版本字节但算法不变」的布局，从未实际产出，读端仍兼容
      * - 0x03（当前）：`magic(4) + version(1)`，密钥流位置从 5 起，取字节方式为 [KeyStreamMode.MODULO]
      *
      * 判别方式见 [detectContainerHeader]：哪种模式能解出 [FILE_MAGIC] 即该容器的模式
@@ -360,11 +354,14 @@ object CryptoUtils {
                     // 新的又只剩临时文件，两边全丢且不可恢复。
                     // 同分区 rename 本身即原子覆盖，失败时才退化为「删旧再改名」。
                     if (!tmpFile.renameTo(finalFile)) {
-                        if (finalFile.exists() && !CabinetManager.shredFile(finalFile)) {
-                            throw IOException("Failed to finalize file: cannot replace existing container")
-                        }
-                        if (!tmpFile.renameTo(finalFile)) {
-                            throw IOException("Failed to finalize file: rename failed")
+                        val backupFile = File(finalFile.parentFile, finalFile.name + ".bak-" + System.nanoTime())
+                        val movedOld = finalFile.exists() && finalFile.renameTo(backupFile)
+                        try {
+                            if (!tmpFile.renameTo(finalFile)) throw IOException("Failed to finalize file: rename failed")
+                            if (movedOld) backupFile.delete()
+                        } catch (e: Throwable) {
+                            if (movedOld && !finalFile.exists()) backupFile.renameTo(finalFile)
+                            throw e
                         }
                     }
                     PjmLogger.i(TAG, "Successfully encrypted ${inputUris.size} files to $outputPath")
@@ -455,6 +452,7 @@ object CryptoUtils {
         onEntry: suspend (String, InputStream) -> Unit,
     ) = withContext(CabinetManager.PjmDispatchers.Crypto) {
         for (uri in uris) {
+            currentCoroutineContext().ensureActive()
             try {
                 context.contentResolver.openInputStream(uri)?.use { fis ->
                     // 容器头解析统一走 openPjmContent：各处手写「读 4 字节比魔数」会漏掉版本字节的对齐
@@ -470,6 +468,7 @@ object CryptoUtils {
                     ZipArchiveInputStream(zipStream, "UTF-8", true, true).use { zis ->
                         var entry: ZipArchiveEntry?
                         while (zis.nextEntry.also { entry = it } != null) {
+                            currentCoroutineContext().ensureActive()
                             // zis 由本函数持有并在 use 结束时关闭。消费方（如 digestFileToEntity）
                             // 会在 finally 里关闭传入流，直接传 zis 会让从第二个条目起读不到，
                             // 多条目容器只会导入第一个。因此包一层禁止关闭的 wrapper。

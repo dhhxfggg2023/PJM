@@ -353,7 +353,7 @@ object CabinetManager {
                         // 回退复制必须用 use{} 包裹并显式 flush 与 fsync：内联创建且不关闭的输出流
                         // 每次走到这里都会泄漏一个 fd，耗尽后整个入库流程失败
                         FileOutputStream(targetFile).use { out ->
-                            tempFile.inputStream().use { input -> input.copyTo(out) }
+                            tempFile.inputStream().use { input -> input.copyTo(out, 1024 * 1024) }
                             out.flush()
                             out.fd.sync()
                         }
