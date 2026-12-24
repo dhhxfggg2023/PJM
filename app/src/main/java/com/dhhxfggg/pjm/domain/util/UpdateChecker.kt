@@ -27,8 +27,6 @@ import com.dhhxfggg.pjm.domain.net.DownloadResult as NetDownloadResult
 /**
  * 通过 GitHub Release 检查更新，并在应用内下载安装。
  *
- * 匿名访问公开仓库的 API，与本地安装版本比较。
- *
  * 本文件是「应用内安装」这条供应链通道的唯一入口，三条约束缺一不可：
  * 1. 下载地址白名单：只接受 https 与 GitHub 自家域名。Release JSON 是不可信网络数据，
  *    任何能改写响应的一方（企业或私人 CA、恶意代理、仓库被接管）都可能把 URL 指向任意主机。
@@ -42,10 +40,8 @@ object UpdateChecker {
     private const val RELEASE_PAGE = "https://github.com/dhhxfggg2023/PJM/releases/latest"
     private const val TIMEOUT_MS = 15000
 
-    /** 下载目录，位于 cache 下 */
     internal const val DOWNLOAD_DIR = "pjm_updates"
 
-    /** 下载好的安装包文件名（清缓存与安装后清理共用这一个名字） */
     internal const val APK_FILE_NAME = "pjm_update.apk"
 
     /** 允许下载 APK 的域名；GitHub Release 会重定向到 objects.githubusercontent.com */
@@ -106,7 +102,7 @@ object UpdateChecker {
         val dir = downloadDir(context)
         if (!dir.isDirectory) return
         dir.listFiles()?.forEach { file ->
-            if (file.name.endsWith(SegmentedDownloader.META_SUFFIX) || file.name.endsWith(".part")) {
+            if (file.name.endsWith(SegmentedDownloader.META_SUFFIX) || file.name.endsWith(SegmentedDownloader.PART_MARKER_SUFFIX)) {
                 file.delete()
             }
         }
@@ -355,13 +351,15 @@ object UpdateChecker {
         onProgress: (Float) -> Unit = {},
     ): DownloadResult =
         withContext(Dispatchers.IO) {
+            // 预撑到完整长度却被杀的半截 APK 绝不能被当成完整包放行：先记下未完成标记。
+            val incompleteBefore = SegmentedDownloader.hasIncompleteMarker(apkFile(context))
             // 再次校验地址：即使调用方绕过 checkForUpdate，也不能跳过白名单
             if (!isTrustedUrl(url)) {
                 PjmLogger.e(TAG, "下载地址不在白名单内: $url")
                 return@withContext DownloadResult.Error(UiText.StringResource(R.string.update_err_untrusted_url))
             }
             try {
-                val dir = downloadDir(context).apply { mkdirs() }
+                downloadDir(context).apply { mkdirs() }
                 val apkFile = apkFile(context)
                 val result: NetDownloadResult =
                     (downloaderForTest ?: downloader).download(
@@ -389,15 +387,16 @@ object UpdateChecker {
                         DownloadResult.Error(message)
                     }
                     is NetDownloadResult.Success -> {
-                        if (apkFile.length() <= 0) {
-                            return@withContext DownloadResult.Error(UiText.StringResource(R.string.update_err_download_empty))
+                        if (incompleteBefore) {
+                            cleanupPartialDownload(context)
+                            apkFile.delete()
+                            return@withContext DownloadResult.Error(UiText.StringResource(R.string.update_err_download_network))
                         }
                         // 签名不一致的包直接丢弃，不得交给系统安装器
                         val signatureOverride = signatureCheckForTest
-                        val signatureOk = if (signatureOverride != null) signatureOverride(context, apkFile) else isSameSignerAsInstalled(context, apkFile)
+                        val signatureOk = signatureOverride?.invoke(context, apkFile) ?: isSameSignerAsInstalled(context, apkFile)
                         if (!signatureOk) {
                             apkFile.delete()
-                            File(dir, apkFile.name + SegmentedDownloader.META_SUFFIX).delete()
                             cleanupPartialDownload(context)
                             return@withContext DownloadResult.Error(UiText.StringResource(R.string.update_err_signature_mismatch))
                         }

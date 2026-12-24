@@ -119,122 +119,52 @@ class ThumbnailSyncManager
 
         private fun backoffMs(rounds: Int): Long = ThumbnailSyncPolicy.backoffMs(rounds)
 
+        /** 按 id 游标推进的候选页大小：有界，避免每轮把数万行分类整表物化 */
+        private val SCAN_PAGE_SIZE = 400
+
+        /** 图片 / 视频两类各自独立的扫描游标（last id），新入库文件 id 更大，后续轮次会扫到 */
+        private var imageCursorId = 0L
+        private var videoCursorId = 0L
+        private var fingerprintCursorId = 0L
+        private var lastCheckedId = 0L
+        private var lastOrphanSweepAt = 0L
+
         /**
-         * 执行一轮对齐：先清理孤儿缩略图，再生成缺失缩略图。
+         * 执行一轮有界对齐：按 id 游标取一页候选，生成缺失缩略图并推进游标。
          *
-         * @return true 表示仍有未生成项，需要下一轮继续；false 表示已对齐
+         * @return true 表示仍有未对齐项，需要下一轮继续；false 表示已对齐到末尾
          */
         private suspend fun syncOnce(): Boolean {
             if (CabinetManager.isOperationActive) return false
 
-            // 图片与视频都要持久缩略图：图片以前由 Coil 直接解码原图且禁用磁盘缓存，
-            // 巨图每次冷启动/内存淘汰后都要重新解码。SVG 等矢量格式排除，交给 Coil。
-            val images =
-                try {
-                    fileDao.getFilesByCategoryOnce(CabinetManager.CAT_IMAGES).filter { ThumbnailCache.canGenerateThumbnail(it) }
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            val videos =
-                try {
-                    fileDao.getFilesByCategoryOnce(CabinetManager.CAT_VIDEOS) +
-                        fileDao.getFilesByCategoryOnce(CabinetManager.CAT_BILI_VIDEOS)
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            val targets = images + videos
-
-            // 1) 列一次目录，同时得到「哪些缩略图存在」与「哪些是孤儿」。
-            //
-            // 孤儿清理与「判缺失」本来都在目录清单里，没必要分开算：
-            // 判缺失曾经走逐条 hasThumbnail（每条一次 stat），视频上千条时
-            // 就是上千次多余的系统调用，而这个后台任务的目标恰恰是降低 IO。
-            val thumbNames = targets.mapTo(HashSet(targets.size * 2)) { ThumbnailCache.thumbName(it) }
-            val existingNames = HashSet<String>(targets.size * 2)
-            // 目录列举失败时退回逐条判：漏判会让已有的缩略图被当成缺失重新生成一遍
-            // （解码成本远高于一次 stat），所以宁可多 stat 也不能误判。
-            var listed = false
-            try {
-                val files = ThumbnailCache.thumbDir(context).listFiles()
-                if (files != null) {
-                    listed = true
-                    files.forEach { f ->
-                        val name = f.name
-                        // 跳过正在写入的临时文件（<name>.<uuid>.tmp）：并发生成时删除它会让本次写入失败
-                        if (name.endsWith(".tmp")) return@forEach
-                        if (name in thumbNames) {
-                            if (f.length() > 0) existingNames.add(name)
-                        } else {
-                            try {
-                                f.delete()
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-
-            // 1b) 清理孤儿感知指纹：需遍历全部图片构建路径集合，半小时最多执行一次
             val now = System.currentTimeMillis()
-            if (now - lastFingerprintSweepAt > FINGERPRINT_SWEEP_INTERVAL_MS) {
-                lastFingerprintSweepAt = now
-                try {
-                    val images = fileDao.getFilesByCategoryOnce(CabinetManager.CAT_IMAGES)
-                    // 图片集合为空时也必须执行清扫：否则分类被清空或整体改类后，指纹目录再不会被扫到，
-                    // .g32/.g64 会永久泄漏（数万张图可达上百 MB）。空集合意味着白名单为空，应清空目录。
-                    val validNames = HashSet<String>(images.size * 2)
-                    images.forEach { validNames.addAll(ImageFingerprintCache.fingerprintFileNames(it)) }
-                    ImageFingerprintCache.fingerprintDir(context).listFiles()?.forEach { f ->
-                        // 原子写的临时文件不在白名单中，但属于在写文件，不能当孤儿删除
-                        if (f.name.endsWith(".tmp")) return@forEach
-                        if (f.name !in validNames) {
-                            try {
-                                f.delete()
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                }
+            // 孤儿缩略图/指纹清扫：低频执行（30 分钟一次），清扫时才会列举目录与完整白名单
+            val sweepDue = now - lastOrphanSweepAt > FINGERPRINT_SWEEP_INTERVAL_MS
+            if (sweepDue) {
+                lastOrphanSweepAt = now
+                cleanupOrphans()
             }
 
-            // 2) 只处理缺缩略图的视频，数量在几十到一千量级。
-            // 判据来自上面那次目录清单，不再逐条 stat；列举失败时退回逐条判。
+            val imagePage = fileDao.getFilesByCategoryPage(CabinetManager.CAT_IMAGES, imageCursorId, SCAN_PAGE_SIZE)
+            val videoPage = fileDao.getFilesByCategoryPage(CabinetManager.CAT_VIDEOS, videoCursorId, SCAN_PAGE_SIZE)
+            val biliPage = fileDao.getFilesByCategoryPage(CabinetManager.CAT_BILI_VIDEOS, videoCursorId, SCAN_PAGE_SIZE)
+            val images = imagePage.filter { ThumbnailCache.canGenerateThumbnail(it) }
+            val videoCandidates = (videoPage + biliPage).sortedBy { it.id }
+            val targets = images + videoCandidates
+            val pageEndId = targets.maxOfOrNull { it.id } ?: 0L
+
             val missing =
-                if (listed) {
-                    targets.filter { ThumbnailCache.thumbName(it) !in existingNames }
-                } else {
-                    targets.filter { !ThumbnailCache.hasThumbnail(context, it) }
+                targets.filter { entity ->
+                    if (ThumbnailCache.hasThumbnail(context, entity)) {
+                        false
+                    } else {
+                        val attempts = failedAttempts[entity.relativePath] ?: 0
+                        attempts < ThumbnailSyncPolicy.MAX_DECODE_ATTEMPTS
+                    }
                 }
-            if (missing.isEmpty()) {
-                // 全部对齐：顺手清掉不再相关的失败计数，避免进程内无界增长
-                failedAttempts.keys.retainAll(targets.mapTo(HashSet()) { it.relativePath })
-                // 缩略图都齐了，但旧库可能还缺感知数据：从已落盘的小图回填；还有剩余就继续下一轮
-                return backfillMissingFingerprints(images)
-            }
-
-            // 3) 分批生成；期间用户操作抢占时让位，下一轮继续。
-            // 批次选取整体交给 ThumbnailSyncPolicy.selectBatch：它先剔除已达失败上限的视频、
-            // 再取前 N 个。顺序不能反 —— 反了就等于「坏文件继续占满每一个批次」。
-            val missingPaths = missing.map { it.relativePath }
-            val batchPaths = ThumbnailSyncPolicy.selectBatch(missingPaths, failedAttempts, BATCH_SIZE)
-            if (batchPaths.isEmpty()) {
-                // 剩下全是解不出来的坏文件：缩略图到此为止，只继续回填仍缺的感知数据。
-                return backfillMissingFingerprints(images)
-            }
-            val batchByPath = missing.associateBy { it.relativePath }
-            val batch = batchPaths.mapNotNull { batchByPath[it] }
-            // 并发自增必须用原子类型：下面每个 async 都在不同线程上跑，
-            // 普通 Int 的 `++` 会丢计数（读-改-写不是原子的），
-            // 而「本轮有没有产出」决定要不要重置退避。
             val generated = AtomicInteger(0)
-            // 必须真的并发，否则 decodeSemaphore(3) 形同虚设（#82）：
-            // batch.forEach { ... decodeSemaphore.withPermit { ... } } 是不行的，
-            // forEach 本身串行 —— 同一时刻只有 1 个解码在跑，信号量的许可数毫无意义。
-            // 因此 async 并发发起、由信号量限流。
             coroutineScope {
-                batch
+                missing
                     .map { entity ->
                         async {
                             if (CabinetManager.isOperationActive) return@async
@@ -249,51 +179,74 @@ class ThumbnailSyncManager
                                             }
                                         if (generatedThumb != null) {
                                             generated.incrementAndGet()
-                                            // 这个视频能出缩略图，把它从失败计数里清掉
                                             failedAttempts.remove(entity.relativePath)
                                         } else {
-                                            // 解码失败（0 字节、编码不支持、分片流）的视频永远生成不出缩略图；
-                                            // 记次数，超过阈值后本轮跳过，避免每轮都白解一遍。
-                                            val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
-                                            failedAttempts[entity.relativePath] = attempts
+                                            failedAttempts[entity.relativePath] = (failedAttempts[entity.relativePath] ?: 0) + 1
                                         }
                                     } catch (_: Exception) {
-                                        val attempts = (failedAttempts[entity.relativePath] ?: 0) + 1
-                                        failedAttempts[entity.relativePath] = attempts
+                                        failedAttempts[entity.relativePath] = (failedAttempts[entity.relativePath] ?: 0) + 1
                                     }
                                 }
                             }
                         }
                     }.awaitAll()
             }
-            // 本轮真的产出了缩略图 → 重置退避；一个都没产出说明卡在坏文件上
             if (generated.get() > 0) idleRounds = 0
-            // 缩略图同步也负责补齐缺失的图片感知数据（dHash / 灰度 / 验证签名）：
-            // 新图在上面生成缩略图时已从同一次解码顺手派生；这里兜住旧库与历史上跳过的图，
-            // 从已落盘的小 JPEG 解码派生，不必重开原图。
+
+            // 仅当本页确实读到行时推进游标；页末 0 行意味着到达分类末尾，回到 0 等待新文件
+            val advanced = pageEndId > 0L
+            if (advanced) {
+                imageCursorId = imagePage.maxOfOrNull { it.id } ?: imageCursorId
+                videoCursorId = videoCandidates.maxOfOrNull { it.id } ?: videoCursorId
+            } else {
+                imageCursorId = 0L
+                videoCursorId = 0L
+                failedAttempts.keys.retainAll(targets.mapTo(HashSet()) { it.relativePath })
+            }
+
+            // 有界回填感知指纹（每轮最多 FINGERPRINT_BATCH 张，游标推进）
             val fingerprintsPending = backfillMissingFingerprints(images)
-            // 从已经算好的 missing 派生，不要对全库视频再逐条 stat 一遍
-            // （那是 O(N) 次磁盘 IO，恰好与本同步任务「降低后台 IO」的目标相反）。
-            return ThumbnailSyncPolicy.hasRemaining(missingPaths, failedAttempts) || fingerprintsPending
+            return advanced || missing.isNotEmpty() || fingerprintsPending
         }
 
-        /**
-         * 补齐既有缩略图但感知数据不完整的图片（每轮最多 [FINGERPRINT_BATCH] 张，失败不阻断缩略图任务）。
-         *
-         * @return 是否仍有缺失（达到本批上限说明后面还有，需要下一轮继续）
-         */
-        private var fingerprintCursorId: Long = 0L
-        private var lastCheckedId: Long = 0L
-
-        private suspend fun backfillMissingFingerprints(allImages: List<com.dhhxfggg.pjm.data.model.FileEntity>): Boolean {
-            // 游标轮转：即使后面有解码失败的图片或前列一直缺指纹，也不会每轮都从第 0 行重复检查同一段。
-            val images =
-                if (allImages.isEmpty()) {
-                    allImages
-                } else {
-                    val from = allImages.indexOfFirst { it.id > fingerprintCursorId }.let { if (it < 0) 0 else it }
-                    allImages.drop(from) + allImages.take(from)
+        /** 低频精确清扫：列一次缩略图目录与指纹目录，删掉不再属于库的孤儿 */
+        private suspend fun cleanupOrphans() {
+            try {
+                val thumbDir = ThumbnailCache.thumbDir(context)
+                val validThumbs = HashSet<String>(4096)
+                for (category in listOf(CabinetManager.CAT_IMAGES, CabinetManager.CAT_VIDEOS, CabinetManager.CAT_BILI_VIDEOS)) {
+                    var cursor = 0L
+                    while (true) {
+                        val page = fileDao.getFilesByCategoryPage(category, cursor, SCAN_PAGE_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { validThumbs.add(ThumbnailCache.thumbName(it)) }
+                        cursor = page.maxOf { it.id }
+                    }
                 }
+                thumbDir.listFiles()?.forEach { f ->
+                    if (f.name.endsWith(".tmp")) return@forEach
+                    if (f.name !in validThumbs) runCatching { f.delete() }
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                var cursor = 0L
+                val validFingerprints = HashSet<String>(4096)
+                while (true) {
+                    val page = fileDao.getFilesByCategoryPage(CabinetManager.CAT_IMAGES, cursor, SCAN_PAGE_SIZE)
+                    if (page.isEmpty()) break
+                    page.forEach { validFingerprints.addAll(ImageFingerprintCache.fingerprintFileNames(it)) }
+                    cursor = page.maxOf { it.id }
+                }
+                ImageFingerprintCache.fingerprintDir(context).listFiles()?.forEach { f ->
+                    if (f.name.endsWith(".tmp")) return@forEach
+                    if (f.name !in validFingerprints) runCatching { f.delete() }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        private fun backfillMissingFingerprints(images: List<com.dhhxfggg.pjm.data.model.FileEntity>): Boolean {
             var processed = 0
             for (e in images) {
                 if (!ImageThumbnailGenerator.isEligible(e)) continue

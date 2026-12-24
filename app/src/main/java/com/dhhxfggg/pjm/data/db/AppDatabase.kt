@@ -66,7 +66,7 @@ abstract class AppDatabase : RoomDatabase() {
          * 注解拿它当值（编译期常量，KSP 读得到），测试也直接引用它。
          * 不存在「忘了同步」的可能。
          */
-        const val VERSION: Int = 28
+        const val VERSION: Int = 29
 
         /**
          * v8 → v9：`files` 表换主键。
@@ -551,15 +551,7 @@ abstract class AppDatabase : RoomDatabase() {
                 }
             }
 
-        /**
-         * v27 → v28：附件新增 `remoteFileId`。
-         *
-         * 支持文件直传的服务（DeepSeek）只认 `file_id`：文件先 `POST /files` 上传解析，
-         * 之后**每一轮**请求都要重新引用这个 id，否则模型在第二轮就看不到那份文档了。
-         * 所以它必须落库 —— 只放在内存里的话，重启应用或重新生成都会失效。
-         *
-         * 老行是 NULL：语义就是「没上传过」，与「上传失败」一致，都会退回渲染成图片。
-         */
+        /** v27 → v28：附件新增 `remoteFileId`（DeepSeek 每轮都要带上上传后的 file_id，必须落库）。 */
         private val MIGRATION_27_28 =
             object : Migration(27, 28) {
                 override fun migrate(db: SupportSQLiteDatabase) {
@@ -567,11 +559,16 @@ abstract class AppDatabase : RoomDatabase() {
                 }
             }
 
-        /**
-         * 显式迁移注册表。
-         */
+        private val MIGRATION_28_29 =
+            object : Migration(28, 29) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_size` ON `files`(`size`)")
+                }
+            }
+
         val MIGRATIONS: Array<Migration> =
             arrayOf(
+                /** 显式迁移注册表：从 v9→v10 起，每升一版追加一条；禁止 destructive fallback。 */
                 MIGRATION_8_9,
                 MIGRATION_9_10,
                 MIGRATION_10_11,
@@ -592,6 +589,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_25_26,
                 MIGRATION_26_27,
                 MIGRATION_27_28,
+                MIGRATION_28_29,
             )
     }
 }

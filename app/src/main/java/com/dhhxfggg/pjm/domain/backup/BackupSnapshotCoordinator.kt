@@ -137,7 +137,7 @@ class BackupSnapshotCoordinator
                                     if (!f.isFile) continue
                                     val entryName = BackupSnapshotFormat.KNOWLEDGE_PREFIX + doc.id + ".txt"
                                     if (!BackupSnapshotFormat.isAllowedEntryName(entryName)) continue
-                                    writeBytesEntry(zip, entryName, f.readBytes(), hashes)
+                                    writeFileEntry(zip, entryName, f, hashes)
                                     knowledgeCount++
                                 }
                                 counts["knowledge"] = knowledgeCount

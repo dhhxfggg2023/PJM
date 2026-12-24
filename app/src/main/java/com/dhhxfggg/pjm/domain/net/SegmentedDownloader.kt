@@ -36,9 +36,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- *
- * @property url 地址；必须是 http/https 且通过 [WebUrlGuard]（校验发生在 [SegmentedDownloader] 内，
- *   调用方绕不过去 —— 否则「AI 能不能下载任意地址」就取决于每个调用点有没有记得检查）
+ * @property url 地址；必须是 http/https 且通过 [WebUrlGuard]（下载器内强制校验，调用方绕不过去）
  * @property target 落盘位置；所在目录不存在时自动创建
  * @property connections 期望的分段数；实际段数还会受文件大小约束（见 [MIN_SEGMENT_BYTES]）
  * @property maxBytes 体积上限；超过直接失败，不落半截文件
@@ -401,6 +399,9 @@ class SegmentedDownloader(
                 request.target.length() == total
         val written = if (reusable) resumed.written.copyOf() else LongArray(segments.size)
 
+        val partMarker = File(request.target.parentFile, request.target.name + PART_SUFFIX)
+        // 先落未完成标记再 setLength(total)：进程被杀时目标长度等于 total，只有该标记能证明未完成。
+        partMarker.writeText("")
         RandomAccessFile(request.target, "rw").use { it.setLength(total) }
 
         val done = AtomicLong(written.sum())
@@ -451,16 +452,19 @@ class SegmentedDownloader(
         } catch (cancel: CancellationException) {
             // 取消前把已经写下的进度落盘：下次续传从断点继续，而不是从 0 重来。
             persist()
+            partMarker.delete()
             throw cancel
         } catch (e: IOException) {
             // 已完成的段要留住：下次续传从它们之后开始
             persist()
+            partMarker.delete()
             throw e
         }
 
         val size = request.target.length()
         if (size != total) throw IOException("下载完成但长度不对：" + size + " != " + total)
         metaFile.delete()
+        partMarker.delete()
         onProgress(DownloadProgress(total, total))
         return DownloadResult.Success(
             file = request.target,
@@ -613,13 +617,14 @@ class SegmentedDownloader(
         private const val MAX_RETRIES = 2
         private const val RETRY_DELAY_MS = 400L
 
-        /** 续传元数据的后缀；与目标文件同目录、同名前缀 */
         const val META_SUFFIX = ".download"
 
-        /** 单连接模式的临时文件后缀 */
+        const val PART_MARKER_SUFFIX = ".part"
+
         private const val PART_SUFFIX = ".part"
 
-        /** 默认连接参数：读超时给足（大文件一次读可能很久），连接超时不用长 */
+        fun hasIncompleteMarker(target: File): Boolean = File(target.parentFile, target.name + PART_MARKER_SUFFIX).exists()
+
         fun defaultClient(): OkHttpClient =
             OkHttpClient
                 .Builder()
@@ -688,12 +693,7 @@ class SegmentedDownloader(
     }
 }
 
-/**
- * 一段：闭区间字节范围 [start, endInclusive]。
- *
- * 闭区间而不是半开区间：HTTP 的 Range 头两端都含，
- * 转成半开区间每次都要 -1/+1，少一次换算就少一个差一错误。
- */
+/** 一段：闭区间字节范围 [start, endInclusive] */
 internal data class Segment(
     val index: Int,
     val start: Long,

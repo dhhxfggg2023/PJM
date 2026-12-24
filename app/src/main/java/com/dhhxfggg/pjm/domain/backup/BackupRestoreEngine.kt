@@ -173,7 +173,7 @@ object BackupRestoreEngine {
                         liveKnowledgeDir.mkdirs()
                         for (f in knowledgeFiles) {
                             val dest = File(liveKnowledgeDir, f.name)
-                            dest.writeBytes(f.readBytes())
+                            f.copyTo(dest, overwrite = true)
                         }
                     }
 
@@ -362,6 +362,7 @@ object BackupRestoreEngine {
         dir.listFiles { f -> f.isFile && f.name.endsWith(BackupSnapshotFormat.PREFERENCES_SUFFIX) }?.forEach { f ->
             val store = f.name.removeSuffix(BackupSnapshotFormat.PREFERENCES_SUFFIX)
             if (store !in BackupSnapshotFormat.ALLOWED_DATASTORES) throw InvalidBackupException("非白名单偏好文件：${f.name}")
+            if (f.length() > 8L * 1024 * 1024) throw InvalidBackupException("偏好文件过大：${f.name}")
             val bytes = f.readBytes()
             // 试解析一次（拒绝损坏的 protobuf），并在恢复前再次确保不含凭据键
             val parsed =

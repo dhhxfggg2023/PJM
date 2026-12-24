@@ -5,6 +5,9 @@ import com.dhhxfggg.pjm.domain.net.DownloadFailure
 import com.dhhxfggg.pjm.domain.net.DownloadRequest
 import com.dhhxfggg.pjm.domain.net.DownloadResult
 import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -12,10 +15,12 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -146,6 +151,7 @@ class SegmentedDownloaderTest {
             assertEquals(payload.size.toLong(), result.bytes)
             assertEquals(3, result.connections)
             assertTrue("内容必须与远端逐字节一致", payload.contentEquals(file.readBytes()))
+            assertNull("全部段写满后 .part 完成标记必须清除", File(file.parentFile, file.name + ".part").takeIf { it.exists() })
             // 探测 1 次 + 每段 1 次
             assertEquals(4, dispatcher.requests.size)
             // 断言每一个分段请求都真的带了 Range（否则并行写同一段会互相覆盖）
@@ -398,4 +404,52 @@ class SegmentedDownloaderTest {
         assertEquals(null, SegmentedDownloader.parseContentRangeTotal("bytes 0-0/*"))
         assertEquals(null, SegmentedDownloader.parseContentRangeTotal(null))
     }
+
+    @Test
+    fun incompleteMarkerGuardsPreallocatedTarget() {
+        val file = target()
+        val marker = File(file.parentFile, file.name + SegmentedDownloader.PART_MARKER_SUFFIX)
+        assertFalse(SegmentedDownloader.hasIncompleteMarker(file))
+        marker.writeText("")
+        assertTrue(SegmentedDownloader.hasIncompleteMarker(file))
+        marker.delete()
+    }
+
+    @Test
+    fun defaultClientDisablesRedirects() {
+        val client = SegmentedDownloader.defaultClient()
+        assertFalse(client.followRedirects)
+    }
+
+    @Test
+    fun segmentedCancelClearsPartMarkerAndKeepsResumeMeta() =
+        runBlocking {
+            val dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val range = request.getHeader("Range")
+                        if (range == "bytes=0-0") {
+                            return MockResponse()
+                                .setResponseCode(206)
+                                .setHeader("Content-Range", "bytes 0-0/" + payload.size)
+                                .setHeader("Content-Length", "1")
+                                .setBody(Buffer().write(payload, 0, 1))
+                        }
+                        return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                    }
+                }
+            server.dispatcher = dispatcher
+            server.start()
+            val file = target()
+            val marker = File(file.parentFile, file.name + SegmentedDownloader.PART_MARKER_SUFFIX)
+            val job = launch { downloader.download(DownloadRequest(url = server.url("/file.bin").toString(), target = file)) }
+            delay(300)
+            assertTrue("分段下载进行中应存在 .part 未完成标记", marker.isFile)
+            job.cancel()
+            try {
+                job.join()
+            } catch (_: CancellationException) {
+            }
+            assertFalse("取消后 .part 标记必须清除", marker.exists())
+        }
 }

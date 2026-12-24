@@ -27,6 +27,8 @@ import androidx.room.PrimaryKey
         // 热力图的按天聚合与「可选日期」都是 GROUP BY 入库日 / ORDER BY 入库日，
         // 走本列的单列索引可以按序扫描直接分组，不再对每行求日期表达式
         Index(value = ["importedDay"]),
+        // 查重先按 size 分组/IN 过滤；单列索引让 GROUP BY size 走有序扫描并重命中候选行
+        Index(value = ["size"]),
     ],
 )
 @Immutable

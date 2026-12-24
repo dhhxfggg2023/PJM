@@ -30,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 
@@ -211,5 +212,27 @@ class UpdateDownloadResumeTest {
             job.cancelAndJoin()
             // 取消后不应留下 .part 临时文件（断点续传使用目标文件 + .download 元数据）。
             assertFalse("取消后不应保留 .part 临时文件", UpdateChecker.downloadDir(context).listFiles()?.any { it.name.endsWith(".part") } == true)
+        }
+
+    @Test
+    fun stalePartMarkerRejectsFullLengthApk() =
+        runBlocking {
+            server.dispatcher = RangeDispatcher(payload)
+            server.start()
+            val url = server.url("/apk.bin").toString()
+            enableTestDownloader()
+
+            val result = withTimeout(15_000) { UpdateChecker.downloadApk(context, url) }
+            assertTrue("正常下载应成功：$result", result is UpdateChecker.DownloadResult.Success)
+            val apk = UpdateChecker.apkFile(context)
+            assertTrue("下载完成后安装包应存在", apk.isFile)
+
+            // 模拟进程在所有段写完前被杀：目标文件已被 setLength(total) 撑满，.download 已被删除，
+            // 只剩未完成标记。这种「长度正确但内容是空洞」的包绝不能交给安装器。
+            File(apk.parentFile, apk.name + SegmentedDownloader.PART_MARKER_SUFFIX).writeText("")
+            assertTrue("下载前应能识别残留的 .part 标记", SegmentedDownloader.hasIncompleteMarker(apk))
+            val stale = withTimeout(15_000) { UpdateChecker.downloadApk(context, url) }
+            assertTrue("存在 .part 未完成标记时必须拒绝安装：$stale", stale is UpdateChecker.DownloadResult.Error)
+            assertFalse("拒绝后应清掉未完成标记", File(apk.parentFile, apk.name + SegmentedDownloader.PART_MARKER_SUFFIX).exists())
         }
 }
