@@ -1,6 +1,6 @@
 @echo off
 rem Focused verification for a code change. Serial by design (jacoco/test caches).
-rem Usage: tools\verify.bat <task1> [task2 ...]
+rem Usage: tools\verify.bat compile | guards | all | test --tests "pkg.Test" | :app:task
 setlocal EnableExtensions
 set RC=0
 set ROOT=%~dp0..
@@ -11,32 +11,41 @@ if "%~1"=="" (
 set G=%ROOT%\tools\scripts\g.bat
 if not exist "%G%" set G=%ROOT%\app\build\g.bat
 pushd "%ROOT%"
-if /I "%~1"=="compile" (
-  call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck
-  set RC=%ERRORLEVEL%
-  goto :done
-)
-if /I "%~1"=="guards" (
-  call "%G%" :app:checkArchitecture :app:checkClassSizes :app:checkUnifiedComponents :app:checkSourceEncoding :app:checkDesignTokens
-  set RC=%ERRORLEVEL%
-  goto :done
-)
-if /I "%~1"=="test" (
-  call "%G%" :app:testDebugUnitTest %2 %3 %4 %5 %6 %7 %8 %9
-  set RC=%ERRORLEVEL%
-  goto :done
-)
-if /I "%~1"=="all" (
-  call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck
-  if errorlevel 1 (set RC=1 & goto :done)
-  call "%G%" :app:checkArchitecture :app:checkClassSizes :app:checkUnifiedComponents :app:checkSourceEncoding :app:checkDesignTokens
-  if errorlevel 1 (set RC=1 & goto :done)
-  call "%G%" :app:testDebugUnitTest
-  set RC=%ERRORLEVEL%
-  goto :done
-)
+if /I "%~1"=="compile" goto :compile
+if /I "%~1"=="guards" goto :guards
+if /I "%~1"=="test" goto :test
+if /I "%~1"=="all" goto :all
 call "%G%" %*
-set RC=%ERRORLEVEL%
+if errorlevel 1 set RC=%ERRORLEVEL%
+goto :done
+
+:compile
+call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck
+if errorlevel 1 set RC=%ERRORLEVEL%
+goto :done
+
+:guards
+call "%G%" :app:checkArchitecture :app:checkClassSizes :app:checkUnifiedComponents :app:checkSourceEncoding :app:checkDesignTokens
+if errorlevel 1 set RC=%ERRORLEVEL%
+goto :done
+
+:test
+shift
+call "%G%" :app:testDebugUnitTest %*
+if errorlevel 1 set RC=%ERRORLEVEL%
+goto :done
+
+:all
+call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck
+if errorlevel 1 set RC=%ERRORLEVEL%
+if not "%RC%"=="0" goto :done
+call "%G%" :app:checkArchitecture :app:checkClassSizes :app:checkUnifiedComponents :app:checkSourceEncoding :app:checkDesignTokens
+if errorlevel 1 set RC=%ERRORLEVEL%
+if not "%RC%"=="0" goto :done
+call "%G%" :app:testDebugUnitTest
+if errorlevel 1 set RC=%ERRORLEVEL%
+goto :done
+
 :done
 popd
 exit /b %RC%

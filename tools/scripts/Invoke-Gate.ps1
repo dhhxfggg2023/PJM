@@ -5,7 +5,14 @@
 # Machine-independent: never hardcodes a drive letter.
 # Do NOT use param() here: PowerShell eats one '-' from '--tests' / '--info' arguments.
 # Use $args (raw unbound tokens) so Gradle receives every flag verbatim.
-$GradleArgs = @($args | ForEach-Object { [string]$_ })
+# NOTE: 'powershell -File ... %*' from g.bat / verify.bat leaves literal surrounding quotes
+# on arguments (e.g. '"com.foo.BarTest"'), which makes Gradle report 'No tests found'.
+# Strip only a single matching pair of surrounding double quotes.
+$GradleArgs = @($args | ForEach-Object {
+    $s = [string]$_
+    if ($s.Length -ge 2 -and $s.StartsWith('"') -and $s.EndsWith('"')) { $s = $s.Substring(1, $s.Length - 2) }
+    $s
+})
 
 $ErrorActionPreference = 'Stop'
 $scriptsDir = Split-Path -Parent $MyInvocation.MyCommand.Path

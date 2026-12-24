@@ -85,20 +85,58 @@ class QuickJsSandboxDeviceTest {
         )
     }
 
-    /** 删除全局 Function 不够：原型链上的 constructor 也是动态代码入口，必须不可用。 */
+    /**
+     * 删除全局 Function 不够：原型链上的 constructor 也是动态代码入口，必须不可用。
+     *
+     * 注意不能写 `(function(){}).constructor === Function`：全局 Function 也是 undefined，
+     * constructor 被置为 undefined 后会得到 `undefined === undefined`（恒 true），造成假警报。
+     * 这里直接断言原型属性为 undefined，并尝试调用它或任何函数构造器编译代码（都必须失败）。
+     */
     @Test
     fun functionPrototypeConstructorCannotCompileCode() {
-        val probes =
+        assertEquals(
+            "undefined",
+            (QuickJsEngine.evaluate("typeof (function(){}).constructor") as QuickJsEngine.Result.Ok).value,
+        )
+        assertEquals(
+            "undefined",
+            (QuickJsEngine.evaluate("typeof (function*(){}).constructor") as QuickJsEngine.Result.Ok).value,
+        )
+        assertEquals(
+            "生成器实例的 constructor 只是原型对象本身，不是函数构造器",
+            "object",
+            (QuickJsEngine.evaluate("typeof (function*(){}).prototype.constructor") as QuickJsEngine.Result.Ok).value,
+        )
+        assertEquals(
+            "沙箱不装 Promise，异步函数无法构造，也不作为动态编译入口",
+            "undefined",
+            (QuickJsEngine.evaluate("typeof Promise") as QuickJsEngine.Result.Ok).value,
+        )
+        assertEquals(
+            "undefined",
+            (QuickJsEngine.evaluate("typeof ({}).constructor.constructor") as QuickJsEngine.Result.Ok).value,
+        )
+        assertEquals(
+            "Function.prototype 的 constructor 已不可写",
+            "false",
+            (QuickJsEngine.evaluate("String(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(function(){}), 'constructor').writable)") as QuickJsEngine.Result.Ok).value,
+        )
+        val mustFail =
             listOf(
                 "(function(){}).constructor('return 1+1')()",
-                "(function(){}).constructor === Function",
                 "(function(){}).__proto__.constructor('return 1+1')()",
+                "(function(){}).constructor.constructor('return 1+1')()",
+                "(function*(){}).constructor('yield 1')().next().value",
+                "eval('1+1')",
+                "(0, eval)('1+1')",
+                "({}).constructor.constructor('return 1+1')()",
+                "Object.getPrototypeOf(function(){}).constructor('return 1+1')()",
+                "Object.getPrototypeOf(function*(){}).constructor('return 1+1')()",
             )
-        probes.forEach { source ->
+        mustFail.forEach { source ->
             val result = QuickJsEngine.evaluate(source)
-            assertTrue("动态编译入口仍可用：$source -> $result", result !is QuickJsEngine.Result.Ok || (result.value != "2" && result.value != "true"))
+            assertTrue("动态编译入口必须报错，实际返回：$source -> $result", result is QuickJsEngine.Result.Failure)
         }
-        assertEquals("undefined", (QuickJsEngine.evaluate("typeof (function(){}).constructor") as QuickJsEngine.Result.Ok).value)
     }
 
     /** 灾难性回溯正则必须被墙钟中断，而不是长期占住求值线程。 */

@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /** O16 `gate4.bat` 合并 Gradle 调用的脚本契约与单任务结果解析器测试。 */
@@ -52,6 +53,50 @@ class Gate4ScriptContractTest {
         assertFalse("Run-GateGroup.ps1 must not wait on pipe EOF (RedirectStandardOutput)", groupRunner.contains("RedirectStandardOutput"))
         assertTrue("Run-GateGroup.ps1 must redirect Gradle output to a file", groupRunner.contains("> \""))
         assertTrue("Run-GateGroup.ps1 must wait on process handle with timeout loop", groupRunner.contains("WaitForExit("))
+    }
+
+    @Test
+    fun verifyBatPropagatesGradleFailureExitCode() {
+        val verifyBat = File(rootDir, "tools/verify.bat")
+        assertTrue("tools/verify.bat must exist", verifyBat.isFile)
+        val text = verifyBat.readText(Charsets.UTF_8)
+
+        // Dynamic regression check: fake g.bat exits 7 for every Gradle invocation.
+        // Old verify.bat wrote `set RC=%ERRORLEVEL%` inside `if (...)` blocks where %ERRORLEVEL%
+        // expands at parse time (always 0), turning BUILD FAILED into exit 0.
+        val tmpRoot = Files.createTempDirectory("verify-exit-").toFile()
+        try {
+            File(tmpRoot, "tools/scripts").apply { mkdirs() }
+            File(tmpRoot, "tools/verify.bat").writeText(text, Charsets.UTF_8)
+            val fakeG =
+                "@echo off\r\n" +
+                "echo FAKE_G_ARGS=[%*]\r\n" +
+                "exit /b 7\r\n"
+            File(tmpRoot, "tools/scripts/g.bat").writeText(fakeG, Charsets.UTF_8)
+
+            for (mode in listOf("compile", "all", "guards", "test")) {
+                val extra = if (mode == "test") listOf("--tests", "com.dhhxfggg.pjm.DummyTest") else emptyList()
+                val proc = ProcessBuilder(listOf("cmd", "/c", "tools\\verify.bat", mode) + extra).directory(tmpRoot).redirectErrorStream(true).start()
+                proc.inputStream.readBytes()
+                assertTrue("verify.bat $mode did not finish", proc.waitFor(20, TimeUnit.SECONDS))
+                assertEquals("verify.bat $mode must return non-zero when g.bat fails", 7, proc.exitValue())
+            }
+
+            // Quoted --tests filter must reach g.bat intact (quoting handled by Invoke-Gate.ps1).
+            val okG = "@echo off\r\necho FAKE_G_ARGS=[%*]\r\nexit /b 0\r\n"
+            File(tmpRoot, "tools/scripts/g.bat").writeText(okG, Charsets.UTF_8)
+            val qProc = ProcessBuilder("cmd", "/c", "tools\\verify.bat", "test", "--tests", "\"com.dhhxfggg.pjm.SampleTest\"").directory(tmpRoot).redirectErrorStream(true).start()
+            val qOut = qProc.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            assertTrue(qProc.waitFor(20, TimeUnit.SECONDS))
+            assertEquals(0, qProc.exitValue())
+            assertTrue("quoted filter should reach g.bat: $qOut", qOut.contains("--tests") && qOut.contains("com.dhhxfggg.pjm.SampleTest"))
+
+            // Invoke-Gate.ps1 must strip literal surrounding quotes from -File %* tokens.
+            val invokeGateText = File(rootDir, "tools/scripts/Invoke-Gate.ps1").readText(Charsets.UTF_8)
+            assertTrue("Invoke-Gate.ps1 must strip surrounding double quotes for -File %*", invokeGateText.contains("Substring(1"))
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
     }
 
     @Test

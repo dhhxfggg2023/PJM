@@ -378,20 +378,42 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
     // 所以同时摘掉原型上的 constructor，并在 native 层把动态编译入口本身改为抛错。
     JS_SetPropertyStr(context, global, "Function", JS_UNDEFINED);
     JS_FreeValue(context, global);
-    JSValue functionProto = JS_GetFunctionPrototype(context);
-    if (!JS_IsException(functionProto)) {
-        // 注意：只删掉自有 constructor 时，`(function(){}).constructor` 会沿原型链找到
-        // Object.prototype.constructor（仍是函数），typeof 得到 "function" 而不是 undefined。
-        // 要的是彻底不可见：保留自有属性但直接写成 undefined，原型链查找在自身上终止。
-        // native 侧 js_function_constructor 另有第二道拦截（恒抛 TypeError）。
-        JS_SetPropertyStr(context, functionProto, "constructor", JS_UNDEFINED);
-        JS_FreeValue(context, functionProto);
-    }
     JS_AddIntrinsicStringNormalize(context);
     JS_AddIntrinsicRegExpCompiler(context);
     JS_AddIntrinsicRegExp(context);
     JS_AddIntrinsicJSON(context);
     JS_AddIntrinsicMapSet(context);
+
+    // 所有 intrinsic 装配完毕后再清理原型上的 constructor：
+    // 普通函数、生成器、异步函数、异步生成器各自有独立的函数原型对象（GeneratorFunction.prototype 等），
+    // 单改 Function.prototype 盖不住它们。这里把它们的 constructor 锁死为不可写、不可配置的 undefined
+    //（同时保留自有属性，避免原型链回落到 Object.prototype.constructor）。
+    // native 侧 js_function_constructor 另有第一道硬拦截（恒抛 TypeError）。
+    {
+        const char* purgeCtor =
+            "(function(){"
+            "  var protos = [Object.getPrototypeOf(function(){})];"
+            "  try { protos.push(Object.getPrototypeOf(function*(){})); } catch (e) {}"
+            "  for (var i = 0; i < protos.length; i++) {"
+            "    var p = protos[i];"
+            "    if (p) Object.defineProperty(p, 'constructor', { value: undefined, writable: false, configurable: false });"
+            "  }"
+            "})();";
+        JSValue purgeResult = JS_Eval(context, purgeCtor, strlen(purgeCtor), "<sandbox-init>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT);
+        if (JS_IsException(purgeResult)) {
+            JSValue exc = JS_GetException(context);
+            size_t excLen = 0;
+            const char* excText = JS_ToCStringLen(context, &excLen, exc);
+            std::string escaped = excText ? jsonEscape(excText, excLen, 256) : std::string("sandbox init failed");
+            if (excText) JS_FreeCString(context, excText);
+            JS_FreeValue(context, exc);
+            JS_FreeValue(context, purgeResult);
+            JS_FreeContext(context);
+            JS_FreeRuntime(runtime);
+            return utf8ToJString(env, "{\"ok\":false,\"kind\":\"error\",\"error\":\"" + escaped + "\"}");
+        }
+        JS_FreeValue(context, purgeResult);
+    }
 
     // 宿主 HTTP 出口：只有调用方显式传入 bridge 时才装。
     // 不传 = 纯计算沙箱，脚本里连 http 这个名字都不存在 ——

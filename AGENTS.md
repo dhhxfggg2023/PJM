@@ -62,7 +62,7 @@ core/domain/              # 纯 Kotlin/JVM 模块 :core:domain（O17）：自定
 
 - **统一用 `app\build\g.bat :app:<task>`**（转发到 `tools/scripts/g.bat` → `Invoke-Gate.ps1`，自动解析 JDK 并走标准 wrapper）。`app/build/` 只是转发副本，权威脚本在 **`tools/scripts/`**（已纳入 Git，含本机自愈 `restore.bat`）；根 `gradlew.bat` 的 `CLASSPATH` 已修复也可直接调用。
 - **完整门禁**：`app\build\gate4.bat`，**必须串行**（并行会破坏 jacoco `.exec`）。结果看 `X_*` marker，不要只看控制台末尾。为减少 Gradle 守护进程/配置开销，脚本把任务合并为 **4 次串行 Gradle 调用**（分组配置在 `tools/scripts/gate4-groups/*.json`，分别对应编译+ktlint、5 项守卫、Debug/Release 单测+覆盖率、Lint+Release 打包；分组内带 `--continue` 保证后续检查照常执行，不加 `--parallel`），再由 `Run-GateGroup.ps1` 解析每个 Gradle 任务的实际执行状态，按固定顺序输出全部 12 个 `X_*` marker。完整覆盖：编译 → ktlint → 统一组件 → 编码 → 架构 → 设计令牌 → 类大小 → Debug 单测 → Release 单测 → 覆盖率 → Lint → Release R8 打包。
-- **定向验证（推荐日常用）**：`tools\verify.bat`
+- **定向验证（推荐日常用）**：`tools\verify.bat`（Gradle 失败时正确返回非 0 退出码，可用 `test --tests "完整包名.类名"` 跑单类）
   - `tools\verify.bat compile` — 编译 Debug 主/单测源码 + ktlint
   - `tools\verify.bat guards` — 架构/类大小/统一组件/编码/设计令牌守卫
   - `tools\verify.bat test --tests "com.dhhxfggg.pjm.XxxTest"` — 只跑指定测试
