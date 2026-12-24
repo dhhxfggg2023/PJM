@@ -51,7 +51,6 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.HiltAndroidApp
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -66,10 +65,7 @@ class MainApplication :
     SingletonImageLoader.Factory {
     companion object {
         /**
-         * 全局 IO 协程作用域。
          *
-         * 补上 [CoroutineExceptionHandler]。
-         * `SupervisorJob` 只保证「一个子任务失败不影响兄弟任务」，**不会**捕获异常 ——
          * 未捕获的异常会沿作用域冒泡到线程的默认处理器，直接让整个应用崩溃。
          * 后台补齐缩略图、命名迁移、后台删除等都在这个作用域里跑，
          * 任何一处漏掉的异常都会变成用户看到的闪退。
@@ -193,6 +189,10 @@ class MainApplication :
             .crossfade(enable = false)
             .build()
 
+    private val shizukuInitialized =
+        java.util.concurrent.atomic
+            .AtomicBoolean(false)
+
     override fun onCreate() {
         super.onCreate()
         // 显式初始化日志引擎，确保文件物理落盘
@@ -231,6 +231,7 @@ class MainApplication :
         // 放在 onCreate 里会直接占用首帧。挪到后台：授权状态是 StateFlow，界面晚几毫秒
         // 拿到「未就绪」不影响任何交互；而 binder 监听是 sticky 的，不会漏事件。
         applicationScope.launch(Dispatchers.Default) {
+            if (!shizukuInitialized.compareAndSet(false, true)) return@launch
             runCatching { ShizukuBridge.init(this@MainApplication) }
                 .onFailure { e -> PjmLogger.w("MainApplication", "Shizuku 初始化失败: ${e.message}") }
         }
