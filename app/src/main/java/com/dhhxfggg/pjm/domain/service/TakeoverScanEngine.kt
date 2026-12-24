@@ -160,12 +160,10 @@ object TakeoverScanEngine {
         fileDao: FileDao,
         doSweep: Boolean,
     ): RoundOutcome {
+        if (!TakeoverPrefs.isEnabled(context)) return RoundOutcome(handled = 0, budgetExhausted = false)
         val managed = managedAppDao.getAll()
         if (managed.isEmpty()) return RoundOutcome(handled = 0, budgetExhausted = false)
-        // 权限受限时**先**发一条失败通知再开扫。
-        // 触发路径：用户升级/清数据后撤销了「所有文件访问」，或换机后没重开权限；
-        // 此时每轮扫描都会失败，但用户只会在相册里看到文件越堆越多。只在受限时发，
-        // 且由 notifyPermissionRestricted 自己限流，不会让提示条反复刷屏。
+        // 仅在用户开启接管且确实没有任何读取权限时才提示（由 isRestricted 与限流共同约束）。
         if (TakeoverNotifications.isRestricted(context)) {
             // 受限状态写进 TakeoverPrefs 缓存：设置页读的是这个缓存，不在这里写就会一直显示不受限。
             TakeoverPrefs.setRestricted(context, true)

@@ -76,7 +76,26 @@ object TakeoverNotifications {
      * 这里只用内存态判断（[ShizukuBridge.isAvailable] 读 StateFlow、权限检查是本地开关），
      * 因为它在每轮扫描开头都会被调用，不能引入会阻塞的 IPC。
      */
-    fun isRestricted(context: Context): Boolean = !ShizukuBridge.isAvailable() && !PermissionManager.checkPermissions(context)
+    fun isRestricted(context: Context): Boolean =
+        isTakeoverPermissionRestricted(
+            isEnabled = TakeoverPrefs.isEnabled(context),
+            managedCount = TakeoverPrefs.managedCount(context),
+            hasPrivilegedChannel = ShizukuBridge.isAvailable(),
+            canReadMedia = PermissionManager.hasMediaReadAccess(context),
+        )
+
+    /**
+     * 纯判定：只有「用户已开启接管 + 已选择接管应用 + 缺少特权通道 + 没有任何读取媒体权限」时才算受限。
+     *
+     * 新装用户没开接管、或只给了媒体权限（能入库但不能静默删原件）时，都**不**算受限、不弹提示，
+     * 避免「从没用过接管的用户被提醒缺全盘权限」。
+     */
+    fun isTakeoverPermissionRestricted(
+        isEnabled: Boolean,
+        managedCount: Int,
+        hasPrivilegedChannel: Boolean,
+        canReadMedia: Boolean,
+    ): Boolean = isEnabled && managedCount > 0 && !hasPrivilegedChannel && !canReadMedia
 
     /**
      * 「接管受限」提醒。

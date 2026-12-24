@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -22,6 +23,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CacheCleanup
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
+import com.dhhxfggg.pjm.domain.util.PermissionManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.UpdateChecker
 import com.dhhxfggg.pjm.domain.util.UpdateController
@@ -101,12 +103,14 @@ internal fun SettingsFolderPickerHosts(
     onSelectedMerged: (Uri) -> Unit,
     onRequestSafMerged: (String?) -> Unit,
 ) {
+    val context = LocalContext.current
     if (showPjmFolderPicker) {
         PjmFolderPickerDialog(
             onDismiss = onDismissPjm,
             extraTreeUri = lastSafTreeUri,
             onFolderSelected = onSelectedPjm,
             onRequestSafAuth = onRequestSafPjm,
+            onRequestAllFilesAccess = { PermissionManager.openAllFilesAccessSettings(context) },
         )
     }
     if (showMergedFolderPicker) {
@@ -115,6 +119,7 @@ internal fun SettingsFolderPickerHosts(
             extraTreeUri = lastSafTreeUri,
             onFolderSelected = onSelectedMerged,
             onRequestSafAuth = onRequestSafMerged,
+            onRequestAllFilesAccess = { PermissionManager.openAllFilesAccessSettings(context) },
         )
     }
 }

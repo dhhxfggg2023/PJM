@@ -378,10 +378,8 @@ fun SettingsScreen(
                                 SettingsPage.Equalizer -> stringResource(R.string.eq_title)
                                 SettingsPage.Transfer -> stringResource(R.string.settings_title_transfer)
                                 SettingsPage.Ai -> stringResource(R.string.settings_title_ai)
-                                SettingsPage.AiProviders ->
-                                    // 打开某份档案详情时，标题换成档案名 ——
-                                    // 用户得知道自己正在改哪一份。
-                                    aiProvidersNav.detailTitle ?: stringResource(R.string.ai_providers_title)
+                                // 打开某份档案详情时，标题换成档案名，让用户知道正在改哪一份。
+                                SettingsPage.AiProviders -> aiProvidersNav.detailTitle ?: stringResource(R.string.ai_providers_title)
                                 SettingsPage.AiPersonas ->
                                     aiPersonasNav.detailTitle ?: stringResource(R.string.ai_personas_title)
                                 SettingsPage.AiMemory -> stringResource(R.string.settings_title_ai_memory)
@@ -395,6 +393,7 @@ fun SettingsScreen(
                                 SettingsPage.AiKnowledgeList -> stringResource(R.string.ai_knowledge_manage)
                                 SettingsPage.Maintenance -> stringResource(R.string.settings_cat_maintenance)
                                 SettingsPage.FullBackup -> stringResource(R.string.pjm_backup_entry_title)
+                                SettingsPage.FileAccessPermissions -> stringResource(R.string.file_perm_entry_title)
                                 null -> stringResource(R.string.settings_title)
                             },
                         style = MaterialTheme.typography.titleMedium,
@@ -527,6 +526,7 @@ fun SettingsScreen(
                     SettingsPage.AiMemoryList -> AiMemoryListScreen()
                     SettingsPage.AiKnowledgeList -> AiKnowledgeListScreen()
                     SettingsPage.FullBackup -> FullBackupSettingsPage()
+                    SettingsPage.FileAccessPermissions -> FileAccessPermissionsPage()
                     SettingsPage.Maintenance ->
                         MaintenanceSettings(
                             settingsViewModel = settingsViewModel,

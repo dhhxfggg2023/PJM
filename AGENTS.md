@@ -111,6 +111,7 @@ core/domain/              # 纯 Kotlin/JVM 模块 :core:domain（O17）：自定
 - Release 启用混淆（R8）：改动/新增 JNI 桥接（`CryptoUtils`、`QuickJsEngine` / `HostHttpBridge`）或反射入口（`domain.shizuku`、`IFileBridgeService`）时，同步核对 `app/proguard-rules.pro` 与 keep 守卫测试。
 - 行为修复与守卫必须附带**验证过会红**的回归测试；工具间字符串参数（如清单 path 与下游读写删工具）要有贯通性测试。
 - 产品代码（`domain/`、`data/`）不得依赖 UI 或 Application 入口；不要把业务规则写进 Composable。
+- **权限按需申请**：首启不得出现权限门卫、不得自动跳系统权限设置页；日常导入走系统选择器/SAF（零存储权限），接管/目录浏览等存储权限只在用户主动使用对应功能并点击授权入口时申请（`OnDemandPermissionSourceGuardTest` 守护）。
 
 ## 7. AI 协作方式（重要）
 

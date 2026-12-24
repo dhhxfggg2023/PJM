@@ -26,12 +26,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.domain.service.TakeoverBackgroundPermission
+import com.dhhxfggg.pjm.domain.service.TakeoverPrefs
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
@@ -49,7 +49,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * 「应用接管」设置页。
@@ -132,100 +131,18 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
             }
         }
 
-        // 后台运行白名单：接管依赖它 —— 不授权时进程一旦被 ROM 冻结，
-        // ContentObserver 就不再回调，只能等 15 分钟的兜底唤醒。
-        // 进页面若未授权就直接调系统弹窗，被拒后不再反复弹（由 request 限流）。
-        // 返回页面时用 ON_RESUME 重查一次，用户点完「允许」后这块会自动消失。
-        var backgroundExempt by remember { mutableStateOf(TakeoverBackgroundPermission.isExempt(context)) }
-        var backgroundStatus by remember { mutableStateOf(takeoverViewModel.backgroundStatus()) }
-        LifecycleResumeEffect(Unit) {
-            backgroundExempt = TakeoverBackgroundPermission.isExempt(context)
-            backgroundStatus = takeoverViewModel.backgroundStatus()
-            onPauseOrDispose { }
-        }
-        LaunchedEffect(managedApps.isNotEmpty()) {
-            if (managedApps.isNotEmpty() && !backgroundExempt) {
-                TakeoverBackgroundPermission.request(context)
-            }
-        }
+        TakeoverPermissionSection(enabled = enabled)
 
         if (enabled && managedApps.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            val lastScanAt = backgroundStatus.lastScanAt
-            val scanAgeMin = if (lastScanAt > 0L) ((now - lastScanAt) / 60_000L).toInt() else -1
-            // 5 分钟内有过扫描即视为「在跑」：定时兜底 3 分钟一轮，另留两分钟抖动余量
-            val running = scanAgeMin in 0..5
-            val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+            val lastScanAt = rememberTickLastScan(context)
+            val ageMin = if (lastScanAt > 0L) ((System.currentTimeMillis() - lastScanAt) / 60_000L).toInt() else -1
             SettingsCategory(title = stringResource(R.string.takeover_background_title)) {
                 StatusLine(
-                    text =
-                        stringResource(
-                            if (backgroundExempt) R.string.takeover_status_battery_ok else R.string.takeover_status_battery_off,
-                        ),
-                    ok = backgroundExempt,
+                    text = if (lastScanAt <= 0L) stringResource(R.string.takeover_status_no_scan) else stringResource(R.string.takeover_status_last_scan, SimpleDateFormat("HH:mm", androidx.compose.ui.platform.LocalLocale.current.platformLocale).format(Date(lastScanAt)), ageMin.coerceAtLeast(0)),
+                    ok = ageMin in 0..5,
                 )
-                StatusLine(
-                    text =
-                        if (lastScanAt <= 0L) {
-                            stringResource(R.string.takeover_status_no_scan)
-                        } else {
-                            stringResource(
-                                R.string.takeover_status_last_scan,
-                                timeFormat.format(Date(lastScanAt)),
-                                scanAgeMin.coerceAtLeast(0),
-                            )
-                        },
-                    ok = running,
-                )
-                StatusLine(
-                    text =
-                        if (backgroundStatus.gapCount <= 0) {
-                            stringResource(R.string.takeover_status_no_gap)
-                        } else {
-                            stringResource(
-                                R.string.takeover_status_gap,
-                                backgroundStatus.gapCount,
-                                if (backgroundStatus.lastGapAt > 0L) {
-                                    timeFormat.format(Date(backgroundStatus.lastGapAt))
-                                } else {
-                                    "—"
-                                },
-                                (backgroundStatus.lastGapMs / 60_000L).toInt().coerceAtLeast(1),
-                            )
-                        },
-                    ok = backgroundStatus.gapCount <= 0,
-                )
-                Text(
-                    text =
-                        when {
-                            running -> stringResource(R.string.takeover_status_verdict_ok)
-                            lastScanAt <= 0L -> stringResource(R.string.takeover_status_verdict_none)
-                            else -> stringResource(R.string.takeover_status_verdict_bad, scanAgeMin)
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (running) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
-                )
-                Text(
-                    text = stringResource(R.string.takeover_status_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-                )
-                if (!backgroundExempt) {
-                    SettingsButton(
-                        icon = Lucide.ShieldAlert,
-                        title = stringResource(R.string.takeover_background_allow),
-                        description = stringResource(R.string.takeover_background_allow_desc),
-                        onClick = { TakeoverBackgroundPermission.request(context, force = true) },
-                    )
-                }
-                SettingsButton(
-                    icon = Lucide.Settings,
-                    title = stringResource(R.string.takeover_background_battery_page),
-                    description = stringResource(R.string.takeover_background_battery_page_desc),
-                    onClick = { TakeoverBackgroundPermission.openBatteryPage(context) },
-                )
+                Text(text = stringResource(R.string.takeover_status_verdict_bad, ageMin), style = MaterialTheme.typography.bodySmall, color = if (ageMin in 0..5) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight))
+                SettingsButton(icon = Lucide.Settings, title = stringResource(R.string.takeover_background_battery_page), description = stringResource(R.string.takeover_background_battery_page_desc), onClick = { TakeoverBackgroundPermission.openBatteryPage(context) })
             }
         }
 
@@ -504,4 +421,16 @@ private fun AppIcon(
             modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
         ) {}
     }
+}
+
+@Composable
+private fun rememberTickLastScan(context: android.content.Context): Long {
+    var lastScanAt by remember { mutableStateOf(TakeoverPrefs.lastScanAt(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(5000)
+            lastScanAt = TakeoverPrefs.lastScanAt(context)
+        }
+    }
+    return lastScanAt
 }

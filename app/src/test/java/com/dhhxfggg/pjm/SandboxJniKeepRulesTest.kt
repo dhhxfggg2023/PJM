@@ -71,11 +71,16 @@ class SandboxJniKeepRulesTest {
         assertTrue(
             "bridge 必须把所有函数/生成器原型的 constructor 锁死为不可写 undefined",
             bridgeSource.contains("Object.defineProperty(p, 'constructor', { value: undefined, writable: false, configurable: false })") &&
-            bridgeSource.contains("Object.getPrototypeOf(function*(){})"),
+                bridgeSource.contains("Object.getPrototypeOf(function*(){})"),
         )
 
         val deviceTest = File("src/androidTest/java/com/dhhxfggg/pjm/QuickJsSandboxDeviceTest.kt").readText(Charsets.UTF_8)
-        val codeLines = deviceTest.lineSequence().map { it.trim() }.filter { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") }.toList()
+        val codeLines =
+            deviceTest
+                .lineSequence()
+                .map { it.trim() }
+                .filter { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") }
+                .toList()
         assertTrue(
             "设备测试代码不得使用 .constructor === Function（两者均为 undefined 会恒真误报）",
             codeLines.none { it.contains(".constructor === Function") },

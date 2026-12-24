@@ -200,6 +200,13 @@ internal fun MainCategoryList(
         // 打开它是有代价的决定，所以给它自己一块，而不是混在文件列表里。
         SettingsCategory(title = stringResource(R.string.settings_group_system)) {
             SettingsButton(
+                icon = Lucide.ShieldCheck,
+                title = stringResource(R.string.file_perm_entry_title),
+                description = stringResource(R.string.file_perm_entry_desc),
+                onClick = { onNavigate(SettingsPage.FileAccessPermissions) },
+                accent = PresetForest,
+            )
+            SettingsButton(
                 icon = Lucide.Smartphone,
                 title = stringResource(R.string.settings_title_app_takeover),
                 description =

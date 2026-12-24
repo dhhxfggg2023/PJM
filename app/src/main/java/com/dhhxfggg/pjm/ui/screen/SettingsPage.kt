@@ -56,6 +56,7 @@ internal enum class SettingsPage {
     AiKnowledgeList,
     Maintenance,
     FullBackup,
+    FileAccessPermissions,
 }
 
 /**

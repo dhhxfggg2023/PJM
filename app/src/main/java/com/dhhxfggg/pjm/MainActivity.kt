@@ -20,7 +20,6 @@ import com.dhhxfggg.pjm.domain.service.SystemDeleteWriteback
 import com.dhhxfggg.pjm.domain.service.TakeoverNotifications
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
-import com.dhhxfggg.pjm.domain.util.PermissionManager
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.PjmNotice
 import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
@@ -45,14 +44,6 @@ import java.io.File
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
-    private companion object {
-        /** 权限自动引导的持久化标记所在的偏好文件 */
-        const val PERMISSION_PREFS = "pjm_permission_prefs"
-
-        /** 是否已经自动跳转过一次「所有文件访问」设置页 */
-        const val KEY_PERMISSION_AUTO_PROMPTED = "auto_prompted_all_files_access"
-    }
-
     private val settingsViewModel: SettingsViewModel by viewModels()
     private val cryptoViewModel: CryptoViewModel by viewModels()
 
@@ -60,7 +51,6 @@ class MainActivity : ComponentActivity() {
     // 后台扫描引擎无从得知，账本里的 DELETE_FAILED 需要有人改回 IMPORTED。
     private val takeoverViewModel: TakeoverViewModel by viewModels()
 
-    private var permissionsGrantedState by mutableStateOf(false)
     private var shareGatewayUris by mutableStateOf<List<Uri>?>(null)
     private var passwordRequestInfo by mutableStateOf<String?>(null)
 
@@ -103,10 +93,6 @@ class MainActivity : ComponentActivity() {
 
     /** 「混淆」快捷方式用：选中的文件直接进入打包混淆流程 */
     private lateinit var encryptFileLauncher: ActivityResultLauncher<Array<String>>
-
-    // 权限门：Android 11+ 的「所有文件访问」允许用户跳过（资源柜本身不需要它）
-    private var permissionBypassed by mutableStateOf(false)
-    private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
 
     private var deleteCandidateUris: List<Uri>? = null // 增加候选池，防止系统/自定义弹窗冲突
     private lateinit var deleteResultLauncher: ActivityResultLauncher<IntentSenderRequest>
@@ -193,11 +179,8 @@ class MainActivity : ComponentActivity() {
                 cryptoViewModel.handlePackAndEncrypt(uris)
             }
 
-        permissionLauncher =
-            registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-                checkPermissionsInternal()
-            }
-        checkPermissionsInternal()
+        // 启动不做任何权限拦截或自动申请：本地资源柜/导入/阅读/播放均无需存储权限，
+        // 存储类权限只在用户主动使用接管或目录扫描等具体功能时按需申请。
         // 不在 onCreate 里直接跳系统设置页：此时 Activity 还没可见，冷启动会被设置页覆盖，
         // 部分 ROM 上表现为「白屏闪一下再跳走」，也会打乱紧随其后的 handleIntent。
         // 真正的跳转放在 onResume（见 requestMissingPermissions 的调用点）。
@@ -209,8 +192,6 @@ class MainActivity : ComponentActivity() {
                 cryptoViewModel = cryptoViewModel,
                 initialRoute = initialRoute,
                 onInitialRouteConsumed = { initialRoute.value = null },
-                permissionsGranted = permissionsGrantedState,
-                permissionBypassed = permissionBypassed,
                 isShieldActive = isShieldActive,
                 notice = activeNotice,
                 shareUris = shareGatewayUris,
@@ -234,8 +215,6 @@ class MainActivity : ComponentActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                 },
-                onOpenPermissionSettings = { PermissionManager.openPermissionSettings(this) },
-                onSkipPermission = { permissionBypassed = true },
             )
         }
     }
@@ -257,15 +236,6 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(true)
         }
-        checkPermissionsInternal()
-        // 只在**首次**自动引导：Android 11+ 没有运行时权限能解锁共享存储，
-        // 唯一入口是「所有文件访问」设置页。但每次都跳会让用户每次冷启动都被弹走
-        // （permissionBypassed 只在内存里，进程重启就失效）。
-        // 因此用持久化标记确保只自动引导一次，之后停留在权限页由用户主动点。
-        if (!PermissionManager.checkPermissions(this) && !hasAutoPromptedPermission()) {
-            markAutoPromptedPermission()
-            requestMissingPermissions()
-        }
         // 通知里带来的「删除失败」请求在这里才真正发起：此刻 Activity 已 RESUMED，
         // 系统授权框能正常弹出（见 handleIntent 里的说明）。
         pendingSystemDeleteForTakeover?.let { uris ->
@@ -282,13 +252,6 @@ class MainActivity : ComponentActivity() {
                 AppNoticeBus.warning(title = getString(R.string.toast_share_nothing_available))
             }
         }
-    }
-
-    /** 是否已经自动引导过一次权限设置页（持久化，跨进程有效） */
-    private fun hasAutoPromptedPermission(): Boolean = getSharedPreferences(PERMISSION_PREFS, MODE_PRIVATE).getBoolean(KEY_PERMISSION_AUTO_PROMPTED, false)
-
-    private fun markAutoPromptedPermission() {
-        getSharedPreferences(PERMISSION_PREFS, MODE_PRIVATE).edit().putBoolean(KEY_PERMISSION_AUTO_PROMPTED, true).apply()
     }
 
     /**
@@ -421,36 +384,5 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intentHandler.handleIntent(intent)
-    }
-
-    private fun checkPermissionsInternal() {
-        permissionsGrantedState = PermissionManager.checkPermissions(this)
-    }
-
-    /**
-     * 主动请求缺失的运行时权限。
-     * 不调用 requestPermissions 的话，Android 7~10 上 READ/WRITE_EXTERNAL_STORAGE
-     * 永远拿不到，权限页又只有一个"打开设置"按钮，等于把整个应用锁死。
-     *
-     * 通知权限**不申请**：全应用已不发任何系统通知（前台服务都改成了无通知实现），
-     * 索取一个用不到的权限只会让用户多看到一个弹窗。
-     */
-    private fun requestMissingPermissions() {
-        requestStorageAccessIfMissing()
-    }
-
-    /** Android 11+ 引导到「所有文件访问」设置页；10 及以下弹运行时权限 */
-    private fun requestStorageAccessIfMissing() {
-        if (!PermissionManager.checkPermissions(this)) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                // Android 10 及以下：运行时读写权限可以弹窗申请
-                permissionLauncher.launch(PermissionManager.REQUIRED_PERMISSIONS)
-                return
-            }
-            // Android 11+：没有任何运行时权限能解锁共享存储，唯一入口是「所有文件访问」设置页。
-            // R+ 分支不能再只处理通知权限 —— 不把用户送到那个设置页，用户一次请求都不会收到，
-            // 权限页永远停在未授权状态，看起来像应用坏了。
-            PermissionManager.openPermissionSettings(this)
-        }
     }
 }

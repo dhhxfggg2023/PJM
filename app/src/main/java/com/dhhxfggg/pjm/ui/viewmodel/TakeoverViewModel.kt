@@ -9,7 +9,6 @@ import com.dhhxfggg.pjm.data.db.ManagedAppDao
 import com.dhhxfggg.pjm.data.db.TakeoverJobDao
 import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.data.model.TakeoverStatus
-import com.dhhxfggg.pjm.domain.service.TakeoverBackgroundPermission
 import com.dhhxfggg.pjm.domain.service.TakeoverPrefs
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.util.FileUtils
@@ -132,10 +131,9 @@ class TakeoverViewModel
             viewModelScope.launch {
                 managedAppDao.upsert(ManagedAppEntity(packageName = packageName, displayName = displayName))
                 val count = managedAppDao.count()
-                // 第一个应用加入时启动观察者服务（已在跑时 start 是幂等的）
+                // 第一个应用加入时启动观察者服务（已在跑时 start 是幂等的）。
+                // 不在这里自动弹电池优化/存储权限：权限引导在接管页以状态卡呈现，由用户点击再申请。
                 TakeoverStarter.start(app, count)
-                // 用户刚点完「添加」是弹系统框的最佳时机：接管启用后就需要「后台运行」白名单
-                if (count == 1 && _enabled.value) TakeoverBackgroundPermission.request(app, force = true)
                 PjmLogger.i("TakeoverViewModel", "开始接管: $packageName")
             }
         }

@@ -15,8 +15,6 @@
     <string name="action_pack_and_encrypt">🔒 打包并混淆</string>
     <string name="action_extract_now">立即提取</string>
     <string name="action_close">关闭</string>
-    <string name="action_skip_permission">暂不授予，仅使用本地资源柜</string>
-    <string name="action_open_settings">前往系统设置确认权限</string>
     <string name="action_dismiss">知道了</string>
     <string name="action_repair_now">立即修复</string>
     <string name="action_import_bili_now">立即合并入库</string>
@@ -28,7 +26,7 @@
     <string name="shortcut_cabinet">查看文件</string>
     <string name="shortcut_cabinet_long">打开文件柜查看已还原文件</string>
 
-    <!-- Status & Progress -->
+    <!-- Status &amp; Progress -->
     <string name="status_processing">正在处理文件…</string>
     <string name="status_storing">正在存放…</string>
     <string name="status_encrypting">正在混淆…</string>
@@ -90,7 +88,7 @@
     <string name="error_media_playback_failed">无法播放这个文件</string>
     <string name="error_export_failed_simple">导出失败</string>
 
-    <!-- File Explorer & Selection -->
+    <!-- File Explorer &amp; Selection -->
     <string name="share_to_pjm">分享到 PJM</string>
     <string name="cat_pjm_display">PJM 混淆包</string>
     <string name="cat_images_display">图片库</string>
@@ -269,9 +267,6 @@
     <string name="strength_strong_desc">密码非常安全</string>
 
     <!-- Permissions -->
-    <string name="permission_header">需要文件访问权限</string>
-    <string name="permission_msg_1">为了管理哔哩哔哩缓存并执行深度清理，应用需要获得“允许访问所有文件”权限。</string>
-    <string name="permission_msg_2">请在接下来的设置页面中开启此权限，否则部分核心功能将无法运行。</string>
 
     <!-- Navigation -->
     <string name="nav_home">主页</string>
@@ -854,9 +849,9 @@
     <string name="filebrowser_title_data_auth">Data 目录访问授权</string>
     <string name="filebrowser_desc_privileged">特权模式已生效，可直接访问应用数据</string>
     <string name="filebrowser_desc_saf_locked">SAF 权限已锁定，可直接访问应用数据</string>
-    <string name="filebrowser_desc_manual_auth">由于系统限制，需手动开启目录读写权限</string>
+    <string name="filebrowser_desc_manual_auth">无需全盘权限：点击使用系统文件夹授权（SAF）选择该目录</string>
     <string name="filebrowser_title_all_files_access">开启所有文件访问</string>
-    <string name="filebrowser_desc_all_files_access">前往系统设置授予全盘访问，即可浏览公共目录中的全部文件</string>
+    <string name="filebrowser_desc_all_files_access">前往系统设置开启所有文件访问（也可直接用下方 SAF 目录授权，无需全盘权限）</string>
     <string name="action_confirm_select">确定选择</string>
     <string name="filebrowser_go_home">主页</string>
     <string name="action_go_back">返回</string>
@@ -918,7 +913,7 @@
     <string name="takeover_query_failed_title">应用接管暂时失效</string>
     <string name="takeover_query_failed_text">无法读取相册索引，接管已暂停推进（不会跳过文件，恢复后从上次位置继续）。</string>
     <string name="takeover_permission_restricted_title">应用接管受限</string>
-    <string name="takeover_permission_restricted_text">缺少「所有文件访问」权限，新保存的文件可能读不出来</string>
+    <string name="takeover_permission_restricted_text">应用接管缺少文件读取权限，请在「设置 → 应用接管」或「文件与系统权限」中开启媒体读取权限</string>
     <string name="takeover_background_title">后台运行</string>
     <string name="takeover_status_battery_ok">电池优化：已允许</string>
     <string name="takeover_status_battery_off">电池优化：未允许（点下面「允许后台运行」）</string>
@@ -1630,4 +1625,32 @@
     <string name="pjm_backup_restoring">正在恢复数据（请勿关闭应用）…</string>
     <string name="pjm_backup_restore_failed">恢复失败，已回滚到原有数据：%1$s</string>
     <string name="pjm_backup_file_pick_title">选择 .pjmbak 备份文件</string>
+    <string name="filebrowser_confirm_need_auth">需授权后选择</string>
+    <string name="filebrowser_notice_need_auth">当前目录尚未授予读取权限，请在弹出的系统授权页选择该目录（或在设置中开启「所有文件访问」）</string>
+    <string name="takeover_perm_card_title">接管所需权限（按需开启）</string>
+    <string name="takeover_perm_card_intro">接管只在您开启后运行。入库照片/视频只需「媒体读取」权限；若希望自动清理原文件与访问共享文件夹，可再开启「所有文件访问」。</string>
+    <string name="takeover_perm_read_title">媒体读取权限</string>
+    <string name="takeover_perm_read_via_all_files">已通过「所有文件访问」覆盖，无需单独授权</string>
+    <string name="takeover_perm_read_granted">已授予：可读取其他应用保存的图片、视频与音频</string>
+    <string name="takeover_perm_read_partial">部分授权：仅部分照片或部分类型可用，点击补充授权</string>
+    <string name="takeover_perm_read_missing">未授予：点击申请图片/视频/音频读取权限</string>
+    <string name="takeover_perm_all_files_title">所有文件访问（自动清理原件）</string>
+    <string name="takeover_perm_all_files_granted">已开启：接管可自动清理原文件</string>
+    <string name="takeover_perm_all_files_missing">未开启（可选）：开启后可自动清理原文件，点击前往系统设置</string>
+    <string name="takeover_perm_battery_missing">未加入电池优化白名单：后台可能被系统限制，点击开启</string>
+    <string name="takeover_open_app_details">打开系统应用详情页</string>
+    <string name="file_perm_entry_title">文件与系统权限</string>
+    <string name="file_perm_entry_desc">查看并管理媒体读取、所有文件访问与后台运行权限</string>
+    <string name="file_perm_page_intro">PJM 的日常导入、阅读和备份使用系统选择器，不需要任何存储权限。以下权限仅在使用对应功能时才需要，您可以随时开启或关闭。</string>
+    <string name="file_perm_cat_storage">存储与媒体</string>
+    <string name="file_perm_media_title">媒体读取（图片 / 视频 / 音频）</string>
+    <string name="file_perm_media_granted_desc">已授予完整媒体读取权限；关闭将前往系统设置</string>
+    <string name="file_perm_media_missing_desc">未授予；开启开关即可发起系统授权请求</string>
+    <string name="file_perm_all_files_title">所有文件访问</string>
+    <string name="file_perm_all_files_missing_desc">未开启：仅接管自动清理原件、直接读取公共目录时需要</string>
+    <string name="file_perm_cat_system">系统能力</string>
+    <string name="file_perm_install_apks_title">安装未知来源应用（仅用于应用内更新）</string>
+    <string name="file_perm_install_apks_granted">已允许：下载新版本后可调起系统安装器</string>
+    <string name="file_perm_install_apks_missing">未允许：下载更新安装包时系统会询问</string>
+    <string name="file_perm_manage_in_system">前往系统应用设置页管理全部权限</string>
 </resources>

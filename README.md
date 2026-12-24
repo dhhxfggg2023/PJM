@@ -160,7 +160,7 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 | UI | Jetpack Compose（Material 3）、Navigation Compose、Coil 3、Media3 ExoPlayer |
 | 架构 | MVVM + Repository + Hilt + Room |
 | 数据 | Room（WAL、显式 Migration、导出 schema）、DataStore Preferences |
-| 权限 | Shizuku、Scoped Storage 兼容、所有文件访问 |
+| 权限 | 默认零存储权限；系统选择器导入零授权；接管/公共目录扫描按需申请媒体权限或所有文件访问，可用 Shizuku / 内置特权服务替代 |
 | 压缩 | Apache Commons Compress、junrar、XZ |
 | 构建 | AGP 9.x、KSP、NDK + CMake、Baseline Profile |
 | 签名 | debug / release 两套独立证书（release 缺配置直接构建失败） |
@@ -224,7 +224,7 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 
 **协作入口**：仓库根的 [AGENTS.md](AGENTS.md) 给 AI 与贡献者提供了模块地图、关键入口、硬约束和验证节奏。日常改动用 `tools\verify.bat compile` / `guards` / `test --tests "完整类名"` 做定向验证；发版前仍跑完整串行门禁 `app\build\gate4.bat`。其中 `:app:checkClassSizes` 是类大小棘轮：新文件不得超过 500 行，`app/class-sizes-baseline.txt` 内的大文件只许缩小。
 
-**运行要求**：Android 7.0+（minSdk 24），targetSdk 35。需要存储权限；Android 11+ 的「所有文件访问」是可选的（不授予也能使用本地资源柜，仅影响 `Android/data` 访问），也可用 Shizuku 替代。
+**运行要求**：Android 7.0+（minSdk 24），targetSdk 35。**首次启动零权限直接进入资源柜**，日常导入、阅读、播放、聊天与备份均通过系统文件/照片选择器完成，不需要存储权限；仅在主动开启「应用接管」或扫描公共目录时按场景申请对应权限（可只授媒体读取，也可开启「所有文件访问」或用特权服务），拒绝后不影响本地柜内功能。
 
 ---
 

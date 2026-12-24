@@ -1,58 +1,136 @@
 package com.dhhxfggg.pjm
 
+import android.Manifest
 import android.content.Context
-import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.util.PermissionManager
+import com.dhhxfggg.pjm.domain.util.canConfirmFolderSelection
+import com.dhhxfggg.pjm.domain.util.isCoveredBySafTreeIds
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
- * 权限门槛判定测试。
+ * 按需权限模型契约测试。
  *
- * 回归目标：Android 11+ 上 checkPermissions 只认「所有文件访问」(MANAGE_EXTERNAL_STORAGE)，
- * 而 requestMissingPermissions 曾经只在 SDK < R 时发起请求、R+ 分支只处理通知权限。
- * 于是 R+ 设备在未授予全盘访问时**一次请求都不会发出**，权限页永远停在未授权态。
- * 这里锁定「R+ 的判定只看全盘访问」这一契约，UI 侧的引导依赖它。
+ * 原则：新装用户默认零权限直接进首页，绝不在启动时拦截或自动跳「所有文件访问」设置页。
+ * 权限只按具体能力判定与申请（接管、目录浏览、更新安装），拒绝后优雅降级。
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class PermissionGateTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
+    private fun mainSource(path: String): String {
+        val f = File("src/main/java/com/dhhxfggg/pjm/$path")
+        assertTrue("missing source: " + f.absolutePath, f.isFile)
+        return f.readText(Charsets.UTF_8)
+    }
+
     @Test
-    @Config(sdk = [34])
-    fun android14UsesAllFilesAccessAsTheOnlyGate() {
-        // Robolectric 默认不授予 MANAGE_EXTERNAL_STORAGE，因此应判为未授权；
-        // 关键契约：**不**因为 READ_MEDIA_* 未授予就额外要求它们（那样用户开了全盘访问仍被拦）。
-        // 关键契约之一：底层查询即使抛异常（部分 ROM 会），也必须安全降级为「未授权」，
-        // 而不是把异常抛到 MainActivity 的启动路径上直接闪退。
-        val granted = PermissionManager.checkPermissions(context)
-        assertFalse("默认未授予全盘访问时必须判为未授权，UI 才能引导用户去开启", granted)
+    fun freshInstallHasNoAllFilesAccess() {
+        assertFalse(PermissionManager.hasAllFilesAccess(context))
+    }
+
+    @Test
+    fun allFilesAccessCheckNeverThrowsOnRomFailure() {
+        // hasAllFilesAccess 内部 runCatching 兜底：异常时也安全返回 false，不让启动闪退
+        assertFalse(PermissionManager.hasAllFilesAccess(context))
     }
 
     @Test
     @Config(sdk = [29])
-    fun android10FallsBackToRuntimePermissions() {
-        // Android 10 及以下没有全盘访问概念，走运行时读写权限检查。
-        val granted = PermissionManager.checkPermissions(context)
-        assertFalse("测试环境下运行时权限默认未授予", granted)
-        assertTrue("Q 及以下的权限清单必须包含读写权限", PermissionManager.REQUIRED_PERMISSIONS.isNotEmpty())
+    fun android10LegacyStoragePermissionsAreOptIn() {
+        // Android 10 及以下：只有真正去读写外部存储的功能才请求 READ/WRITE
+        assertTrue(PermissionManager.legacyStoragePermissions().contains(Manifest.permission.READ_EXTERNAL_STORAGE))
+        assertTrue(PermissionManager.legacyStoragePermissions().contains(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        assertFalse(PermissionManager.hasLegacyStorageAccess(context))
     }
 
     @Test
     @Config(sdk = [34])
-    fun requiredPermissionsIncludePartialMediaAccessOnAndroid14() {
-        // Android 14+ 必须声明 READ_MEDIA_VISUAL_USER_SELECTED：
-        // 否则用户在授权弹窗里选「仅选中项」后媒体查询返回空集（已授权却看不到任何媒体）。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            assertTrue(
-                "Android 14+ 的权限清单必须包含 READ_MEDIA_VISUAL_USER_SELECTED",
-                PermissionManager.REQUIRED_PERMISSIONS.any { it.contains("READ_MEDIA_VISUAL_USER_SELECTED") },
-            )
-        }
+    fun mediaPermissionsForTakeoverAreGranularOnAndroid13Plus() {
+        // Android 13+ 接管媒体库文件只需媒体读取权限（图片/视频/音频），不强迫用户开全盘访问
+        val mediaPerms = PermissionManager.mediaReadPermissions()
+        assertTrue(mediaPerms.contains(Manifest.permission.READ_MEDIA_IMAGES))
+        assertTrue(mediaPerms.contains(Manifest.permission.READ_MEDIA_VIDEO))
+        assertTrue(mediaPerms.contains(Manifest.permission.READ_MEDIA_AUDIO))
+        assertFalse(PermissionManager.hasMediaReadAccess(context))
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun partialMediaSelectionIsDistinguishedFromFullAccess() {
+        // Android 14 部分授权：用户选了「仅选中照片」，不能当成完整媒体权限可用
+        val shadow = shadowOf(context as android.app.Application)
+        shadow.grantPermissions(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        assertFalse(PermissionManager.hasMediaReadAccess(context))
+        assertTrue(PermissionManager.hasPartialMediaAccess(context))
+    }
+
+    @Test
+    fun takeoverRestrictionRequiresTakeoverEnabledAndAppsSelected() {
+        val engine = com.dhhxfggg.pjm.domain.service.TakeoverNotifications
+        assertFalse(engine.isTakeoverPermissionRestricted(isEnabled = false, managedCount = 3, hasPrivilegedChannel = false, canReadMedia = false))
+        assertFalse(engine.isTakeoverPermissionRestricted(isEnabled = true, managedCount = 0, hasPrivilegedChannel = false, canReadMedia = false))
+        assertFalse("有读取媒体权限时可入库，不算读取受限", engine.isTakeoverPermissionRestricted(isEnabled = true, managedCount = 1, hasPrivilegedChannel = false, canReadMedia = true))
+        assertTrue(engine.isTakeoverPermissionRestricted(isEnabled = true, managedCount = 1, hasPrivilegedChannel = false, canReadMedia = false))
+        assertFalse(engine.isTakeoverPermissionRestricted(isEnabled = true, managedCount = 1, hasPrivilegedChannel = true, canReadMedia = false))
+    }
+
+    @Test
+    fun mainActivityNeverBlocksStartupOrAutoRedirectsToAllFilesSettings() {
+        val activity = mainSource("MainActivity.kt")
+        val root = mainSource("MainActivityRoot.kt")
+        assertFalse("MainActivity 不得再有 permissionBypassed 内存跳过门", activity.contains("permissionBypassed"))
+        assertFalse("MainActivity 不得在 onResume 自动跳所有文件访问设置页", activity.contains("KEY_PERMISSION_AUTO_PROMPTED") || activity.contains("auto_prompted_all_files_access"))
+        assertFalse("MainActivity 不得持有首启权限请求 launcher", activity.contains("RequestMultiplePermissions()"))
+        assertFalse("MainActivityRoot 不得再把 PermissionScreen 当首启门卫", root.contains("PermissionScreen("))
+    }
+
+    @Test
+    fun takeoverNeverAutoPopsBatteryDialogWithoutUserClick() {
+        val settings = File("src/main/java/com/dhhxfggg/pjm/ui/screen/TakeoverSettings.kt").readText(Charsets.UTF_8)
+        val vm = File("src/main/java/com/dhhxfggg/pjm/ui/viewmodel/TakeoverViewModel.kt").readText(Charsets.UTF_8)
+        assertFalse("添加接管应用不得自动弹电池优化系统框", vm.contains("TakeoverBackgroundPermission.request"))
+        assertFalse("进入接管设置页不得自动弹电池优化系统框", settings.contains("TakeoverBackgroundPermission.request(context)"))
+    }
+
+    @Test
+    fun folderPickerSeparatesAllFilesAccessFromSafAndBlocksUngrantedConfirm() {
+        val browser = File("src/main/java/com/dhhxfggg/pjm/ui/component/PjmFileBrowser.kt").readText(Charsets.UTF_8)
+        assertTrue("目录选择器必须把全盘访问与 SAF 授权拆成独立回调", browser.contains("onRequestAllFilesAccess"))
+        assertTrue("未授权目录不得直接返回不可读 file:// 路径", browser.contains("canConfirmFolderSelection"))
+    }
+
+    @Test
+    fun canConfirmFolderSelectionRequiresRealReadAccessNotBlindFileUri() {
+        // 场景 1：SAF 授权过的目录即使无全盘访问也可以确认
+        assertTrue(canConfirmFolderSelection(true, false, false, false, 34, false))
+        assertTrue(canConfirmFolderSelection(false, true, false, false, 34, false))
+        // 场景 2：特权服务或全盘访问可确认
+        assertTrue(canConfirmFolderSelection(false, false, true, false, 34, false))
+        assertTrue(canConfirmFolderSelection(false, false, false, true, 34, false))
+        // 场景 3：Android 10+ 无 SAF/全盘/特权时禁止确认裸 file:// 目录（旧 bug：确认后返回空扫不到）
+        assertFalse(canConfirmFolderSelection(false, false, false, false, 34, false))
+        assertFalse(canConfirmFolderSelection(false, false, false, false, 29, true))
+        // 场景 4：Android 9 及以下有运行时读写权限即可确认
+        assertTrue(canConfirmFolderSelection(false, false, false, false, 28, true))
+        assertFalse(canConfirmFolderSelection(false, false, false, false, 28, false))
+    }
+
+    @Test
+    fun safTreeCoverageMatchesRootAndSubtreesPrecisely() {
+        assertTrue(isCoveredBySafTreeIds("/storage/emulated/0/Download", listOf("primary:")))
+        assertTrue(isCoveredBySafTreeIds("/storage/emulated/0/Android/data", listOf("primary:Android/data")))
+        assertTrue(isCoveredBySafTreeIds("/storage/emulated/0/Android/data/tv.danmaku.bili", listOf("primary:Android/data/tv.danmaku.bili")))
+        assertFalse("兄弟目录不能被另一条子树授权误覆盖", isCoveredBySafTreeIds("/storage/emulated/0/Android/data/other.app", listOf("primary:Android/data/tv.danmaku.bili")))
+        assertFalse("非 primary 外置卡授权不应误覆盖内部存储路径", isCoveredBySafTreeIds("/storage/emulated/0/Android/data", listOf("AAAA-BBBB:Android/data")))
+        assertFalse(isCoveredBySafTreeIds("/storage/emulated/0/Android/data", emptyList()))
     }
 }

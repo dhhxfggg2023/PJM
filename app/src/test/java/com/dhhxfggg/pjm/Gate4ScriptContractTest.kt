@@ -70,8 +70,8 @@ class Gate4ScriptContractTest {
             File(tmpRoot, "tools/verify.bat").writeText(text, Charsets.UTF_8)
             val fakeG =
                 "@echo off\r\n" +
-                "echo FAKE_G_ARGS=[%*]\r\n" +
-                "exit /b 7\r\n"
+                    "echo FAKE_G_ARGS=[%*]\r\n" +
+                    "exit /b 7\r\n"
             File(tmpRoot, "tools/scripts/g.bat").writeText(fakeG, Charsets.UTF_8)
 
             for (mode in listOf("compile", "all", "guards", "test")) {

@@ -44,7 +44,8 @@ import java.io.File
  *
  * @param onDismiss 关闭弹窗
  * @param onFolderSelected 选定目录后回传其 Uri
- * @param onRequestSafAuth 需要用户授权时回调；参数为要精确定位的包名，null 表示请求通用授权
+ * @param onRequestSafAuth 请求 SAF 文件夹授权回调（无需全盘权限）
+ * @param onRequestAllFilesAccess 请求「所有文件访问」回调（点击后跳系统专属设置页）
  * @param extraTreeUri 刚拿到、尚未持久化的树 URI，仅在本次会话内可用
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,6 +54,7 @@ fun PjmFolderPickerDialog(
     onDismiss: () -> Unit,
     onFolderSelected: (Uri) -> Unit,
     onRequestSafAuth: (String?) -> Unit,
+    onRequestAllFilesAccess: () -> Unit = {},
     extraTreeUri: Uri? = null,
 ) {
     val context = LocalContext.current
@@ -97,8 +99,15 @@ fun PjmFolderPickerDialog(
     val isAppVisible = rememberIsAppVisible()
     val hasAllFilesAccess =
         remember(isAppVisible) {
-            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                Environment.isExternalStorageManager()
+            com.dhhxfggg.pjm.domain.util.PermissionManager
+                .hasAllFilesAccess(context)
+        }
+    val candidateTrees =
+        remember(persistedPermissions, extraTreeUri) {
+            buildList {
+                addAll(persistedPermissions.map { it.uri })
+                if (extraTreeUri != null) add(extraTreeUri)
+            }
         }
 
     // 特权模式下用 shell 身份枚举目录：File API 读 Android/data/<pkg> 返回空，
@@ -171,7 +180,7 @@ fun PjmFolderPickerDialog(
 
     // 文案在组合期取好：用 LocalContext 读资源不会跟随语言/配置变化（lint: LocalContextResources）
     val systemDirLabel = stringResource(R.string.filebrowser_system_dir)
-    // 取 DocumentFile.name 是跨进程查询：只在目录变化时算一次，不能每次重组都查
+    val needAuthNotice = stringResource(R.string.filebrowser_notice_need_auth)
     val currentPathDisplay =
         remember(currentDocDir, currentRawDir, systemDirLabel) {
             currentDocDir?.let { doc ->
@@ -316,19 +325,14 @@ fun PjmFolderPickerDialog(
                                 )
                                 PjmDivider(modifier = Modifier.padding(vertical = PjmSpacing.Hair), strength = PjmDividerStrength.Subtle)
                             }
-                            // 所有文件访问（MANAGE_EXTERNAL_STORAGE）——未开启时给出入口
+                            // 所有文件访问（MANAGE_EXTERNAL_STORAGE）——未开启时给出入口，点击跳真正的全盘访问设置页
                             if (!hasAllFilesAccess && !privilegedAvailable) {
                                 item {
                                     ListItem(
-                                        headlineContent = {
-                                            Text(
-                                                stringResource(R.string.filebrowser_title_all_files_access),
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        },
+                                        headlineContent = { Text(stringResource(R.string.filebrowser_title_all_files_access), fontWeight = FontWeight.Bold) },
                                         supportingContent = { Text(stringResource(R.string.filebrowser_desc_all_files_access)) },
                                         leadingContent = { Icon(Lucide.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) },
-                                        modifier = Modifier.clickable { onRequestSafAuth(null) },
+                                        modifier = Modifier.clickable { onRequestAllFilesAccess() },
                                     )
                                     PjmDivider(modifier = Modifier.padding(vertical = PjmSpacing.Hair), strength = PjmDividerStrength.Subtle)
                                 }
@@ -360,12 +364,6 @@ fun PjmFolderPickerDialog(
                                         // 无 root 的真机上，File API 读 Android/data/<pkg> 被系统限制：
                                         // 即使持有 MANAGE_EXTERNAL_STORAGE，listFiles 也返回空，看不到 download 等子目录。
                                         // 因此优先用存储根授权（tree/primary:）构造 DocumentFile 来穿透。
-                                        // 候选树 = 已持久化权限 + 仅会话内有效的 extraTreeUri。
-                                        val candidateTrees =
-                                            buildList {
-                                                addAll(persistedPermissions.map { it.uri })
-                                                if (extraTreeUri != null) add(extraTreeUri)
-                                            }
                                         val rootTree =
                                             candidateTrees.firstOrNull { tree ->
                                                 val treeId =
@@ -409,50 +407,50 @@ fun PjmFolderPickerDialog(
                     }
                 }
 
+                val treeDocIds = remember(candidateTrees) { candidateTrees.mapNotNull { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() } }
+                val coveredByTree =
+                    remember(currentDocDir, currentRawDir, treeDocIds) {
+                        currentDocDir != null ||
+                            com.dhhxfggg.pjm.domain.util
+                                .isCoveredBySafTreeIds(currentRawDir.absolutePath, treeDocIds)
+                    }
+                val legacyOk =
+                    remember(isAppVisible) {
+                        com.dhhxfggg.pjm.domain.util.PermissionManager
+                            .hasLegacyStorageAccess(context)
+                    }
+                val canConfirm =
+                    remember(coveredByTree, privilegedAvailable, hasAllFilesAccess, legacyOk, currentRawDir) {
+                        val rawOk =
+                            com.dhhxfggg.pjm.domain.util.canConfirmFolderSelection(
+                                isSafGrantedDocument = currentDocDir != null,
+                                coveredBySafTree = coveredByTree,
+                                privilegedAvailable = privilegedAvailable,
+                                hasAllFilesAccess = hasAllFilesAccess,
+                                sdkInt = android.os.Build.VERSION.SDK_INT,
+                                hasLegacyStoragePermission = legacyOk,
+                            )
+                        // Android/data/<pkg> 子目录即便有全盘访问，File API 仍常被系统拦截；须走 SAF 或特权通道。
+                        rawOk && (!currentRawDir.absolutePath.contains("/Android/data/") || currentDocDir != null || privilegedAvailable)
+                    }
                 Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f), tonalElevation = 8.dp) {
                     Row(Modifier.fillMaxWidth().padding(PjmSpacing.ScreenGutter), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
-                        // 「选定此目录」是弹窗的唯一主操作，走主操作档（自带图标间距）。
                         PrimaryActionButton(
-                            text = stringResource(R.string.action_confirm_select),
+                            text = stringResource(if (canConfirm) R.string.action_confirm_select else R.string.filebrowser_confirm_need_auth),
                             icon = Lucide.FolderCheck,
                             onClick = {
                                 val rawUri = Uri.fromFile(currentRawDir)
+                                if (!canConfirm) {
+                                    // 未授权时引导 SAF 目录授权（或跳全盘设置页），绝不返回扫不到的假 file:// 路径。
+                                    com.dhhxfggg.pjm.domain.util.AppNoticeBus
+                                        .info(title = needAuthNotice)
+                                    val pkgName = if (currentRawDir.absolutePath.contains("/Android/data/")) currentRawDir.name else null
+                                    onRequestSafAuth(pkgName)
+                                    return@PrimaryActionButton
+                                }
                                 val docDir = currentDocDir
-                                val selectedUri =
-                                    when {
-                                        docDir != null -> docDir.uri
-                                        rawUri.path?.contains("Android/data") == true -> {
-                                            // 有全盘访问或特权时直接返回当前目录的 file URI，扫描器经 File API
-                                            // 只读该应用目录；否则退回已授权的存储根树 URI。
-                                            if (hasAllFilesAccess || privilegedAvailable) {
-                                                rawUri
-                                            } else {
-                                                val candidateTrees =
-                                                    buildList {
-                                                        addAll(persistedPermissions.map { it.uri })
-                                                        if (extraTreeUri != null) add(extraTreeUri)
-                                                    }
-                                                val rootTree =
-                                                    candidateTrees.firstOrNull { tree ->
-                                                        val treeId =
-                                                            try {
-                                                                android.provider.DocumentsContract.getTreeDocumentId(tree)
-                                                            } catch (
-                                                                _: Exception,
-                                                            ) {
-                                                                ""
-                                                            }
-                                                        treeId == "primary:" ||
-                                                            treeId.contains("primary:Android/data") ||
-                                                            treeId.contains("primary%3AAndroid%2Fdata")
-                                                    }
-                                                rootTree ?: rawUri
-                                            }
-                                        }
-                                        else -> rawUri
-                                    }
-                                onFolderSelected(selectedUri)
+                                onFolderSelected(docDir?.uri ?: rawUri)
                             },
                         )
                     }

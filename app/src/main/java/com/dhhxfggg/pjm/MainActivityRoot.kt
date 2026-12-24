@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm
 
 import android.net.Uri
-import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -33,7 +32,6 @@ import com.dhhxfggg.pjm.ui.component.PjmNoticeTone
 import com.dhhxfggg.pjm.ui.component.PrivacyShieldOverlay
 import com.dhhxfggg.pjm.ui.navigation.AppNavHost
 import com.dhhxfggg.pjm.ui.navigation.Screen
-import com.dhhxfggg.pjm.ui.screen.PermissionScreen
 import com.dhhxfggg.pjm.ui.theme.AppTheme
 import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
@@ -60,8 +58,6 @@ internal fun MainActivityRoot(
     initialRoute: StateFlow<String?>,
     /** 一次性导航事件被处理之后清空它（见 [AppNavHost] 的 onPendingRouteConsumed） */
     onInitialRouteConsumed: () -> Unit,
-    permissionsGranted: Boolean,
-    permissionBypassed: Boolean,
     isShieldActive: Boolean,
     notice: PjmNotice?,
     shareUris: List<Uri>?,
@@ -76,8 +72,6 @@ internal fun MainActivityRoot(
     onRequestPassword: (String) -> Unit,
     onDeleteUris: (List<Uri>) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
-    onOpenPermissionSettings: () -> Unit,
-    onSkipPermission: () -> Unit,
 ) {
     val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
@@ -214,63 +208,49 @@ internal fun MainActivityRoot(
         // 前台会清掉 —— 所以前台截图、投屏、弹窗背景都正常。
         // 后台时内容层还会再做一层高斯模糊（见下方 contentBlur），双保险。
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
-            if (permissionsGranted || permissionBypassed) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // 终极隐私加固：当处于后台或隐私盾开启时，直接在内容层应用高强度模糊
-                    Box(modifier = Modifier.fillMaxSize().blur(radius = contentBlur)) {
-                        AppNavHost(
-                            startDestination = Screen.Main.route,
-                            pendingRoute = initialRoute,
-                            // 一次性导航事件**必须**被消费掉：StateFlow 对相同值不发新值，
-                            // 不清空的话第二次用同一个快捷方式 / 分享进来，
-                            // `LaunchedEffect(pending)` 不会重启，界面停在原地不动。
-                            onPendingRouteConsumed = onInitialRouteConsumed,
-                            // 底栏页签可见性由设置页控制：隐藏的页面不占底栏位置，
-                            // 以后功能页变多时用户能自己收起来。
-                            hiddenTabIds = settings.hiddenNavTabs,
-                        )
-                    }
-
-                    // 顶部全局进度卡片（并行的多个任务各自独立显示进度条）
-                    GlobalProgressHost(tasks = opTasks)
-
-                    // 网关与对话框组件 (UI 分离)
-                    GatewaysOverlay(
-                        cryptoViewModel = cryptoViewModel,
-                        notice = notice,
-                        onDismissNotice = onDismissNotice,
-                        shareUris = shareUris,
-                        onDismissShare = onDismissShare,
-                        passwordFileName = passwordFileName,
-                        onDismissPassword = onDismissPassword,
+            Box(modifier = Modifier.fillMaxSize()) {
+                // 终极隐私加固：当处于后台或隐私盾开启时，直接在内容层应用高强度模糊
+                Box(modifier = Modifier.fillMaxSize().blur(radius = contentBlur)) {
+                    AppNavHost(
+                        startDestination = Screen.Main.route,
+                        pendingRoute = initialRoute,
+                        // 一次性导航事件**必须**被消费掉：StateFlow 对相同值不发新值，
+                        // 不清空的话第二次用同一个快捷方式 / 分享进来，
+                        // `LaunchedEffect(pending)` 不会重启，界面停在原地不动。
+                        onPendingRouteConsumed = onInitialRouteConsumed,
+                        // 底栏页签可见性由设置页控制：隐藏的页面不占底栏位置，
+                        // 以后功能页变多时用户能自己收起来。
+                        hiddenTabIds = settings.hiddenNavTabs,
                     )
-
-                    // 自定义删除原件确认弹窗 (当系统弹窗无法弹出时)
-                    deletePendingUris?.let { uris ->
-                        DeleteOriginalConfirmDialog(
-                            uris = uris,
-                            onDismiss = onDismissDeleteDialog,
-                            onConfirm = onConfirmDelete,
-                        )
-                    }
-
-                    // 终极隐私层 (覆盖所有内容)
-                    if (isShieldVisible) {
-                        PrivacyShieldOverlay()
-                    }
                 }
-            } else {
-                PermissionScreen(
-                    onOpenSettings = onOpenPermissionSettings,
-                    // Android 11+ 只把「所有文件访问」当作可选能力：本地资源柜本身不需要它。
-                    // Android 10 及以下是运行时权限，由 requestMissingPermissions() 直接弹系统框。
-                    onSkip =
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            onSkipPermission
-                        } else {
-                            null
-                        },
+
+                // 顶部全局进度卡片（并行的多个任务各自独立显示进度条）
+                GlobalProgressHost(tasks = opTasks)
+
+                // 网关与对话框组件 (UI 分离)
+                GatewaysOverlay(
+                    cryptoViewModel = cryptoViewModel,
+                    notice = notice,
+                    onDismissNotice = onDismissNotice,
+                    shareUris = shareUris,
+                    onDismissShare = onDismissShare,
+                    passwordFileName = passwordFileName,
+                    onDismissPassword = onDismissPassword,
                 )
+
+                // 自定义删除原件确认弹窗 (当系统弹窗无法弹出时)
+                deletePendingUris?.let { uris ->
+                    DeleteOriginalConfirmDialog(
+                        uris = uris,
+                        onDismiss = onDismissDeleteDialog,
+                        onConfirm = onConfirmDelete,
+                    )
+                }
+
+                // 终极隐私层 (覆盖所有内容)
+                if (isShieldVisible) {
+                    PrivacyShieldOverlay()
+                }
             }
         }
     }
