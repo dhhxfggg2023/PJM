@@ -852,6 +852,8 @@
 
     <!-- Archive extraction -->
     <string name="status_archive_failed">Extraction failed, stored as a plain file instead: %1$s</string>
+    <string name="status_archive_failed_no_store">Extraction failed, not stored: %1$s</string>
+    <string name="status_archive_import_summary">Archive import finished: %1$d stored · %2$d failed</string>
     <!-- App takeover (MediaStore watcher: newly saved files are obfuscated into the cabinet, then the original is deleted) -->
     <string name="settings_title_app_takeover">Take over saved media</string>
     <string name="settings_desc_app_takeover_summary">%1$d app(s) taken over</string>
@@ -1389,6 +1391,8 @@
     <string name="archive_empty_dir">This folder is empty</string>
     <string name="archive_preview_unsupported">This file type cannot be previewed inside the archive</string>
     <string name="archive_preview_unsupported_hint">Extract it first, then open it with a matching app</string>
+    <string name="archive_extract_password_hint">Enter a password to extract %1$s into the cabinet; leave blank to try plain or saved passwords.</string>
+    <string name="action_extract_to_cabinet">Extract to cabinet</string>
     <string name="archive_preview_failed">Could not extract this file: corrupt or unsupported encryption</string>
     <string name="archive_entry_password_hint">This file is encrypted. The password will be remembered so you are not asked again</string>
     <string name="action_clear">Clear</string>

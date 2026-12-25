@@ -883,6 +883,8 @@
 
     <!-- 压缩包解压 -->
     <string name="status_archive_failed">压缩包解压失败，已按原文件存入：%1$s</string>
+    <string name="status_archive_failed_no_store">压缩包解压失败，未入库：%1$s</string>
+    <string name="status_archive_import_summary">压缩包导入完成：成功 %1$d · 失败 %2$d</string>
     <!-- 应用接管（MediaStore 观察者：新保存的文件自动混淆入库并删除原文件） -->
     <string name="settings_title_app_takeover">接管保存到相册</string>
     <string name="settings_desc_app_takeover_summary">已接管 %1$d 个应用</string>
@@ -1404,6 +1406,8 @@
     <string name="archive_empty_dir">这个文件夹是空的</string>
     <string name="archive_preview_unsupported">这类文件不能在压缩包里直接预览</string>
     <string name="archive_preview_unsupported_hint">可以先解压出来，再用对应应用打开</string>
+    <string name="archive_extract_password_hint">输入密码后将 %1$s 中的内容解压入库；留空则直接尝试明文或已保存密码。</string>
+    <string name="action_extract_to_cabinet">解压到资源柜</string>
     <string name="archive_preview_failed">解不出这个文件：可能已损坏或加密方式不受支持</string>
     <string name="archive_entry_password_hint">这个文件已加密。输入密码后会自动记住，下次不再询问</string>
     <string name="action_clear">清空</string>

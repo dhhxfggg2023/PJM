@@ -3,7 +3,7 @@ package com.dhhxfggg.pjm
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.dhhxfggg.pjm.domain.util.IngestionEngine
+import com.dhhxfggg.pjm.domain.util.ArchiveIngestionRunner
 import com.dhhxfggg.pjm.domain.util.SevenZipUtils
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -17,7 +17,7 @@ import java.io.File
 
 /**
  * 错误密码偶发走的「校验和失败」分支必须仍然触发密码重试，
- * 而不是被归类成 FAILED 让坏包按原文件入库。
+ * 而不是被归类成 FAILED 让正确密码失去重试机会。
  *
  * 7z 的 AES 不校验密码：错误密码解出的乱码交给 LZMA2，
  * 多数情况下抛 CorruptedInputException（已被识别），
@@ -50,7 +50,7 @@ class Encrypted7zChecksumRetryTest {
             val extracted = mutableMapOf<String, String>()
             var usedPassword: String? = null
             val outcome =
-                IngestionEngine.tryPasswordCandidates(
+                ArchiveIngestionRunner.tryPasswordCandidates(
                     context = context,
                     archiveName = "checksum-retry.7z",
                     candidates = listOf("wrongpass", "rightpass"),

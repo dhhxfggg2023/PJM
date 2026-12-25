@@ -80,13 +80,34 @@ object IngestionEngine {
                 }
 
             // 顶部横幅进度（独立任务 id，可与其他任务并行）
-            CabinetManager.updateProgress(0.02f, context.getString(R.string.status_storing), taskId = TASK_STORE)
+            val storingLabel = context.getString(R.string.status_storing)
+            CabinetManager.updateProgress(0.02f, storingLabel, taskId = TASK_STORE)
 
             // 进度节流的两个游标：多个并发协程会同时写它们。
             // AtomicFloat 是 Java 9+ 的 API，minSdk 24 的设备上没有；
             // 这里用一个 AtomicReference<Float> 代替，并在同一个 synchronized 里
             // 完成「读-判定-写」，保证并发时不会有两个协程同时通过节流判定（#58）。
             val progressThrottle = ProgressThrottle()
+
+            val statusLock = Any()
+            var lastStatus = ""
+            var lastStatusAt = 0L
+
+            fun currentTaskStatus(): String = synchronized(statusLock) { lastStatus.ifEmpty { storingLabel } }
+
+            fun reportStatus(message: String) {
+                val now = System.currentTimeMillis()
+                synchronized(statusLock) {
+                    // 同一阶段文案 300ms 内不重复刷新，避免「正在解压」在条目间闪成一片
+                    if (message == lastStatus && now - lastStatusAt < 300L) return
+                    lastStatus = message
+                    lastStatusAt = now
+                }
+                onStatus(message)
+                CabinetTasks.activeTasks.value.firstOrNull { it.taskId == TASK_STORE }?.let { task ->
+                    CabinetManager.updateProgress(task.progress, message, taskId = TASK_STORE)
+                }
+            }
 
             fun reportProgress(processedInThisStep: Long) {
                 if (processedInThisStep <= 0) return
@@ -97,8 +118,9 @@ object IngestionEngine {
                 // 并发时只有抢到的那一路会回调进度，不会两个协程同时通过判定（#58）。
                 if (progressThrottle.shouldReport(currentProgress, currentTime)) {
                     onProgress(currentProgress)
-                    // 同步到顶部横幅
-                    CabinetManager.updateProgress(currentProgress, context.getString(R.string.status_storing), taskId = TASK_STORE)
+                    // 顶部横幅只带进度、不覆盖 onStatus 的阶段文案：
+                    // 否则「正在解压」与「正在存放」会随每次进度回调轮番闪烁。
+                    CabinetManager.updateProgress(currentProgress, currentTaskStatus(), taskId = TASK_STORE)
                 }
             }
 
@@ -229,7 +251,7 @@ object IngestionEngine {
                                         // 单独解密入库即可，无需拼接，丢失其它分卷不影响本卷。
                                         // strictPjm=true：魔数命中但解压失败时直接报错，
                                         // 不把加密原始数据当普通文件入库而污染 others 分类。
-                                        onStatus(context.getString(R.string.status_decrypting, name))
+                                        reportStatus(context.getString(R.string.status_decrypting, name))
                                         context.contentResolver.openInputStream(uri)?.use { input ->
                                             val progressInput = ProgressInputStream(input) { reportProgress(it) }
                                             processRecursiveStream(
@@ -238,89 +260,77 @@ object IngestionEngine {
                                                 progressInput,
                                                 uriEntities,
                                                 fileDao,
-                                                onStatus,
+                                                ::reportStatus,
                                                 uriFailedCount,
                                                 0,
                                                 strictPjm = true,
                                             )
                                         }
                                     } else {
-                                        onStatus(context.getString(R.string.status_ingesting_file, name))
-                                        var handled = false
-                                        if (FileUtils.isArchiveFile(name) && isAutoExtractEnabled) {
-                                            // 解出的条目只写进 uriEntities，整体成功后才在末尾并入全局列表；
-                                            // 中途失败由 shredEntities 回滚，不污染数据库
-                                            try {
-                                                // 用户没给密码时，先拿「之前成功用过的密码」逐个试一遍。
-                                                // 这是用户明确要求的行为：同一个加密包反复导入不该每次都问。
-                                                // 命中时必须让用户知道 —— 否则会误以为文件本身没密码。
-                                                var autoUsedPassword: String? = null
-                                                val outcome =
-                                                    extractWithRememberedPassword(
-                                                        context = context,
-                                                        uri = uri,
-                                                        explicitPassword = passwordChars,
-                                                        archiveName = name,
-                                                        onStatus = onStatus,
-                                                        onProgress = { reportProgress(it) },
-                                                        onAutoPassword = { autoUsedPassword = it },
-                                                        entities = uriEntities,
-                                                    ) { entryName, inputStream ->
-                                                        processRecursiveStream(
-                                                            context,
-                                                            entryName.substringAfterLast('/'),
-                                                            inputStream,
-                                                            uriEntities,
-                                                            fileDao,
-                                                            onStatus,
-                                                            uriFailedCount,
-                                                            1,
+                                        val autoExtract = FileUtils.isArchiveFile(name) && isAutoExtractEnabled
+                                        if (autoExtract) {
+                                            reportStatus(context.getString(R.string.status_extracting, name))
+                                            // 第三方 content URI 只物化一次：密码重试全部基于本地临时文件，
+                                            // 不再按候选密码个数反复把整包从 provider 拷进 cacheDir。
+                                            val outcome: SevenZipUtils.ExtractOutcome? =
+                                                if (uri.scheme == "content") {
+                                                    val temp = SevenZipUtils.materializeForReuse(context, uri, name)
+                                                    try {
+                                                        ArchiveIngestionRunner.processArchiveFile(
+                                                            ArchiveIngestionRunner.Request(
+                                                                context = context,
+                                                                file = temp,
+                                                                displayName = name,
+                                                                format = ArchiveFormatSniffer.resolve(temp, name),
+                                                                explicitPassword = passwordChars,
+                                                                reportStatus = ::reportStatus,
+                                                                reportProgress = { reportProgress(it) },
+                                                                entities = uriEntities,
+                                                                fileDao = fileDao,
+                                                                uriFailedCount = uriFailedCount,
+                                                            ),
+                                                        )
+                                                    } finally {
+                                                        CabinetManager.shredFile(temp)
+                                                    }
+                                                } else {
+                                                    uri.path?.let { path ->
+                                                        val file = File(path)
+                                                        ArchiveIngestionRunner.processArchiveFile(
+                                                            ArchiveIngestionRunner.Request(
+                                                                context = context,
+                                                                file = file,
+                                                                displayName = name,
+                                                                format = ArchiveFormatSniffer.resolve(file, name),
+                                                                explicitPassword = passwordChars,
+                                                                reportStatus = ::reportStatus,
+                                                                reportProgress = { reportProgress(it) },
+                                                                entities = uriEntities,
+                                                                fileDao = fileDao,
+                                                                uriFailedCount = uriFailedCount,
+                                                            ),
                                                         )
                                                     }
-                                                when (outcome) {
-                                                    SevenZipUtils.ExtractOutcome.EXTRACTED -> {
-                                                        handled = true
-                                                        autoUsedPassword?.let { pwd ->
-                                                            // 用户没有主动输密码，是软件用记住的密码解开的：
-                                                            // 必须明确告知，否则用户会以为这个包本来就没加密。
-                                                            ArchivePasswordStore.touch(context, pwd)
-                                                            CabinetManager.notifyResult(
-                                                                OperationResult.AutoPasswordUsed(name, pwd.length),
-                                                            )
-                                                        }
-                                                    }
-                                                    SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE -> {
-                                                        // 名字像压缩包但内容不是：丢弃局部产物，改为按普通文件入库
-                                                        shredEntities(context, uriEntities)
-                                                        uriEntities.clear()
-                                                    }
-                                                    SevenZipUtils.ExtractOutcome.FAILED -> {
-                                                        // 解压真失败：回滚半成品，原压缩包按普通文件保住，并计入失败数，
-                                                        // 用户必须知道它没有被展开
-                                                        shredEntities(context, uriEntities)
-                                                        uriEntities.clear()
-                                                        PjmLogger.e(TAG, "压缩包解压失败，已按原文件入库: $name")
-                                                        onStatus(context.getString(R.string.status_archive_failed, name))
-                                                        uriFailedCount.incrementAndGet()
-                                                    }
                                                 }
-                                            } catch (e: SevenZipUtils.EncryptedArchiveException) {
-                                                shredEntities(context, uriEntities)
-                                                uriEntities.clear()
-                                                // 必须撤销本 URI 的 PENDING 占位：这次导入因「需要密码」中止，
-                                                // 尚未落库。若留着 PENDING，用户输入密码重试时会被
-                                                // IngestionSkipPolicy.shouldSkip(PENDING) 静默跳过 ——
-                                                // 表现就是弹了密码框、输了密码却什么都没导入。
-                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
-                                                CabinetManager.notifyResult(OperationResult.PasswordRequired(e.fileName, listOf(uri)))
-                                                return@withPermit
-                                            } catch (e: Exception) {
-                                                shredEntities(context, uriEntities)
-                                                uriEntities.clear()
-                                                throw e
+                                            when (outcome) {
+                                                SevenZipUtils.ExtractOutcome.EXTRACTED -> Unit
+                                                SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE -> {
+                                                    // 只是名字像压缩包、内容并非压缩包：按普通文件入库
+                                                    shredEntities(context, uriEntities)
+                                                    uriEntities.clear()
+                                                }
+                                                SevenZipUtils.ExtractOutcome.FAILED, null -> {
+                                                    // 确实是压缩包但解不开：回滚半成品并报错，不再静默按原文件入库
+                                                    shredEntities(context, uriEntities)
+                                                    uriEntities.clear()
+                                                    PjmLogger.e(TAG, "压缩包解压失败，未入库: $name")
+                                                    reportStatus(context.getString(R.string.status_archive_failed_no_store, name))
+                                                    uriFailedCount.incrementAndGet()
+                                                }
                                             }
                                         }
-                                        if (!handled) {
+                                        if (uriEntities.isEmpty() && uriFailedCount.get() == 0) {
+                                            reportStatus(context.getString(R.string.status_ingesting_file, name))
                                             context.contentResolver.openInputStream(uri)?.use { input ->
                                                 val progressInput = ProgressInputStream(input) { reportProgress(it) }
                                                 processRecursiveStream(
@@ -329,9 +339,7 @@ object IngestionEngine {
                                                     progressInput,
                                                     uriEntities,
                                                     fileDao,
-                                                    onStatus,
-                                                    // 条目级失败记在 URI 自己的计数上，
-                                                    // 末尾再决定要不要并进全局失败数
+                                                    ::reportStatus,
                                                     uriFailedCount,
                                                     0,
                                                 )
@@ -360,6 +368,11 @@ object IngestionEngine {
                                         // 用户却发现少了文件（#57）。
                                         failedCount.addAndGet(uriFailedCount.get())
                                     } else {
+                                        // 条目级失败且这一路一个都没解出来（例如压缩包解压失败）：
+                                        // 计一次失败，撤销账本占位，不把损坏的源 URI 列入可删除原件。
+                                        if (uriFailedCount.get() > 0 && dao != null && jobKey != null) {
+                                            dao.deleteByUri(jobKey)
+                                        }
                                         // 一个条目都没产出：这个 URI 整体算 1 次失败，
                                         // 不再叠加条目级计数（否则同一个 URI 被数成两次）
                                         failedCount.incrementAndGet()
@@ -396,8 +409,13 @@ object IngestionEngine {
             } finally {
                 passwordChars?.let { java.util.Arrays.fill(it, '0') }
                 if (!cancelled) {
-                    // 有失败时绝不能再说「任务全部完成」：进度横幅与结果提示必须一致。
-                    IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress)
+                    if (failedCount.get() > 0 && isAutoExtractEnabled && uris.any { FileUtils.isArchiveFile(FileUtils.getFileName(context, it)) }) {
+                        // 自动解压失败的最后一个原因必须留在横幅上，不能被通用「导入完成」覆盖。
+                        onProgress(1f)
+                        onStatus(context.getString(R.string.status_archive_import_summary, importedCount.get(), failedCount.get()))
+                    } else {
+                        IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress)
+                    }
                 }
                 CabinetManager.triggerRefresh()
             }
@@ -408,121 +426,6 @@ object IngestionEngine {
                 deletableUris = deletableOriginals.toList(),
             )
         }
-
-    /**
-     * 解压一个压缩包：优先用用户本次输入的密码，否则依次尝试「记住的密码」。
-     *
-     * 为什么要逐个试而不是只试一个：用户可能攒了多个压缩包密码。命中即返回，
-     * 并把命中的密码通过 [onAutoPassword] 上报，让界面提示「用的是保存的密码」。
-     *
-     * 全部试完仍解不开时，抛 [SevenZipUtils.EncryptedArchiveException] 让调用方弹密码框 ——
-     * 这与「用户主动输错密码」走同一条恢复路径，界面不需要区分。
-     */
-    private suspend fun extractWithRememberedPassword(
-        context: Context,
-        uri: Uri,
-        explicitPassword: CharArray?,
-        archiveName: String,
-        onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
-        onAutoPassword: (String) -> Unit,
-        /**
-         * 本次解压已经写盘的实体列表（由 onEntry 回调写入）。
-         *
-         * 逐个试密码时必须知道「这次尝试新增了哪些」：某个密码不对时，
-         * 7z 的 AES 不校验密码 —— 错误密码解出的乱码能「正常读完」，
-         * digestFileToEntity 会成功入库，之后才因 size 不符抛异常。
-         * 不清场的话，乱码文件会和正确解出的文件一起被提交入库。
-         */
-        entities: MutableList<FileEntity>? = null,
-        onEntry: suspend (String, InputStream) -> Unit,
-    ): SevenZipUtils.ExtractOutcome {
-        if (explicitPassword != null) {
-            val outcome = SevenZipUtils.extractArchive(context, uri, explicitPassword, onStatus, onProgress, onEntry)
-            // 用户自己输的密码成功解开：记下来供下次自动尝试
-            if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED) {
-                ArchivePasswordStore.remember(context, String(explicitPassword))
-            }
-            return outcome
-        }
-        val candidates = ArchivePasswordStore.candidates(context)
-        if (candidates.isEmpty()) return SevenZipUtils.extractArchive(context, uri, null, onStatus, onProgress, onEntry)
-        // 先试记住的密码；7z 多候选先用快速探针过滤（AES 不校验密码，错密码要整包解成乱码
-        // 才知道不对，逐个全量试代价极高；探针只解第一个条目开头 8KB，见 SevenZipEntryExtractor）。
-        val effectiveCandidates = SevenZipEntryExtractor.prefilterCandidates(context, uri, archiveName, candidates)
-        return tryPasswordCandidates(
-            context = context,
-            archiveName = archiveName,
-            candidates = effectiveCandidates,
-            entities = entities,
-            onAutoPassword = onAutoPassword,
-        ) { chars ->
-            SevenZipUtils.extractArchive(context, uri, chars, onStatus, onProgress, onEntry)
-        }
-    }
-
-    /**
-     * 逐个尝试候选密码，直到某个密码真的解出内容。
-     *
-     * ### 为什么每一次尝试都必须隔离
-     * 7z 的 AES **不校验密码**：错误密码解出的乱码能「正常读完」，
-     * `digestFileToEntity` 会把它当成有效内容写盘入库，之后才因 size 不符抛异常。
-     * 不清场的话，乱码文件会和正确解出的文件**一起被提交**（#56）。
-     * 所以每次尝试前记下实体数，失败时把这次新增的实体物理删除并从列表移除。
-     *
-     * ### 为什么把 extract 抽成参数
-     * 这条隔离规则是整个入库链路里最容易被后人改坏的一处（改坏了不会报错，
-     * 只会安静地往库里塞乱码）。抽成参数后可以单测直接钉住它，
-     * 不必依赖 7z 在错误密码下的具体解密行为。
-     *
-     * @param candidates 候选密码，按尝试顺序排列（最近成功的在前）
-     * @param entities 本次尝试写盘的实体列表；为 null 表示调用方不关心
-     * @param extract 真正的解压动作
-     * @return 解压结果；全部候选都失败时抛 [SevenZipUtils.EncryptedArchiveException]
-     */
-    internal suspend fun tryPasswordCandidates(
-        context: Context,
-        archiveName: String,
-        candidates: List<String>,
-        entities: MutableList<FileEntity>?,
-        onAutoPassword: (String) -> Unit,
-        extract: suspend (CharArray) -> SevenZipUtils.ExtractOutcome,
-    ): SevenZipUtils.ExtractOutcome {
-        candidates.forEachIndexed { index, candidate ->
-            val chars = candidate.toCharArray()
-            // 本次尝试开始前的实体数：失败时据此清掉「这次尝试写盘的东西」
-            val attemptMark = entities?.size ?: 0
-            try {
-                val outcome = extract(chars)
-                if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED) {
-                    onAutoPassword(candidate)
-                    return outcome
-                }
-                // 不是「需要密码」而是别的问题（不是压缩包/真损坏）：直接返回，别再试密码
-                return outcome
-            } catch (_: SevenZipUtils.EncryptedArchiveException) {
-                // 这个密码不对：必须先清场再试下一个。
-                // 7z 的 AES 不校验密码，错误密码解出的乱码会「正常读完」并被 digestFileToEntity
-                // 当成有效内容写盘；不清场的话，乱码文件会和正确解出的文件一起入库。
-                entities?.let { list ->
-                    if (list.size > attemptMark) {
-                        shredEntities(context, list.subList(attemptMark, list.size).toList())
-                        while (list.size > attemptMark) {
-                            list.removeAt(list.size - 1)
-                        }
-                    }
-                }
-                // 最后一个失败时把异常抛给调用方弹密码框
-                if (index == candidates.lastIndex) {
-                    throw SevenZipUtils.EncryptedArchiveException(archiveName)
-                }
-            } finally {
-                Arrays.fill(chars, '0')
-            }
-        }
-        // 候选列表为空时才会走到这里（调用方在空列表时已单独走「无密码」路径）
-        return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
-    }
 
     /**
      * 一个单元入库成功后，把它占位的账本键置为 IMPORTED。
@@ -714,7 +617,7 @@ object IngestionEngine {
      *
      * 用于压缩包解压失败或不是有效压缩包时清理半成品，避免残缺内容留在资源柜。
      */
-    private fun shredEntities(
+    internal fun shredEntities(
         context: Context,
         entities: List<FileEntity>,
     ) {
@@ -723,7 +626,7 @@ object IngestionEngine {
         }
     }
 
-    private suspend fun processRecursiveStream(
+    internal suspend fun processRecursiveStream(
         context: Context,
         name: String,
         inputStream: InputStream,

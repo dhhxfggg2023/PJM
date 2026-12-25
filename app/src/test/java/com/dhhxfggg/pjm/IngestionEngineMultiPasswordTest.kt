@@ -4,9 +4,9 @@ import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.ArchiveIngestionRunner
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetPaths
-import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.SevenZipUtils
 import kotlinx.coroutines.runBlocking
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
@@ -67,7 +67,7 @@ class IngestionEngineMultiPasswordTest {
             var attempt = 0
 
             val outcome =
-                IngestionEngine.tryPasswordCandidates(
+                ArchiveIngestionRunner.tryPasswordCandidates(
                     context = context,
                     archiveName = "secret.7z",
                     candidates = listOf("wrongpass", "rightpass"),
@@ -98,7 +98,7 @@ class IngestionEngineMultiPasswordTest {
             val entities = mutableListOf<FileEntity>()
 
             try {
-                IngestionEngine.tryPasswordCandidates(
+                ArchiveIngestionRunner.tryPasswordCandidates(
                     context = context,
                     archiveName = "secret.7z",
                     candidates = listOf("wrongpass", "wrongpass2"),
@@ -144,7 +144,7 @@ class IngestionEngineMultiPasswordTest {
             val extracted = mutableMapOf<String, String>()
             var usedPassword: String? = null
             val outcome =
-                IngestionEngine.tryPasswordCandidates(
+                ArchiveIngestionRunner.tryPasswordCandidates(
                     context = context,
                     archiveName = "secret.7z",
                     candidates = listOf("wrongpass", "rightpass"),

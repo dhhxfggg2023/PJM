@@ -724,6 +724,8 @@ internal fun FileViewerScreen(
                             fileViewModel.extractPjmToCabinet(entity)
                         },
                     )
+                } else if (isBrowsableArchive(entity.name)) {
+                    ArchiveExtractAction(entity, onDismiss = { fileForDetails = null })
                 } else {
                     PrimaryActionButton(
                         text = stringResource(R.string.action_open),
@@ -751,14 +753,7 @@ internal fun FileViewerScreen(
                     stringResource(R.string.label_file_size, FileUtils.formatFileSize(entity.size)),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (entity.extension == "pjm") {
-                    Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
-                    Text(
-                        text = stringResource(R.string.msg_pjm_archive_info),
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
+                ArchiveDetailHint(entity)
             }
         }
     }
