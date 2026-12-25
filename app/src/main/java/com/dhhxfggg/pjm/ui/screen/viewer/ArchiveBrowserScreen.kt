@@ -303,7 +303,15 @@ internal fun ArchiveBrowserScreen(
                             pendingSingleEntryExtract = null
                             extractWrongPassword = false
                             extractPassword = ""
-                            extractDialogOpen = true
+                            // 明文包（无加密条目、且列目录未用密码）直接解压，不弹「已加密请输入密码」
+                            if (!contentEncrypted && headerPassword.isNullOrEmpty()) {
+                                runner(null) { wrong ->
+                                    extractWrongPassword = wrong
+                                    extractDialogOpen = true
+                                }
+                            } else {
+                                extractDialogOpen = true
+                            }
                         }
                     },
             )

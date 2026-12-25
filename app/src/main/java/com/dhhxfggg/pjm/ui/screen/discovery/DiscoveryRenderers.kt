@@ -81,6 +81,7 @@ internal fun DiscoveryItemRenderer(
                     item = item,
                     isActive = isActive,
                     isScrolling = isScrolling,
+                    bottomPadding = bottomPadding,
                     onLongPress = onLongPress,
                     onAudioEnded = onVideoEnded,
                     fallbackCoverPath = audioCoverPath,
@@ -130,6 +131,7 @@ internal fun DiscoveryAudioRenderer(
     item: DiscoveryItem.Audio,
     isActive: Boolean,
     isScrolling: Boolean,
+    bottomPadding: Dp,
     onLongPress: () -> Unit,
     onAudioEnded: () -> Unit,
     fallbackCoverPath: String? = null,
@@ -193,6 +195,7 @@ internal fun DiscoveryAudioRenderer(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .padding(bottom = bottomPadding)
                 .pointerInput(item.displayId) {
                     detectTapGestures(onLongPress = { onLongPress() })
                 },
