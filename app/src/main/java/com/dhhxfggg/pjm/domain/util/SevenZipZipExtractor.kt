@@ -40,6 +40,7 @@ internal object SevenZipZipExtractor {
         } catch (e: SevenZipUtils.EncryptedArchiveException) {
             throw e
         } catch (e: Exception) {
+            if (e is SevenZipUtils.InsufficientStorageException || e is kotlinx.coroutines.CancellationException) throw e
             if (SevenZipUtils.isPasswordError(e)) throw SevenZipUtils.EncryptedArchiveException(fileName)
             throw e
         }
@@ -124,35 +125,33 @@ internal object SevenZipZipExtractor {
         onEntry: suspend (String, InputStream) -> Unit,
     ) {
         data class CentralSlot(
+            val localHeaderOffset: Long,
             val displayName: String,
             val encrypted: Boolean,
-            var used: Boolean = false,
         )
-        val slots = ArrayDeque<CentralSlot>()
+        val slots = ArrayList<CentralSlot>()
         val centralEntries = centralZip.entries
         while (centralEntries.hasMoreElements()) {
             val e = centralEntries.nextElement()
             if (!e.isDirectory) {
-                slots.addLast(CentralSlot(ZipCharsetProbe.displayName(e), ZipCharsetProbe.hasEncryptionFlag(e)))
+                slots.add(CentralSlot(e.localHeaderOffset, ZipCharsetProbe.displayName(e), ZipCharsetProbe.hasEncryptionFlag(e)))
             }
         }
+        // zip4j 的 ZipInputStream 按 local header 在文件中的物理顺序流式读取；
+        // 若中央目录顺序与本地头顺序不同（某些打包工具重排目录），按 localHeaderOffset 升序一一对应才不会张冠李戴。
+        val physicalSlots = ArrayDeque(slots.sortedBy { it.localHeaderOffset })
+        val readChannel =
+            java.nio.channels.Channels
+                .newInputStream(channel)
         var sawEncryptedEntry = false
         try {
             channel.position(0L)
-            val zipStream =
-                net.lingala.zip4j.io.inputstream
-                    .ZipInputStream(
-                        java.nio.channels.Channels
-                            .newInputStream(channel),
-                        password,
-                    )
-            zipStream.use { zip ->
+            net.lingala.zip4j.io.inputstream.ZipInputStream(readChannel, password).use { zip ->
                 var header = zip.nextEntry
                 while (header != null) {
                     coroutineContext.ensureActive()
                     if (!header.isDirectory) {
-                        val slot = slots.firstOrNull { !it.used }
-                        slot?.used = true
+                        val slot = physicalSlots.removeFirstOrNull()
                         val displayName = slot?.displayName ?: header.fileName ?: "unk"
                         val encryptedEntry = slot?.encrypted ?: header.isEncrypted
                         if (encryptedEntry) sawEncryptedEntry = true
@@ -169,6 +168,12 @@ internal object SevenZipZipExtractor {
                 }
             }
         } catch (e: Exception) {
+            if (e is SevenZipUtils.EncryptedArchiveException ||
+                e is SevenZipUtils.InsufficientStorageException ||
+                e is kotlinx.coroutines.CancellationException
+            ) {
+                throw e
+            }
             if (isZip4jPasswordError(e) || (sawEncryptedEntry && isStreamDataError(e))) {
                 throw SevenZipUtils.EncryptedArchiveException(fileName)
             }
@@ -180,11 +185,15 @@ internal object SevenZipZipExtractor {
         var cur: Throwable? = e
         var depth = 0
         while (cur != null && depth < 6) {
-            if (cur is java.io.EOFException) return true
+            if (cur is java.io.EOFException || cur is java.util.zip.DataFormatException) return true
             val m = cur.message.orEmpty()
-            if (m.contains("aes verification failed", true) ||
+            if (m.contains("crc verification failed", true) ||
+                m.contains("aes verification failed", true) ||
                 m.contains("Invalid AES Mac", true) ||
-                m.contains("corrupt", true)
+                m.contains("corrupt", true) ||
+                m.contains("inflate", true) ||
+                m.contains("unexpected end", true) ||
+                m.contains("truncated", true)
             ) {
                 return true
             }
@@ -199,12 +208,23 @@ internal object SevenZipZipExtractor {
         var cur: Throwable? = e
         var depth = 0
         while (cur != null && depth < 6) {
-            val type = (cur as? net.lingala.zip4j.exception.ZipException)?.type?.name.orEmpty()
+            if (cur is net.lingala.zip4j.exception.ZipException) {
+                val t = cur.type
+                if (t == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD ||
+                    t == net.lingala.zip4j.exception.ZipException.Type.UNSUPPORTED_ENCRYPTION
+                ) {
+                    return true
+                }
+                // ZipCrypto 密码恰好蒙混通过头部校验（约 1/256 概率）时，zip4j 抛 CHECKSUM_MISMATCH：
+                // 对候选密码来说同样属于「这个密码不对」，不能当成普通解压失败终止后续候选。
+                if (t == net.lingala.zip4j.exception.ZipException.Type.CHECKSUM_MISMATCH) return true
+            }
             val msg = cur.message.orEmpty()
-            if (type.contains("PASSWORD", true) ||
-                msg.contains("password", true) ||
+            if (msg.contains("password", true) ||
                 msg.contains("decrypt", true) ||
-                msg.contains("wrong password", true)
+                msg.contains("wrong password", true) ||
+                msg.contains("incorrect header check", true) ||
+                msg.contains("unknown compression method", true)
             ) {
                 return true
             }

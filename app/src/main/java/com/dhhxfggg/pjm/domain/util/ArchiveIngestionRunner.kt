@@ -114,39 +114,33 @@ internal object ArchiveIngestionRunner {
             )
         }
         if (explicitPassword != null) {
+            // 必须记录进入本次尝试前的真实水位，不能硬编码 0：
+            // 若调用方传入的列表里已有其他包的产物，密码失败只回滚本次新增的部分。
+            val attemptEntityMark = entities?.size ?: 0
+            val attemptFailedMark = failedCounter?.get() ?: 0
             val outcome =
                 try {
                     extractWith(explicitPassword)
                 } catch (e: SevenZipUtils.EncryptedArchiveException) {
-                    rollbackAttempt(context, entities, failedCounter, 0, failedCounter?.get() ?: 0)
+                    rollbackAttempt(context, entities, failedCounter, attemptEntityMark, attemptFailedMark)
                     throw e
                 }
             if (outcome != SevenZipUtils.ExtractOutcome.EXTRACTED) {
-                rollbackAttempt(
-                    context,
-                    entities,
-                    failedCounter,
-                    0,
-                    failedCounter?.get() ?: 0,
-                )
+                rollbackAttempt(context, entities, failedCounter, attemptEntityMark, attemptFailedMark)
             }
-            if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED &&
-                (
-                    encrypted == SevenZipUtils.ArchiveFormat.SEVEN_Z ||
-                        encrypted == SevenZipUtils.ArchiveFormat.RAR ||
-                        (encrypted == SevenZipUtils.ArchiveFormat.ZIP && archiveLooksEncrypted(context, file))
-                )
-            ) {
-                val pwd = String(explicitPassword)
-                passwordBook.remember(pwd)
+            // 只有「内容确实带加密」的包才值得记住密码：明文 7z / RAR / zip 忽略密码解开，绝不能误记
+            if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED && isContentEncrypted(file, format, explicitPassword)) {
+                passwordBook.remember(String(explicitPassword))
             }
             return outcome
         }
+        val plainEntityMark = entities?.size ?: 0
+        val plainFailedMark = failedCounter?.get() ?: 0
         val plain =
             try {
                 extractWith(null)
             } catch (_: SevenZipUtils.EncryptedArchiveException) {
-                rollbackAttempt(context, entities, failedCounter, 0, failedCounter?.get() ?: 0)
+                rollbackAttempt(context, entities, failedCounter, plainEntityMark, plainFailedMark)
                 val rawCandidates = passwordBook.candidates()
                 if (rawCandidates.isEmpty()) throw SevenZipUtils.EncryptedArchiveException(displayName)
                 // 7z 先用 8KB 快速探针预筛候选（基于已落盘文件，零 provider 开销）
@@ -170,10 +164,42 @@ internal object ArchiveIngestionRunner {
         return plain
     }
 
-    private fun archiveLooksEncrypted(
-        context: Context,
+    /** 判断压缩包内是否真的有加密条目（而非只看文件扩展名） */
+    private fun isContentEncrypted(
         file: File,
-    ): Boolean {
+        format: SevenZipUtils.ArchiveFormat,
+        password: CharArray,
+    ): Boolean =
+        runCatching {
+            when (ArchiveFormatSniffer.sniffOrNull(file) ?: format) {
+                SevenZipUtils.ArchiveFormat.ZIP -> archiveLooksEncrypted(file)
+                SevenZipUtils.ArchiveFormat.SEVEN_Z -> {
+                    val b =
+                        org.apache.commons.compress.archivers.sevenz.SevenZFile
+                            .builder()
+                            .setFile(file)
+                    if (password.isNotEmpty()) b.setPassword(password)
+                    b.get().use { sz ->
+                        var entry = sz.nextEntry
+                        var anyEncrypted = false
+                        while (entry != null && !anyEncrypted) {
+                            if (entry.contentMethods?.any { it.method == org.apache.commons.compress.archivers.sevenz.SevenZMethod.AES256SHA256 } == true) {
+                                anyEncrypted = true
+                            }
+                            entry = sz.nextEntry
+                        }
+                        anyEncrypted
+                    }
+                }
+                SevenZipUtils.ArchiveFormat.RAR ->
+                    com.github.junrar
+                        .Archive(file, null as String?)
+                        .use { archive -> archive.isPasswordProtected }
+                else -> false
+            }
+        }.getOrDefault(false)
+
+    private fun archiveLooksEncrypted(file: File): Boolean {
         val format = ArchiveFormatSniffer.sniffOrNull(file) ?: return false
         if (format != SevenZipUtils.ArchiveFormat.ZIP) return false
         return runCatching {

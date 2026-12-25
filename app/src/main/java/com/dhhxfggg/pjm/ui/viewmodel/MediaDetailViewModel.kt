@@ -184,6 +184,11 @@ class MediaDetailViewModel
                     }
                     return@launch
                 }
+                // 登记运行中的 Job：用户在进度卡上点「取消」才能真正中断协程
+                CabinetManager.registerTaskJob(
+                    CabinetManager.TASK_EXTRACT,
+                    kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job],
+                )
                 try {
                     block()
                 } catch (e: kotlinx.coroutines.CancellationException) {

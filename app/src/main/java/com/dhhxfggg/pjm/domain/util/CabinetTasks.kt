@@ -29,6 +29,7 @@ object CabinetTasks {
     // 第二条还会从 0 重新起跳
     const val TASK_DUPLICATES = "duplicates"
     const val TASK_SYNC = "sync"
+    internal const val AUTO_CLEAR_DELAY_MS = 2500L
     const val TASK_STORE = "store"
     const val TASK_ENCRYPT = "encrypt"
     const val TASK_EXTRACT = "extract"
@@ -115,6 +116,9 @@ object CabinetTasks {
     /** 任务是否已被请求取消 */
     fun isTaskCancelled(taskId: String): Boolean = cancelFlags[taskId]?.get() == true
 
+    /** 指定 taskId 是否正在占位执行中（不含已结束仅残留 2.5s 提示的横幅） */
+    fun isTaskRunning(taskId: String): Boolean = activeTaskIds.containsKey(taskId)
+
     /** 清除任务的取消标志（任务重新开始时调用） */
     private fun clearTaskCancel(taskId: String) {
         cancelFlags.remove(taskId)
@@ -133,13 +137,23 @@ object CabinetTasks {
         return true
     }
 
-    /** 结束/移除一个任务（释放其进度条与占位） */
-    fun endOperation(taskId: String = "default") {
+    /**
+     * 结束/移除一个任务（释放其进度条与占位）。
+     *
+     * @param keepBanner true 时立即释放占位与取消登记（可马上重试），但保留已处于完成态（progress>=1 或 isError）的横幅，
+     * 让它按 updateProgress 排好的 2.5s 定时器自然淡出，而不是刚出结果就一闪消失。
+     */
+    fun endOperation(
+        taskId: String = "default",
+        keepBanner: Boolean = false,
+    ) {
         activeTaskIds.remove(taskId)
-        autoClearJobs.remove(taskId)?.cancel()
+        if (!keepBanner) autoClearJobs.remove(taskId)?.cancel()
         runningJobs.remove(taskId)
         clearTaskCancel(taskId)
-        _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
+        _activeTasks.update { list ->
+            list.filterNot { it.taskId == taskId && (!keepBanner || (it.progress < 1f && !it.isError)) }
+        }
     }
 
     /**
@@ -189,10 +203,13 @@ object CabinetTasks {
         val scope = AppBackgroundScope.scope
         if (progress >= 1f || isError || !isActive) {
             autoClearJobs[taskId]?.cancel()
+            // 进入终态立即释放执行占位（允许用户立刻再跑一个任务），2.5s 定时器只清除横幅，
+            // 绝不能调 endOperation：否则定时器到点会把「下一轮新任务」的横幅和占位一并清掉！
+            activeTaskIds.remove(taskId)
             autoClearJobs[taskId] =
                 scope.launch {
-                    delay(2500)
-                    endOperation(taskId)
+                    delay(AUTO_CLEAR_DELAY_MS)
+                    _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
                     autoClearJobs.remove(taskId)
                 }
         } else {

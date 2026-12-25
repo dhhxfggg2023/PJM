@@ -125,6 +125,7 @@ object IngestionEngine {
             // 把 skipped 固定成 0，界面会显示「成功 0 · 跳过 0」，
             // 用户看到的是一次既没成功也没跳过的静默失败。
             val skippedCount = AtomicInteger(0)
+            val passwordRequiredCount = AtomicInteger(0)
             var cancelled = false
 
             try {
@@ -274,6 +275,7 @@ object IngestionEngine {
                                         ) {
                                             IngestionArchiveHelper.Outcome.Continue -> Unit
                                             IngestionArchiveHelper.Outcome.NeedPassword -> {
+                                                passwordRequiredCount.incrementAndGet()
                                                 if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
                                                 CabinetManager.notifyResult(OperationResult.PasswordRequired(name, listOf(uri)))
                                                 return@withPermit
@@ -351,18 +353,10 @@ object IngestionEngine {
                 deletableOriginals.clear()
             } finally {
                 passwordChars?.let { java.util.Arrays.fill(it, '0') }
-                if (!cancelled) {
-                    // 收尾唯一所有者：无论是否有压缩包失败，都统一推到 100% 并按失败数标红（isError）
-                    IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress)
-                }
+                if (!cancelled) IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress, passwordRequiredCount.get())
                 CabinetManager.triggerRefresh()
             }
-            IngestionSummary(
-                imported = importedCount.get(),
-                skipped = skippedCount.get(),
-                failed = failedCount.get(),
-                deletableUris = deletableOriginals.toList(),
-            )
+            IngestionSummary(importedCount.get(), skippedCount.get(), failedCount.get(), deletableUris = deletableOriginals.toList(), passwordRequiredCount = passwordRequiredCount.get())
         }
 
     /**

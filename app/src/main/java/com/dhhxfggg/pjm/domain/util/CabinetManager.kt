@@ -58,9 +58,9 @@ data class IngestionSummary(
     val imported: Int = 0,
     val skipped: Int = 0,
     val failed: Int = 0,
-    /** 真正以普通文件入库、可询问是否删除原件的源 uri。
-     *  pjm 加密容器只解密不落库，不进入该列表，也不参与删除询问。 */
+    /** 可询问是否删除原件的源 uri（pjm 容器只解密不落库，不进入该列表） */
     val deletableUris: List<Uri> = emptyList(),
+    val passwordRequiredCount: Int = 0, // 本轮因缺密码等待输入的文件数；>0 时不弹「导入完成」绿条
 )
 
 /**
@@ -129,12 +129,7 @@ object CabinetManager {
             if (byteArrayPool.isEmpty()) ByteArray(ADAPTIVE_BUFFER_SIZE) else byteArrayPool.removeAt(0)
         }
 
-    /**
-     * 归还 1MB 缓冲。
-     *
-     * 默认不清零：digest、copy、hash 都是高频路径，每块 1MB 的 Arrays.fill 会白费大量内存带宽。
-     * 只有容器与密码相关的缓冲需要擦除，由调用方传 [secure] = true。
-     */
+    /** 归还 1MB 缓冲（默认不清零省带宽；敏感缓冲由调用方传 [secure] = true 擦除） */
     fun releaseBuffer(
         buffer: ByteArray,
         secure: Boolean = false,
@@ -193,7 +188,10 @@ object CabinetManager {
 
     fun tryBeginOperation(taskId: String = "default"): Boolean = CabinetTasks.tryBeginOperation(taskId)
 
-    fun endOperation(taskId: String = "default") = CabinetTasks.endOperation(taskId)
+    fun endOperation(
+        taskId: String = "default",
+        keepBanner: Boolean = false,
+    ) = CabinetTasks.endOperation(taskId, keepBanner)
 
     fun updateProgress(
         progress: Float,

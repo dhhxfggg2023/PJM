@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.domain.util
 
-import org.apache.commons.compress.archivers.zip.AbstractUnicodeExtraField
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
 import java.nio.ByteBuffer
@@ -42,11 +41,36 @@ internal object ZipCharsetProbe {
     fun displayName(entry: ZipArchiveEntry): String {
         val raw = entry.name ?: return "unk"
         val bytes = entry.rawName ?: return raw
+        // 直接解析原始 TLV 字节（优先中央目录 extra，本地头 extra 合并兜底），
+        // 保留 0x7075 字段里的原始 version 字节，避免解析器模型把非法 version 重建成 1。
+        val cdExtra = entry.centralDirectoryExtra
+        val localExtra = entry.localFileDataExtra
+        val records =
+            if (cdExtra != null || localExtra != null) {
+                parseRawExtraFields(cdExtra) + parseRawExtraFields(localExtra)
+            } else {
+                emptyList()
+            }
         return displayNameFromRaw(
             rawName = bytes,
             utf8Flag = hasUtf8Flag(entry),
-            extraRecords = entry.extraFields.orEmpty().map { ExtraRecord(it.headerId.value.toLong() and 0xFFFFL, extractBody(it)) },
+            extraRecords = records,
         )
+    }
+
+    private fun parseRawExtraFields(extra: ByteArray?): List<ExtraRecord> {
+        if (extra == null || extra.size < 4) return emptyList()
+        val out = ArrayList<ExtraRecord>()
+        var pos = 0
+        while (pos + 4 <= extra.size) {
+            val tag = (extra[pos].toLong() and 0xFF) or ((extra[pos + 1].toLong() and 0xFF) shl 8)
+            val len = (extra[pos + 2].toInt() and 0xFF) or ((extra[pos + 3].toInt() and 0xFF) shl 8)
+            pos += 4
+            if (len < 0 || pos + len > extra.size) break
+            out.add(ExtraRecord(tag, extra.copyOfRange(pos, pos + len)))
+            pos += len
+        }
+        return out
     }
 
     fun displayNameFromRaw(
@@ -84,19 +108,6 @@ internal object ZipCharsetProbe {
         val rec = records.firstOrNull { it.header == 0x7075L } ?: return null
         return unicodeNameIfCrcMatches(rec.data, rawName)
     }
-
-    private fun extractBody(field: org.apache.commons.compress.archivers.zip.ZipExtraField): ByteArray =
-        (field as? AbstractUnicodeExtraField)?.let { unicode ->
-            val name = unicode.unicodeName ?: byteArrayOf()
-            val v = unicode.nameCRC32
-            byteArrayOf(
-                1,
-                v.toByte(),
-                (v ushr 8).toByte(),
-                (v ushr 16).toByte(),
-                (v ushr 24).toByte(),
-            ) + name
-        } ?: field.localFileDataData ?: byteArrayOf()
 
     private fun decodeUtf8OrGbk(bytes: ByteArray): String? =
         decodeUtf8(bytes) ?: GBK?.let { charset ->

@@ -1,11 +1,9 @@
 package com.dhhxfggg.pjm.domain.util
 
 import com.github.junrar.Archive
-import net.lingala.zip4j.ZipFile
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.sevenz.SevenZMethod
 import java.io.File
-import java.io.InputStream
 
 /**
  * 压缩包**只读浏览**：列目录、把单个条目解到临时文件。
@@ -122,7 +120,7 @@ object ArchiveBrowser {
         val format = ArchiveFormatSniffer.sniffOrNull(file) ?: return Listing.Failed(REASON_UNSUPPORTED)
         return try {
             when (format) {
-                SevenZipUtils.ArchiveFormat.ZIP -> listZip(file, password)
+                SevenZipUtils.ArchiveFormat.ZIP -> ArchiveZipBrowser.listZip(file, password)
                 SevenZipUtils.ArchiveFormat.SEVEN_Z -> list7z(file, password)
                 SevenZipUtils.ArchiveFormat.RAR -> listRar(file, password)
                 SevenZipUtils.ArchiveFormat.TAR, SevenZipUtils.ArchiveFormat.TAR_GZ,
@@ -131,49 +129,13 @@ object ArchiveBrowser {
                     Listing.Ok(TarLikeArchiveExtractor.listEntries(file, format), encrypted = false)
             }
         } catch (e: Exception) {
-            if (e is java.util.zip.ZipException || e.message?.contains("encrypt", ignoreCase = true) == true) {
+            if (isPasswordFailure(e)) {
                 Listing.Failed(REASON_NEED_PASSWORD)
             } else {
                 PjmLogger.w(TAG, "列出压缩包失败: ${file.name} / ${e.javaClass.simpleName}: ${e.message}")
                 Listing.Failed(e.message?.takeIf { it.isNotBlank() } ?: REASON_CORRUPT)
             }
         }
-    }
-
-    private fun listZip(
-        file: File,
-        password: String?,
-    ): Listing {
-        // **不能用 isEncrypted 提前拦截。**
-        //
-        // isEncrypted 只反映「加密头」（连文件名都加密），而绝大多数加密 zip
-        // 只加密数据、文件名是明文。按 isEncrypted 判定会把这类包直接拒绝列目录，
-        // 用户连里面有几个文件都看不到 —— 文件管理器不该是这个行为。
-        //
-        // 能不能列目录由「读中央目录是否抛异常」决定；
-        // 是否加密记在 encrypted 上，密码推迟到真正取字节时才向用户要。
-        val zip = if (password != null) ZipFile(file, password.toCharArray()) else ZipFile(file)
-        val headers =
-            try {
-                zip.getFileHeaders()
-            } catch (e: Exception) {
-                // 连中央目录都读不出来：几乎都是「加密头 + 没密码」
-                if (isPasswordFailure(e)) return Listing.Failed(REASON_NEED_PASSWORD)
-                throw e
-            }
-        val entries =
-            headers.map { h ->
-                ArchiveEntry(
-                    path = normalizePath(h.fileName),
-                    size = h.uncompressedSize.coerceAtLeast(0L),
-                    // zip4j 的 fileName 以 / 结尾表示目录；isDirectory 也可用，两者取并集更稳
-                    isDirectory = h.isDirectory || h.fileName.endsWith("/") || h.fileName.endsWith("\\"),
-                )
-            }
-        // 文件加密 = 有任一非目录条目 isEncrypted。
-        // 目录条目不算：它们本来就没有需要解密的内容。
-        val anyEncrypted = headers.any { !it.isDirectory && it.isEncrypted }
-        return Listing.Ok(entries, encrypted = anyEncrypted)
     }
 
     private fun list7z(
@@ -253,7 +215,7 @@ object ArchiveBrowser {
      * 所以按关键字匹配，且**必须大小写不敏感** —— 否则 "Password" 首字母大写时漏判，
      * 用户会看到一个「压缩包已损坏」的提示，然后去删掉一个其实完好的包。
      */
-    private fun isPasswordFailure(e: Throwable): Boolean = ArchiveRarExtractor.isPasswordFailure(e)
+    internal fun isPasswordFailure(e: Throwable): Boolean = ArchiveRarExtractor.isPasswordFailure(e) || e is SevenZipUtils.EncryptedArchiveException || ArchiveZipBrowser.isZipPasswordException(e)
 
     /** 7z 条目是否被 AES256SHA256 加密（contentMethods 需在 nextEntry 之后读取） */
     private fun isEntryEncrypted(entry: org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry): Boolean = entry.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true
@@ -346,8 +308,8 @@ object ArchiveBrowser {
                 onPasswordHit(candidate)
                 return result
             }
-            // 只有「需要密码」才继续试下一个；条目本身不存在/损坏时试更多密码没有意义
-            if (result == ExtractResult.Failed) return result
+            // 所有候选都试过仍不成功才统一返回 NeedPassword：
+            // 单个错误密码偶发解出 CRC/解压器错误（Failed）时不能放弃后面的正确密码。
         }
         return ExtractResult.NeedPassword
     }
@@ -379,7 +341,7 @@ object ArchiveBrowser {
             val format = ArchiveFormatSniffer.sniffOrNull(archive)
             val ok =
                 when (format) {
-                    SevenZipUtils.ArchiveFormat.ZIP -> extractZipEntry(archive, entryPath, target, password)
+                    SevenZipUtils.ArchiveFormat.ZIP -> ArchiveZipBrowser.extractZipEntry(archive, entryPath, target, password)
                     SevenZipUtils.ArchiveFormat.SEVEN_Z -> extract7zEntry(archive, entryPath, target, password)
                     SevenZipUtils.ArchiveFormat.RAR -> extractRarEntry(archive, entryPath, target, password)
                     null -> false
@@ -401,20 +363,6 @@ object ArchiveBrowser {
             PjmLogger.w(TAG, "解出条目异常: $entryPath / ${e.javaClass.simpleName}: ${e.message}")
             if (isPasswordFailure(e)) ExtractResult.NeedPassword else ExtractResult.Failed
         }
-    }
-
-    private fun extractZipEntry(
-        archive: File,
-        entryPath: String,
-        target: File,
-        password: String?,
-    ): Boolean {
-        val zip = if (password != null) ZipFile(archive, password.toCharArray()) else ZipFile(archive)
-        // 列表侧把 `\` 归一化成了 `/`，所以这里不能直接拿 entryPath 查，必须反查真实名
-        val realPath = findEntryPath(zip.getFileHeaders().map { it.fileName }, entryPath) ?: return false
-        val header = zip.getFileHeader(realPath) ?: return false
-        if (header.uncompressedSize > MAX_ENTRY_BYTES) return false
-        zip.getInputStream(header).use { input -> return copyBounded(input, target) }
     }
 
     private fun extract7zEntry(
@@ -465,25 +413,6 @@ object ArchiveBrowser {
         entryPath: String,
         target: File,
     ): Boolean = TarLikeArchiveExtractor.extractToFile(archive, format, entryPath, target, MAX_ENTRY_BYTES)
-
-    /** 把 [input] 复制到 [target]，超过上限立即中止。正常读完返回 true */
-    private fun copyBounded(
-        input: InputStream,
-        target: File,
-    ): Boolean {
-        var total = 0L
-        val buffer = ByteArray(BUFFER_SIZE)
-        target.outputStream().use { out ->
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                total += n
-                if (total > MAX_ENTRY_BYTES) return false
-                out.write(buffer, 0, n)
-            }
-        }
-        return true
-    }
 
     private const val BUFFER_SIZE = 64 * 1024
 

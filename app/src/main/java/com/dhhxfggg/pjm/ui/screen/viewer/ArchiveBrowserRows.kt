@@ -100,6 +100,7 @@ internal fun ArchiveEntryPasswordPrompt(
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onCancel: () -> Unit,
+    passwordWrong: Boolean = false,
 ) {
     Scaffold(
         topBar = {
@@ -133,15 +134,25 @@ internal fun ArchiveEntryPasswordPrompt(
             )
             Spacer(Modifier.height(PjmSpacing.Tight))
             Text(
-                text = stringResource(R.string.archive_entry_password_hint),
+                text = if (passwordWrong) stringResource(R.string.error_extract_password_wrong, entryPath.substringAfterLast('/')) else stringResource(R.string.archive_entry_password_hint),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (passwordWrong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(PjmSpacing.Section))
             PjmTextField(
                 value = value,
                 onValueChange = onValueChange,
                 placeholder = stringResource(R.string.archive_password_hint),
+                isError = passwordWrong,
+                keyboardOptions =
+                    androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                        autoCorrectEnabled = false,
+                    ),
+                keyboardActions =
+                    androidx.compose.foundation.text.KeyboardActions(
+                        onDone = { if (value.isNotEmpty()) onSubmit() },
+                    ),
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),

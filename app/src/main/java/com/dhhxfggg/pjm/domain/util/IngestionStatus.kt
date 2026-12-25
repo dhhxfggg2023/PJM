@@ -10,6 +10,9 @@ import com.dhhxfggg.pjm.R
  * 文案必须与结果提示一致，否则会出现「显示成功、实际什么都没导入」。
  */
 internal object IngestionStatus {
+    /** 整批都在等用户输入密码时不应弹「导入完成：成功 0」绿色横幅 */
+    fun shouldNotifyStoreSuccess(summary: IngestionSummary): Boolean = !(summary.passwordRequiredCount > 0 && summary.imported == 0 && summary.failed == 0 && summary.skipped == 0)
+
     fun finalMessage(
         context: Context,
         imported: Int,
@@ -28,7 +31,15 @@ internal object IngestionStatus {
         failed: Int,
         onStatus: (String) -> Unit,
         onProgress: (Float) -> Unit,
+        passwordRequired: Int = 0,
     ) {
+        // 等待用户输入密码：不宣称「任务全部完成」，也不标红为失败，只明确提示有几包在等密码
+        if (passwordRequired > 0 && failed == 0) {
+            val msg = context.getString(R.string.status_archive_password_required_count, passwordRequired)
+            onStatus(msg)
+            CabinetManager.updateProgress(1f, msg, taskId = CabinetTasks.TASK_STORE, isError = false)
+            return
+        }
         val message = finalMessage(context, imported, failed)
         onStatus(message)
         onProgress(1f)

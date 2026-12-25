@@ -885,6 +885,7 @@
     <string name="status_archive_failed">压缩包解压失败，已按原文件存入：%1$s</string>
     <string name="status_archive_failed_no_store">压缩包解压失败，未入库：%1$s</string>
     <string name="status_archive_password_required">需要解压密码：%1$s</string>
+    <string name="status_archive_password_required_count">%1$d 个压缩包需要输入密码，请在弹窗中输入后继续导入</string>
     <string name="status_archive_empty">空压缩包（无文件内容）：%1$s</string>
     <!-- 应用接管（MediaStore 观察者：新保存的文件自动混淆入库并删除原文件） -->
     <string name="settings_title_app_takeover">接管保存到相册</string>

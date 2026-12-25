@@ -11,6 +11,7 @@ import androidx.core.content.IntentCompat
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.IngestionStatus
 import com.dhhxfggg.pjm.domain.util.OperationResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.AndroidEntryPoint
@@ -170,20 +171,19 @@ class CabinetService : Service() {
                                     onProgress = { reportProgress(null, (it * 100).toInt(), taskId = taskId) },
                                     onUnsupported = { _, _ -> },
                                 )
-                            // 无论取消与否都如实回执：被取消时 imported 是实际已提交的数量，
-                            // 界面据此显示实际结果，不能再静默吞掉。
-                            CabinetManager.notifyResult(
-                                OperationResult.Success(
-                                    action = ACTION_STORE,
-                                    // 只上报以普通文件入库的源 uri（用于“是否删除原件”询问）；
-                                    // pjm 容器只解密不落库，已被 IngestionEngine 排除在 deletableUris 之外。
-                                    // 取消时绝不询问删除原件；一个都没入库成功时也不上报。
-                                    uris = if (!CabinetManager.isTaskCancelled(taskId) && summary.imported > 0) summary.deletableUris else emptyList(),
-                                    imported = summary.imported,
-                                    skipped = summary.skipped,
-                                    failed = summary.failed,
-                                ),
-                            )
+                            // 整批都在等密码输入时**不发** OperationResult.Success：
+                            // 否则一边弹密码框要密码，一边弹绿色「导入完成：成功 0 · 跳过 0」，自相矛盾。
+                            if (IngestionStatus.shouldNotifyStoreSuccess(summary)) {
+                                CabinetManager.notifyResult(
+                                    OperationResult.Success(
+                                        action = ACTION_STORE,
+                                        uris = if (!CabinetManager.isTaskCancelled(taskId) && summary.imported > 0) summary.deletableUris else emptyList(),
+                                        imported = summary.imported,
+                                        skipped = summary.skipped,
+                                        failed = summary.failed,
+                                    ),
+                                )
+                            }
                         }
                         ACTION_ENCRYPT -> {
                             CabinetManager.updateProgress(0f, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)

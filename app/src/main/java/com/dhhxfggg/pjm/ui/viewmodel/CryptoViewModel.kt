@@ -201,18 +201,26 @@ class CryptoViewModel
             CabinetService.startStore(app, uris, password)
         }
 
+        private val retryGate =
+            com.dhhxfggg.pjm.domain.util.RetryLaunchGate<Pair<Uri, String>> { (uri, pwd) ->
+                pendingUris = listOf(uri)
+                CabinetService.startStore(app, listOf(uri), pwd)
+            }
+
         /**
-         * 用用户补上的密码重试上一次入库。
+         * 用用户补上的密码重试上一次入库（遇到上一个入库仍在跑时先排队等待占位释放，绝不丢弃）。
          * 没有待处理的操作时什么也不做。
          *
          * @param password 加密密码
          */
         fun retryWithPassword(password: String) {
-            // 只重试队首这一个文件：把整批一起重试会让「A 需要密码、B 不需要」的
-            // 混合批次里 B 被反复解压，而且失败的那个会一直卡住后面的文件。
             val entry = passwordQueue.takeForRetry() ?: return
-            pendingUris = listOf(entry.uri)
-            CabinetService.startStore(app, listOf(entry.uri), password)
+            // 不在提交密码的瞬间立刻启动 Service：若上一个入库任务仍在占着 TASK_STORE（例如
+            // 用户连续快速确认多个加密包的密码），CabinetService.tryBeginOperation 会失败并丢弃本次请求，
+            // 而条目已从 passwordQueue 移除 —— 文件就被静默丢掉了。统一交给 drain 协程等占位释放后再启动。
+            retryGate.enqueue(viewModelScope, entry.uri to password) {
+                CabinetTasks.isTaskRunning(CabinetTasks.TASK_STORE)
+            }
             // 还有别的文件在等密码：接着提示下一个，用户不必再手动分享一次
             val next = passwordQueue.peek()
             if (next != null) {

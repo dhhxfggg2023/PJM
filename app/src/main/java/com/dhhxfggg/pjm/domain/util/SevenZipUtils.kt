@@ -265,24 +265,12 @@ object SevenZipUtils {
                 val local = rarFile ?: throw NotAnArchiveException("tar 家族需要先落临时文件: $fileName")
                 // 体积膨胀防护：按「累计解压字节数」限制不超过 MAX_DECLARED_BYTES 与合理膨胀比
                 var written = 0L
-                val guarded = java.io.PushbackInputStream(local.inputStream().buffered(), 600)
-                guarded.use { buffered ->
-                    // 读 512 字节头部检查 ustar；tar 魔数在偏移 257，若是未压缩 tar 可前看
-                    val head = ByteArray(600)
-                    val n = readUpTo(buffered, head)
-                    if (n > 0) buffered.unread(head, 0, n)
-                    val resolvedFormat =
-                        if (format == ArchiveFormat.TAR && !TarLikeArchiveExtractor.looksLikeTarMagic(head, n)) {
-                            // 裸 .tar 名字但头不是 ustar：看是否其实是 gzip/bzip2/xz 流
-                            TarLikeArchiveExtractor.sniffFormat(head, n) ?: format
-                        } else {
-                            format
-                        }
+                local.inputStream().buffered().use { input ->
                     TarLikeArchiveExtractor.extract(
                         context = context,
-                        format = resolvedFormat,
+                        format = format,
                         fileName = fileName,
-                        input = buffered,
+                        input = input,
                         onStatus = onStatus,
                     ) { entryName, stream ->
                         val counting =
@@ -733,19 +721,22 @@ object SevenZipUtils {
      * 原包按普通文件入库（进 others），用户从没见到密码输入框。这里按异常类型 + feature 判定，
      * 不依赖容易漂移的异常措辞。声明为 internal 供纯 JVM 单测直接锁定该分支。
      */
-    internal fun isPasswordError(e: Exception): Boolean =
-        (e is PasswordRequiredException) ||
-            (
-                e is UnsupportedZipFeatureException &&
-                    e.feature == UnsupportedZipFeatureException.Feature.ENCRYPTION
-            ) ||
-            (
-                e.message?.contains(
-                    "password",
-                    ignoreCase = true,
-                ) == true
-            ) ||
-            (e.message?.contains("decrypt", ignoreCase = true) == true)
+    internal fun isPasswordError(e: Exception): Boolean {
+        var cur: Throwable? = e
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is PasswordRequiredException || cur is EncryptedArchiveException) return true
+            if (cur is UnsupportedZipFeatureException && cur.feature == UnsupportedZipFeatureException.Feature.ENCRYPTION) {
+                return true
+            }
+            val msg = cur.message.orEmpty()
+            if (msg.contains("password", ignoreCase = true) || msg.contains("decrypt", ignoreCase = true)) return true
+            if (cur.cause === cur) break
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
 
     /**
      * 每 1MB 汇报一次进度，降低回调开销

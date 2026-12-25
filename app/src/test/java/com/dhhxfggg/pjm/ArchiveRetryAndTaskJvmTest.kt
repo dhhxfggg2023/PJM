@@ -1,0 +1,119 @@
+package com.dhhxfggg.pjm
+
+import com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
+import com.dhhxfggg.pjm.domain.util.RetryLaunchGate
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 纯 JVM 单测（计入 JaCoCo 覆盖率）：覆盖密码重试占位排队门控、进度卡占位/横幅分离、超长文件名 UTF-8 截断。
+ */
+class ArchiveRetryAndTaskJvmTest {
+    @After
+    fun cleanUp() {
+        CabinetTasks.resetForTest()
+    }
+
+    @Test
+    fun retryGateWaitsWhileSlotBusyAndDeliversAllInOrderWithoutDropping() =
+        runBlocking {
+            val launched = ConcurrentLinkedQueue<Pair<String, String>>()
+            val slotBusy = AtomicBoolean(true)
+            val gate =
+                RetryLaunchGate<Pair<String, String>> { (item, pwd) ->
+                    launched.add(item to pwd)
+                    slotBusy.set(true)
+                }
+
+            gate.enqueue(this, "fileA" to "pwA") { slotBusy.get() }
+            gate.enqueue(this, "fileB" to "pwB") { slotBusy.get() }
+            assertEquals(0, launched.size)
+            assertEquals(2, gate.pendingCount)
+
+            delay(300)
+            assertEquals("占位未释放时绝不投递", 0, launched.size)
+
+            slotBusy.set(false)
+            delay(450)
+            assertEquals(listOf("fileA" to "pwA"), launched.toList())
+
+            slotBusy.set(false)
+            withTimeout(2000) {
+                while (launched.size < 2) delay(30)
+            }
+            assertEquals(listOf("fileA" to "pwA", "fileB" to "pwB"), launched.toList())
+        }
+
+    @Test
+    fun terminalProgressReleasesSlotAndOldAutoClearDoesNotWipeNextTask() =
+        runBlocking {
+            val taskId = "re_audit_banner_test"
+            assertTrue(CabinetTasks.tryBeginOperation(taskId))
+            assertTrue(CabinetTasks.isTaskRunning(taskId))
+
+            CabinetTasks.updateProgress(1f, "round1 done", taskId = taskId)
+            assertFalse("进入终态必须立即释放占位，允许立刻重试", CabinetTasks.isTaskRunning(taskId))
+            assertTrue(CabinetTasks.tryBeginOperation(taskId))
+            CabinetTasks.endOperation(taskId, keepBanner = true)
+            assertTrue(CabinetTasks.tryBeginOperation(taskId))
+
+            Thread.sleep(CabinetTasks.AUTO_CLEAR_DELAY_MS + 500)
+
+            assertTrue("第一轮遗留定时器到点后，绝不能把第二轮尚未写进度的占位清掉", CabinetTasks.isTaskRunning(taskId))
+            CabinetTasks.endOperation(taskId)
+        }
+
+    @Test
+    fun shouldNotNotifyStoreSuccessWhenPurelyWaitingForPassword() {
+        assertFalse(
+            com.dhhxfggg.pjm.domain.util.IngestionStatus
+                .shouldNotifyStoreSuccess(
+                    com.dhhxfggg.pjm.domain.util
+                        .IngestionSummary(passwordRequiredCount = 2),
+                ),
+        )
+        assertTrue(
+            com.dhhxfggg.pjm.domain.util.IngestionStatus
+                .shouldNotifyStoreSuccess(
+                    com.dhhxfggg.pjm.domain.util
+                        .IngestionSummary(imported = 1, passwordRequiredCount = 1),
+                ),
+        )
+        assertTrue(
+            com.dhhxfggg.pjm.domain.util.IngestionStatus
+                .shouldNotifyStoreSuccess(
+                    com.dhhxfggg.pjm.domain.util
+                        .IngestionSummary(skipped = 3, passwordRequiredCount = 1),
+                ),
+        )
+        assertTrue(
+            com.dhhxfggg.pjm.domain.util.IngestionStatus
+                .shouldNotifyStoreSuccess(
+                    com.dhhxfggg.pjm.domain.util
+                        .IngestionSummary(),
+                ),
+        )
+    }
+
+    @Test
+    fun safeEntryFileNameStripsZipSlipAndTruncatesByUtf8Bytes() {
+        assertEquals("a.txt", ArchiveCabinetExtractor.safeEntryFileName("../../etc/a.txt"))
+        assertEquals("C_CON_a.txt", ArchiveCabinetExtractor.safeEntryFileName("C:CON_a.txt"))
+        val longChinese = "汉".repeat(100) + ".txt"
+        val safe = ArchiveCabinetExtractor.safeEntryFileName(longChinese)!!
+        val bytes = safe.toByteArray(Charsets.UTF_8).size
+        assertTrue("UTF-8 字节数必须 ≤ 240，实际 $bytes", bytes <= 240)
+        assertTrue(safe.endsWith(".txt"))
+        assertNull(ArchiveCabinetExtractor.safeEntryFileName("../"))
+    }
+}

@@ -85,6 +85,7 @@ internal fun ArchiveBrowserScreen(
     // 打开加密条目但还没给密码时，停在这条上等用户输入（null = 没有待处理的条目）
     var pendingEncryptedEntry by remember { mutableStateOf<String?>(null) }
     var entryPasswordInput by remember { mutableStateOf("") }
+    var entryPasswordWrong by remember { mutableStateOf(false) }
 
     // 正在预览的条目（null = 只显示列表）
     var preview by remember { mutableStateOf<PreviewTarget?>(null) }
@@ -104,6 +105,7 @@ internal fun ArchiveBrowserScreen(
         }
     }
 
+    var wrongHeaderPassword by remember(archive.absolutePath) { mutableStateOf(false) }
     // 加载目录（含密码重试）。注意这里只处理「连目录都列不出来」的加密头包；
     // 数据加密的包会正常返回条目列表 + encrypted=true。
     LaunchedEffect(archive.absolutePath, password) {
@@ -118,12 +120,22 @@ internal fun ArchiveBrowserScreen(
                 entries = listing.entries
                 contentEncrypted = listing.encrypted
                 needPassword = false
+                wrongHeaderPassword = false
+                // 只有密码确实能打开加密头、列出目录时才记入密码本，绝不预记错密码
+                if (!password.isNullOrEmpty()) ArchivePasswordMemory.rememberHit(context, password)
             }
             is ArchiveBrowser.Listing.Failed -> {
-                error = listing.message
                 contentEncrypted = false
-                // 「需要密码」是可重试的：切到输密码界面而不是直接报错
-                needPassword = listing.message == ArchiveBrowser.REASON_NEED_PASSWORD
+                if (password != null) {
+                    // 已给了密码却仍列不出目录：多半是密码错（或加密头损坏），
+                    // 保持密码输入页让用户重输，不弹原始英文异常文案，也不污染密码本。
+                    needPassword = true
+                    wrongHeaderPassword = true
+                    error = null
+                } else {
+                    error = listing.message
+                    needPassword = listing.message == ArchiveBrowser.REASON_NEED_PASSWORD
+                }
             }
         }
     }
@@ -176,8 +188,13 @@ internal fun ArchiveBrowserScreen(
             ArchiveEntryPasswordPrompt(
                 entryPath = pendingEncryptedEntry!!,
                 value = entryPasswordInput,
-                onValueChange = { entryPasswordInput = it },
+                passwordWrong = entryPasswordWrong,
+                onValueChange = {
+                    entryPasswordInput = it
+                    entryPasswordWrong = false
+                },
                 onSubmit = {
+                    entryPasswordWrong = password.isNullOrEmpty()
                     password = entryPasswordInput
                     val path = pendingEncryptedEntry!!
                     pendingEncryptedEntry = null
@@ -198,6 +215,7 @@ internal fun ArchiveBrowserScreen(
                 tempDir = tempDir,
                 onNeedPassword = {
                     // 解出失败且是密码问题：回到列表并就地索要密码，不把用户丢回上一层
+                    if (!password.isNullOrEmpty()) entryPasswordWrong = true
                     pendingEncryptedEntry = preview?.path
                     preview = null
                 },
@@ -223,10 +241,13 @@ internal fun ArchiveBrowserScreen(
                 error = error,
                 needPassword = needPassword,
                 passwordInput = passwordInput,
-                onPasswordInput = { passwordInput = it },
+                passwordWrong = wrongHeaderPassword,
+                onPasswordInput = {
+                    passwordInput = it
+                    wrongHeaderPassword = false
+                },
                 onSubmitPassword = {
-                    // 整包加密头（连文件名都是密的）走的是另一条口令路径，同样要记住。
-                    ArchivePasswordMemory.rememberTyped(context, passwordInput)
+                    // 不在这里预记密码：提交给 LaunchedEffect 真正尝试打开加密头，成功后再 remember
                     password = passwordInput
                 },
                 onBack = {
@@ -280,6 +301,7 @@ private fun ArchiveListScaffold(
     error: String?,
     needPassword: Boolean,
     passwordInput: String,
+    passwordWrong: Boolean = false,
     onPasswordInput: (String) -> Unit,
     onSubmitPassword: () -> Unit,
     onBack: () -> Unit,
@@ -331,14 +353,25 @@ private fun ArchiveListScaffold(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            stringResource(R.string.archive_need_password),
+                            if (passwordWrong) stringResource(R.string.error_extract_password_wrong, archiveName) else stringResource(R.string.archive_need_password),
                             style = MaterialTheme.typography.bodyMedium,
+                            color = if (passwordWrong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(PjmSpacing.Section))
                         PjmTextField(
                             value = passwordInput,
                             onValueChange = onPasswordInput,
                             placeholder = stringResource(R.string.archive_password_hint),
+                            isError = passwordWrong,
+                            keyboardOptions =
+                                androidx.compose.foundation.text.KeyboardOptions(
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                    autoCorrectEnabled = false,
+                                ),
+                            keyboardActions =
+                                androidx.compose.foundation.text.KeyboardActions(
+                                    onDone = { if (passwordInput.isNotEmpty()) onSubmitPassword() },
+                                ),
                             singleLine = true,
                             visualTransformation =
                                 androidx.compose.ui.text.input

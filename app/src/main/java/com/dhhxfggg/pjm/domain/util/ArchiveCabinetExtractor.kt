@@ -60,6 +60,7 @@ internal object ArchiveCabinetExtractor {
             val stagedFailed = AtomicInteger(0)
             val chars = explicitPassword?.takeIf { it.isNotEmpty() }?.toCharArray()
             var result: Outcome = Outcome.Failed(appContext.getString(R.string.error_extract_failed, entity.name))
+            var committed = false
             try {
                 val archive = CabinetManager.getFileFromEntity(appContext, entity)
                 if (!archive.isFile) {
@@ -72,6 +73,7 @@ internal object ArchiveCabinetExtractor {
 
                 val extractBlock: suspend (String, java.io.InputStream) -> Unit = { entryName, input ->
                     currentCoroutineContext().ensureActive()
+                    if (CabinetTasks.isTaskCancelled(taskId)) throw CancellationException("extract cancelled")
                     val safeName = safeEntryFileName(entryName)
                     if (safeName != null) {
                         val outcome = CabinetManager.digestFileToEntity(appContext, safeName, input, expectedSize = 0L)
@@ -130,26 +132,25 @@ internal object ArchiveCabinetExtractor {
                     result = if (chars != null) Outcome.WrongPassword else Outcome.NeedPassword
                 }
 
-                val committed =
-                    when (result) {
-                        is Outcome.Success -> {
-                            if (staged.isNotEmpty()) {
-                                withContext(NonCancellable) {
-                                    CabinetManager.withPublishLock { fileDao.upsertAll(staged.toList()) }
-                                }
-                            }
-                            CabinetManager.triggerRefresh()
-                            true
+                if (result is Outcome.Success) {
+                    if (staged.isNotEmpty()) {
+                        withContext(NonCancellable) {
+                            CabinetManager.withPublishLock { fileDao.upsertAll(staged.toList()) }
                         }
-                        else -> false
                     }
-                finish(appContext, entity, result, staged, fileDao, committed)
+                    committed = true
+                    CabinetManager.triggerRefresh()
+                }
+                return@withLock finish(appContext, entity, result, staged, fileDao, committed)
             } catch (e: CancellationException) {
-                withContext(NonCancellable) { rollbackUncommitted(appContext, staged) }
-                CabinetManager.clearProgress(taskId)
+                withContext(NonCancellable) {
+                    if (!committed) rollbackUncommitted(appContext, staged)
+                    CabinetManager.clearProgress(taskId)
+                }
                 throw e
             } catch (e: Throwable) {
                 PjmLogger.e("ArchiveCabinetExtractor", "解压失败: ${entity.name}", e as? Exception)
+                if (committed) return@withLock Outcome.Success(staged.size)
                 val err = Outcome.Failed(appContext.getString(R.string.error_extract_failed, entity.name))
                 finish(appContext, entity, err, staged, fileDao, committed = false)
             } finally {
@@ -186,6 +187,7 @@ internal object ArchiveCabinetExtractor {
             val tempDir = File(appContext.filesDir, "archive_entry_" + System.nanoTime()).apply { mkdirs() }
             val out = File(tempDir, "entry.bin")
             var committedEntity: FileEntity? = null
+            var committedToDb = false
             try {
                 val result =
                     withContext(Dispatchers.IO) {
@@ -198,6 +200,9 @@ internal object ArchiveCabinetExtractor {
                             onPasswordHit = { hit -> passwordBook.remember(hit) },
                         )
                     }
+                // 阻塞式提取不感知协程取消：写库前必须检查取消，用户点了取消就不能把文件塞进库里
+                currentCoroutineContext().ensureActive()
+                if (CabinetTasks.isTaskCancelled(taskId)) throw CancellationException("extract cancelled")
                 if (result == ArchiveBrowser.ExtractResult.NeedPassword) {
                     return@withLock finish(
                         appContext,
@@ -232,21 +237,31 @@ internal object ArchiveCabinetExtractor {
                         false,
                     )
                 }
-                committedEntity = stored
                 withContext(NonCancellable) {
                     CabinetManager.withPublishLock { fileDao.upsertLocked(stored) }
                 }
+                committedEntity = stored
+                committedToDb = true
                 CabinetManager.triggerRefresh()
                 return@withLock finish(appContext, entity, Outcome.Success(1), mutableListOf(stored), fileDao, committed = true)
             } catch (e: CancellationException) {
                 withContext(NonCancellable) {
-                    committedEntity?.let { CabinetManager.shredFile(CabinetManager.getFileFromEntity(appContext, it)) }
+                    // 已写库的行绝不能把磁盘文件删掉（否则留下幽灵索引）；未入库的临时产物一律清掉
+                    if (!committedToDb) committedEntity?.let { CabinetManager.shredFile(CabinetManager.getFileFromEntity(appContext, it)) }
                     CabinetManager.clearProgress(taskId)
                 }
                 throw e
             } catch (e: Exception) {
                 PjmLogger.e("ArchiveCabinetExtractor", "单条目解压入库失败: $entryPath", e)
-                return@withLock finish(appContext, entity, Outcome.Failed(appContext.getString(R.string.error_extract_failed, entity.name)), committedEntity?.let { mutableListOf(it) } ?: mutableListOf(), fileDao, committed = false)
+                if (committedToDb) return@withLock Outcome.Success(1)
+                return@withLock finish(
+                    appContext,
+                    entity,
+                    Outcome.Failed(appContext.getString(R.string.error_extract_failed, entity.name)),
+                    committedEntity?.let { mutableListOf(it) } ?: mutableListOf(),
+                    fileDao,
+                    committed = false,
+                )
             } finally {
                 withContext(NonCancellable) {
                     runCatching { tempDir.deleteRecursively() }
@@ -321,8 +336,33 @@ internal object ArchiveCabinetExtractor {
             segment
                 .replace(':', '_')
                 .replace(Regex("[\\u0000-\\u001f<>,\"|?*]"), "_")
-                .take(180)
                 .trim()
+                .let { truncateUtf8KeepExtension(it, 240) }
         return cleaned.takeIf { it.isNotBlank() && it != "." && it != ".." }
+    }
+
+    /** 按 UTF-8 **字节**数截断（Android 底层文件系统单文件名上限 255 字节），保留扩展名且不切断多字节字符 */
+    internal fun truncateUtf8KeepExtension(
+        name: String,
+        maxBytes: Int,
+    ): String {
+        if (name.toByteArray(Charsets.UTF_8).size <= maxBytes) return name
+        val dot = name.lastIndexOf('.')
+        val ext = if (dot > 0 && name.length - dot <= 16) name.substring(dot) else ""
+        val base = if (ext.isNotEmpty()) name.substring(0, dot) else name
+        val baseBudget = (maxBytes - ext.toByteArray(Charsets.UTF_8).size).coerceAtLeast(32)
+        val sb = StringBuilder()
+        var used = 0
+        var i = 0
+        while (i < base.length) {
+            val cp = base.codePointAt(i)
+            val ch = String(Character.toChars(cp))
+            val bLen = ch.toByteArray(Charsets.UTF_8).size
+            if (used + bLen > baseBudget) break
+            sb.append(ch)
+            used += bLen
+            i += Character.charCount(cp)
+        }
+        return sb.toString().trimEnd('.', ' ') + ext
     }
 }

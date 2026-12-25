@@ -140,15 +140,36 @@ object CabinetPaths {
         // 不存在、拿到同一目标路径，后写入者的 rename 覆盖先写入者，最终静默丢文件。
         // FileEntity.name 仍保存可读原名（显示名由 FileUtils.normalizedDisplayName 处理），
         // 依赖物理名的判断（isImageFile / extension）只看扩展名，不受 UUID 影响。
-        return File(
-            dir,
-            base + "_" +
+        val uuidTail =
+            "_" +
                 java.util.UUID
                     .randomUUID()
                     .toString()
                     .replace("-", "")
-                    .take(16) + suffix,
-        )
+                    .take(16)
+        // ext4/FUSE 单文件名硬上限 255 字节：物理名 = base + _UUID(17B) + 扩展名。
+        // base 若不按 UTF-8 字节截断，中文名超过约 65 字就会 ENAMETOOLONG 导致整个文件无法入库。
+        val suffixBudget = uuidTail.toByteArray(Charsets.UTF_8).size + suffix.toByteArray(Charsets.UTF_8).size
+        val maxBaseBytes = (240 - suffixBudget).coerceAtLeast(32)
+        val boundedBase =
+            if (base.toByteArray(Charsets.UTF_8).size <= maxBaseBytes) {
+                base
+            } else {
+                val sb = StringBuilder()
+                var used = 0
+                var i = 0
+                while (i < base.length) {
+                    val cp = base.codePointAt(i)
+                    val piece = String(Character.toChars(cp))
+                    val len = piece.toByteArray(Charsets.UTF_8).size
+                    if (used + len > maxBaseBytes) break
+                    sb.append(piece)
+                    used += len
+                    i += Character.charCount(cp)
+                }
+                sb.toString()
+            }
+        return File(dir, boundedBase + uuidTail + suffix)
     }
 
     /** 去掉路径分隔符与控制字符，避免原始文件名把文件写到目录之外 */

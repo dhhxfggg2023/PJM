@@ -2,60 +2,59 @@ package com.dhhxfggg.pjm.domain.util
 
 import com.dhhxfggg.pjm.R
 import java.io.InputStream
+import java.io.PushbackInputStream
 
 /**
- * tar / tar.gz(tgz) / tar.bz2 / tar.xz 纯解压通道（无加密概念）。
+ * tar / tar.gz(tgz) / tar.bz2 / tar.xz 与单文件 gz/bz2/xz 纯解压通道（无加密概念）。
  *
- * 全部在内存中流式解码并交给 [onEntry]；由调用方负责条目级落盘与回滚。
+ * 按内层真实魔数判断是 tar 归档还是单文件压缩，全部流式解码。
  */
 internal object TarLikeArchiveExtractor {
-    /** 是否为 tar 家族文件名（.tar / .tar.gz / .tgz / .tar.bz2 / .tbz2 / .tar.xz / .txz） */
-    fun isTarLikeName(fileName: String): Boolean {
-        val lower = fileName.lowercase()
-        return TAR_SUFFIXES.any { lower.endsWith(it) }
-    }
+    /** 是否为 tar 家族文件名（.tar / .tar.gz / .tgz / .tar.bz2 / .tbz2 / .tbz / .tar.xz / .txz） */
+    fun isTarLikeName(fileName: String): Boolean = TAR_SUFFIXES.any { fileName.lowercase().endsWith(it) }
 
-    /** 是否为单文件压缩（.gz / .bz2 / .xz 而非 .tar.*）：解出来是一个文件 */
-    fun isSingleCompressedName(fileName: String): Boolean {
-        val lower = fileName.lowercase()
-        if (isTarLikeName(lower)) return false
-        return SINGLE_SUFFIXES.any { lower.endsWith(it) }
-    }
+    /** 是否为单文件压缩（.gz / .bz2 / .xz 而非 .tar.*） */
+    fun isSingleCompressedName(fileName: String): Boolean = !isTarLikeName(fileName) && SINGLE_SUFFIXES.any { fileName.lowercase().endsWith(it) }
 
-    /** 魔数识别 tar/gz/bz2/xz：扩展名被改名时也能走对通道 */
+    /** 魔数识别 gzip/bzip2/xz 压缩流（tar 本身由 [looksLikeTarMagic] 判断） */
     fun sniffFormat(
         head: ByteArray,
         read: Int,
-    ): SevenZipUtils.ArchiveFormat? {
-        if (read >= 2 && (head[0].toInt() and 0xFF) == 0x1F && (head[1].toInt() and 0xFF) == 0x8B) {
-            return SevenZipUtils.ArchiveFormat.TAR_GZ
+    ): SevenZipUtils.ArchiveFormat? =
+        when {
+            read >= 2 && (head[0].toInt() and 0xFF) == 0x1F && (head[1].toInt() and 0xFF) == 0x8B ->
+                SevenZipUtils.ArchiveFormat.TAR_GZ
+            read >= 3 && head[0] == 'B'.code.toByte() && head[1] == 'Z'.code.toByte() && head[2] == 'h'.code.toByte() ->
+                SevenZipUtils.ArchiveFormat.TAR_BZ2
+            read >= 6 &&
+                head[0] == 0xFD.toByte() &&
+                head[1] == '7'.code.toByte() &&
+                head[2] == 'z'.code.toByte() &&
+                head[3] == 'X'.code.toByte() &&
+                head[4] == 'Z'.code.toByte() &&
+                head[5] == 0.toByte() ->
+                SevenZipUtils.ArchiveFormat.TAR_XZ
+            else -> null
         }
-        if (read >= 3 && head[0] == 'B'.code.toByte() && head[1] == 'Z'.code.toByte() && head[2] == 'h'.code.toByte()) {
-            return SevenZipUtils.ArchiveFormat.TAR_BZ2
-        }
-        if (read >= 6 &&
-            head[0] == 0xFD.toByte() &&
-            head[1] == '7'.code.toByte() &&
-            head[2] == 'z'.code.toByte() &&
-            head[3] == 'X'.code.toByte() &&
-            head[4] == 'Z'.code.toByte() &&
-            head[5] == 0.toByte()
-        ) {
-            return SevenZipUtils.ArchiveFormat.TAR_XZ
-        }
-        // ustar 魔数位于 tar 头偏移 257 处；短头则由调用方扩展名兜底
-        return null
-    }
 
     fun looksLikeTarMagic(
         head: ByteArray,
         read: Int,
     ): Boolean {
-        if (read >= 262) {
-            val magic = String(head, 257, 5, Charsets.US_ASCII)
-            if (magic == "ustar") return true
-        }
-        return false
+        if (read >= 262 && String(head, 257, 5, Charsets.US_ASCII) == "ustar") return true
+        if (read < 512) return false
+        // 兼容老式 v7 tar（无 ustar 魔数）：核对 POSIX 512 字节块校验和（字段 148..155 按空格计）
+        val rawSum =
+            head
+                .sliceArray(148 until 156)
+                .dropLast(2)
+                .joinToString("") { ((it.toInt() and 0xFF).toChar()).toString() }
+                .trim(' ', '\u0000')
+        if (rawSum.isEmpty() || !rawSum.all { it in '0'..'7' }) return false
+        val stored = rawSum.toIntOrNull(8) ?: return false
+        var sum = 0
+        for (i in 0 until 512) sum += if (i in 148..155) 32 else (head[i].toInt() and 0xFF)
+        return stored == sum
     }
 
     suspend fun extract(
@@ -66,24 +65,37 @@ internal object TarLikeArchiveExtractor {
         onStatus: (String) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ) {
-        val pb = java.io.PushbackInputStream(input.buffered(), 600)
-        pb.use { outer ->
-            val head = ByteArray(600)
-            var n = 0
-            while (n < head.size) {
-                val r = outer.read(head, n, head.size - n)
-                if (r <= 0) break
-                n += r
-            }
-            if (n > 0) outer.unread(head, 0, n)
-            when (val streamKind = sniffFormat(head, n)) {
+        extractStreaming(context, format, fileName, input, onStatus) { name, _, stream ->
+            onEntry(name, stream)
+            true
+        }
+    }
+
+    /**
+     * 流式扫描：条目回调返回 `true` 继续读下一条目，返回 `false` **立即停止**遍历并关闭流（不再触碰后续损坏数据）。
+     * 第二个回调参数是该条目在头部声明的原始字节大小。
+     */
+    suspend fun extractStreaming(
+        context: android.content.Context?,
+        format: SevenZipUtils.ArchiveFormat,
+        fileName: String,
+        input: InputStream,
+        onStatus: (String) -> Unit,
+        singleStreamDeclaredSize: Long = -1L,
+        onEntry: suspend (name: String, declaredSize: Long, stream: InputStream) -> Boolean,
+    ) {
+        val outer = PushbackInputStream(input.buffered(), 600)
+        outer.use { pb ->
+            val head = readAndPushBack(pb)
+            when (val streamKind = sniffFormat(head, head.size)) {
                 SevenZipUtils.ArchiveFormat.TAR_GZ ->
                     extractDecoded(
                         context,
                         fileName,
                         org.apache.commons.compress.compressors.gzip
-                            .GzipCompressorInputStream(outer, true),
+                            .GzipCompressorInputStream(pb, true),
                         onStatus,
+                        singleStreamDeclaredSize,
                         onEntry,
                     )
                 SevenZipUtils.ArchiveFormat.TAR_BZ2 ->
@@ -91,8 +103,9 @@ internal object TarLikeArchiveExtractor {
                         context,
                         fileName,
                         org.apache.commons.compress.compressors.bzip2
-                            .BZip2CompressorInputStream(outer),
+                            .BZip2CompressorInputStream(pb),
                         onStatus,
+                        singleStreamDeclaredSize,
                         onEntry,
                     )
                 SevenZipUtils.ArchiveFormat.TAR_XZ ->
@@ -100,13 +113,14 @@ internal object TarLikeArchiveExtractor {
                         context,
                         fileName,
                         org.apache.commons.compress.compressors.xz
-                            .XZCompressorInputStream(outer),
+                            .XZCompressorInputStream(pb),
                         onStatus,
+                        singleStreamDeclaredSize,
                         onEntry,
                     )
                 else -> {
-                    if (format == SevenZipUtils.ArchiveFormat.TAR || looksLikeTarMagic(head, n)) {
-                        extractTar(outer, onStatus, onEntry)
+                    if (format == SevenZipUtils.ArchiveFormat.TAR || looksLikeTarMagic(head, head.size)) {
+                        extractTar(pb, onStatus, onEntry)
                     } else {
                         throw java.io.IOException("不是可识别的 tar/gz/bz2/xz 格式: $streamKind")
                     }
@@ -115,70 +129,56 @@ internal object TarLikeArchiveExtractor {
         }
     }
 
+    private fun readAndPushBack(pb: PushbackInputStream): ByteArray {
+        val head = ByteArray(600)
+        var n = 0
+        while (n < head.size) {
+            val r = pb.read(head, n, head.size - n)
+            if (r <= 0) break
+            n += r
+        }
+        if (n > 0) pb.unread(head, 0, n)
+        return if (n == head.size) head else head.copyOf(n)
+    }
+
     private suspend fun extractDecoded(
         context: android.content.Context?,
         fileName: String,
         decoded: InputStream,
         onStatus: (String) -> Unit,
-        onEntry: suspend (String, InputStream) -> Unit,
+        singleStreamDeclaredSize: Long,
+        onEntry: suspend (String, Long, InputStream) -> Boolean,
     ) {
         decoded.use { stream ->
-            val inner = java.io.PushbackInputStream(stream, 600)
-            inner.use { p ->
-                val head = ByteArray(600)
-                var n = 0
-                while (n < head.size) {
-                    val r = p.read(head, n, head.size - n)
-                    if (r <= 0) break
-                    n += r
-                }
-                if (n > 0) p.unread(head, 0, n)
-                if (looksLikeTarMagic(head, n)) {
-                    extractTar(p, onStatus, onEntry)
+            PushbackInputStream(stream, 600).use { inner ->
+                val head = readAndPushBack(inner)
+                if (looksLikeTarMagic(head, head.size)) {
+                    extractTar(inner, onStatus, onEntry)
                 } else {
-                    extractSingleCompressed(context, fileName, p, onStatus, onEntry)
+                    val outName = fileName.replace(Regex("\\.(gz|bz2|xz)$", RegexOption.IGNORE_CASE), "").ifBlank { "unnamed" }
+                    onStatus(context?.getString(R.string.status_extracting, outName) ?: outName)
+                    onEntry(outName, singleStreamDeclaredSize, nonClosing(inner))
                 }
             }
         }
     }
 
-    private suspend fun extractSingleCompressed(
-        context: android.content.Context?,
-        fileName: String,
-        decoded: InputStream,
-        onStatus: (String) -> Unit,
-        onEntry: suspend (String, InputStream) -> Unit,
-    ) {
-        val outName =
-            fileName
-                .replace(Regex("\\.(gz|bz2|xz)$", RegexOption.IGNORE_CASE), "")
-                .ifBlank { "unnamed" }
-        onStatus(context?.getString(R.string.status_extracting, outName) ?: outName)
-        onEntry(outName, nonClosing(decoded))
-    }
-
     private suspend fun extractTar(
         source: InputStream,
         onStatus: (String) -> Unit,
-        onEntry: suspend (String, InputStream) -> Unit,
+        onEntry: suspend (String, Long, InputStream) -> Boolean,
     ) {
-        // 同时试 UTF-8（Linux/现代工具默认）——TarArchiveInputStream 对非法 UTF-8 会按 lenient 回退字节串
         org.apache.commons.compress.archivers.tar
-            .TarArchiveInputStream(
-                source,
-                10240,
-                512,
-                Charsets.UTF_8.name(),
-                true,
-            ).use { tar ->
+            .TarArchiveInputStream(source, 10240, 512, Charsets.UTF_8.name(), true)
+            .use { tar ->
                 var entry = tar.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory) {
                         val rawName = entry.name ?: "unk"
                         onStatus(rawName)
-                        // 必须给「不关闭底层」的视图：调用方 digestFileToEntity 会主动 close 输入流，
-                        // 若直接传 tar 自身，第 1 个条目结束就会把 TarArchiveInputStream 关掉，第 2 个条目抛 Stream closed。
-                        onEntry(rawName, nonClosing(tar))
+                        // 不关闭底层流：调用方 digestFileToEntity 会 close 流，直接传 tar 会把整个归档关掉
+                        val shouldContinue = onEntry(rawName, entry.size.coerceAtLeast(0L), nonClosing(tar))
+                        if (!shouldContinue) return
                     }
                     entry = tar.nextEntry
                 }
@@ -187,42 +187,29 @@ internal object TarLikeArchiveExtractor {
 
     private fun nonClosing(stream: InputStream): InputStream =
         object : java.io.FilterInputStream(stream) {
-            override fun close() {
-                // 由本类的 use{} 统一关闭底层流；调用方读完关流时只排空缓冲，不影响下一条目
-            }
+            override fun close() {}
         }
 
-    /** 列出 tar/gz/bz2/xz 内的文件条目（供 ArchiveBrowser 浏览目录） */
+    /** 列出 tar/gz/bz2/xz 内的文件条目（用 tar 头声明的 size，不逐字节读取条目内容） */
     fun listEntries(
         file: java.io.File,
         format: SevenZipUtils.ArchiveFormat,
     ): List<ArchiveBrowser.ArchiveEntry> {
         val out = mutableListOf<ArchiveBrowser.ArchiveEntry>()
         kotlinx.coroutines.runBlocking {
-            extract(
-                context = null,
-                format = format,
-                fileName = file.name,
-                input = file.inputStream(),
-                onStatus = {},
-            ) { name, input ->
+            val singleSize = gzipIsizeOrUnknown(file)
+            extractStreaming(null, format, file.name, file.inputStream(), onStatus = {}, singleStreamDeclaredSize = singleSize) { name, declaredSize, _ ->
                 val normalized = name.replace('\\', '/').trimStart('/')
                 if (normalized.isNotEmpty()) {
-                    var total = 0L
-                    val buf = ByteArray(8192)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                    }
-                    out.add(ArchiveBrowser.ArchiveEntry(path = normalized, size = total, isDirectory = false))
+                    out.add(ArchiveBrowser.ArchiveEntry(path = normalized, size = declaredSize.coerceAtLeast(0L), isDirectory = false))
                 }
+                true
             }
         }
         return out
     }
 
-    /** 把指定单个条目解到 [target]，超过 [maxBytes] 立即中止（供 ArchiveBrowser 预览） */
+    /** 把指定单个条目解到 [target]，超过 [maxBytes] 立即中止；找到并写完后**立即停止**，不受后续坏条目影响 */
     fun extractToFile(
         file: java.io.File,
         format: SevenZipUtils.ArchiveFormat,
@@ -233,14 +220,10 @@ internal object TarLikeArchiveExtractor {
         var found = false
         try {
             kotlinx.coroutines.runBlocking {
-                extract(
-                    context = null,
-                    format = format,
-                    fileName = file.name,
-                    input = file.inputStream(),
-                    onStatus = {},
-                ) { name, input ->
-                    if (!found && name.replace('\\', '/').trimStart('/') == entryPath) {
+                val singleSize = gzipIsizeOrUnknown(file)
+                extractStreaming(null, format, file.name, file.inputStream(), onStatus = {}, singleStreamDeclaredSize = singleSize) { name, declaredSize, input ->
+                    if (name.replace('\\', '/').trimStart('/') == entryPath && !found) {
+                        if (declaredSize > maxBytes) return@extractStreaming false
                         found = true
                         var total = 0L
                         val buf = ByteArray(65536)
@@ -253,7 +236,9 @@ internal object TarLikeArchiveExtractor {
                                 out.write(buf, 0, n)
                             }
                         }
+                        return@extractStreaming false // 找到并解完目标，立即停止遍历
                     }
+                    true
                 }
             }
         } catch (_: Exception) {
@@ -262,6 +247,22 @@ internal object TarLikeArchiveExtractor {
         }
         if (!found) target.delete()
         return found && target.exists()
+    }
+
+    /** 读取 gzip 尾部 4 字节 ISIZE（小端无符号），用于单文件压缩条目的展示大小；非 gzip 返回 -1 */
+    private fun gzipIsizeOrUnknown(file: java.io.File): Long {
+        if (file.length() < 4L) return -1L
+        return runCatching {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                val head = ByteArray(2)
+                raf.readFully(head)
+                if ((head[0].toInt() and 0xFF) != 0x1F || (head[1].toInt() and 0xFF) != 0x8B) return@runCatching -1L
+                raf.seek(file.length() - 4L)
+                val b = ByteArray(4)
+                raf.readFully(b)
+                (b[0].toLong() and 0xFF) or ((b[1].toLong() and 0xFF) shl 8) or ((b[2].toLong() and 0xFF) shl 8) or ((b[3].toLong() and 0xFF) shl 24)
+            }
+        }.getOrDefault(-1L)
     }
 
     private val TAR_SUFFIXES =
