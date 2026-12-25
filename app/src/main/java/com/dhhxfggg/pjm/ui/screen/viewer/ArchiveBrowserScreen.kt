@@ -1,7 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen.viewer
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,15 +10,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.ArchiveRestore
 import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.File
 import com.composables.icons.lucide.FileX
-import com.composables.icons.lucide.Folder
 import com.composables.icons.lucide.FolderOpen
-import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.ArchiveBrowser
@@ -59,8 +55,20 @@ internal fun ArchiveBrowserScreen(
     archive: File,
     title: String,
     onBack: () -> Unit,
+    /** 库内压缩包「解压到资源柜」动作；null 表示非库内入口（如附件预览）不显示该按钮 */
+    onExtractToCabinet: ((String?, (Boolean) -> Unit) -> Unit)? = null,
+    /** 库内场景下把**单个条目**解压到资源柜的动作（由外层注入 ViewModel 调用） */
+    onExtractEntryToCabinet: ((entryPath: String, password: String?, onNeedPassword: (Boolean) -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+
+    // 解压密码框状态放在本页面顶层：不与任何 PjmAeroDialog / Scaffold 子分支绑定，
+    // 解压后即便返回列表或刷新目录，密码框也不会被提前销毁。
+    var extractDialogOpen by remember { mutableStateOf(false) }
+    var extractPassword by remember { mutableStateOf("") }
+    var extractWrongPassword by remember { mutableStateOf(false) }
+    // 「解压单个条目」的待处理条目路径（null = 当前弹窗用于整包解压）
+    var pendingSingleEntryExtract by remember { mutableStateOf<String?>(null) }
 
     // 当前所在目录（包内路径，根为空串）
     var currentDir by remember(archive.absolutePath) { mutableStateOf("") }
@@ -129,6 +137,39 @@ internal fun ArchiveBrowserScreen(
         }
     }
 
+    if (extractDialogOpen && (onExtractToCabinet != null || onExtractEntryToCabinet != null)) {
+        ArchiveExtractPasswordDialog(
+            archiveName = title,
+            password = extractPassword,
+            onPasswordChange = {
+                extractPassword = it
+                extractWrongPassword = false
+            },
+            wrongPassword = extractWrongPassword,
+            onConfirm = { pwd ->
+                val nonBlank = pwd.ifEmpty { null }
+                val singlePath = pendingSingleEntryExtract
+                val retry: (Boolean) -> Unit = { wrong ->
+                    // 保留 singlePath 供密码错误后就地重试：不能在触发时就把 pendingSingleEntryExtract 清掉，
+                    // 否则单条目解压在重试第二次时会退化成整包解压。
+                    pendingSingleEntryExtract = singlePath
+                    extractWrongPassword = wrong
+                    extractPassword = ""
+                    extractDialogOpen = true
+                }
+                when {
+                    singlePath != null -> onExtractEntryToCabinet?.invoke(singlePath, nonBlank, retry)
+                    else -> onExtractToCabinet?.invoke(nonBlank, retry)
+                }
+                extractDialogOpen = false
+            },
+            onDismiss = {
+                pendingSingleEntryExtract = null
+                extractDialogOpen = false
+            },
+        )
+    }
+
     when {
         // 点开了加密条目：先要密码，拿到再去解
         pendingEncryptedEntry != null ->
@@ -161,6 +202,17 @@ internal fun ArchiveBrowserScreen(
                     preview = null
                 },
                 onBack = { preview = null },
+                onExtractEntryToCabinet =
+                    if (onExtractEntryToCabinet != null) {
+                        {
+                            pendingSingleEntryExtract = preview?.path
+                            extractWrongPassword = false
+                            extractPassword = ""
+                            extractDialogOpen = true
+                        }
+                    } else {
+                        null
+                    },
             )
         else ->
             ArchiveListScaffold(
@@ -200,6 +252,15 @@ internal fun ArchiveBrowserScreen(
                         else -> preview = PreviewTarget(entry.path, isImage = false, unsupported = true)
                     }
                 },
+                onExtractToCabinet =
+                    onExtractToCabinet?.let { runner ->
+                        {
+                            pendingSingleEntryExtract = null
+                            extractWrongPassword = false
+                            extractPassword = ""
+                            extractDialogOpen = true
+                        }
+                    },
             )
     }
 }
@@ -224,6 +285,7 @@ private fun ArchiveListScaffold(
     onBack: () -> Unit,
     onEnterDir: (String) -> Unit,
     onOpenEntry: (ArchiveBrowser.ArchiveEntry) -> Unit,
+    onExtractToCabinet: (() -> Unit)? = null,
 ) {
     Scaffold(
         topBar = {
@@ -247,6 +309,15 @@ private fun ArchiveListScaffold(
                         onClick = onBack,
                     )
                 },
+                actions = {
+                    if (onExtractToCabinet != null) {
+                        PjmIconButton(
+                            icon = Lucide.ArchiveRestore,
+                            contentDescription = stringResource(R.string.action_extract_to_cabinet),
+                            onClick = onExtractToCabinet,
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
             )
         },
@@ -269,6 +340,9 @@ private fun ArchiveListScaffold(
                             onValueChange = onPasswordInput,
                             placeholder = stringResource(R.string.archive_password_hint),
                             singleLine = true,
+                            visualTransformation =
+                                androidx.compose.ui.text.input
+                                    .PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(PjmSpacing.Section))
@@ -312,122 +386,6 @@ private fun ArchiveListScaffold(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ArchiveEntryRow(
-    row: ArchiveBrowser.ArchiveEntry,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = PjmSpacing.Large, vertical = PjmSpacing.Roomy),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val icon =
-            when {
-                row.isDirectory -> Lucide.Folder
-                FileUtils.isImageFile(row.name) -> Lucide.Image
-                else -> Lucide.File
-            }
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint =
-                when {
-                    row.isDirectory -> MaterialTheme.colorScheme.primary
-                    FileUtils.isImageFile(row.name) -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            modifier = Modifier.size(24.dp),
-        )
-        Spacer(Modifier.width(PjmSpacing.ScreenGutter))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = row.name,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!row.isDirectory && row.size > 0) {
-                Text(
-                    text = FileUtils.formatFileSize(row.size),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/**
- * 打开加密条目时的密码输入。
- *
- * 与「整包加密头」那种进入即拦截不同：这里已经能看到目录与文件名了，
- * 用户是**主动点开某一个文件**才被问密码 —— 这也正是文件管理器的行为。
- */
-@Composable
-private fun ArchiveEntryPasswordPrompt(
-    entryPath: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.archive_need_password)) },
-                navigationIcon = {
-                    PjmIconButton(
-                        icon = Lucide.ChevronLeft,
-                        contentDescription = stringResource(R.string.action_back),
-                        onClick = onCancel,
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(PjmSpacing.Panel),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = entryPath.substringAfterLast('/'),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(PjmSpacing.Tight))
-            Text(
-                text = stringResource(R.string.archive_entry_password_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(PjmSpacing.Section))
-            PjmTextField(
-                value = value,
-                onValueChange = onValueChange,
-                placeholder = stringResource(R.string.archive_password_hint),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(PjmSpacing.Section))
-            PrimaryActionButton(
-                text = stringResource(R.string.action_confirm),
-                onClick = onSubmit,
-            )
         }
     }
 }

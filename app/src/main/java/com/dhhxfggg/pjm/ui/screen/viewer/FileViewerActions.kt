@@ -84,15 +84,11 @@ internal fun fileItemClickAction(
     }
 
 /**
- * 是否是可应用内浏览的压缩包（zip / 7z / rar）。
+ * 是否是可应用内浏览的压缩包（zip / 7z / rar / tar / tar.gz / tgz / gz / bz2 / xz 等）。
  *
- * 与 [FileUtils.isArchiveFile] 的区别：那个包含 tar/gz/bz2/xz（用于入库分类），
- * 这里只认能列目录的三种。
+ * 与 [FileUtils.isArchiveFile] 保持一致：入库能自动解压的类型，应用内也应当能浏览与手动解压。
  */
-internal fun isBrowsableArchive(fileName: String): Boolean {
-    val ext = fileName.substringAfterLast('.', "").lowercase()
-    return ext == "zip" || ext == "7z" || ext == "rar"
-}
+internal fun isBrowsableArchive(fileName: String): Boolean = FileUtils.isArchiveFile(fileName)
 
 /**
  * 用系统应用打开文件。

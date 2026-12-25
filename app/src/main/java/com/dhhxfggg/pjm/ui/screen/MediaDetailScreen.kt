@@ -265,6 +265,7 @@ fun MediaDetailScreen(
                         file = currentFile,
                         categoryFiles = categoryFiles,
                         onBack = onBack,
+                        viewModel = viewModel,
                     )
                 }
             }
@@ -286,6 +287,7 @@ private fun ViewerContent(
     file: File,
     categoryFiles: List<FileEntity>,
     onBack: () -> Unit,
+    viewModel: MediaDetailViewModel,
 ) {
     when (kind) {
         ViewerKind.Loading -> Unit
@@ -380,6 +382,12 @@ private fun ViewerContent(
                 archive = file,
                 title = FileUtils.normalizedDisplayName(entity),
                 onBack = onBack,
+                onExtractToCabinet = { pwd, onNeedPassword ->
+                    viewModel.extractArchiveToCabinet(entity, pwd, onNeedPassword)
+                },
+                onExtractEntryToCabinet = { path, pwd, onNeedPassword ->
+                    viewModel.extractArchiveEntryToCabinet(entity, path, pwd, onNeedPassword)
+                },
             )
         ViewerKind.Unsupported -> UnsupportedViewer(file = file, onBack = onBack)
     }

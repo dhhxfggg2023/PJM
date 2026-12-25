@@ -1,29 +1,36 @@
 package com.dhhxfggg.pjm.domain.util
 
+import org.apache.commons.compress.archivers.zip.AbstractUnicodeExtraField
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.util.zip.CRC32
 
 /**
- * ZIP 明文/编码探测：决定是否值得尝试保存的密码，以及按什么字符集读文件名。
+ * ZIP 文件名与加密标志探测（明文与加密路径共用的权威实现）。
  *
- * zip4j 对未加密 ZIP 传入任意密码也会照常解出内容；若不先探测就逐个试密码本，
- * 每个无密码包都会被白试一遍并误报「使用了已保存的密码」。
+ * 解码优先级：
+ * 1. 通用位 11（UTF-8 / EFS 标志）→ 直接按 UTF-8 解码原始字节；
+ * 2. 0x7075 Unicode Path 额外字段 → 仅当 `CRC32(rawName) == nameCRC32` 才信任；
+ * 3. 无标志 → 先严格 UTF-8 解码（`CodingErrorAction.REPORT`），失败再回退 GBK。
  */
 internal object ZipCharsetProbe {
-    /** 明文 ZIP 用 UTF-8 解码失败时，尝试中文 Windows ZIP 常用的 GBK */
-    private val FALLBACK_CHARSET =
-        runCatching {
-            java.nio.charset.Charset
-                .forName("GBK")
-        }.getOrNull()
+    private val GBK: Charset? = runCatching { Charset.forName("GBK") }.getOrNull()
 
-    /** 条目头是否带 UTF-8 文件名标志（通用位 11） */
+    /** 0x7075 额外字段数据（去掉 4 字节 tag/size 头） */
+    data class ExtraRecord(
+        val header: Long,
+        val data: ByteArray,
+    )
+
     fun hasUtf8Flag(entry: ZipArchiveEntry): Boolean = entry.generalPurposeBit.usesUTF8ForNames()
 
-    /** 是否带加密标志（目录条目不算） */
     fun hasEncryptionFlag(entry: ZipArchiveEntry): Boolean = !entry.isDirectory && entry.generalPurposeBit.usesEncryption()
 
-    /** ZIP 中央目录里只要有一个非目录条目带加密标志，就说明需要密码 */
+    /** 中央目录里任一非目录条目带加密标志即视为需要密码 */
     fun needsPassword(zipFile: ZipFile): Boolean {
         val entries = zipFile.entries
         while (entries.hasMoreElements()) {
@@ -32,47 +39,83 @@ internal object ZipCharsetProbe {
         return false
     }
 
-    /**
-     * 按 UTF-8 读出来的文件名是否真的合法（含 ASCII 直接通过）。
-     * 无 UTF-8 标志的 GBK 中文名在 UTF-8 下会产生坏字节，解码器会报错。
-     */
-    fun isUtf8Name(raw: String): Boolean {
-        if (raw.all { it.code < 0x80 }) return true
-        val decoder = Charsets.UTF_8.newDecoder()
-        return runCatching {
-            decoder.decode(java.nio.ByteBuffer.wrap(raw.toByteArray(Charsets.ISO_8859_1)))
-            true
-        }.getOrDefault(false)
-    }
-
     fun displayName(entry: ZipArchiveEntry): String {
         val raw = entry.name ?: return "unk"
-        // 中央目录原始字节：无 UTF-8 标志时按 GBK 还原中文 Windows ZIP 文件名
-        val rawBytes =
-            entry.rawName?.let { bytes ->
-                if (bytes.size >= 2 && bytes[0].toInt() == 0 && bytes[1].toInt() == 0) {
-                    bytes.copyOfRange(2, bytes.size)
-                } else {
-                    bytes
-                }
-            }
-        if (rawBytes != null) {
-            if (hasUtf8Flag(entry)) {
-                val decoded = String(rawBytes, Charsets.UTF_8)
-                if (decoded.isNotBlank() && !decoded.contains('\uFFFD')) return decoded
-            } else {
-                val gbk = FALLBACK_CHARSET ?: Charsets.UTF_8
-                val decoded = String(rawBytes, gbk)
-                if (decoded.isNotBlank() && !decoded.contains('\uFFFD')) return decoded
-            }
-        }
-        return raw
+        val bytes = entry.rawName ?: return raw
+        return displayNameFromRaw(
+            rawName = bytes,
+            utf8Flag = hasUtf8Flag(entry),
+            extraRecords = entry.extraFields.orEmpty().map { ExtraRecord(it.headerId.value.toLong() and 0xFFFFL, extractBody(it)) },
+        )
     }
 
-    /** Unicode Path 额外字段（0x7075）：带 CRC 校验的可信 UTF-8 文件名，优先于 GBK 猜测 */
-    fun unicodeExtraName(entry: ZipArchiveEntry): String? {
-        val field = entry.getExtraField(org.apache.commons.compress.archivers.zip.UnicodePathExtraField.UPATH_ID)
-        val unicode = field as? org.apache.commons.compress.archivers.zip.AbstractUnicodeExtraField ?: return null
-        return unicode.unicodeName?.let { String(it, Charsets.UTF_8) }?.takeIf { it.isNotBlank() && !it.contains('\uFFFD') }
+    fun displayNameFromRaw(
+        rawName: ByteArray,
+        utf8Flag: Boolean,
+        extraRecords: List<ExtraRecord>,
+    ): String {
+        if (utf8Flag) return decodeUtf8(rawName) ?: String(rawName, Charsets.UTF_8)
+        return unicodeExtraNameFromRecords(extraRecords, rawName)
+            ?: decodeUtf8OrGbk(rawName)
+            ?: String(rawName, Charsets.UTF_8)
     }
+
+    /** 解析 0x7075 数据体：`[version=1][nameCRC32:4B LE][utf8Name]`，严格核对 CRC */
+    fun unicodeNameIfCrcMatches(
+        data: ByteArray,
+        rawName: ByteArray,
+    ): String? {
+        if (data.size < 5 || data[0].toInt() and 0xFF != 1) return null
+        val expected =
+            (data[1].toLong() and 0xFF) or
+                ((data[2].toLong() and 0xFF) shl 8) or
+                ((data[3].toLong() and 0xFF) shl 16) or
+                ((data[4].toLong() and 0xFF) shl 24)
+        val crc = CRC32()
+        crc.update(rawName)
+        if (crc.value != expected) return null
+        return decodeUtf8(data.copyOfRange(5, data.size))
+    }
+
+    private fun unicodeExtraNameFromRecords(
+        records: List<ExtraRecord>,
+        rawName: ByteArray,
+    ): String? {
+        val rec = records.firstOrNull { it.header == 0x7075L } ?: return null
+        return unicodeNameIfCrcMatches(rec.data, rawName)
+    }
+
+    private fun extractBody(field: org.apache.commons.compress.archivers.zip.ZipExtraField): ByteArray =
+        (field as? AbstractUnicodeExtraField)?.let { unicode ->
+            val name = unicode.unicodeName ?: byteArrayOf()
+            val v = unicode.nameCRC32
+            byteArrayOf(
+                1,
+                v.toByte(),
+                (v ushr 8).toByte(),
+                (v ushr 16).toByte(),
+                (v ushr 24).toByte(),
+            ) + name
+        } ?: field.localFileDataData ?: byteArrayOf()
+
+    private fun decodeUtf8OrGbk(bytes: ByteArray): String? =
+        decodeUtf8(bytes) ?: GBK?.let { charset ->
+            runCatching { String(bytes, charset) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() && !it.contains('\uFFFD') }
+        }
+
+    /** 严格 UTF-8 解码：有任何坏字节序列就返回 null */
+    fun decodeUtf8(bytes: ByteArray): String? =
+        try {
+            Charsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+                .takeIf { it.isNotBlank() }
+        } catch (_: CharacterCodingException) {
+            null
+        }
 }

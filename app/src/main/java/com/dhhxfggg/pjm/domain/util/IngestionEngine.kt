@@ -14,7 +14,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream
 import java.io.*
-import java.util.Arrays
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -72,12 +71,7 @@ object IngestionEngine {
             // 必须在并发启动之前算完 —— 每一路协程都要知道自己是「集合的首卷」还是「跟着首卷走」，
             // 否则两路会同时去拼同一组卷，各自拼出一个半成品。
             // 关闭「自动解压」时不分组：用户的意图就是原样保存，多卷就该按多个文件入库。
-            val splitUnits =
-                if (isAutoExtractEnabled) {
-                    planSplitUnits(context, uris)
-                } else {
-                    emptyMap()
-                }
+            val splitUnits = if (isAutoExtractEnabled) IngestionArchiveHelper.planSplitUnits(context, uris) else emptyMap()
 
             // 顶部横幅进度（独立任务 id，可与其他任务并行）
             val storingLabel = context.getString(R.string.status_storing)
@@ -98,15 +92,12 @@ object IngestionEngine {
             fun reportStatus(message: String) {
                 val now = System.currentTimeMillis()
                 synchronized(statusLock) {
-                    // 同一阶段文案 300ms 内不重复刷新，避免「正在解压」在条目间闪成一片
-                    if (message == lastStatus && now - lastStatusAt < 300L) return
+                    // 非关键状态 150ms 内合并刷新（含不同文件名的条目文案），避免高条目数包上万次刷新 StateFlow
+                    if (now - lastStatusAt < 150L && lastStatus.isNotEmpty()) return
                     lastStatus = message
                     lastStatusAt = now
                 }
                 onStatus(message)
-                CabinetTasks.activeTasks.value.firstOrNull { it.taskId == TASK_STORE }?.let { task ->
-                    CabinetManager.updateProgress(task.progress, message, taskId = TASK_STORE)
-                }
             }
 
             fun reportProgress(processedInThisStep: Long) {
@@ -167,11 +158,11 @@ object IngestionEngine {
                                 if (splitUnit != null) {
                                     if (uri != splitUnit.leaderUri) return@withPermit
                                     val result =
-                                        ingestSplitUnit(
+                                        IngestionArchiveHelper.ingestSplitUnit(
                                             context = context,
                                             unit = splitUnit,
                                             fileDao = fileDao,
-                                            onStatus = onStatus,
+                                            onStatus = ::reportStatus,
                                             onProgress = { reportProgress(it) },
                                         )
                                     failedCount.addAndGet(result.failed)
@@ -267,82 +258,34 @@ object IngestionEngine {
                                             )
                                         }
                                     } else {
-                                        val autoExtract = FileUtils.isArchiveFile(name) && isAutoExtractEnabled
-                                        if (autoExtract) {
-                                            reportStatus(context.getString(R.string.status_extracting, name))
-                                            // 第三方 content URI 只物化一次：密码重试全部基于本地临时文件，
-                                            // 不再按候选密码个数反复把整包从 provider 拷进 cacheDir。
-                                            val outcome: SevenZipUtils.ExtractOutcome? =
-                                                if (uri.scheme == "content") {
-                                                    val temp = SevenZipUtils.materializeForReuse(context, uri, name)
-                                                    try {
-                                                        ArchiveIngestionRunner.processArchiveFile(
-                                                            ArchiveIngestionRunner.Request(
-                                                                context = context,
-                                                                file = temp,
-                                                                displayName = name,
-                                                                format = ArchiveFormatSniffer.resolve(temp, name),
-                                                                explicitPassword = passwordChars,
-                                                                reportStatus = ::reportStatus,
-                                                                reportProgress = { reportProgress(it) },
-                                                                entities = uriEntities,
-                                                                fileDao = fileDao,
-                                                                uriFailedCount = uriFailedCount,
-                                                            ),
-                                                        )
-                                                    } finally {
-                                                        CabinetManager.shredFile(temp)
-                                                    }
-                                                } else {
-                                                    uri.path?.let { path ->
-                                                        val file = File(path)
-                                                        ArchiveIngestionRunner.processArchiveFile(
-                                                            ArchiveIngestionRunner.Request(
-                                                                context = context,
-                                                                file = file,
-                                                                displayName = name,
-                                                                format = ArchiveFormatSniffer.resolve(file, name),
-                                                                explicitPassword = passwordChars,
-                                                                reportStatus = ::reportStatus,
-                                                                reportProgress = { reportProgress(it) },
-                                                                entities = uriEntities,
-                                                                fileDao = fileDao,
-                                                                uriFailedCount = uriFailedCount,
-                                                            ),
-                                                        )
-                                                    }
-                                                }
-                                            when (outcome) {
-                                                SevenZipUtils.ExtractOutcome.EXTRACTED -> Unit
-                                                SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE -> {
-                                                    // 只是名字像压缩包、内容并非压缩包：按普通文件入库
-                                                    shredEntities(context, uriEntities)
-                                                    uriEntities.clear()
-                                                }
-                                                SevenZipUtils.ExtractOutcome.FAILED, null -> {
-                                                    // 确实是压缩包但解不开：回滚半成品并报错，不再静默按原文件入库
-                                                    shredEntities(context, uriEntities)
-                                                    uriEntities.clear()
-                                                    PjmLogger.e(TAG, "压缩包解压失败，未入库: $name")
-                                                    reportStatus(context.getString(R.string.status_archive_failed_no_store, name))
-                                                    uriFailedCount.incrementAndGet()
-                                                }
+                                        when (
+                                            IngestionArchiveHelper.processNonPjmUri(
+                                                context = context,
+                                                uri = uri,
+                                                name = name,
+                                                isAutoExtractEnabled = isAutoExtractEnabled,
+                                                passwordChars = passwordChars,
+                                                uriEntities = uriEntities,
+                                                fileDao = fileDao,
+                                                uriFailedCount = uriFailedCount,
+                                                reportStatus = ::reportStatus,
+                                                reportProgress = ::reportProgress,
+                                            )
+                                        ) {
+                                            IngestionArchiveHelper.Outcome.Continue -> Unit
+                                            IngestionArchiveHelper.Outcome.NeedPassword -> {
+                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                CabinetManager.notifyResult(OperationResult.PasswordRequired(name, listOf(uri)))
+                                                return@withPermit
                                             }
-                                        }
-                                        if (uriEntities.isEmpty() && uriFailedCount.get() == 0) {
-                                            reportStatus(context.getString(R.string.status_ingesting_file, name))
-                                            context.contentResolver.openInputStream(uri)?.use { input ->
-                                                val progressInput = ProgressInputStream(input) { reportProgress(it) }
-                                                processRecursiveStream(
-                                                    context,
-                                                    name,
-                                                    progressInput,
-                                                    uriEntities,
-                                                    fileDao,
-                                                    ::reportStatus,
-                                                    uriFailedCount,
-                                                    0,
-                                                )
+                                            IngestionArchiveHelper.Outcome.Failed -> {
+                                                failedCount.incrementAndGet()
+                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                return@withPermit
+                                            }
+                                            IngestionArchiveHelper.Outcome.EmptyArchive -> {
+                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                return@withPermit
                                             }
                                         }
                                     }
@@ -409,13 +352,8 @@ object IngestionEngine {
             } finally {
                 passwordChars?.let { java.util.Arrays.fill(it, '0') }
                 if (!cancelled) {
-                    if (failedCount.get() > 0 && isAutoExtractEnabled && uris.any { FileUtils.isArchiveFile(FileUtils.getFileName(context, it)) }) {
-                        // 自动解压失败的最后一个原因必须留在横幅上，不能被通用「导入完成」覆盖。
-                        onProgress(1f)
-                        onStatus(context.getString(R.string.status_archive_import_summary, importedCount.get(), failedCount.get()))
-                    } else {
-                        IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress)
-                    }
+                    // 收尾唯一所有者：无论是否有压缩包失败，都统一推到 100% 并按失败数标红（isError）
+                    IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress)
                 }
                 CabinetManager.triggerRefresh()
             }
@@ -492,124 +430,6 @@ object IngestionEngine {
             PjmLogger.e(TAG, "写库失败（" + entities.size + " 个条目）: " + e.javaClass.simpleName, e)
             false
         }
-    }
-
-    /** 分卷集合里的一组成员：按卷序排好的「卷号 → URI」 */
-    private class SplitUnit(
-        val group: SplitArchiveSet.Group,
-        val parts: List<Pair<Int, Uri>>,
-        val displayName: String,
-    ) {
-        /** 首卷那一路负责整组，其余卷的协程直接退出 */
-        val leaderUri: Uri get() = parts.first().second
-    }
-
-    /** 一整组分卷的入库结果 */
-    private class SplitUnitResult(
-        val entities: List<FileEntity>,
-        val failed: Int,
-        val deletableUris: List<Uri>,
-    )
-
-    /**
-     * 把用户一起选中的分卷压缩包识别成若干整组。
-     *
-     * 只有**卷号从首卷起连续、末卷在场**的组合才会被分组（见 [SplitArchiveSet.groups]）；
-     * 缺卷时一组都拼不出来，此时分组会退化成「每卷按普通文件入库」——
-     * 用户选中的文件至少都还在，而不是被这里静默丢掉。
-     *
-     * @return URI → 所属组。组内每一卷都指向同一个 [SplitUnit]
-     */
-    private fun planSplitUnits(
-        context: Context,
-        uris: List<Uri>,
-    ): Map<Uri, SplitUnit> {
-        if (uris.size < 2) return emptyMap()
-        // 名字要一次问全：分组是**跨文件**的判断，逐卷各问一次会拿到不完整的视角
-        val names =
-            uris.map { uri ->
-                runCatching { FileUtils.getFileName(context, uri) }.getOrDefault("")
-            }
-        if (names.any { it.isEmpty() }) return emptyMap()
-        val groups = SplitArchiveSet.groups(names).filter { it.complete }
-        if (groups.isEmpty()) return emptyMap()
-        val result = HashMap<Uri, SplitUnit>()
-        groups.forEach { group ->
-            val parts = group.members.mapIndexed { i, member -> group.indexes[i] to uris[member] }
-            val display =
-                when (group.style) {
-                    SplitArchiveSet.Style.NUMERIC_SUFFIX -> group.base
-                    SplitArchiveSet.Style.PKZIP_SPAN -> group.base + ".zip"
-                    SplitArchiveSet.Style.RAR_PART -> group.base + ".rar"
-                }
-            val unit = SplitUnit(group = group, parts = parts, displayName = display)
-            parts.forEach { (_, uri) -> result[uri] = unit }
-        }
-        return result
-    }
-
-    /**
-     * 拼接并解压一整组分卷。
-     *
-     * 解不开时**不丢文件**：回滚已解出的半成品，再把每一卷按普通文件入库。
-     * 这与普通压缩包解压失败的处理口径一致（[R.string.status_archive_failed]）。
-     */
-    private suspend fun ingestSplitUnit(
-        context: Context,
-        unit: SplitUnit,
-        fileDao: FileDao,
-        onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
-    ): SplitUnitResult {
-        val entities = mutableListOf<FileEntity>()
-        val failed = AtomicInteger(0)
-        val partUris = unit.parts.map { it.second }
-        onStatus(context.getString(R.string.status_joining_volumes, unit.displayName))
-        val outcome =
-            SplitArchiveReader.extract(
-                context = context,
-                group = unit.group,
-                parts = unit.parts,
-                onStatus = onStatus,
-                onProgress = onProgress,
-            ) { entryName, inputStream ->
-                processRecursiveStream(
-                    context,
-                    entryName.substringAfterLast('/'),
-                    inputStream,
-                    entities,
-                    fileDao,
-                    onStatus,
-                    failed,
-                    1,
-                )
-            }
-        if (outcome == SevenZipUtils.ExtractOutcome.EXTRACTED) {
-            return SplitUnitResult(entities, failed.get(), partUris)
-        }
-        shredEntities(context, entities)
-        entities.clear()
-        if (outcome == SevenZipUtils.ExtractOutcome.FAILED) {
-            failed.incrementAndGet()
-            onStatus(context.getString(R.string.status_archive_failed, unit.displayName))
-        }
-        partUris.forEach { partUri ->
-            val partName = runCatching { FileUtils.getFileName(context, partUri) }.getOrDefault("volume")
-            onStatus(context.getString(R.string.status_ingesting_file, partName))
-            context.contentResolver.openInputStream(partUri)?.use { input ->
-                processRecursiveStream(
-                    context,
-                    partName,
-                    ProgressInputStream(input) { onProgress(it) },
-                    entities,
-                    fileDao,
-                    onStatus,
-                    failed,
-                    0,
-                )
-            }
-        }
-        return SplitUnitResult(entities, failed.get(), partUris)
     }
 
     /**

@@ -57,15 +57,4 @@ class SevenZipOutcomeTest {
             SevenZipUtils.classifyFailure(extractedEntries = 1, looksLikeArchive = false),
         )
     }
-
-    // ---- 旧判定函数保留给其他调用点，行为不应回归 ----
-
-    @Test
-    fun existingNotArchiveSignalsStillRecognized() {
-        assertEquals(true, SevenZipUtils.isNotArchiveError(SevenZipUtils.NotAnArchiveException("cannot open")))
-        assertEquals(true, SevenZipUtils.isNotArchiveError(java.util.zip.ZipException("bad zip")))
-        assertEquals(true, SevenZipUtils.isNotArchiveError(java.io.EOFException()))
-        assertEquals(true, SevenZipUtils.isNotArchiveError(IllegalArgumentException("bad signature")))
-        assertEquals(false, SevenZipUtils.isNotArchiveError(java.io.IOException("disk failure")))
-    }
 }

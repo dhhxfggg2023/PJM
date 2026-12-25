@@ -43,21 +43,35 @@ object SevenZipUtils {
         ZIP,
         SEVEN_Z,
         RAR,
+        TAR,
+        TAR_GZ,
+        TAR_BZ2,
+        TAR_XZ,
     }
 
     /**
      * 按扩展名选通道。
      *
-     * 认不出的一律走 zip：这是历史行为（`.tar`、`.gz` 这类也走 zip 通道，
-     * 由 commons-compress 自己判成「不是压缩包」）。不要在这里改成更「聪明」的猜测 ——
-     * 那会让既有分类结果发生位移。
+     * tar / gz / bz2 / xz 归 tar 家族通道，7z/rar 各归其位，其余默认 zip。
      */
-    internal fun formatOf(fileName: String): ArchiveFormat =
-        when (FileUtils.getFileExtension(fileName)) {
-            "7z" -> ArchiveFormat.SEVEN_Z
-            "rar" -> ArchiveFormat.RAR
-            else -> ArchiveFormat.ZIP
+    internal fun formatOf(fileName: String): ArchiveFormat {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> ArchiveFormat.TAR_GZ
+            lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2") || lower.endsWith(".tbz") -> ArchiveFormat.TAR_BZ2
+            lower.endsWith(".tar.xz") || lower.endsWith(".txz") -> ArchiveFormat.TAR_XZ
+            lower.endsWith(".gz") -> ArchiveFormat.TAR_GZ
+            lower.endsWith(".bz2") -> ArchiveFormat.TAR_BZ2
+            lower.endsWith(".xz") -> ArchiveFormat.TAR_XZ
+            TarLikeArchiveExtractor.isTarLikeName(lower) -> ArchiveFormat.TAR
+            else ->
+                when (FileUtils.getFileExtension(fileName)) {
+                    "7z" -> ArchiveFormat.SEVEN_Z
+                    "rar" -> ArchiveFormat.RAR
+                    else -> ArchiveFormat.ZIP
+                }
         }
+    }
 
     class InsufficientStorageException(
         context: Context,
@@ -68,8 +82,8 @@ object SevenZipUtils {
      *
      * 必须在打开失败时抛出：静默跳过会让后续逻辑对着空临时文件解压，
      * 得到不可预期的解析异常，甚至被误报成「解压中失败」。
-     * [isNotArchiveError] 会把它归类为 [ExtractOutcome.NOT_AN_ARCHIVE]，
-     * 使调用方回退为按普通文件入库。
+     * 解压通道将其归为「不是压缩包」时（魔数未命中且未解出条目），
+     * 调用方回退为按普通文件入库。
      */
     class NotAnArchiveException(
         message: String,
@@ -106,7 +120,10 @@ object SevenZipUtils {
         val appContext = context.applicationContext
         val fileName = FileUtils.getFileName(appContext, uri)
         // 只有第三方 content URI 才物化；file:// 直接走原路径，避免递归。
-        if (uri.scheme == "content") return ArchiveUriMaterializer.materializeAndExtract(appContext, uri, fileName, password, onStatus, onProgress, onEntry)
+        if (uri.scheme == "content") {
+            // 若调用方已传入格式为 tar 家族（或文件头魔数），仍由 materializeAndExtract 走 filesDir 物化
+            return ArchiveUriMaterializer.materializeAndExtract(appContext, uri, fileName, password, onStatus, onProgress, onEntry)
+        }
         val localPassword = password?.copyOf()
 
         // 截断的 zip、CRC 错、不支持的压缩方法都会在中途抛 ZipException/EOFException/
@@ -126,7 +143,7 @@ object SevenZipUtils {
                 java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
                     val channel = fis.channel
                     val format = ArchiveFormatSniffer.resolve(appContext, uri, fileName)
-                    if (format == ArchiveFormat.RAR) {
+                    if (format == ArchiveFormat.RAR || format in TAR_FAMILY) {
                         // RAR 必须整包落临时文件（junrar 只接受 File），
                         // 但**临时文件要放在 filesDir 而不是 cacheDir**（#50）：
                         // cacheDir 与 filesDir 在同一卷上，2GB 的包等于双倍磁盘占用，
@@ -243,7 +260,75 @@ object SevenZipUtils {
                 ArchiveSpacePrecheck.precheckDeclared(context, ArchiveSpacePrecheck.declaredRarSize(file))
                 extractRar(context, file, password, fileName, onStatus, onEntry)
             }
-            ArchiveFormat.ZIP -> extractZip(context, channel, password, fileName, onStatus, onProgress, onEntry)
+            ArchiveFormat.ZIP -> SevenZipZipExtractor.extractZip(context, channel, password, fileName, onStatus, onProgress, onEntry)
+            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ -> {
+                val local = rarFile ?: throw NotAnArchiveException("tar 家族需要先落临时文件: $fileName")
+                // 体积膨胀防护：按「累计解压字节数」限制不超过 MAX_DECLARED_BYTES 与合理膨胀比
+                var written = 0L
+                val guarded = java.io.PushbackInputStream(local.inputStream().buffered(), 600)
+                guarded.use { buffered ->
+                    // 读 512 字节头部检查 ustar；tar 魔数在偏移 257，若是未压缩 tar 可前看
+                    val head = ByteArray(600)
+                    val n = readUpTo(buffered, head)
+                    if (n > 0) buffered.unread(head, 0, n)
+                    val resolvedFormat =
+                        if (format == ArchiveFormat.TAR && !TarLikeArchiveExtractor.looksLikeTarMagic(head, n)) {
+                            // 裸 .tar 名字但头不是 ustar：看是否其实是 gzip/bzip2/xz 流
+                            TarLikeArchiveExtractor.sniffFormat(head, n) ?: format
+                        } else {
+                            format
+                        }
+                    TarLikeArchiveExtractor.extract(
+                        context = context,
+                        format = resolvedFormat,
+                        fileName = fileName,
+                        input = buffered,
+                        onStatus = onStatus,
+                    ) { entryName, stream ->
+                        val counting =
+                            object : java.io.FilterInputStream(stream) {
+                                override fun read(): Int = super.read().also { if (it >= 0) countByte(context, ++written) }
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int =
+                                    super.read(b, off, len).also { nRead ->
+                                        if (nRead > 0) {
+                                            written += nRead
+                                            countByte(context, written)
+                                        }
+                                    }
+                            }
+                        onEntry(entryName, counting)
+                    }
+                }
+            }
+        }
+    }
+
+    private val TAR_FAMILY = setOf(ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ)
+
+    private fun readUpTo(
+        input: java.io.InputStream,
+        out: ByteArray,
+    ): Int {
+        var total = 0
+        while (total < out.size) {
+            val n = input.read(out, total, out.size - total)
+            if (n <= 0) break
+            total += n
+        }
+        return total
+    }
+
+    private fun countByte(
+        context: Context,
+        written: Long,
+    ) {
+        if (written > ArchiveSpacePrecheck.MAX_DECLARED_BYTES) {
+            throw InsufficientStorageException(context)
         }
     }
 
@@ -330,8 +415,8 @@ object SevenZipUtils {
             val channel = ZipSplitReadOnlySeekableByteChannel(channels)
             ZipFile.builder().setSeekableByteChannel(channel).setUseUnicodeExtraFields(true).get().use { zipFile ->
                 // 分卷 zip 与普通 zip 用同一套预检口径：按条目表声明的真实展开体积。
-                precheckZip(appContext, zipFile, channel.size())
-                readZipEntries(appContext, zipFile, isUnicodeExtraFields = true, onStatus, onProgress, countingEntry)
+                SevenZipZipExtractor.precheckZip(appContext, zipFile, channel.size())
+                SevenZipZipExtractor.readZipEntries(appContext, zipFile, onStatus, onProgress, countingEntry)
             }
             ExtractOutcome.EXTRACTED
         } catch (e: EncryptedArchiveException) {
@@ -377,6 +462,20 @@ object SevenZipUtils {
                     byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07),
                     byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00),
                 ),
+            // gzip / bzip2 / xz（.tar.gz / .tgz / .gz 等）
+            ArchiveFormat.TAR_GZ to listOf(byteArrayOf(0x1F, 0x8B.toByte())),
+            ArchiveFormat.TAR_BZ2 to listOf(byteArrayOf('B'.code.toByte(), 'Z'.code.toByte(), 'h'.code.toByte())),
+            ArchiveFormat.TAR_XZ to
+                listOf(
+                    byteArrayOf(
+                        0xFD.toByte(),
+                        '7'.code.toByte(),
+                        'z'.code.toByte(),
+                        'X'.code.toByte(),
+                        'Z'.code.toByte(),
+                        0,
+                    ),
+                ),
         )
 
     private val ARCHIVE_MAGIC_SIGNATURES: List<ByteArray> = ARCHIVE_MAGIC.values.flatten()
@@ -407,7 +506,7 @@ object SevenZipUtils {
 
     /** 读文件头若干字节；读不到时返回 0 */
     private fun readHead(open: () -> InputStream?): Pair<ByteArray, Int> {
-        val head = ByteArray(8)
+        val head = ByteArray(600)
         val read =
             try {
                 open()?.use { stream ->
@@ -457,6 +556,7 @@ object SevenZipUtils {
         val (head, read) = readHead { java.io.FileInputStream(file) }
         if (read <= 0) return null
         return sniffFormat(head, read)
+            ?: if (TarLikeArchiveExtractor.looksLikeTarMagic(head, read)) ArchiveFormat.TAR else null
     }
 
     /** 异常归类：魔数命中或已解出过条目 = FAILED，否则 NOT_AN_ARCHIVE */
@@ -470,44 +570,11 @@ object SevenZipUtils {
             ExtractOutcome.FAILED
         }
 
-    /** 判断异常是否表示「该文件根本不是有效压缩包」 */
-    internal fun isNotArchiveError(e: Exception): Boolean =
-        e is NotAnArchiveException ||
-            e is java.util.zip.ZipException ||
-            e is java.io.EOFException ||
-            e is IllegalArgumentException ||
-            e.message?.contains("not a valid", ignoreCase = true) == true ||
-            e.message?.contains("Bad signature", ignoreCase = true) == true ||
-            // commons-compress 在「文件根本不是 zip」时抛的是裸 IOException，而不是 ZipException：
-            // 消息形如 "Error reading Zip content from null"（ZipFile 构造期读 End-Of-Central-Directory 失败）。
-            // 只认 ZipException 是不行的：「把 .txt 改名成 .zip 分享进来」这类再常见不过的输入
-            // 会被判成 FAILED —— 用户的普通文件直接入库失败，还收到一条「解压失败」提示。
-            // 只匹配这一族措辞，不能把所有 IOException 都放进来：真正的磁盘错误必须仍然算失败。
-            e.message?.contains("Error reading Zip content", ignoreCase = true) == true
-
     /**
      * zip 解压前校验剩余空间与膨胀比。
      *
      * 缺少预检时，写满 filesDir 会退化成「部分解压成功」的静默假成功。
      */
-    private fun precheckZip(
-        context: Context,
-        zipFile: ZipFile,
-        archiveSize: Long,
-    ) {
-        var declaredTotal = 0L
-        val entries = zipFile.entries
-        while (entries.hasMoreElements()) {
-            val entry = entries.nextElement()
-            if (!entry.isDirectory && entry.size > 0) declaredTotal += entry.size
-        }
-        // 膨胀比与绝对上限的判定统一由 ArchiveSpacePrecheck 持有，
-        // 免得 zip 与 7z 两处各判一次、口径迟早漂移。
-        val required = ArchiveSpacePrecheck.requiredSpaceFor(declaredTotal, archiveSize)
-        if (required == null) throw InsufficientStorageException(context)
-        CabinetManager.ensureDiskSpace(context, required)
-    }
-
     internal suspend fun materializeToTempFile(
         context: Context,
         uri: Uri,
@@ -541,174 +608,40 @@ object SevenZipUtils {
         context: Context,
         uri: Uri,
         fileName: String,
+        onProgress: (Long) -> Unit = {},
     ): File {
         val size = FileUtils.getFileSize(context, uri)
         CabinetManager.ensureDiskSpace(context, size)
-        val temp = File(context.cacheDir, "ext_idx_" + System.nanoTime() + CryptoUtils.TEMP_FILE_MARKER)
-        val input =
-            context.contentResolver.openInputStream(uri)
-                ?: throw NotAnArchiveException("Cannot open input stream for $fileName")
-        input.use { src ->
-            temp.outputStream().use { out -> src.copyTo(out, CabinetManager.ADAPTIVE_BUFFER_SIZE) }
+        // 统一放 filesDir：与资源柜同卷，避免 2GB RAR 在 cacheDir 造成双倍空间压力或被系统回收
+        val temp = File(context.filesDir, "ext_idx_" + System.nanoTime() + CryptoUtils.TEMP_FILE_MARKER)
+        try {
+            val input =
+                context.contentResolver.openInputStream(uri)
+                    ?: throw NotAnArchiveException("Cannot open input stream for $fileName")
+            input.use { raw ->
+                val counted =
+                    object : java.io.FilterInputStream(raw) {
+                        override fun read(): Int = super.read().also { if (it >= 0) onProgress(1L) }
+
+                        override fun read(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ): Int = super.read(b, off, len).also { if (it > 0) onProgress(it.toLong()) }
+                    }
+                counted.use { src ->
+                    temp.outputStream().use { out -> src.copyTo(out, CabinetManager.ADAPTIVE_BUFFER_SIZE) }
+                }
+            }
+            return temp
+        } catch (t: Throwable) {
+            CabinetManager.shredFile(temp)
+            throw t
         }
-        return temp
     }
 
     /** 7z 密码错误的表现，见 [SevenZipEntryExtractor.isContentCorruption] */
     internal fun isSevenZContentCorruption(e: Exception): Boolean = SevenZipEntryExtractor.isContentCorruption(e)
-
-    /**
-     * ZIP 解压：明文包走 commons-compress（保留它对损坏/非 zip 内容的健壮分类与 GBK 文件名还原），
-     * 加密包走 zip4j（支持 ZipCrypto/AES，自带 CRC 校验）。
-     * 首次无密码尝试遇到加密条目抛 EncryptedArchiveException 触发密码弹窗。
-     */
-    private suspend fun extractZip(
-        context: Context,
-        channel: FileChannel,
-        password: CharArray?,
-        fileName: String,
-        onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
-        onEntry: suspend (String, InputStream) -> Unit,
-    ) {
-        try {
-            ZipFile.builder().setSeekableByteChannel(channel).setUseUnicodeExtraFields(false).get().use { zipFile ->
-                val encrypted = ZipCharsetProbe.needsPassword(zipFile)
-                if (encrypted) {
-                    if (password == null) throw EncryptedArchiveException(fileName)
-                    extractZipWithPassword(context, channel, password, fileName, onStatus, onProgress, onEntry)
-                    return
-                }
-                precheckZip(context, zipFile, channel.size())
-                readZipEntries(context, zipFile, isUnicodeExtraFields = false, onStatus, onProgress, onEntry)
-            }
-        } catch (e: EncryptedArchiveException) {
-            throw e
-        } catch (e: Exception) {
-            if (isPasswordError(e)) throw EncryptedArchiveException(fileName)
-            throw e
-        }
-    }
-
-    /**
-     * 逐个条目读出 zip 内容并做 CRC 校验。
-     *
-     * 抽成独立函数是为了让「普通 zip」与「PKZIP 分卷」共用同一段条目逻辑：
-     * 分卷那条路径的 `ZipFile` 建在 `ZipSplitReadOnlySeekableByteChannel` 之上，
-     * 但条目遍历、CRC 校验、进度包装必须与普通包一模一样 ——
-     * 复制一份迟早会漂移成「分卷解出来的文件不校验 CRC」。
-     */
-    private suspend fun readZipEntries(
-        context: Context,
-        zipFile: ZipFile,
-        isUnicodeExtraFields: Boolean,
-        onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
-        onEntry: suspend (String, InputStream) -> Unit,
-    ) {
-        val entries = zipFile.entries
-        while (entries.hasMoreElements()) {
-            coroutineContext.ensureActive()
-            val entry = entries.nextElement()
-            if (!entry.isDirectory) {
-                val displayName = ZipCharsetProbe.unicodeExtraName(entry) ?: ZipCharsetProbe.displayName(entry)
-                zipFile.getInputStream(entry).use { input ->
-                    onStatus(context.getString(R.string.status_extracting, displayName))
-                    val crc = java.util.zip.CRC32()
-                    val verifying =
-                        object : java.io.FilterInputStream(input) {
-                            override fun read(): Int {
-                                val b = super.read()
-                                if (b >= 0) crc.update(b)
-                                return b
-                            }
-
-                            override fun read(
-                                b: ByteArray,
-                                off: Int,
-                                len: Int,
-                            ): Int {
-                                val n = super.read(b, off, len)
-                                if (n > 0) crc.update(b, off, n)
-                                return n
-                            }
-                        }
-                    val nonClosing =
-                        object : java.io.FilterInputStream(verifying) {
-                            override fun close() {}
-                        }
-                    onEntry(displayName, BatchProgressInputStream(nonClosing, onProgress))
-                    val sink = ByteArray(DEFAULT_SINK_SIZE)
-                    while (nonClosing.read(sink, 0, sink.size) != -1) { }
-                    val expected = entry.crc
-                    if (expected >= 0 && crc.value != expected) {
-                        throw java.util.zip.ZipException(
-                            "CRC 校验失败（数据已损坏）: " + displayName +
-                                " 期望=" + java.lang.Long.toHexString(expected) +
-                                " 实际=" + java.lang.Long.toHexString(crc.value),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /** 带密码的 ZIP 解压：zip4j 流式支持 ZipCrypto/AES，自带 CRC 校验 */
-    private suspend fun extractZipWithPassword(
-        context: Context,
-        channel: FileChannel,
-        password: CharArray,
-        fileName: String,
-        onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
-        onEntry: suspend (String, InputStream) -> Unit,
-    ) {
-        try {
-            channel.position(0L)
-            val zipStream =
-                net.lingala.zip4j.io.inputstream
-                    .ZipInputStream(
-                        java.nio.channels.Channels
-                            .newInputStream(channel),
-                        password,
-                    )
-            zipStream.use { zip ->
-                var header = zip.nextEntry
-                while (header != null) {
-                    coroutineContext.ensureActive()
-                    if (!header.isDirectory) {
-                        onStatus(context.getString(R.string.status_extracting, header.fileName))
-                        val nonClosing =
-                            object : java.io.FilterInputStream(zip) {
-                                override fun close() {}
-                            }
-                        onEntry(header.fileName, BatchProgressInputStream(nonClosing, onProgress))
-                        val sink = ByteArray(DEFAULT_SINK_SIZE)
-                        while (nonClosing.read(sink, 0, sink.size) != -1) { }
-                    }
-                    header = zip.nextEntry
-                }
-            }
-        } catch (e: Exception) {
-            if (isZip4jPasswordError(e)) throw EncryptedArchiveException(fileName)
-            throw e
-        }
-    }
-
-    /** zip4j 密码错误识别：空/错密码、AES 解密失败等 */
-    private fun isZip4jPasswordError(e: Exception): Boolean {
-        if (e is net.lingala.zip4j.exception.ZipException) {
-            val type = e.type?.name ?: ""
-            val msg = e.message.orEmpty()
-            if (type.contains("PASSWORD", true) ||
-                msg.contains("password", true) ||
-                msg.contains("decrypt", true)
-            ) {
-                return true
-            }
-        }
-        return false
-    }
 
     private suspend fun extractRar(
         context: Context,

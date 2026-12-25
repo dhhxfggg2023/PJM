@@ -48,39 +48,45 @@ internal object SevenZipEntryExtractor {
         return try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                 java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
-                    val sevenZ = ArchiveSpacePrecheck.openSevenZ(fis.channel, password)
-                    try {
-                        // 必须按 nextEntry 顺序枚举：getEntries() 返回的条目副本上 contentMethods 可能为 null，
-                        // 只有 getNextEntry 才会把本条目/所在 folder 的内容方法补全（加密标记就在里面）。
-                        var entry = sevenZ.nextEntry
-                        while (entry != null) {
-                            if (!entry.isDirectory && entry.size > 0) {
-                                if (!isEntryEncrypted(entry)) return true
-                                // 只读开头有限字节：头部加密的错密码在 open 阶段已失败；
-                                // 内容加密的错密码多数在 LZMA2 头/校验和处暴露。
-                                // 极少数蒙混过关的由正式解压的 size 校验 + 回滚兜底，
-                                // 不再为每个候选完整解码整个首条目（大条目上代价极高）。
-                                sevenZ.getInputStream(entry).use { stream ->
-                                    val buffer = ByteArray(PASSWORD_PROBE_BYTES)
-                                    var remaining = PASSWORD_PROBE_BYTES
-                                    while (remaining > 0) {
-                                        val n = stream.read(buffer, 0, remaining)
-                                        if (n < 0) break
-                                        remaining -= n
-                                    }
-                                }
-                                return true
-                            }
-                            entry = sevenZ.nextEntry
-                        }
-                        true
-                    } finally {
-                        runCatching { sevenZ.close() }
-                    }
+                    passwordLikelyCorrectWithChannel(fis.channel, password)
                 }
             } ?: false
         } catch (e: Exception) {
             // 打开阶段失败（头部加密的错密码/损坏）或读取开头即损坏：这个候选不对
+            PjmLogger.d(TAG, "候选密码探针未通过: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun passwordLikelyCorrectWithChannel(
+        channel: java.nio.channels.SeekableByteChannel,
+        password: CharArray,
+    ): Boolean {
+        return try {
+            val sevenZ = ArchiveSpacePrecheck.openSevenZ(channel, password)
+            try {
+                var entry = sevenZ.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory && entry.size > 0) {
+                        if (!isEntryEncrypted(entry)) return true
+                        sevenZ.getInputStream(entry).use { stream ->
+                            val buffer = ByteArray(PASSWORD_PROBE_BYTES)
+                            var remaining = PASSWORD_PROBE_BYTES
+                            while (remaining > 0) {
+                                val n = stream.read(buffer, 0, remaining)
+                                if (n < 0) break
+                                remaining -= n
+                            }
+                        }
+                        return true
+                    }
+                    entry = sevenZ.nextEntry
+                }
+                true
+            } finally {
+                runCatching { sevenZ.close() }
+            }
+        } catch (e: Exception) {
             PjmLogger.d(TAG, "候选密码探针未通过: ${e.javaClass.simpleName}")
             false
         }
@@ -95,15 +101,35 @@ internal object SevenZipEntryExtractor {
         uri: android.net.Uri,
         archiveName: String,
         candidates: List<String>,
+        openChannel: () -> java.nio.channels.SeekableByteChannel,
     ): List<String> {
-        // 格式按魔数优先判定：加密 7z 的头部同样以 7z 魔数开头，不受文件名/临时名影响。
         val format = ArchiveFormatSniffer.resolve(context, uri, archiveName)
+        return prefilterCandidatesByChannel(channelProvider = openChannel, archiveName = archiveName, format = format, candidates = candidates)
+    }
+
+    /** 基于已落盘 File 的 7z 快速探针：直接复用私有文件句柄，不再重读 URI */
+    fun prefilterCandidatesForFile(
+        file: java.io.File,
+        archiveName: String,
+        candidates: List<String>,
+    ): List<String> {
+        val format = ArchiveFormatSniffer.sniffOrNull(file) ?: SevenZipUtils.formatOf(archiveName)
+        if (format != SevenZipUtils.ArchiveFormat.SEVEN_Z || candidates.size <= 1) return candidates
+        return prefilterCandidatesByChannel(channelProvider = { java.io.FileInputStream(file).channel }, archiveName = archiveName, format = format, candidates = candidates)
+    }
+
+    private fun prefilterCandidatesByChannel(
+        channelProvider: () -> java.nio.channels.SeekableByteChannel,
+        archiveName: String,
+        format: SevenZipUtils.ArchiveFormat,
+        candidates: List<String>,
+    ): List<String> {
         val filtered =
             if (format == SevenZipUtils.ArchiveFormat.SEVEN_Z && candidates.size > 1) {
                 candidates.filter { candidate ->
                     val chars = candidate.toCharArray()
                     try {
-                        passwordLikelyCorrect(context, uri, chars)
+                        channelProvider().use { ch -> passwordLikelyCorrectWithChannel(ch, chars) }
                     } finally {
                         java.util.Arrays.fill(chars, '0')
                     }

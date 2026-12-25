@@ -42,6 +42,14 @@ import java.io.File
 class IngestionEngineMultiPasswordTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
+    @org.junit.After
+    fun cleanUp() {
+        File(CabinetPaths.cabinetRoot(context), CabinetManager.CAT_OTHERS)
+            .listFiles()
+            ?.filter { it.name.startsWith("garbage-") }
+            ?.forEach { it.delete() }
+    }
+
     /** 在资源柜里落一个真实文件，返回对应实体（模拟 digestFileToEntity 的写盘产物） */
     private fun writeEntityFile(name: String): FileEntity {
         val dir = File(CabinetPaths.cabinetRoot(context), CabinetManager.CAT_OTHERS).apply { mkdirs() }

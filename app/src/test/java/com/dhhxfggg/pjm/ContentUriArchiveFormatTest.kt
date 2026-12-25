@@ -103,17 +103,30 @@ class ContentUriArchiveFormatTest {
         }
 
     @Test
-    fun ingestCompletionBannerNeverClaimsAllCompleteWhenSomethingFailed() {
-        fun read(path: String) = File("src/main/java/com/dhhxfggg/pjm/$path").readText(Charsets.UTF_8)
-        val engine = read("domain/util/IngestionEngine.kt")
-        val status = read("domain/util/IngestionStatus.kt")
-        assertTrue("收尾横幅必须交给带失败判定的状态汇总", engine.contains("IngestionStatus.reportFinal("))
-        assertTrue("有失败时必须改用失败汇总文案", status.contains("R.string.status_import_failed"))
-        assertTrue("横幅在有失败时必须标红（isError）", status.contains("isError = failed > 0"))
-        assertFalse("收尾横幅不得无条件写任务全部完成", engine.contains("onStatus(context.getString(R.string.status_all_tasks_complete))"))
-        val zh = File("src/main/res/values/strings.xml").readText(Charsets.UTF_8)
-        val en = File("src/main/res/values-en/strings.xml").readText(Charsets.UTF_8)
-        assertTrue("中文失败汇总文案必须存在", zh.contains("name=\"status_import_failed\""))
-        assertTrue("英文失败汇总文案必须存在", en.contains("name=\"status_import_failed\""))
-    }
+    fun ingestCompletionBannerMarksErrorAndProgressOneWhenArchiveFails() =
+        runBlocking {
+            val ctx = ApplicationProvider.getApplicationContext<Application>()
+            com.dhhxfggg.pjm.domain.util.CabinetTasks
+                .resetForTest()
+            val db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java).build()
+            try {
+                val good = build7z("banner_good.7z", "a.txt", "hello".toByteArray()).readBytes()
+                // 截断 7z：魔数在头部，解压必 FAILED
+                val broken = good.copyOf(good.size / 2)
+                val badUri = contentUriFor(broken, "bad_banner.7z")
+                val summary = IngestionEngine.store(context = ctx, uris = listOf(badUri), fileDao = db.fileDao())
+                assertEquals(1, summary.failed)
+                val task =
+                    com.dhhxfggg.pjm.domain.util.CabinetManager.activeTasks.value
+                        .firstOrNull { it.taskId == com.dhhxfggg.pjm.domain.util.CabinetTasks.TASK_STORE }
+                assertTrue("收尾必须更新顶部任务卡（TakeoverScanEngine 等默认空回调路径同样生效）", task != null)
+                assertTrue("失败横幅必须 isError=true 才能触发自动清理", task!!.isError)
+                assertEquals(1f, task.progress, 0.001f)
+                assertFalse("失败横幅绝不能写『任务全部完成』", task.message.contains(ctx.getString(R.string.status_all_tasks_complete)))
+            } finally {
+                db.close()
+                com.dhhxfggg.pjm.domain.util.CabinetTasks
+                    .resetForTest()
+            }
+        }
 }

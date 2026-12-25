@@ -78,6 +78,7 @@ class SevenZipPasswordProbeTest {
                 uri = uri,
                 archiveName = "secret.7z",
                 candidates = listOf("wrong-a", "PjmProbeSecret", "wrong-b"),
+                openChannel = { java.io.FileInputStream(archive).channel },
             )
         assertEquals("只会留下正确的那一个候选", listOf("PjmProbeSecret"), filtered)
 
@@ -87,6 +88,7 @@ class SevenZipPasswordProbeTest {
                 uri = uri,
                 archiveName = "secret.7z",
                 candidates = listOf("wrong-a", "wrong-b"),
+                openChannel = { java.io.FileInputStream(archive).channel },
             )
             fail("全部候选都不对时必须抛 EncryptedArchiveException 让界面重新要密码")
         } catch (e: SevenZipUtils.EncryptedArchiveException) {
@@ -100,12 +102,24 @@ class SevenZipPasswordProbeTest {
         assertEquals(
             "非 7z 格式不做探针过滤（zip 等有自己的校验路径）",
             candidates,
-            SevenZipEntryExtractor.prefilterCandidates(context, Uri.parse("file:///nope/x.zip"), "x.zip", candidates),
+            SevenZipEntryExtractor.prefilterCandidates(
+                context,
+                Uri.parse("file:///nope/x.zip"),
+                "x.zip",
+                candidates,
+                openChannel = { throw AssertionError("非 7z 不应打开探针通道") },
+            ),
         )
         assertEquals(
             "只有一个候选时无需过滤，直接走原来的尝试路径",
             listOf("only"),
-            SevenZipEntryExtractor.prefilterCandidates(context, Uri.parse("file:///nope/secret.7z"), "secret.7z", listOf("only")),
+            SevenZipEntryExtractor.prefilterCandidates(
+                context,
+                Uri.parse("file:///nope/secret.7z"),
+                "secret.7z",
+                listOf("only"),
+                openChannel = { throw AssertionError("单候选不应打开探针通道") },
+            ),
         )
     }
 

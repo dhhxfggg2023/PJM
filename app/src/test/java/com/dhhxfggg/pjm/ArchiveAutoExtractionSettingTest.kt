@@ -71,6 +71,7 @@ class ArchiveAutoExtractionSettingTest {
 
     @After
     fun tearDown() {
+        setAutoExtraction(true)
         db.close()
         CabinetTasks.resetForTest()
         tempRoot.deleteRecursively()

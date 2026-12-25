@@ -12,6 +12,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.SettingKeys
 import com.dhhxfggg.pjm.domain.util.SettingsManager
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,6 +58,11 @@ class ArchiveFailureNoFallbackTest {
 
     @After
     fun tearDown() {
+        runCatching {
+            kotlinx.coroutines.runBlocking {
+                SettingsManager(context).updateBooleanSetting(SettingKeys.ARCHIVE_AUTO_EXTRACTION, true)
+            }
+        }
         db.close()
         CabinetTasks.resetForTest()
         tempRoot.deleteRecursively()
@@ -79,6 +85,14 @@ class ArchiveFailureNoFallbackTest {
             assertEquals("损坏压缩包必须计一次失败", 1, summary.failed)
             assertEquals("失败时不得入库任何文件", 0, summary.imported)
             assertTrue("不得把原压缩包塞进「其他」", db.fileDao().getFilesByCategoryOnce(CabinetManager.CAT_OTHERS).isEmpty())
+            assertTrue(
+                "整库都不得有任何入库行",
+                db
+                    .fileDao()
+                    .getAllFiles()
+                    .first()
+                    .isEmpty(),
+            )
             assertTrue("失败时不得列入可删除原件", summary.deletableUris.isEmpty())
         }
 }

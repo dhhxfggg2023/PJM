@@ -125,6 +125,10 @@ object ArchiveBrowser {
                 SevenZipUtils.ArchiveFormat.ZIP -> listZip(file, password)
                 SevenZipUtils.ArchiveFormat.SEVEN_Z -> list7z(file, password)
                 SevenZipUtils.ArchiveFormat.RAR -> listRar(file, password)
+                SevenZipUtils.ArchiveFormat.TAR, SevenZipUtils.ArchiveFormat.TAR_GZ,
+                SevenZipUtils.ArchiveFormat.TAR_BZ2, SevenZipUtils.ArchiveFormat.TAR_XZ,
+                ->
+                    Listing.Ok(TarLikeArchiveExtractor.listEntries(file, format), encrypted = false)
             }
         } catch (e: Exception) {
             if (e is java.util.zip.ZipException || e.message?.contains("encrypt", ignoreCase = true) == true) {
@@ -379,6 +383,11 @@ object ArchiveBrowser {
                     SevenZipUtils.ArchiveFormat.SEVEN_Z -> extract7zEntry(archive, entryPath, target, password)
                     SevenZipUtils.ArchiveFormat.RAR -> extractRarEntry(archive, entryPath, target, password)
                     null -> false
+                    SevenZipUtils.ArchiveFormat.TAR,
+                    SevenZipUtils.ArchiveFormat.TAR_GZ,
+                    SevenZipUtils.ArchiveFormat.TAR_BZ2,
+                    SevenZipUtils.ArchiveFormat.TAR_XZ,
+                    -> extractTarLikeEntry(archive, format, entryPath, target)
                 }
             if (!ok) {
                 target.delete()
@@ -449,6 +458,13 @@ object ArchiveBrowser {
         target: File,
         password: String?,
     ): Boolean = ArchiveRarExtractor.extract(archive, entryPath, target, password, MAX_ENTRY_BYTES, ::findEntryPath)
+
+    private fun extractTarLikeEntry(
+        archive: File,
+        format: SevenZipUtils.ArchiveFormat,
+        entryPath: String,
+        target: File,
+    ): Boolean = TarLikeArchiveExtractor.extractToFile(archive, format, entryPath, target, MAX_ENTRY_BYTES)
 
     /** 把 [input] 复制到 [target]，超过上限立即中止。正常读完返回 true */
     private fun copyBounded(

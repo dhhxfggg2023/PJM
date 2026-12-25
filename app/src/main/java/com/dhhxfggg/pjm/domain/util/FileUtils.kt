@@ -638,7 +638,7 @@ object FileUtils {
     fun isApkFile(fileName: String): Boolean = getFileExtension(fileName) == "apk"
 
     /** 压缩包扩展名集合：常量而非每次新建（#69）——入库循环里逐文件调用 */
-    private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
+    private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "tbz2", "tbz", "txz")
 
     fun isArchiveFile(fileName: String): Boolean = getFileExtension(fileName) in ARCHIVE_EXT
 

@@ -6,9 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.CategoryListCache
+import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
+import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,6 +120,79 @@ class MediaDetailViewModel
                         null
                     }
                 _categoryFiles.value = siblings
+            }
+        }
+
+        /**
+         * 把库内压缩包整包解压到资源柜（跑在应用级后台作用域：离开本页不会打断解压导致半途状态）。
+         *
+         * @param onNeedPassword 仅在「缺密码或密码错误」时于主线程回调（参数为是否密码错误），UI 据此就地弹/保留密码框。
+         */
+        fun extractArchiveToCabinet(
+            entity: FileEntity,
+            password: String?,
+            onNeedPassword: (wrongPassword: Boolean) -> Unit,
+        ) {
+            val app = getApplication<Application>()
+            launchExtract(app, entity.name) {
+                val outcome = ArchiveCabinetExtractor.extractToCabinet(app, entity, fileDao, password)
+                if (outcome == ArchiveCabinetExtractor.Outcome.NeedPassword) {
+                    withContext(Dispatchers.Main) { onNeedPassword(false) }
+                } else if (outcome == ArchiveCabinetExtractor.Outcome.WrongPassword) {
+                    withContext(Dispatchers.Main) { onNeedPassword(true) }
+                }
+            }
+        }
+
+        /** 把库内压缩包里的**单个条目**解压到资源柜（不可预览分支入口） */
+        fun extractArchiveEntryToCabinet(
+            entity: FileEntity,
+            entryPath: String,
+            password: String?,
+            onNeedPassword: (wrongPassword: Boolean) -> Unit,
+        ) {
+            val app = getApplication<Application>()
+            launchExtract(app, entity.name) {
+                val outcome =
+                    ArchiveCabinetExtractor.extractSingleEntryToCabinet(
+                        context = app,
+                        entity = entity,
+                        entryPath = entryPath,
+                        fileDao = fileDao,
+                        explicitPassword = password,
+                        savedPasswords =
+                            com.dhhxfggg.pjm.domain.util.ArchivePasswordStore
+                                .candidates(app),
+                    )
+                if (outcome == ArchiveCabinetExtractor.Outcome.NeedPassword) {
+                    withContext(Dispatchers.Main) { onNeedPassword(false) }
+                } else if (outcome == ArchiveCabinetExtractor.Outcome.WrongPassword) {
+                    withContext(Dispatchers.Main) { onNeedPassword(true) }
+                }
+            }
+        }
+
+        private fun launchExtract(
+            app: Application,
+            archiveName: String,
+            block: suspend () -> Unit,
+        ) {
+            AppBackgroundScope.scope.launch {
+                if (!CabinetManager.tryBeginOperation(CabinetManager.TASK_EXTRACT)) {
+                    withContext(Dispatchers.Main) {
+                        AppNoticeBus.warning(app.getString(com.dhhxfggg.pjm.R.string.toast_operation_in_progress))
+                    }
+                    return@launch
+                }
+                try {
+                    block()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    PjmLogger.e("MediaDetailVM", "解压失败: $archiveName", e as? Exception)
+                } finally {
+                    CabinetManager.endOperation(CabinetManager.TASK_EXTRACT)
+                }
             }
         }
     }

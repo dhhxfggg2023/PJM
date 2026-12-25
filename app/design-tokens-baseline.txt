@@ -3,5 +3,5 @@
 # 由 :app:checkDesignTokens -PdesignTokensUpdateBaseline=true 生成。
 # 迁移掉一部分裸间距之后再跑一次，把这两个数字降下来并一起提交。
 # 数字变大等于「这一批新增了裸间距」—— 请改代码，不要改这个文件。
-rawDp=404
-tokenRefs=1138
+rawDp=403
+tokenRefs=1140

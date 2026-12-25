@@ -58,6 +58,8 @@ internal fun ArchiveEntryPreview(
     tempDir: File,
     onNeedPassword: () -> Unit,
     onBack: () -> Unit,
+    /** 库内场景下的「把此条目解压到资源柜」入口；null 表示不显示 */
+    onExtractEntryToCabinet: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var extracted by remember(target.path) { mutableStateOf<File?>(null) }
@@ -122,6 +124,13 @@ internal fun ArchiveEntryPreview(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (onExtractEntryToCabinet != null) {
+                        Spacer(Modifier.height(PjmSpacing.Section))
+                        com.dhhxfggg.pjm.ui.component.PrimaryActionButton(
+                            text = stringResource(R.string.action_extract_to_cabinet),
+                            onClick = onExtractEntryToCabinet,
+                        )
+                    }
                 }
             failed ->
                 PjmEmptyState(

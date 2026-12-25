@@ -35,34 +35,50 @@ class ReaderPagingTest {
 
     @Test
     fun pageCacheRoundTripsSplitMapping() {
-        val file = File.createTempFile("pjm-pagecache-", ".pag")
-        file.deleteOnExit()
-        val starts = listOf(0, 5, 9)
-        val sources = intArrayOf(0, 0, 1, 2, 2, 3)
-        val ranges =
-            listOf(
-                0 to 120,
-                120 to 240,
-                0 to 80,
-                0 to 100,
-                100 to 200,
-                0 to 60,
-            )
-        writePageCache(file, 10, starts, sources, ranges)
+        // 必须放在独立的私有目录里：writePageCache 会清理 parentFile 下最老的 40+ 文件，
+        // 若直接放系统 %TEMP% 根目录，多文件跑单测时它会把刚创建（0 字节最旧）的临时文件自己删掉。
+        val dir =
+            java.nio.file.Files
+                .createTempDirectory("pjm-pagecache-test-")
+                .toFile()
+        try {
+            val file = File(dir, "roundtrip.pag")
+            val starts = listOf(0, 5, 9)
+            val sources = intArrayOf(0, 0, 1, 2, 2, 3)
+            val ranges =
+                listOf(
+                    0 to 120,
+                    120 to 240,
+                    0 to 80,
+                    0 to 100,
+                    100 to 200,
+                    0 to 60,
+                )
+            writePageCache(file, 10, starts, sources, ranges)
 
-        val restored = readPageCache(file, 10)
-        assertNotNull("缓存必须可读", restored)
-        assertEquals(starts, restored!!.starts)
-        assertEquals(sources.toList(), restored.sourceOfDisplay.toList())
-        assertEquals(ranges, restored.displayRanges)
+            val restored = readPageCache(file, 10)
+            assertNotNull("缓存必须可读", restored)
+            assertEquals(starts, restored!!.starts)
+            assertEquals(sources.toList(), restored.sourceOfDisplay.toList())
+            assertEquals(ranges, restored.displayRanges)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
     fun pageCacheMissesWhenSourceCountChanged() {
-        val file = File.createTempFile("pjm-pagecache-", ".pag")
-        file.deleteOnExit()
-        writePageCache(file, 10, listOf(0, 5), intArrayOf(0, 1), listOf(0 to 10, 0 to 20))
-        assertNull(readPageCache(file, 11))
+        val dir =
+            java.nio.file.Files
+                .createTempDirectory("pjm-pagecache-test-")
+                .toFile()
+        try {
+            val file = File(dir, "mismatch.pag")
+            writePageCache(file, 10, listOf(0, 5), intArrayOf(0, 1), listOf(0 to 10, 0 to 20))
+            assertNull(readPageCache(file, 11))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
