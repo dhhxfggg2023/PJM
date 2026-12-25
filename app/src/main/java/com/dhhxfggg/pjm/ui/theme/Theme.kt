@@ -29,6 +29,9 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.AppLocale
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 
+/** 应用设置层的明暗主题，不受聊天附件查看器等局部 MaterialTheme(DarkColorScheme) 覆盖影响 */
+internal val LocalAppDarkTheme = compositionLocalOf { false }
+
 /**
  * 浅色配色方案：晴空蓝主色、青绿次级强调、萌粉三级点缀。
  *
@@ -163,6 +166,7 @@ internal fun pjmTypography(textColor: Color) =
  * @param settings 用户设置，决定明暗模式与缩放比
  * @param content 主题作用域内的界面内容
  */
+
 @Composable
 fun PJMTheme(
     settings: Settings.AppSettings,
@@ -209,6 +213,7 @@ fun PJMTheme(
     CompositionLocalProvider(
         LocalDensity provides customDensity,
         LocalChatFontScale provides resolveChatFontScale(settings.aiFontScale),
+        LocalAppDarkTheme provides darkTheme,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

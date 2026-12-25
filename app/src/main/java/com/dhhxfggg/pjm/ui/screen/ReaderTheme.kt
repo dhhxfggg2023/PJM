@@ -25,6 +25,44 @@ internal val READER_THEMES =
         ReaderTheme(R.string.reader_theme_contrast, 0xFF000000, 0xFFFFFFFF, isDark = true),
     )
 
+/** 夜间与纸黄在 [READER_THEMES] 中的索引 */
+internal const val READER_THEME_NIGHT_INDEX = 0
+internal const val READER_THEME_PAPER_INDEX = 1
+
+/**
+ * 解析阅读器当前生效主题索引：用户显式选过则尊重；未选过（或恢复默认）时跟随应用明暗，
+ * 浅色默认纸黄护眼底、深色默认夜间，不再一律默认黑底。
+ */
+internal fun resolveReaderThemeIndex(
+    savedIndex: Int?,
+    appIsDark: Boolean,
+): Int = savedIndex?.takeIf { it in READER_THEMES.indices } ?: (if (appIsDark) READER_THEME_NIGHT_INDEX else READER_THEME_PAPER_INDEX)
+
+/**
+ * 阅读器顶栏/底栏永远是深色半透明（CHROME_BG），状态栏图标必须用浅色（深色图标会糊进顶栏）；
+ * 退出阅读器时恢复应用主题本身的明暗：浅色应用=深色图标，深色应用=浅色图标。
+ */
+internal fun syncReaderSystemBars(
+    context: android.content.Context,
+    inReader: Boolean,
+    appIsDark: Boolean,
+) {
+    val activity = context.findReaderActivity() ?: return
+    val controller =
+        androidx.core.view.WindowCompat
+            .getInsetsController(activity.window, activity.window.decorView)
+    val lightIcons = if (inReader) false else !appIsDark
+    controller.isAppearanceLightStatusBars = lightIcons
+    controller.isAppearanceLightNavigationBars = lightIcons
+}
+
+private tailrec fun android.content.Context.findReaderActivity(): android.app.Activity? =
+    when (this) {
+        is android.app.Activity -> this
+        is android.content.ContextWrapper -> baseContext.findReaderActivity()
+        else -> null
+    }
+
 /** 阅读方向：左右翻页 或 上下滚动，二者互斥。 */
 internal enum class PageTurnMode(
     @androidx.annotation.StringRes val labelRes: Int,

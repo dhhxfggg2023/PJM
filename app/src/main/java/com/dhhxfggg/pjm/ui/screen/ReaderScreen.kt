@@ -81,6 +81,7 @@ import com.dhhxfggg.pjm.domain.reader.BookLoadFailure
 import com.dhhxfggg.pjm.domain.reader.BookLoadResult
 import com.dhhxfggg.pjm.domain.reader.BookLoader
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.theme.LocalAppDarkTheme
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -139,12 +140,10 @@ fun ReaderScreen(
     val positionKey = remember(fileKey) { "page_" + fileKey }
     val paraKey = remember(fileKey) { "para_" + fileKey }
     val bookmarkKey = remember(fileKey) { "bm2_" + fileKey }
-
     var book by remember(file.absolutePath) { mutableStateOf<BookDocument?>(null) }
     var loadFailure by remember(file.absolutePath) { mutableStateOf<BookLoadFailure?>(null) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var viewportWidthPx by remember { mutableIntStateOf(0) }
-
     val layoutState = remember(file.absolutePath) { mutableStateOf<PaginatedLayout?>(null) }
     var layout by layoutState
     val anchorRequestState = remember(file.absolutePath) { mutableStateOf<Int?>(null) }
@@ -153,12 +152,13 @@ fun ReaderScreen(
 
     val lineCache = remember { ReaderLineCache() }
     val textMeasurer = rememberTextMeasurer()
-
     var fontSize by remember { mutableFloatStateOf(prefs.getFloat(PREF_FONT_SIZE, 18f)) }
     var lineSpacing by remember { mutableFloatStateOf(prefs.getFloat(PREF_LINE_SPACING, 1.8f)) }
     var paragraphSpacingDp by remember { mutableIntStateOf(prefs.getInt(PREF_PARAGRAPH_SPACING, 8)) }
     var marginDp by remember { mutableIntStateOf(prefs.getInt(PREF_MARGIN_DP, 18)) }
-    var themeIndex by remember { mutableIntStateOf(prefs.getInt(PREF_THEME_INDEX, 0)) }
+    var savedThemeIndex by remember { mutableIntStateOf(prefs.getInt(PREF_THEME_INDEX, -1)) }
+    val appIsDark = LocalAppDarkTheme.current
+    val themeIndex = resolveReaderThemeIndex(savedThemeIndex.takeIf { it >= 0 }, appIsDark)
     var fontFamily by remember { mutableStateOf(ReaderFontFamily.fromName(prefs.getString(PREF_FONT_FAMILY, null))) }
     var volumeKeyPaging by remember { mutableStateOf(prefs.getBoolean(PREF_VOLUME_KEY_PAGING, true)) }
     var keepScreenOn by remember { mutableStateOf(prefs.getBoolean(PREF_KEEP_SCREEN_ON, false)) }
@@ -195,7 +195,12 @@ fun ReaderScreen(
     val focusRequester = remember { FocusRequester() }
     val pagerState = rememberPagerState(0) { (layout?.pageCount ?: 1).coerceAtLeast(1) }
     val lazyListState = rememberLazyListState()
-    val theme = READER_THEMES[themeIndex.coerceIn(0, READER_THEMES.size - 1)]
+    val theme = READER_THEMES[themeIndex]
+    // 顶栏固定深色底，进入时状态栏图标切浅色；退出时恢复应用主题明暗
+    DisposableEffect(theme.isDark, appIsDark) {
+        syncReaderSystemBars(context, inReader = true, appIsDark = appIsDark)
+        onDispose { syncReaderSystemBars(context, inReader = false, appIsDark = appIsDark) }
+    }
     val topInsetDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // 底部系统导航条（手势条/三键栏）的高度。
     //
@@ -765,13 +770,8 @@ fun ReaderScreen(
                         },
                         onOpenToc = { showToc = true },
                         onToggleDayNight = {
-                            val nextTheme =
-                                if (theme.isDark) {
-                                    prefs.getInt(PREF_LAST_LIGHT_THEME, 1).coerceIn(0, READER_THEMES.lastIndex)
-                                } else {
-                                    prefs.getInt(PREF_LAST_DARK_THEME, 0).coerceIn(0, READER_THEMES.lastIndex)
-                                }
-                            themeIndex = nextTheme
+                            val nextTheme = if (theme.isDark) READER_THEME_PAPER_INDEX else READER_THEME_NIGHT_INDEX
+                            savedThemeIndex = nextTheme
                             prefs.edit { putInt(PREF_THEME_INDEX, nextTheme) }
                         },
                         onOpenSettings = { showSettings = true },
@@ -812,7 +812,7 @@ fun ReaderScreen(
         onLineSpacing = { lineSpacing = it },
         onParagraphSpacing = { paragraphSpacingDp = it },
         onMargin = { marginDp = it },
-        onTheme = { themeIndex = it },
+        onTheme = { savedThemeIndex = it },
         onFontFamily = { fontFamily = it },
         onVolumeKeyPaging = { volumeKeyPaging = it },
         onKeepScreenOn = { keepScreenOn = it },
@@ -825,7 +825,7 @@ fun ReaderScreen(
             lineSpacing = 1.8f
             paragraphSpacingDp = 8
             marginDp = 18
-            themeIndex = 0
+            savedThemeIndex = -1
             fontFamily = ReaderFontFamily.Serif
             indentEm = 2
             pageTurnMode = PageTurnMode.Horizontal

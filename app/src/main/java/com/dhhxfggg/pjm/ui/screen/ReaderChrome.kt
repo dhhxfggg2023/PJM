@@ -86,9 +86,7 @@ internal fun ReaderTopBar(
     onOpenSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
 ) {
-    // 结构与内缩交给统一的 PjmTopBar；颜色**暂时保持原样**。
-    // 下一步单独一批把它换成主题派生色（半透明 surface），
-    // 那时再截图对比阅读器与主应用的顶部是否同一族。
+    // 结构与内缩交给统一的 PjmTopBar；底色固定深色半透明（与底栏一致），不受外层浅色主题影响。
     PjmTopBar(
         title = title,
         subtitle = subtitle,
@@ -135,7 +133,6 @@ internal fun ReaderBottomBar(
     var dragging by remember { mutableStateOf(false) }
     var draftProgress by remember(progress) { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
     val shownProgress = if (dragging) draftProgress else progress.coerceIn(0f, 1f)
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -169,12 +166,9 @@ internal fun ReaderBottomBar(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextActionButton(
-                    text = stringResource(R.string.reader_prev_chapter),
-                    enabled = hasChapters && canPrevChapter,
-                    contentColor = Color.White,
-                    onClick = onPrevChapter,
-                )
+                // 固定深色底上禁用态必须显式浅灰白：TextButton 默认 disabled 色会被外层浅色主题压暗
+                val canPrev = hasChapters && canPrevChapter
+                Text(stringResource(R.string.reader_prev_chapter), color = Color.White.copy(alpha = if (canPrev) 1f else 0.7f), fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(AppShapes.chip).clickable(enabled = canPrev, onClick = onPrevChapter).padding(horizontal = PjmSpacing.Small, vertical = PjmSpacing.Hair))
                 Box(modifier = Modifier.weight(1f).padding(horizontal = PjmSpacing.Hair)) {
                     PjmSlider(
                         value = shownProgress,
@@ -192,12 +186,8 @@ internal fun ReaderBottomBar(
                         },
                     )
                 }
-                TextActionButton(
-                    text = stringResource(R.string.reader_next_chapter),
-                    enabled = hasChapters && canNextChapter,
-                    contentColor = Color.White,
-                    onClick = onNextChapter,
-                )
+                val canNext = hasChapters && canNextChapter
+                Text(stringResource(R.string.reader_next_chapter), color = Color.White.copy(alpha = if (canNext) 1f else 0.7f), fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(AppShapes.chip).clickable(enabled = canNext, onClick = onNextChapter).padding(horizontal = PjmSpacing.Small, vertical = PjmSpacing.Hair))
             }
             Text(
                 text = progressDetail,

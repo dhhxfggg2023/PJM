@@ -117,7 +117,7 @@ internal fun ReaderSettingsOverlay(
                 putFloat(PREF_LINE_SPACING, 1.8f)
                 putInt(PREF_PARAGRAPH_SPACING, 8)
                 putInt(PREF_MARGIN_DP, 18)
-                putInt(PREF_THEME_INDEX, 0)
+                remove(PREF_THEME_INDEX)
                 putString(PREF_FONT_FAMILY, ReaderFontFamily.Serif.name)
                 putInt(PREF_INDENT, 2)
                 putString(PREF_PAGE_TURN, PageTurnMode.Horizontal.name)
