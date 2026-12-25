@@ -149,7 +149,8 @@ class CryptoViewModel
                             }
                         }
                         is OperationResult.Error -> {
-                            AppNoticeBus.warning(title = result.message)
+                            val tone = operationErrorTone(result)
+                            AppNoticeBus.post(AppNoticeBus.Notice(title = result.message, tone = tone))
                         }
                         is OperationResult.AutoPasswordUsed -> {
                             // 走应用内提示，不弹系统通知：与整体视觉一致，且不打扰通知栏。
@@ -202,10 +203,12 @@ class CryptoViewModel
         }
 
         private val retryGate =
-            com.dhhxfggg.pjm.domain.util.RetryLaunchGate<Pair<Uri, String>> { (uri, pwd) ->
-                pendingUris = listOf(uri)
-                CabinetService.startStore(app, listOf(uri), pwd)
-            }
+            com.dhhxfggg.pjm.domain.util.RetryLaunchGate<Pair<Uri, String>>(
+                onLaunch = { (uri, pwd) ->
+                    pendingUris = listOf(uri)
+                    CabinetService.startStore(app, listOf(uri), pwd)
+                },
+            )
 
         /**
          * 用用户补上的密码重试上一次入库（遇到上一个入库仍在跑时先排队等待占位释放，绝不丢弃）。
@@ -225,6 +228,8 @@ class CryptoViewModel
             val next = passwordQueue.peek()
             if (next != null) {
                 _events.trySend(CryptoEvent.RequestPassword(next.fileName))
+            } else {
+                notifySkippedPasswordsIfAny()
             }
         }
 
@@ -235,7 +240,18 @@ class CryptoViewModel
             if (passwordQueue.cancelCurrent()) {
                 val next = passwordQueue.peek()
                 if (next != null) _events.trySend(CryptoEvent.RequestPassword(next.fileName))
+            } else {
+                // 整批密码框到此结束：清掉「等待输入密码」残留横幅，并一次性告知累计放弃了多少个文件
+                if (!CabinetTasks.isTaskRunning(CabinetTasks.TASK_STORE)) {
+                    CabinetManager.clearProgress(CabinetTasks.TASK_STORE)
+                }
+                notifySkippedPasswordsIfAny()
             }
+        }
+
+        private fun notifySkippedPasswordsIfAny() {
+            val skipped = passwordQueue.drainSkippedCount()
+            if (skipped > 0) AppNoticeBus.warning(app.getString(R.string.toast_archive_password_skipped, skipped))
         }
 
         /**
@@ -247,3 +263,6 @@ class CryptoViewModel
             CabinetService.startEncrypt(app, uris)
         }
     }
+
+/** 用户主动取消不是错误，用中性 Info 提示；真正的失败才用 Warning。 */
+internal fun operationErrorTone(result: com.dhhxfggg.pjm.domain.util.OperationResult.Error): AppNoticeBus.Tone = if (result.cancelled) AppNoticeBus.Tone.Info else AppNoticeBus.Tone.Warning

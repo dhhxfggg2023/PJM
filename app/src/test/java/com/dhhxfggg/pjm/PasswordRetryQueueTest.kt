@@ -80,4 +80,18 @@ class PasswordRetryQueueTest {
         q.cancelCurrent()
         assertTrue("上一轮已结束，新文件必须能重新弹框", q.enqueue(uri("c"), "c.zip"))
     }
+
+    @Test
+    fun skippedCountAccumulatesAcrossCancelsAndMixedRetryUntilDrained() {
+        val q = PasswordRetryQueue()
+        q.enqueue(uri("a"), "a.zip")
+        q.enqueue(uri("b"), "b.zip")
+        q.enqueue(uri("c"), "c.zip")
+        assertTrue(q.cancelCurrent()) // 放弃 a
+        assertEquals(2, q.size)
+        assertEquals("b.zip", q.takeForRetry()?.fileName)
+        assertFalse("b 已提交密码、c 仍排队，取消 c 时队列已空不再弹框", q.cancelCurrent()) // 放弃 c
+        assertEquals("先取消 a、提交 b 密码、再取消 c：累计放弃 2 个", 2, q.drainSkippedCount())
+        assertEquals("取走后清零，不重复提示", 0, q.drainSkippedCount())
+    }
 }

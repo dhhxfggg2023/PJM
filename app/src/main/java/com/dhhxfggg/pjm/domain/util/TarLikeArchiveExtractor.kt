@@ -201,7 +201,7 @@ internal object TarLikeArchiveExtractor {
             extractStreaming(null, format, file.name, file.inputStream(), onStatus = {}, singleStreamDeclaredSize = singleSize) { name, declaredSize, _ ->
                 val normalized = name.replace('\\', '/').trimStart('/')
                 if (normalized.isNotEmpty()) {
-                    out.add(ArchiveBrowser.ArchiveEntry(path = normalized, size = declaredSize.coerceAtLeast(0L), isDirectory = false))
+                    out.add(ArchiveBrowser.ArchiveEntry(path = normalized, size = declaredSize.coerceAtLeast(0L), isDirectory = false, ordinal = out.size))
                 }
                 true
             }
@@ -216,13 +216,18 @@ internal object TarLikeArchiveExtractor {
         entryPath: String,
         target: java.io.File,
         maxBytes: Long,
+        entryOrdinal: Int = -1,
     ): Boolean {
         var found = false
+        var index = 0
         try {
             kotlinx.coroutines.runBlocking {
                 val singleSize = gzipIsizeOrUnknown(file)
                 extractStreaming(null, format, file.name, file.inputStream(), onStatus = {}, singleStreamDeclaredSize = singleSize) { name, declaredSize, input ->
-                    if (name.replace('\\', '/').trimStart('/') == entryPath && !found) {
+                    val ordinalHit = entryOrdinal >= 0 && index == entryOrdinal
+                    val nameHit = name.replace('\\', '/').trimStart('/') == entryPath
+                    index++
+                    if ((ordinalHit || (entryOrdinal < 0 && nameHit)) && !found) {
                         if (declaredSize > maxBytes) return@extractStreaming false
                         found = true
                         var total = 0L

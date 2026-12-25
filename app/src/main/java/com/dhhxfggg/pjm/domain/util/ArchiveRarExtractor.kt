@@ -24,13 +24,20 @@ internal object ArchiveRarExtractor {
         target: File,
         password: String?,
         maxEntryBytes: Long,
+        entryOrdinal: Int = -1,
         findRealPath: (List<String>, String) -> String?,
     ): Boolean {
         val rar = if (password != null) Archive(archive, password) else Archive(archive)
         rar.use { a ->
             val headers = a.fileHeaders ?: return false
-            val realPath = findRealPath(headers.mapNotNull { it.fileName }, entryPath) ?: return false
-            val header = headers.firstOrNull { it.fileName == realPath } ?: return false
+            val targetPath = entryPath.replace('\\', '/')
+            val byOrdinal = headers.getOrNull(entryOrdinal)?.takeIf { h -> h.fileName?.replace('\\', '/') == targetPath }
+            val header =
+                byOrdinal
+                    ?: findRealPath(headers.mapNotNull { it.fileName }, entryPath)?.let { realPath ->
+                        headers.firstOrNull { it.fileName == realPath }
+                    }
+                    ?: return false
             if (header.fullUnpackSize > maxEntryBytes) return false
             // 先解到临时文件再改名：失败时不会留下半截的正式目标。
             val temp = File(target.parentFile ?: return false, target.name + ".part_" + System.nanoTime())
@@ -42,6 +49,10 @@ internal object ArchiveRarExtractor {
                     temp.delete()
                 }
                 return true
+            } catch (e: Exception) {
+                // 加密条目解不开（CRC 错/乱码/解密器失败）在 RAR 里最常见的原因就是密码错；
+                // 未加密条目损坏则继续按 Failed 处理，不误导用户输密码。
+                if (header.isEncrypted) throw SevenZipUtils.EncryptedArchiveException(archive.name) else throw e
             } finally {
                 if (temp.exists()) temp.delete()
             }
@@ -60,6 +71,14 @@ internal object ArchiveRarExtractor {
         var current: Throwable? = e
         var depth = 0
         while (current != null && depth < 6) {
+            val name = current.javaClass.simpleName
+            // 注意不含 CorruptHeaderException：未加密的损坏 RAR 头也会抛它，不能误判成需要密码
+            if (name == "WrongPasswordException" ||
+                name == "InitDeciphererFailedException" ||
+                name == "UnsupportedRarEncryptedException"
+            ) {
+                return true
+            }
             val text = (current.javaClass.simpleName + " " + (current.message ?: "")).lowercase()
             if (text.contains("password") ||
                 text.contains("encrypt") ||

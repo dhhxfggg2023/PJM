@@ -141,7 +141,7 @@ object CabinetTasks {
      * 结束/移除一个任务（释放其进度条与占位）。
      *
      * @param keepBanner true 时立即释放占位与取消登记（可马上重试），但保留已处于完成态（progress>=1 或 isError）的横幅，
-     * 让它按 updateProgress 排好的 2.5s 定时器自然淡出，而不是刚出结果就一闪消失。
+     * 让它按 updateProgress 排好的 2.5s 定时器自然淡出；false 则连同横幅与定时器一起立即清除。
      */
     fun endOperation(
         taskId: String = "default",
@@ -154,6 +154,11 @@ object CabinetTasks {
         _activeTasks.update { list ->
             list.filterNot { it.taskId == taskId && (!keepBanner || (it.progress < 1f && !it.isError)) }
         }
+    }
+
+    /** 只移除进度横幅，不触碰执行占位 activeTaskIds（供终态自动清理定时器调用） */
+    private fun removeBannerOnly(taskId: String) {
+        _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
     }
 
     /**
@@ -202,14 +207,13 @@ object CabinetTasks {
         }
         val scope = AppBackgroundScope.scope
         if (progress >= 1f || isError || !isActive) {
+            // 执行占位（activeTaskIds）只由任务 owner 在 finally 中通过 endOperation / clearProgress 释放。
+            // 若在这里提前释放，旧任务在走到 finally 之前的 delay(500) 窗口内，新任务就会抢走占位并被旧任务的 finally 清掉。
             autoClearJobs[taskId]?.cancel()
-            // 进入终态立即释放执行占位（允许用户立刻再跑一个任务），2.5s 定时器只清除横幅，
-            // 绝不能调 endOperation：否则定时器到点会把「下一轮新任务」的横幅和占位一并清掉！
-            activeTaskIds.remove(taskId)
             autoClearJobs[taskId] =
                 scope.launch {
                     delay(AUTO_CLEAR_DELAY_MS)
-                    _activeTasks.update { list -> list.filterNot { it.taskId == taskId } }
+                    removeBannerOnly(taskId)
                     autoClearJobs.remove(taskId)
                 }
         } else {

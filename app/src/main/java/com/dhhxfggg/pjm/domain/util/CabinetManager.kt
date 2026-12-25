@@ -10,7 +10,6 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.io.*
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -31,6 +30,7 @@ sealed class OperationResult {
     data class Error(
         val action: String,
         val message: String,
+        val cancelled: Boolean = false, // true = 用户主动取消而非失败，界面用中性 Info 提示而非警告
     ) : OperationResult()
 
     data class PasswordRequired(

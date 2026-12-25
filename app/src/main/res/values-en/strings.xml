@@ -855,6 +855,7 @@
     <string name="status_archive_failed_no_store">Extraction failed, not stored: %1$s</string>
     <string name="status_archive_password_required">Password required: %1$s</string>
     <string name="status_archive_password_required_count">%1$d archive(s) need a password — enter it in the dialog to continue</string>
+    <string name="toast_archive_password_skipped">Skipped %1$d archive(s) — no password entered</string>
     <string name="status_archive_empty">Empty archive (no files): %1$s</string>
     <!-- App takeover (MediaStore watcher: newly saved files are obfuscated into the cabinet, then the original is deleted) -->
     <string name="settings_title_app_takeover">Take over saved media</string>

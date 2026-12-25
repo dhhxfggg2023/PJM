@@ -34,6 +34,7 @@ internal data class PreviewTarget(
     val path: String,
     val isImage: Boolean,
     val unsupported: Boolean = false,
+    val ordinal: Int = -1,
 )
 
 /**
@@ -62,10 +63,12 @@ internal fun ArchiveEntryPreview(
     onExtractEntryToCabinet: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    var extracted by remember(target.path) { mutableStateOf<File?>(null) }
-    var failed by remember(target.path) { mutableStateOf(false) }
+    var extracted by remember(target.path, target.ordinal) { mutableStateOf<File?>(null) }
+    var failed by remember(target.path, target.ordinal) { mutableStateOf(false) }
 
-    LaunchedEffect(target.path, password) {
+    LaunchedEffect(target.path, target.ordinal, password) {
+        extracted = null
+        failed = false
         if (target.unsupported) return@LaunchedEffect
         val name = target.path.substringAfterLast('/')
         val out = File(tempDir, name)
@@ -79,6 +82,7 @@ internal fun ArchiveEntryPreview(
                     target = out,
                     explicitPassword = password,
                     savedPasswords = saved,
+                    entryOrdinal = target.ordinal,
                     onPasswordHit = { hit ->
                         // 命中说明这个密码确实解开了内容 —— 正是密码本该收录的情形。
                         // 收口在 ArchivePasswordMemory（见那里的说明：为什么必须 remember 而非 touch）。

@@ -208,7 +208,7 @@ class CabinetService : Service() {
                     PjmLogger.i("CabinetService", "Task cancelled: " + taskId)
                     withContext(NonCancellable) {
                         CabinetManager.notifyResult(
-                            OperationResult.Error(action, getString(R.string.toast_operation_cancelled)),
+                            OperationResult.Error(action, getString(R.string.toast_operation_cancelled), cancelled = true),
                         )
                     }
                 } catch (e: Exception) {

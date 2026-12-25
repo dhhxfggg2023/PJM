@@ -25,6 +25,9 @@ internal class PasswordRetryQueue {
     /** 界面上是否已经有一个密码框在等用户输入；同一时刻只允许一个 */
     private var dialogOutstanding = false
 
+    /** 自上次汇报以来用户放弃输入密码的文件数，供整批交互结束时统一告知 */
+    private var skippedCount = 0
+
     /** 排队中的文件数 */
     val size: Int get() = queue.size
 
@@ -64,15 +67,23 @@ internal class PasswordRetryQueue {
      */
     fun cancelCurrent(): Boolean {
         dialogOutstanding = false
-        queue.removeFirstOrNull()
+        if (queue.removeFirstOrNull() != null) skippedCount++
         if (queue.isEmpty()) return false
         dialogOutstanding = true
         return true
+    }
+
+    /** 取走并清零累计放弃输入密码的文件数（用于一批密码框结束时一次性提示，避免逐个刷屏或漏报） */
+    fun drainSkippedCount(): Int {
+        val n = skippedCount
+        skippedCount = 0
+        return n
     }
 
     /** 清空全部待办（例如用户放弃整批导入） */
     fun clear() {
         queue.clear()
         dialogOutstanding = false
+        skippedCount = 0
     }
 }

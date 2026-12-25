@@ -385,8 +385,8 @@ private fun ViewerContent(
                 onExtractToCabinet = { pwd, onNeedPassword ->
                     viewModel.extractArchiveToCabinet(entity, pwd, onNeedPassword)
                 },
-                onExtractEntryToCabinet = { path, pwd, onNeedPassword ->
-                    viewModel.extractArchiveEntryToCabinet(entity, path, pwd, onNeedPassword)
+                onExtractEntryToCabinet = { path, ordinal, pwd, onNeedPassword ->
+                    viewModel.extractArchiveEntryToCabinet(entity, path, ordinal, pwd, onNeedPassword)
                 },
             )
         ViewerKind.Unsupported -> UnsupportedViewer(file = file, onBack = onBack)

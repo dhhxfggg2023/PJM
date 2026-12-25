@@ -35,6 +35,7 @@ internal object ArchiveZipBrowser {
                 .use { ccZip ->
                     val list = mutableListOf<ArchiveBrowser.ArchiveEntry>()
                     val it = ccZip.entries
+                    var ordinal = 0
                     while (it.hasMoreElements()) {
                         val e = it.nextElement()
                         val name = ZipCharsetProbe.displayName(e).replace('\\', '/')
@@ -43,8 +44,10 @@ internal object ArchiveZipBrowser {
                                 path = name,
                                 size = e.size.coerceAtLeast(0L),
                                 isDirectory = e.isDirectory || name.endsWith('/'),
+                                ordinal = ordinal,
                             ),
                         )
+                        ordinal++
                     }
                     ArchiveBrowser.Listing.Ok(list, encrypted = encryptedAny)
                 }
@@ -53,7 +56,12 @@ internal object ArchiveZipBrowser {
             val fallback =
                 headers.map {
                     val n = it.fileName.replace('\\', '/')
-                    ArchiveBrowser.ArchiveEntry(path = n, size = it.uncompressedSize.coerceAtLeast(0L), isDirectory = it.isDirectory || n.endsWith('/'))
+                    ArchiveBrowser.ArchiveEntry(
+                        path = n,
+                        size = it.uncompressedSize.coerceAtLeast(0L),
+                        isDirectory = it.isDirectory || n.endsWith('/'),
+                        ordinal = headers.indexOf(it),
+                    )
                 }
             ArchiveBrowser.Listing.Ok(fallback, encrypted = encryptedAny)
         }
@@ -64,20 +72,54 @@ internal object ArchiveZipBrowser {
         entryPath: String,
         target: File,
         password: String?,
+        entryOrdinal: Int = -1,
     ): Boolean {
         val z4j = if (password != null) ZipFile(archive, password.toCharArray()) else ZipFile(archive)
         val headers = z4j.getFileHeaders()
-        // 先在 commons-compress 解码出的权威文件名里按下标匹配；匹配不到再回退 zip4j 原名（兼容直接传原始名的旧调用）
-        val index = findDecodedIndex(archive, headers, entryPath)
+        // 浏览页点击的明确序号优先（解决同名条目总拿第一个的问题）；序号与路径对不上时回退按名查找
+        val preferred = headers.getOrNull(entryOrdinal)
+        val index =
+            if (preferred != null && (entryOrdinal == -1 || matchesOrdinalPath(archive, headers, entryOrdinal, entryPath))) {
+                entryOrdinal
+            } else {
+                findDecodedIndex(archive, headers, entryPath)
+            }
         val header = index?.let { headers.getOrNull(it) } ?: return false
         if (header.uncompressedSize > MAX_ENTRY_BYTES) return false
+        // 只有该条目本身加密时，解不开才可能是密码错/密码碰撞；未加密条目 CRC 或解压失败就是文件损坏，不能误报「需要密码」。
+        val entryEncrypted = header.isEncrypted
         return try {
             z4j.getInputStream(header).use { input -> copyBounded(input, target) }
         } catch (e: Exception) {
             target.delete()
-            if (isZipPasswordException(e)) throw SevenZipUtils.EncryptedArchiveException(archive.name) else throw e
+            if (entryEncrypted && isZipPasswordException(e)) throw SevenZipUtils.EncryptedArchiveException(archive.name) else throw e
         }
     }
+
+    private fun matchesOrdinalPath(
+        archive: File,
+        headers: List<net.lingala.zip4j.model.FileHeader>,
+        entryOrdinal: Int,
+        entryPath: String,
+    ): Boolean {
+        val decoded = decodedNames(archive)
+        val target = entryPath.replace('\\', '/')
+        return decoded.getOrNull(entryOrdinal)?.let { it == target } == true ||
+            headers.getOrNull(entryOrdinal)?.fileName?.replace('\\', '/') == target
+    }
+
+    private fun decodedNames(archive: File): List<String> =
+        org.apache.commons.compress.archivers.zip.ZipFile
+            .builder()
+            .setFile(archive)
+            .setUseUnicodeExtraFields(false)
+            .get()
+            .use { ccZip ->
+                val decoded = mutableListOf<String>()
+                val it = ccZip.entries
+                while (it.hasMoreElements()) decoded.add(ZipCharsetProbe.displayName(it.nextElement()).replace('\\', '/'))
+                decoded
+            }
 
     private fun findDecodedIndex(
         archive: File,

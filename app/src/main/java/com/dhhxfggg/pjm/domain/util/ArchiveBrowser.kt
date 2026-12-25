@@ -43,6 +43,8 @@ object ArchiveBrowser {
         val path: String,
         val size: Long,
         val isDirectory: Boolean,
+        /** 在中央目录/条目表中的序号：用于区分同名条目并精确提取指定项 */
+        val ordinal: Int = -1,
     ) {
         /** 末段名字：`photos/a.jpg` → `a.jpg` */
         val name: String get() = path.trimEnd('/').substringAfterLast('/')
@@ -148,8 +150,9 @@ object ArchiveBrowser {
             try {
                 builder.get()
             } catch (e: Exception) {
-                // 7z 的加密头：不提供密码连条目表都读不出来
-                if (isPasswordFailure(e)) return Listing.Failed(REASON_NEED_PASSWORD)
+                // 7z 的加密头：无密码抛 PasswordRequiredException；错密码解密头部时抛 Checksum verification failed / CorruptedInputException
+                // 同样属于「密码打不开目录头」，必须回到密码框并标红，而不是把英文 CRC 异常甩给用户当损坏。
+                if (isPasswordFailure(e) || SevenZipEntryExtractor.isContentCorruption(e)) return Listing.Failed(REASON_NEED_PASSWORD)
                 throw e
             }
         return sevenZ.use { archive ->
@@ -159,6 +162,7 @@ object ArchiveBrowser {
             // 其 contentMethods 只有在 nextEntry 到达该条目后才会被填充（见 SevenZFile#getNextEntry），
             // 用 entries 判断加密会把内容加密、文件名未加密的 7z 误标成明文。
             var e = archive.nextEntry
+            var ordinal = 0
             while (e != null) {
                 val path = normalizePath(e.name ?: "")
                 if (path.isNotEmpty()) {
@@ -167,11 +171,13 @@ object ArchiveBrowser {
                             path = path,
                             size = e.size.coerceAtLeast(0L),
                             isDirectory = e.isDirectory,
+                            ordinal = ordinal,
                         ),
                     )
                 }
                 if (!e.isDirectory && isEntryEncrypted(e)) anyEncrypted = true
                 e = archive.nextEntry
+                ordinal++
             }
             Listing.Ok(entries, encrypted = anyEncrypted)
         }
@@ -181,8 +187,23 @@ object ArchiveBrowser {
         file: File,
         password: String?,
     ): Listing {
-        val archive = if (password != null) Archive(file, password) else Archive(file)
+        val archive =
+            try {
+                if (password != null) Archive(file, password) else Archive(file)
+            } catch (e: Exception) {
+                if (isPasswordFailure(e)) return Listing.Failed(REASON_NEED_PASSWORD)
+                throw e
+            }
         return archive.use { a ->
+            val headerEncrypted = a.isEncrypted
+            if (headerEncrypted && password.isNullOrEmpty()) {
+                // RAR4 加密头无密码时 junrar 可能只给出空条目表而不抛异常，若不先判 isEncrypted 会把加密包显示成空目录
+                return Listing.Failed(REASON_NEED_PASSWORD)
+            }
+            if (headerEncrypted && a.headerFailures.isNotEmpty()) {
+                // 加密头包给错密码：解密出的块 CRC 失败会被记为 broken header 而得不到文件头
+                return Listing.Failed(REASON_NEED_PASSWORD)
+            }
             val headers =
                 try {
                     a.fileHeaders ?: emptyList()
@@ -190,14 +211,16 @@ object ArchiveBrowser {
                     if (isPasswordFailure(e)) return Listing.Failed(REASON_NEED_PASSWORD)
                     throw e
                 }
+            if (headerEncrypted && headers.isEmpty()) return Listing.Failed(REASON_NEED_PASSWORD)
             val entries =
-                headers.mapNotNull { h ->
+                headers.mapIndexedNotNull { idx, h ->
                     // junrar 8.x 用 getFileName()；7.x 的 getFileNameString() 已被移除
-                    val name = h.fileName ?: return@mapNotNull null
+                    val name = h.fileName ?: return@mapIndexedNotNull null
                     ArchiveEntry(
                         path = normalizePath(name),
                         size = h.fullUnpackSize.coerceAtLeast(0L),
                         isDirectory = h.isDirectory,
+                        ordinal = idx,
                     )
                 }
             // RAR 的加密有两种：加密头（连名字都密）与只加密文件内容。
@@ -215,7 +238,7 @@ object ArchiveBrowser {
      * 所以按关键字匹配，且**必须大小写不敏感** —— 否则 "Password" 首字母大写时漏判，
      * 用户会看到一个「压缩包已损坏」的提示，然后去删掉一个其实完好的包。
      */
-    internal fun isPasswordFailure(e: Throwable): Boolean = ArchiveRarExtractor.isPasswordFailure(e) || e is SevenZipUtils.EncryptedArchiveException || ArchiveZipBrowser.isZipPasswordException(e)
+    internal fun isPasswordFailure(e: Throwable): Boolean = e is SevenZipUtils.EncryptedArchiveException || ArchiveRarExtractor.isPasswordFailure(e) || (e is Exception && SevenZipUtils.isPasswordError(e))
 
     /** 7z 条目是否被 AES256SHA256 加密（contentMethods 需在 nextEntry 之后读取） */
     private fun isEntryEncrypted(entry: org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry): Boolean = entry.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true
@@ -288,22 +311,24 @@ object ArchiveBrowser {
         explicitPassword: String?,
         savedPasswords: List<String>,
         onPasswordHit: (String) -> Unit = {},
+        entryOrdinal: Int = -1,
     ): ExtractResult {
+        // 显式密码优先，但解不开（密码错）要继续试密码本里的候选，不能因为一把错密码就挡住已保存的正确密码
         if (!explicitPassword.isNullOrEmpty()) {
-            val result = extractEntry(archive, entryPath, target, explicitPassword)
-            if (result == ExtractResult.Ok) onPasswordHit(explicitPassword)
-            return result
+            val result = extractEntry(archive, entryPath, target, explicitPassword, entryOrdinal)
+            if (result == ExtractResult.Ok) {
+                onPasswordHit(explicitPassword)
+                return result
+            }
+            if (result == ExtractResult.Failed) return result
+        } else {
+            // 先试一次不带密码：未加密的包直接就能解出来
+            val plain = extractEntry(archive, entryPath, target, null, entryOrdinal)
+            if (plain != ExtractResult.NeedPassword) return plain
         }
-        // **先试一次不带密码**。
-        //
-        // 这一步不能省：未加密的包直接就能解出来；若先拿密码本里的密码去试，
-        // 会用错密码去开一个根本不需要密码的文件。密码本为空时更不能直接返回
-        // Failed —— 那会把「没密码的包」报成「解不出这个文件：可能已损坏」。
-        val plain = extractEntry(archive, entryPath, target, null)
-        if (plain != ExtractResult.NeedPassword) return plain
-
-        savedPasswords.forEach { candidate ->
-            val result = extractEntry(archive, entryPath, target, candidate)
+        for (candidate in savedPasswords) {
+            if (candidate == explicitPassword) continue
+            val result = extractEntry(archive, entryPath, target, candidate, entryOrdinal)
             if (result == ExtractResult.Ok) {
                 onPasswordHit(candidate)
                 return result
@@ -335,21 +360,22 @@ object ArchiveBrowser {
         entryPath: String,
         target: File,
         password: String? = null,
+        entryOrdinal: Int = -1,
     ): ExtractResult {
         if (!archive.exists()) return ExtractResult.Failed
         return try {
             val format = ArchiveFormatSniffer.sniffOrNull(archive)
             val ok =
                 when (format) {
-                    SevenZipUtils.ArchiveFormat.ZIP -> ArchiveZipBrowser.extractZipEntry(archive, entryPath, target, password)
-                    SevenZipUtils.ArchiveFormat.SEVEN_Z -> extract7zEntry(archive, entryPath, target, password)
-                    SevenZipUtils.ArchiveFormat.RAR -> extractRarEntry(archive, entryPath, target, password)
+                    SevenZipUtils.ArchiveFormat.ZIP -> ArchiveZipBrowser.extractZipEntry(archive, entryPath, target, password, entryOrdinal)
+                    SevenZipUtils.ArchiveFormat.SEVEN_Z -> extract7zEntry(archive, entryPath, target, password, entryOrdinal)
+                    SevenZipUtils.ArchiveFormat.RAR -> extractRarEntry(archive, entryPath, target, password, entryOrdinal)
                     null -> false
                     SevenZipUtils.ArchiveFormat.TAR,
                     SevenZipUtils.ArchiveFormat.TAR_GZ,
                     SevenZipUtils.ArchiveFormat.TAR_BZ2,
                     SevenZipUtils.ArchiveFormat.TAR_XZ,
-                    -> extractTarLikeEntry(archive, format, entryPath, target)
+                    -> extractTarLikeEntry(archive, format, entryPath, target, entryOrdinal)
                 }
             if (!ok) {
                 target.delete()
@@ -370,31 +396,56 @@ object ArchiveBrowser {
         entryPath: String,
         target: File,
         password: String?,
+        entryOrdinal: Int,
     ): Boolean {
         val builder = SevenZFile.builder().setFile(archive)
         if (!password.isNullOrEmpty()) builder.setPassword(password)
-        builder.get().use { sevenZ ->
+        val sevenZ =
+            try {
+                builder.get()
+            } catch (e: Exception) {
+                if (password != null && SevenZipEntryExtractor.isContentCorruption(e)) throw SevenZipUtils.EncryptedArchiveException(archive.name)
+                throw e
+            }
+        sevenZ.use { s7f ->
             var entry = sevenZ.nextEntry
+            var index = 0
+            var sawEncrypted = false
             while (entry != null) {
                 // 同上：按归一化后的名字比对，避免 `\` 与 `/` 的差异导致找不到条目
-                val matches = !entry.isDirectory && normalizePath(entry.name ?: "") == entryPath
+                val ordinalHit = entryOrdinal >= 0 && index == entryOrdinal
+                val matches = !entry.isDirectory && (ordinalHit || (entryOrdinal < 0 && normalizePath(entry.name ?: "") == entryPath))
                 if (matches) {
                     if (entry.size > MAX_ENTRY_BYTES) return false
-                    target.outputStream().use { out ->
-                        // SevenZFile 不是 InputStream，只能自己读再写
+                    sawEncrypted = isEntryEncrypted(entry)
+                    if (sawEncrypted && password == null) throw SevenZipUtils.EncryptedArchiveException(archive.name)
+                    return try {
                         var total = 0L
-                        val buffer = ByteArray(BUFFER_SIZE)
-                        while (true) {
-                            val n = sevenZ.read(buffer)
-                            if (n < 0) break
-                            total += n
-                            if (total > MAX_ENTRY_BYTES) return false
-                            out.write(buffer, 0, n)
+                        target.outputStream().use { out ->
+                            // SevenZFile 不是 InputStream，只能自己读再写
+                            val buffer = ByteArray(BUFFER_SIZE)
+                            while (true) {
+                                val n = s7f.read(buffer)
+                                if (n < 0) break
+                                total += n
+                                if (total > MAX_ENTRY_BYTES) return false
+                                out.write(buffer, 0, n)
+                            }
                         }
+                        // 7z 的 AES 解密本身不校验密码，密码错会解出长度不符或乱码字节流；长度不符或内容损坏都说明密码不对
+                        if (sawEncrypted && password != null && entry.size >= 0 && total != entry.size) {
+                            throw SevenZipUtils.EncryptedArchiveException(archive.name)
+                        }
+                        true
+                    } catch (e: Exception) {
+                        if (sawEncrypted && (SevenZipEntryExtractor.isContentCorruption(e) || isPasswordFailure(e))) {
+                            throw SevenZipUtils.EncryptedArchiveException(archive.name)
+                        }
+                        throw e
                     }
-                    return true
                 }
                 entry = sevenZ.nextEntry
+                index++
             }
         }
         return false
@@ -405,14 +456,16 @@ object ArchiveBrowser {
         entryPath: String,
         target: File,
         password: String?,
-    ): Boolean = ArchiveRarExtractor.extract(archive, entryPath, target, password, MAX_ENTRY_BYTES, ::findEntryPath)
+        entryOrdinal: Int,
+    ): Boolean = ArchiveRarExtractor.extract(archive, entryPath, target, password, MAX_ENTRY_BYTES, entryOrdinal, ::findEntryPath)
 
     private fun extractTarLikeEntry(
         archive: File,
         format: SevenZipUtils.ArchiveFormat,
         entryPath: String,
         target: File,
-    ): Boolean = TarLikeArchiveExtractor.extractToFile(archive, format, entryPath, target, MAX_ENTRY_BYTES)
+        entryOrdinal: Int,
+    ): Boolean = TarLikeArchiveExtractor.extractToFile(archive, format, entryPath, target, MAX_ENTRY_BYTES, entryOrdinal)
 
     private const val BUFFER_SIZE = 64 * 1024
 

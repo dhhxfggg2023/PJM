@@ -30,10 +30,12 @@ class ArchiveRetryAndTaskJvmTest {
             val launched = ConcurrentLinkedQueue<Pair<String, String>>()
             val slotBusy = AtomicBoolean(true)
             val gate =
-                RetryLaunchGate<Pair<String, String>> { (item, pwd) ->
-                    launched.add(item to pwd)
-                    slotBusy.set(true)
-                }
+                RetryLaunchGate<Pair<String, String>>(
+                    onLaunch = { (item, pwd) ->
+                        launched.add(item to pwd)
+                        slotBusy.set(true)
+                    },
+                )
 
             gate.enqueue(this, "fileA" to "pwA") { slotBusy.get() }
             gate.enqueue(this, "fileB" to "pwB") { slotBusy.get() }
@@ -55,21 +57,29 @@ class ArchiveRetryAndTaskJvmTest {
         }
 
     @Test
-    fun terminalProgressReleasesSlotAndOldAutoClearDoesNotWipeNextTask() =
+    fun terminalProgressKeepsSlotOwnedByCallerAndAutoClearOnlyRemovesBanner() =
         runBlocking {
             val taskId = "re_audit_banner_test"
             assertTrue(CabinetTasks.tryBeginOperation(taskId))
             assertTrue(CabinetTasks.isTaskRunning(taskId))
 
+            // 终态只负责收尾横幅，执行占位必须留给 owner 在 finally 释放：
+            // 若此处提前释放，旧任务 finally 之前的窗口里新任务会抢到同一 taskId 并被旧任务清掉。
             CabinetTasks.updateProgress(1f, "round1 done", taskId = taskId)
-            assertFalse("进入终态必须立即释放占位，允许立刻重试", CabinetTasks.isTaskRunning(taskId))
-            assertTrue(CabinetTasks.tryBeginOperation(taskId))
+            assertTrue("进入终态不得提前释放执行占位", CabinetTasks.isTaskRunning(taskId))
+            assertFalse("但同一 taskId 不能被第二个任务并发抢占", CabinetTasks.tryBeginOperation(taskId))
+
             CabinetTasks.endOperation(taskId, keepBanner = true)
+            assertFalse("owner 结束时释放占位", CabinetTasks.isTaskRunning(taskId))
             assertTrue(CabinetTasks.tryBeginOperation(taskId))
 
             Thread.sleep(CabinetTasks.AUTO_CLEAR_DELAY_MS + 500)
 
-            assertTrue("第一轮遗留定时器到点后，绝不能把第二轮尚未写进度的占位清掉", CabinetTasks.isTaskRunning(taskId))
+            assertTrue("旧横幅定时器到点只能删横幅，绝不能清掉新任务的占位", CabinetTasks.isTaskRunning(taskId))
+            assertTrue(
+                "旧横幅也必须被清掉",
+                CabinetTasks.activeTasks.value.none { it.taskId == taskId },
+            )
             CabinetTasks.endOperation(taskId)
         }
 

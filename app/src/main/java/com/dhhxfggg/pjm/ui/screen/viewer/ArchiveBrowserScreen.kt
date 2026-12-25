@@ -58,7 +58,7 @@ internal fun ArchiveBrowserScreen(
     /** 库内压缩包「解压到资源柜」动作；null 表示非库内入口（如附件预览）不显示该按钮 */
     onExtractToCabinet: ((String?, (Boolean) -> Unit) -> Unit)? = null,
     /** 库内场景下把**单个条目**解压到资源柜的动作（由外层注入 ViewModel 调用） */
-    onExtractEntryToCabinet: ((entryPath: String, password: String?, onNeedPassword: (Boolean) -> Unit) -> Unit)? = null,
+    onExtractEntryToCabinet: ((entryPath: String, ordinal: Int, password: String?, onNeedPassword: (Boolean) -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
 
@@ -68,7 +68,8 @@ internal fun ArchiveBrowserScreen(
     var extractPassword by remember { mutableStateOf("") }
     var extractWrongPassword by remember { mutableStateOf(false) }
     // 「解压单个条目」的待处理条目路径（null = 当前弹窗用于整包解压）
-    var pendingSingleEntryExtract by remember { mutableStateOf<String?>(null) }
+    // 单条目解压目标：路径 + 中央目录序号（同名条目必须用序号区分）
+    var pendingSingleEntryExtract by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
     // 当前所在目录（包内路径，根为空串）
     var currentDir by remember(archive.absolutePath) { mutableStateOf("") }
@@ -76,14 +77,17 @@ internal fun ArchiveBrowserScreen(
     // 这样在目录间来回切换不必重复解析压缩包中央目录。
     var entries by remember(archive.absolutePath) { mutableStateOf<List<ArchiveBrowser.ArchiveEntry>?>(null) }
     var error by remember(archive.absolutePath) { mutableStateOf<String?>(null) }
-    var password by remember(archive.absolutePath) { mutableStateOf<String?>(null) }
+    // headerPassword 仅用于「连文件名都加密」的目录头；entryPassword 仅用于解当前单个条目，二者不混用
+    var headerPassword by remember(archive.absolutePath) { mutableStateOf<String?>(null) }
+    var headerAttempt by remember(archive.absolutePath) { mutableIntStateOf(0) }
+    var entryPassword by remember(archive.absolutePath) { mutableStateOf<String?>(null) }
     var passwordInput by remember(archive.absolutePath) { mutableStateOf("") }
     var needPassword by remember(archive.absolutePath) { mutableStateOf(false) }
     // 条目内容是否加密：**不影响列目录**，只在点开某个条目真正取字节时才需要密码。
     // 市面上绝大多数加密 zip/rar 只加密数据、文件名是明文，因此用户仍能先看到内容再决定。
     var contentEncrypted by remember(archive.absolutePath) { mutableStateOf(false) }
-    // 打开加密条目但还没给密码时，停在这条上等用户输入（null = 没有待处理的条目）
-    var pendingEncryptedEntry by remember { mutableStateOf<String?>(null) }
+    // 打开加密条目但还没给密码时，停在这条上等用户输入（保存目标条目引用以保留 ordinal）
+    var pendingEncryptedEntry by remember { mutableStateOf<ArchiveBrowser.ArchiveEntry?>(null) }
     var entryPasswordInput by remember { mutableStateOf("") }
     var entryPasswordWrong by remember { mutableStateOf(false) }
 
@@ -106,35 +110,39 @@ internal fun ArchiveBrowserScreen(
     }
 
     var wrongHeaderPassword by remember(archive.absolutePath) { mutableStateOf(false) }
+    // 只有「无密码列目录被明确拒绝（REASON_NEED_PASSWORD）」后才允许把 headerPassword 视为已验证的加密头密码；
+    // 内容加密的 zip/7z 无密码也能列出条目（encrypted=true），不会进入这个状态，也就不会把错密码记进密码本。
+    var headerLockedWithoutPassword by remember(archive.absolutePath) { mutableStateOf(false) }
     // 加载目录（含密码重试）。注意这里只处理「连目录都列不出来」的加密头包；
-    // 数据加密的包会正常返回条目列表 + encrypted=true。
-    LaunchedEffect(archive.absolutePath, password) {
+    // 数据加密的包会正常返回条目列表 + encrypted=true（这种包用错密码 list 也返回 Ok，绝不能据此记密码）。
+    LaunchedEffect(archive.absolutePath, headerPassword, headerAttempt) {
         entries = null
         error = null
         val listing =
             withContext(Dispatchers.IO) {
-                ArchiveBrowser.list(archive, password)
+                ArchiveBrowser.list(archive, headerPassword)
             }
         when (listing) {
             is ArchiveBrowser.Listing.Ok -> {
+                if (shouldRememberHeaderPassword(listing, headerLockedWithoutPassword, headerPassword)) {
+                    ArchivePasswordMemory.rememberHit(context, headerPassword)
+                }
+                if (headerPassword.isNullOrEmpty()) headerLockedWithoutPassword = false
                 entries = listing.entries
                 contentEncrypted = listing.encrypted
                 needPassword = false
                 wrongHeaderPassword = false
-                // 只有密码确实能打开加密头、列出目录时才记入密码本，绝不预记错密码
-                if (!password.isNullOrEmpty()) ArchivePasswordMemory.rememberHit(context, password)
             }
             is ArchiveBrowser.Listing.Failed -> {
                 contentEncrypted = false
-                if (password != null) {
-                    // 已给了密码却仍列不出目录：多半是密码错（或加密头损坏），
-                    // 保持密码输入页让用户重输，不弹原始英文异常文案，也不污染密码本。
-                    needPassword = true
-                    wrongHeaderPassword = true
+                if (listing.message == ArchiveBrowser.REASON_NEED_PASSWORD) {
                     error = null
+                    needPassword = true
+                    wrongHeaderPassword = !headerPassword.isNullOrEmpty()
+                    if (headerPassword.isNullOrEmpty()) headerLockedWithoutPassword = true
                 } else {
                     error = listing.message
-                    needPassword = listing.message == ArchiveBrowser.REASON_NEED_PASSWORD
+                    needPassword = false
                 }
             }
         }
@@ -170,7 +178,7 @@ internal fun ArchiveBrowserScreen(
                     extractDialogOpen = true
                 }
                 when {
-                    singlePath != null -> onExtractEntryToCabinet?.invoke(singlePath, nonBlank, retry)
+                    singlePath != null -> onExtractEntryToCabinet?.invoke(singlePath.first, singlePath.second, nonBlank, retry)
                     else -> onExtractToCabinet?.invoke(nonBlank, retry)
                 }
                 extractDialogOpen = false
@@ -186,7 +194,7 @@ internal fun ArchiveBrowserScreen(
         // 点开了加密条目：先要密码，拿到再去解
         pendingEncryptedEntry != null ->
             ArchiveEntryPasswordPrompt(
-                entryPath = pendingEncryptedEntry!!,
+                entryPath = pendingEncryptedEntry!!.path,
                 value = entryPasswordInput,
                 passwordWrong = entryPasswordWrong,
                 onValueChange = {
@@ -194,16 +202,19 @@ internal fun ArchiveBrowserScreen(
                     entryPasswordWrong = false
                 },
                 onSubmit = {
-                    entryPasswordWrong = password.isNullOrEmpty()
-                    password = entryPasswordInput
-                    val path = pendingEncryptedEntry!!
-                    pendingEncryptedEntry = null
-                    // 用新密码重新加载目录：条目表不变，但后续按这个密码取字节
-                    preview =
-                        PreviewTarget(
-                            path = path,
-                            isImage = FileUtils.isImageFile(path.lowercase()),
-                        )
+                    val entry = pendingEncryptedEntry
+                    if (entry != null) {
+                        // 提交时还不确定密码对错，不能预先标错；真正的错误由提取结果回调 onNeedPassword 设置
+                        entryPasswordWrong = false
+                        entryPassword = entryPasswordInput
+                        pendingEncryptedEntry = null
+                        preview =
+                            PreviewTarget(
+                                path = entry.path,
+                                isImage = FileUtils.isImageFile(entry.path.lowercase()),
+                                ordinal = entry.ordinal,
+                            )
+                    }
                 },
                 onCancel = { pendingEncryptedEntry = null },
             )
@@ -211,19 +222,23 @@ internal fun ArchiveBrowserScreen(
             ArchiveEntryPreview(
                 archive = archive,
                 target = preview!!,
-                password = password,
+                password = entryPassword,
                 tempDir = tempDir,
                 onNeedPassword = {
-                    // 解出失败且是密码问题：回到列表并就地索要密码，不把用户丢回上一层
-                    if (!password.isNullOrEmpty()) entryPasswordWrong = true
-                    pendingEncryptedEntry = preview?.path
+                    // 解出失败且是密码问题：回到列表并就地索要密码，不把用户丢回上一层。
+                    // 只有确实试过一把非空密码才标红，避免「第一次输密码就显示错误」。
+                    val tried = !entryPassword.isNullOrEmpty()
+                    if (tried) entryPasswordWrong = true
+                    entryPassword = null
+                    pendingEncryptedEntry =
+                        preview?.let { ArchiveBrowser.ArchiveEntry(it.path, 0L, isDirectory = false, ordinal = it.ordinal) }
                     preview = null
                 },
                 onBack = { preview = null },
                 onExtractEntryToCabinet =
                     if (onExtractEntryToCabinet != null) {
                         {
-                            pendingSingleEntryExtract = preview?.path
+                            pendingSingleEntryExtract = preview?.let { p -> p.path to p.ordinal }
                             extractWrongPassword = false
                             extractPassword = ""
                             extractDialogOpen = true
@@ -247,8 +262,12 @@ internal fun ArchiveBrowserScreen(
                     wrongHeaderPassword = false
                 },
                 onSubmitPassword = {
-                    // 不在这里预记密码：提交给 LaunchedEffect 真正尝试打开加密头，成功后再 remember
-                    password = passwordInput
+                    // 空密码不提交；用 headerAttempt 保证重复提交同一密码也会重新尝试列目录
+                    wrongHeaderPassword = false
+                    if (passwordInput.isNotEmpty()) {
+                        headerPassword = passwordInput
+                        headerAttempt++
+                    }
                 },
                 onBack = {
                     if (currentDir.isEmpty()) {
@@ -263,14 +282,19 @@ internal fun ArchiveBrowserScreen(
                     val previewable = FileUtils.isImageFile(lower) || FileUtils.isTextFile(lower)
                     when {
                         // 加密包先要密码：拿不到密码连字节都解不出来，进去只会是空白页
-                        contentEncrypted && password == null && previewable -> {
-                            pendingEncryptedEntry = entry.path
+                        contentEncrypted && entryPassword == null && previewable -> {
+                            entryPasswordInput = ""
+                            entryPasswordWrong = false
+                            pendingEncryptedEntry = entry
                         }
                         previewable -> {
-                            preview = PreviewTarget(entry.path, FileUtils.isImageFile(lower))
+                            entryPasswordWrong = false
+                            preview = PreviewTarget(entry.path, FileUtils.isImageFile(lower), ordinal = entry.ordinal)
                         }
                         // 其余类型不给内嵌预览，但要让用户知道下一步能做什么
-                        else -> preview = PreviewTarget(entry.path, isImage = false, unsupported = true)
+                        else -> {
+                            preview = PreviewTarget(entry.path, isImage = false, unsupported = true, ordinal = entry.ordinal)
+                        }
                     }
                 },
                 onExtractToCabinet =
@@ -285,6 +309,16 @@ internal fun ArchiveBrowserScreen(
             )
     }
 }
+
+/**
+ * 目录头密码是否可以记入密码本：仅当此前无密码列目录确实因加密头失败（[headerLocked]），
+ * 随后用非空密码成功列出目录时才成立。内容加密的包无密码也能列出目录，不满足此前提，绝不误记。
+ */
+internal fun shouldRememberHeaderPassword(
+    listing: ArchiveBrowser.Listing,
+    headerLocked: Boolean,
+    headerPassword: String?,
+): Boolean = listing is ArchiveBrowser.Listing.Ok && headerLocked && !headerPassword.isNullOrEmpty()
 
 /**
  * 压缩包内目录列表。
@@ -407,7 +441,8 @@ private fun ArchiveListScaffold(
                         )
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            items(rows, key = { it.path }) { row ->
+                            // key 必须唯一：zip 规范允许同名条目，只用 path 会触发 Compose「Key was already used」崩溃
+                            items(rows, key = { "${it.path}#${it.ordinal}" }) { row ->
                                 ArchiveEntryRow(
                                     row = row,
                                     onClick = {

@@ -148,6 +148,7 @@ class MediaDetailViewModel
         fun extractArchiveEntryToCabinet(
             entity: FileEntity,
             entryPath: String,
+            entryOrdinal: Int,
             password: String?,
             onNeedPassword: (wrongPassword: Boolean) -> Unit,
         ) {
@@ -158,6 +159,7 @@ class MediaDetailViewModel
                         context = app,
                         entity = entity,
                         entryPath = entryPath,
+                        entryOrdinal = entryOrdinal,
                         fileDao = fileDao,
                         explicitPassword = password,
                         savedPasswords =
@@ -196,7 +198,8 @@ class MediaDetailViewModel
                 } catch (e: Throwable) {
                     PjmLogger.e("MediaDetailVM", "解压失败: $archiveName", e as? Exception)
                 } finally {
-                    CabinetManager.endOperation(CabinetManager.TASK_EXTRACT)
+                    // 立即释放占位（可以马上重试），但保留 finish() 刚写好的完成/失败横幅让 2.5s 自动淡出
+                    CabinetManager.endOperation(CabinetManager.TASK_EXTRACT, keepBanner = true)
                 }
             }
         }

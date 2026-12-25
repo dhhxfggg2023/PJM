@@ -168,6 +168,7 @@ internal object ArchiveCabinetExtractor {
         entity: FileEntity,
         entryPath: String,
         fileDao: FileDao,
+        entryOrdinal: Int = -1,
         explicitPassword: String?,
         savedPasswords: List<String>,
         passwordBook: ArchivePasswordBook = AndroidArchivePasswordBook(context),
@@ -198,6 +199,7 @@ internal object ArchiveCabinetExtractor {
                             explicitPassword = explicitPassword,
                             savedPasswords = savedPasswords,
                             onPasswordHit = { hit -> passwordBook.remember(hit) },
+                            entryOrdinal = entryOrdinal,
                         )
                     }
                 // 阻塞式提取不感知协程取消：写库前必须检查取消，用户点了取消就不能把文件塞进库里
