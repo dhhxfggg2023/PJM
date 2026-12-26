@@ -114,6 +114,8 @@ internal fun GeneralPluginsSection(
                     enabled = !busy,
                     onClick = { picker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
                 )
+                Spacer(Modifier.height(PjmSpacing.Tight))
+                PrivatePluginSourcesSection(onInstalled = { revision++ })
             }
         }
         if (installed.isEmpty()) {
