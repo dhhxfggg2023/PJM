@@ -202,9 +202,10 @@ class BackupSnapshotCoordinator
         private fun writeRoomConsistentSnapshot(outDb: File) {
             // 确保在线库已初始化（Room 懒打开）
             val openHelper = database.openHelper
-            val livePath = openHelper.databaseName ?: appContext.getDatabasePath("pjm_app_database").absolutePath
-            // 在 Room 写锁内执行 TRUNCATE checkpoint 并随后立即复制主库，避免在线写导致撕裂快照。
             openHelper.writableDatabase // touch 确保主文件与 WAL 已建
+            // 生产 Room 用裸名 "pjm_app_database" 建库：openHelper.databaseName 会原样返回该裸名（相对 cwd /），
+            // 直接 File(livePath).isFile 必为 false。统一用 Context.getDatabasePath 取真实绝对路径。
+            val livePath = appContext.getDatabasePath("pjm_app_database").absolutePath
             val liveDb = File(livePath)
             val liveWal = File(livePath + "-wal")
             if (!liveDb.isFile) throw java.io.IOException("在线数据库文件不存在：$livePath")
