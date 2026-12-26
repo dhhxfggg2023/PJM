@@ -49,11 +49,13 @@ class FullBackupBareNameDbPathTest {
         val out = File(context.getDir("s", 0), "bare_snap_" + System.nanoTime() + ".zip")
         val exec = Executors.newSingleThreadExecutor()
         try {
-            exec.submit {
-                kotlinx.coroutines.runBlocking {
-                    BackupSnapshotCoordinator(context, db!!).writeSnapshot(out)
+            val future =
+                exec.submit {
+                    kotlinx.coroutines.runBlocking {
+                        BackupSnapshotCoordinator(context, db!!).writeSnapshot(out)
+                    }
                 }
-            }.get(60, TimeUnit.SECONDS)
+            future.get(60, TimeUnit.SECONDS)
         } finally {
             exec.shutdownNow()
         }

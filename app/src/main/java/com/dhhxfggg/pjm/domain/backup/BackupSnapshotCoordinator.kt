@@ -204,8 +204,8 @@ class BackupSnapshotCoordinator
             val openHelper = database.openHelper
             openHelper.writableDatabase // touch 确保主文件与 WAL 已建
             // 生产 Room 用裸名 "pjm_app_database" 建库：openHelper.databaseName 会原样返回该裸名（相对 cwd /），
-            // 直接 File(livePath).isFile 必为 false。统一用 Context.getDatabasePath 取真实绝对路径。
-            val livePath = appContext.getDatabasePath("pjm_app_database").absolutePath
+            // 直接 File(livePath).isFile 必为 false。用 Context.getDatabasePath 解析既支持裸名也支持绝对路径。
+            val livePath = appContext.getDatabasePath(openHelper.databaseName).absolutePath
             val liveDb = File(livePath)
             val liveWal = File(livePath + "-wal")
             if (!liveDb.isFile) throw java.io.IOException("在线数据库文件不存在：$livePath")
