@@ -115,6 +115,7 @@ class SettingsManager
             /** 被收起的底部页签 id（逗号分隔，见 NavTab.id） */
             val KEY_HIDDEN_NAV_TABS = SettingKeys.HIDDEN_NAV_TABS
             val KEY_STATUS_BAR_ICON_ENABLED = SettingKeys.STATUS_BAR_ICON_ENABLED
+            val KEY_IDLE_HASH_PRECOMPUTE = SettingKeys.IDLE_HASH_PRECOMPUTE
 
             // 标记一次性数据迁移是否已完成
             val KEY_MIGRATION_DONE = booleanPreferencesKey("migration_done")
@@ -180,6 +181,7 @@ class SettingsManager
                             // 由读取方 NavTabPolicy.visibleTabs / fallbackRoute 解释，domain 不反向依赖 ui。
                             hiddenNavTabs = hiddenTabs.filterTo(LinkedHashSet()) { it.isNotBlank() },
                             statusBarIconEnabled = preferences.read(KEY_STATUS_BAR_ICON_ENABLED) ?: false,
+                            idleHashPrecompute = preferences.read(KEY_IDLE_HASH_PRECOMPUTE) ?: false,
                         )
                     }
         }

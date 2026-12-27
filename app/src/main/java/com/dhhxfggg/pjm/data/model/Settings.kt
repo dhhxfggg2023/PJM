@@ -82,6 +82,9 @@ object Settings {
     /** 状态栏常驻小图标（按需手动开启） */
     val KEY_STATUS_BAR_ICON_ENABLED = SettingKeys.STATUS_BAR_ICON_ENABLED.name
 
+    /** 空闲时预计算查重 MD5 哈希 */
+    val KEY_IDLE_HASH_PRECOMPUTE = SettingKeys.IDLE_HASH_PRECOMPUTE.name
+
     /** 设置的内存快照；各字段默认值即首次安装时的行为 */
     @androidx.compose.runtime.Immutable
     data class AppSettings(
@@ -109,5 +112,6 @@ object Settings {
         /** 被收起的底部页签 id 集合；主页永远可见，不在此列 */
         val hiddenNavTabs: Set<String> = emptySet(),
         val statusBarIconEnabled: Boolean = false,
+        val idleHashPrecompute: Boolean = false,
     )
 }

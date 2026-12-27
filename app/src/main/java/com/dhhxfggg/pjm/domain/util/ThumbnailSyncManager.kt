@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -54,6 +55,9 @@ class ThumbnailSyncManager
 
             /** 每轮最多从缩略图补齐多少张图的感知数据，避免一次占满解码线程 */
             const val FINGERPRINT_BATCH = 120
+
+            /** 空闲预计算查重 MD5 时每轮最多读多少张图，避免长时间独占 IO */
+            const val HASH_PRECOMPUTE_BATCH = 40
         }
 
         /** 解码并发限制（避免与浏览列表解码抢 IO） */
@@ -128,6 +132,7 @@ class ThumbnailSyncManager
         private var fingerprintCursorId = 0L
         private var lastCheckedId = 0L
         private var lastOrphanSweepAt = 0L
+        private var hashCursorId = 0L
 
         /**
          * 执行一轮有界对齐：按 id 游标取一页候选，生成缺失缩略图并推进游标。
@@ -206,7 +211,9 @@ class ThumbnailSyncManager
 
             // 有界回填感知指纹（每轮最多 FINGERPRINT_BATCH 张，游标推进）
             val fingerprintsPending = backfillMissingFingerprints(images)
-            return advanced || missing.isNotEmpty() || fingerprintsPending
+            // 空闲预计算查重 MD5（开关开启时才有界推进；关闭则只在查重时需要才算）
+            val hashesPending = precomputeMissingContentHashes()
+            return advanced || missing.isNotEmpty() || fingerprintsPending || hashesPending
         }
 
         /** 低频精确清扫：列一次缩略图目录与指纹目录，删掉不再属于库的孤儿 */
@@ -266,6 +273,62 @@ class ThumbnailSyncManager
             }
             fingerprintCursorId = 0L
             return false
+        }
+
+        /**
+         * 空闲时预计算查重用的 MD5（[FileEntity.contentHash]）。
+         * 只处理图片分类中尚未建立 MD5 的条目，每轮有界推进，且随时让位于用户操作。
+         * 回写同时带上 size/lastModified，保证查重时 [CabinetScanner.reusableContentHash]
+         * 能直接复用，不必再逐张现算。
+         */
+        private suspend fun precomputeMissingContentHashes(): Boolean {
+            val enabled =
+                runCatching {
+                    SettingsManager
+                        .productionStore(context)
+                        .data
+                        .first()
+                        .read(SettingKeys.IDLE_HASH_PRECOMPUTE) ?: false
+                }.getOrDefault(false)
+            if (!enabled) {
+                hashCursorId = 0L
+                return false
+            }
+            var processed = 0
+            var nextCursor = hashCursorId
+            while (processed < HASH_PRECOMPUTE_BATCH) {
+                if (CabinetManager.isOperationActive) break
+                val page = fileDao.getFilesByCategoryPage(CabinetManager.CAT_IMAGES, nextCursor, SCAN_PAGE_SIZE)
+                if (page.isEmpty()) {
+                    hashCursorId = 0L
+                    return false
+                }
+                for (entity in page) {
+                    nextCursor = entity.id
+                    if (!entity.contentHash.isNullOrBlank()) continue
+                    if (CabinetManager.isOperationActive) break
+                    processed++
+                    val file = CabinetManager.getFileFromEntity(context, entity)
+                    if (!file.exists() || file.length() <= 0L) continue
+                    val sizeBefore = file.length()
+                    val mtimeBefore = file.lastModified()
+                    val hash = CabinetScanner.calculateHash(file) ?: continue
+                    val sizeAfter = file.length()
+                    val mtimeAfter = file.lastModified()
+                    if (sizeAfter != sizeBefore || mtimeAfter != mtimeBefore) continue
+                    fileDao.updateHashesAndDiskFacts(
+                        relativePath = entity.relativePath,
+                        contentHash = hash,
+                        perceptualHash = entity.perceptualHash,
+                        size = sizeAfter,
+                        lastModified = mtimeAfter,
+                    )
+                    if (processed >= HASH_PRECOMPUTE_BATCH) break
+                }
+                if (processed >= HASH_PRECOMPUTE_BATCH) break
+            }
+            hashCursorId = nextCursor
+            return true
         }
     }
 

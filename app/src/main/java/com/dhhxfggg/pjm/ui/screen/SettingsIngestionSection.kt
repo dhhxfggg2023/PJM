@@ -62,6 +62,15 @@ internal fun IngestionSettings(
                     settingsViewModel.updateSetting(Settings.KEY_ARCHIVE_AUTO_EXTRACTION, it)
                 },
             )
+            SettingsSwitch(
+                icon = Lucide.Hash,
+                title = stringResource(R.string.settings_title_idle_hash),
+                description = stringResource(R.string.settings_desc_idle_hash),
+                checked = settings.idleHashPrecompute,
+                onCheckedChange = {
+                    settingsViewModel.updateSetting(Settings.KEY_IDLE_HASH_PRECOMPUTE, it)
+                },
+            )
 
             // 密码记忆：开关状态存在 SharedPreferences（与密码本体同一个存储）。
             // 用本地状态刷新，因为它不参与 Settings 数据流的整体序列化。

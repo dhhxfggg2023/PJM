@@ -12,6 +12,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.IngestionStatus
+import com.dhhxfggg.pjm.domain.util.OperationQueue
 import com.dhhxfggg.pjm.domain.util.OperationResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.ProgressChains
@@ -65,6 +66,9 @@ class CabinetService : Service() {
      * 先跑的那个；先结束的任务 stopSelf() 还会把仍在跑的任务一起带走。
      */
     private val jobs = ConcurrentHashMap<String, Job>()
+
+    /** 同一 taskId 的 FIFO 待执行队列：多批任务依次执行，不再报「稍后再试」 */
+    private val pendingQueue = OperationQueue()
 
     /**
      * 主线程串行化「移除 job + 判空 + 停服」。
@@ -144,18 +148,31 @@ class CabinetService : Service() {
         // 每个 taskId 一个独立 Job：入库与加密可以真正并行，互不取消。
         val taskId = if (action == ACTION_ENCRYPT) TASK_ENCRYPT else TASK_STORE
 
+        val enqueueBody = { launchTask(action, uris, password, startId) }
         if (!CabinetManager.tryBeginOperation(taskId)) {
-            PjmLogger.w("CabinetService", "Operation already in progress, taskId=" + taskId)
-            // 同 taskId 的第二次触发不再静默丢弃 —— 明确告知用户。
-            CabinetManager.notifyResult(
-                OperationResult.Error(action, getString(R.string.toast_operation_in_progress)),
-            )
-            if (jobs.isEmpty()) {
-                stopSelf(startId)
-            }
+            PjmLogger.i("CabinetService", "Queued operation, taskId=" + taskId + ", pending=" + (pendingQueue.pendingCount(taskId) + 1))
+            pendingQueue.enqueue(taskId, enqueueBody)
+            mainHandler.post { stopSelf(startId) }
+            return START_NOT_STICKY
+        }
+        // 占位成功时先检查有没有更早排队的请求，严格按到达顺序执行
+        pendingQueue.takeNextIfAny(taskId)?.let { earlier ->
+            earlier.invoke()
+            mainHandler.post { stopSelf(startId) }
             return START_NOT_STICKY
         }
 
+        launchTask(action, uris, password, startId)
+        return START_NOT_STICKY
+    }
+
+    private fun launchTask(
+        action: String,
+        uris: List<Uri>,
+        password: String?,
+        startId: Int,
+    ) {
+        val taskId = if (action == ACTION_ENCRYPT) TASK_ENCRYPT else TASK_STORE
         val job =
             serviceScope.launch(start = CoroutineStart.LAZY) {
                 // 进度卡取消走 CabinetTasks.requestCancelTask：只有登记了 Job 才能真正取消
@@ -232,6 +249,10 @@ class CabinetService : Service() {
                     // 判空之后才 stopSelf()，会把主线程刚启动的并发任务一起杀掉。
                     mainHandler.post {
                         jobs.remove(taskId)
+                        // 释放占位后启动队列中的下一条（占位由 takeNextIfAny 的调用方重新抢）
+                        pendingQueue.takeNextIfAny(taskId)?.let { next ->
+                            if (CabinetManager.tryBeginOperation(taskId)) next.invoke()
+                        }
                         if (jobs.isEmpty()) {
                             // 带最新 startId：AMS 若已收到更新的 start 请求就拒绝停止，
                             // 覆盖「start 已排队但 onStartCommand 还没执行」的窗口，
@@ -243,8 +264,6 @@ class CabinetService : Service() {
             }
         jobs[taskId] = job
         job.start()
-
-        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

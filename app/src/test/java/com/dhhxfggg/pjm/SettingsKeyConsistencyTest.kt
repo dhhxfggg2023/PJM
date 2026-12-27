@@ -59,6 +59,7 @@ class SettingsKeyConsistencyTest {
                 Settings.KEY_COVER_REFRESH to SettingKeys.COVER_REFRESH,
                 Settings.KEY_HIDDEN_NAV_TABS to SettingKeys.HIDDEN_NAV_TABS,
                 Settings.KEY_STATUS_BAR_ICON_ENABLED to SettingKeys.STATUS_BAR_ICON_ENABLED,
+                Settings.KEY_IDLE_HASH_PRECOMPUTE to SettingKeys.IDLE_HASH_PRECOMPUTE,
             )
         declared.forEach { (alias, registered) ->
             assertEquals(

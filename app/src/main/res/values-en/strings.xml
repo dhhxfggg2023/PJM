@@ -1669,4 +1669,6 @@
     <string name="status_bar_icon_title">PJM is running</string>
     <string name="settings_title_status_bar_icon">Status bar icon</string>
     <string name="settings_desc_status_bar_icon">Keeps one silent notification for a status bar icon (no sound or vibration); requires notification permission and can be hidden from the shade</string>
+    <string name="settings_title_idle_hash">Precompute image hashes when idle</string>
+    <string name="settings_desc_idle_hash">Gradually precompute MD5 hashes for images in the background so duplicate detection is instant; reads image files once for hashing</string>
 </resources>

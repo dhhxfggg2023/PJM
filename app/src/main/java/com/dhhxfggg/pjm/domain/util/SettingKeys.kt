@@ -180,6 +180,9 @@ object SettingKeys {
     /** 状态栏常驻小图标（按需手动开启的静默通知） */
     val STATUS_BAR_ICON_ENABLED = SettingKey.BoolKey("status_bar_icon_enabled")
 
+    /** 空闲时预计算查重用的 MD5 哈希（contentHash） */
+    val IDLE_HASH_PRECOMPUTE = SettingKey.BoolKey("idle_hash_precompute")
+
     /** 全部设置项（供遍历与校验用） */
     val all: List<SettingKey<*>> =
         listOf(
@@ -203,6 +206,7 @@ object SettingKeys {
             COVER_REFRESH,
             HIDDEN_NAV_TABS,
             STATUS_BAR_ICON_ENABLED,
+            IDLE_HASH_PRECOMPUTE,
         )
 
     private val byName: Map<String, SettingKey<*>> = all.associateBy { it.name }
