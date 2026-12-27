@@ -9,20 +9,18 @@ import com.dhhxfggg.pjm.domain.plugin.PjmPluginProvider
 internal class ReasoningSink(
     private val onDelta: (String) -> Unit,
 ) {
-    private var targets: List<AiProvider> = emptyList()
+    private var target: AiProvider? = null
 
     fun attach(provider: AiProvider): ReasoningSink {
-        targets =
-            buildList {
-                if (provider is RemoteAiProvider) add(provider)
-                if (provider is PjmPluginProvider) add(provider)
-            }
-        targets.forEach { setSink(it, onDelta) }
+        clear()
+        target = provider.takeIf { it is RemoteAiProvider || it is PjmPluginProvider }
+        target?.let { setSink(it, onDelta) }
         return this
     }
 
     fun clear() {
-        targets.forEach { setSink(it, null) }
+        target?.let { setSink(it, null) }
+        target = null
     }
 
     private fun setSink(
