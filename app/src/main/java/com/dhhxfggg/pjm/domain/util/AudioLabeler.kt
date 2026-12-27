@@ -36,7 +36,10 @@ object AudioLabeler {
         val trimmedRaw = rawName.trim()
         val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: return trimmedRaw
         // 原名可读就不动：用户从文件管理器看到的名字，比标签更符合他的预期
-        if (trimmedRaw.isNotEmpty() && !isMachineName(trimmedRaw)) return trimmedRaw
+        val repaired = MojibakeNameRepair.repair(trimmedRaw)
+        val looksMojibake = MojibakeNameRepair.looksMojibake(trimmedRaw)
+        if (!looksMojibake && repaired.isNotEmpty() && !isMachineName(repaired)) return repaired
+        if (looksMojibake && repaired != trimmedRaw && repaired.isNotEmpty() && !isMachineName(repaired)) return repaired
         val safeTitle = cleanTitle.take(MAX_TITLE_LENGTH)
         val ext = extension.lowercase().trim('.')
         return if (ext.isEmpty() || safeTitle.endsWith(".$ext", ignoreCase = true)) safeTitle else "$safeTitle.$ext"

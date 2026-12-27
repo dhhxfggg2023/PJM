@@ -48,4 +48,13 @@ class AudioLabelerTest {
     fun extensionlessTitleKeepsNoTrailingDot() {
         assertEquals("晴天", AudioLabeler.resolve("123456789", "晴天", "", machine))
     }
+
+    @Test
+    fun mojibakeNameIsRepairedOrFallsBackToTagTitle() {
+        val garbled = String("晴天".toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1) + ".mp3"
+        assertEquals("晴天.mp3", AudioLabeler.resolve(garbled, "晴天", "mp3", machine))
+        // 修不出来但标签有真名时，用标签真名替换乱码名
+        val unrepairable = "ÃÃ.mp3"
+        assertEquals("晴天.mp3", AudioLabeler.resolve(unrepairable, "晴天", "mp3", machine))
+    }
 }

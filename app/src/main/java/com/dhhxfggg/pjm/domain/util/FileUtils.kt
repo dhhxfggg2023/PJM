@@ -562,6 +562,7 @@ object FileUtils {
                 ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
                 ?.takeIf { it.isNotBlank() && it.length <= 32 }
         return ensureMimeExtension(result, ext)
+            .let { MojibakeNameRepair.repair(it) }
     }
 
     /**
