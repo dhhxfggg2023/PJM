@@ -3,33 +3,21 @@ package com.dhhxfggg.pjm.ui.component
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -57,21 +44,9 @@ import com.composables.icons.lucide.File
 import com.composables.icons.lucide.LockKeyholeOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ShieldCheck
-import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
-import com.dhhxfggg.pjm.domain.util.OperationTask
-import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
-import com.dhhxfggg.pjm.ui.theme.PjmStroke
-import com.dhhxfggg.pjm.ui.theme.PresetAmber
-import com.dhhxfggg.pjm.ui.theme.PresetBiliPink
-import com.dhhxfggg.pjm.ui.theme.PresetDustyBlue
-import com.dhhxfggg.pjm.ui.theme.PresetForest
-import com.dhhxfggg.pjm.ui.theme.PresetLavender
-import com.dhhxfggg.pjm.ui.theme.PresetRose
-import com.dhhxfggg.pjm.ui.theme.PresetSage
 import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -136,82 +111,6 @@ internal fun GatewaysOverlay(
 }
 
 /**
- * 主界面顶部的全局进度区：并行的任务各占一张紧凑进度卡，无任务时改挂版本更新横幅。
- *
- * 之所以是 `BoxScope` 扩展：进度卡与横幅都靠 `Modifier.align(TopCenter)` 定位在
- * 内容之上，这个对齐能力由父级 `Box` 提供，写成普通 Composable 就拿不到。
- *
- * ### 卡片要能**淡出**
- * 卡片若直接按 `tasks.forEach { GlobalProgressOverlay(...) }` 渲染，就会随列表整体增删 ——
- * 任务一结束它就在下一帧消失，没有任何过渡。用户看到的是一次「闪」：
- * 一条进度条正跑到 100%，然后整块凭空没了。
- *
- * 现在包一层 [AnimatedVisibility]，并用一个 `shown` 保存最后一条任务：
- * 任务消失时 `visible=false` 触发退场，但 `shown` 还在，退场动画有内容可画。
- * 这是和提示条（[PjmNoticeHost]）同一套做法，两处观感一致。
- *
- * ### 为什么按「单卡」处理
- * 调用方（MainActivityRoot）传进来的已经是 `activeList.take(1)` —— 同一时刻
- * **只显示一条**任务（多条并排既挤又互相遮挡）。所以这里不需要为多任务
- * 维护一张 map，按单卡处理既简单又不会出错。
- */
-@Composable
-internal fun BoxScope.GlobalProgressHost(tasks: List<OperationTask>) {
-    val current = tasks.firstOrNull()
-    // shown 保留最后一条任务：退场动画期间 current 已是 null，
-    // 全靠它把卡片内容继续画出来。
-    var shown by remember { mutableStateOf<OperationTask?>(null) }
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(current) {
-        if (current != null) {
-            shown = current
-            visible = true
-        } else {
-            visible = false
-        }
-    }
-
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.align(Alignment.TopCenter),
-        // 进场从上方滑入 + 淡入：进度卡是从顶栏「掉下来」的，
-        // 直接出现会让顶部内容突然被推开一截。
-        enter =
-            fadeIn(tween(PROGRESS_ENTER_MS)) +
-                slideInVertically(tween(PROGRESS_ENTER_MS)) { -it / 2 },
-        // 退场只淡出、不滑走：滑走时卡片会经过底下内容，
-        // 而它是一块不透明的浮层，扫过去像一块污渍。
-        exit = fadeOut(tween(PROGRESS_EXIT_MS)),
-    ) {
-        shown?.let { task ->
-            GlobalProgressOverlay(
-                progress = task.progress,
-                message = task.message,
-                isIndeterminate = task.isIndeterminate,
-                stages = task.stages,
-                onCancel = { CabinetManager.requestCancelTask(task.taskId) },
-            )
-        }
-    }
-
-    // 顶部版本更新提示：有任务时压制（避免与进度卡重叠）。
-    //
-    // 这里**不能**用 `if (tasks.isEmpty())` 包住 —— 那会让横幅在任务开始/结束时
-    // 直接增删组合，它自己那套淡入淡出（见 UpdateNoticeBanner）永远播不完。
-    // 改成常驻组合 + 一个「被压制」参数，让横幅自己决定显隐。
-    UpdateNoticeBanner(
-        modifier = Modifier.align(Alignment.TopCenter),
-        suppressed = current != null,
-    )
-}
-
-/** 进度卡进场时长 */
-private const val PROGRESS_ENTER_MS = 220
-
-/** 进度卡退场时长（与 [PjmNoticeHost] 的 220ms 对齐，两处观感一致） */
-private const val PROGRESS_EXIT_MS = 220
-
-/**
  * 终极隐私层：盖住整个内容区的大号盾牌图标。
  *
  * 遮罩必须不透明或高模糊 —— 缩略图、文件名、播放画面都在底下。
@@ -240,133 +139,6 @@ internal fun PrivacyShieldOverlay() {
             Modifier.size(120.dp),
             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
         )
-    }
-}
-
-@Composable
-internal fun GlobalProgressOverlay(
-    progress: Float,
-    message: String,
-    isIndeterminate: Boolean = false,
-    stages: List<Float> = emptyList(),
-    onCancel: (() -> Unit)? = null,
-) {
-    val animatedProgress by animateFloatAsState(targetValue = progress, label = "SmoothProg")
-    Card(
-        // 卡片紧凑化 —— 上下仅 2dp 外边距，多个进度条堆叠时不产生大间距/错位
-        modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro).statusBarsPadding(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f)),
-        elevation = CardDefaults.cardElevation(8.dp),
-    ) {
-        Column(Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isIndeterminate) {
-                    // 不确定进度：无限循环圆环，不显示百分比
-                    PjmCircularProgress(size = 22.dp, strokeWidth = PjmStroke.Ring)
-                } else {
-                    PjmCircularProgress(progress = animatedProgress, size = 22.dp, strokeWidth = PjmStroke.Ring)
-                }
-                Spacer(Modifier.width(PjmSpacing.Normal))
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(PjmSpacing.Small))
-                if (!isIndeterminate) {
-                    Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-                }
-                if (onCancel != null) {
-                    Spacer(Modifier.width(PjmSpacing.Hair))
-                    // 核心新增：任务取消按钮 —— 进度条卡住时可随时中断
-                    PjmIconButton(
-                        icon = Lucide.X,
-                        contentDescription = stringResource(R.string.content_desc_cancel_task),
-                        onClick = onCancel,
-                        iconSize = PjmIconSize.Text,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.height(PjmSpacing.Small))
-            when {
-                isIndeterminate ->
-                    // 不确定进度：无限循环线性条
-                    PjmLinearProgress(modifier = Modifier.fillMaxWidth())
-
-                stages.size >= 2 ->
-                    // 分阶段任务：一条进度条切成彩色分段，依次点亮，进度只会向前
-                    StagedProgressBar(progress = animatedProgress, stages = stages)
-
-                else ->
-                    PjmLinearProgress(progress = animatedProgress, modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-}
-
-/**
- * 分阶段进度条：把一条进度条按 [stages] 的累计边界切成若干彩色分段。
- *
- * 轨道色表示尚未完成，各分段按自身完成比例填充自己的颜色 ——
- * 用户看到「精确查重 / 图片指纹 / 候选比对 / 分组收尾」依次点亮，
- * 而不是对着一条单色进度条猜现在卡在哪。
- */
-@Composable
-internal fun StagedProgressBar(
-    progress: Float,
-    stages: List<Float>,
-    modifier: Modifier = Modifier,
-) {
-    // 分阶段配色：色相彼此拉开（蓝 / 橙 / 玫红 / 绿 / 紫 / 粉 / 深绿），
-    // 相邻阶段一眼能区分；任务阶段多于 7 个时循环使用。
-    val colors =
-        listOf(
-            PresetDustyBlue,
-            PresetAmber,
-            PresetRose,
-            PresetSage,
-            PresetLavender,
-            PresetBiliPink,
-            PresetForest,
-        )
-    Box(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .height(PjmSpacing.Tight)
-                .clip(RoundedCornerShape(3.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)),
-    ) {
-        Row(Modifier.fillMaxSize()) {
-            stages.forEachIndexed { index, boundary ->
-                val start = if (index == 0) 0f else stages[index - 1]
-                val end = boundary.coerceIn(start, 1f)
-                val span = end - start
-                if (span > 0f) {
-                    // 段与段之间留 1dp 缝隙，让「分类」在视觉上是硬的边界而不是渐变的色块
-                    Box(
-                        Modifier
-                            .weight(span)
-                            .fillMaxHeight()
-                            .padding(end = if (index == stages.lastIndex) 0.dp else 1.dp),
-                    ) {
-                        val filled = ((progress - start) / span).coerceIn(0f, 1f)
-                        if (filled > 0f) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(filled)
-                                    .fillMaxHeight()
-                                    .background(colors[index % colors.size]),
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

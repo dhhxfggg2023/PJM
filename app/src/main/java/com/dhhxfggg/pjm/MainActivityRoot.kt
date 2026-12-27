@@ -75,12 +75,10 @@ internal fun MainActivityRoot(
 ) {
     val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
-    // 多任务进度模型 —— 并行的后台任务各自独立进度条
+    // 多任务进度模型 —— 并行的后台任务共享一条分色进度条
     val activeTasks by CabinetManager.activeTasks.collectAsStateWithLifecycle()
-    // 同一时间只显示一条进度：多个任务叠三根进度条既挤又互相遮挡
-    val activeList = activeTasks.filter { it.isActive }
-    val opTasks = activeList.take(1)
-    val opState = opTasks.firstOrNull()
+    // 保留完成态横幅直到 2.5s 自动淡出，让多任务共享进度条平滑推进到 100%
+    val opTasks = activeTasks.filter { it.isActive || it.progress >= 1f || it.isError }.distinctBy { it.taskId }
 
     // 实时同步全局焦点
     val isShieldVisible = isShieldActive
@@ -183,8 +181,9 @@ internal fun MainActivityRoot(
     }
 
     // 保持屏幕常亮（任一任务进行中即常亮）
-    LaunchedEffect(opState?.isActive) {
-        onKeepScreenOn(opState?.isActive == true)
+    val anyTaskActive = opTasks.any { it.isActive }
+    LaunchedEffect(anyTaskActive) {
+        onKeepScreenOn(anyTaskActive)
     }
 
     // API 33+ 把应用语言写进系统 LocaleManager：系统自动持久化并重建 Activity 使配置生效。
@@ -217,7 +216,7 @@ internal fun MainActivityRoot(
                     hiddenTabIds = settings.hiddenNavTabs,
                 )
 
-                // 顶部全局进度卡片（并行的多个任务各自独立显示进度条）
+                // 顶部全局进度卡片（并行的多个操作共享一条分色进度条）
                 GlobalProgressHost(tasks = opTasks)
 
                 // 网关与对话框组件 (UI 分离)
