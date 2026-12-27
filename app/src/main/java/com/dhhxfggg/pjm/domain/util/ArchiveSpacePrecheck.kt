@@ -195,8 +195,8 @@ internal object ArchiveSpacePrecheck {
             PjmLogger.i(TAG, "7z 头部加密，需要密码才能读取条目表")
             throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
         } catch (e: Exception) {
-            if (isHeaderChecksumFailure(e)) {
-                PjmLogger.i(TAG, "7z 条目表校验失败（可能是密码不对）")
+            if (isHeaderChecksumFailure(e) || isWrongPasswordHeaderFailure(password, e)) {
+                PjmLogger.i(TAG, "7z 条目表解密失败（密码不对或条目头损坏）: " + e.javaClass.simpleName)
                 throw SevenZipUtils.EncryptedArchiveException(PRECHECK_NEEDS_PASSWORD)
             }
             PjmLogger.i(TAG, "读取 7z 条目表失败: " + e.javaClass.simpleName)
@@ -276,6 +276,26 @@ internal object ArchiveSpacePrecheck {
         val text = (e.javaClass.simpleName + " " + (e.message ?: "")).lowercase()
         return text.contains("checksum verification failed") ||
             text.contains("nextheader crc-32 mismatch")
+    }
+
+    /**
+     * 提供了非空密码后，打开 7z 头部抛出的异常是否属于「密码错误导致解不开头部」。
+     *
+     * 7zAES 不校验密码本身：错误密码解出的字节喂给头部压缩流（LZMA1/LZMA2），
+     * 抛出的形态取决于编码器参数：既可能是校验和失败，也可能是 CorruptedInputException
+     * 或解出非 kHeader 魔数后的 Broken or unsupported archive。
+     */
+    internal fun isWrongPasswordHeaderFailure(
+        password: CharArray?,
+        e: Throwable,
+    ): Boolean {
+        if (password == null || password.isEmpty()) return false
+        if (isHeaderChecksumFailure(e)) return true
+        val text = (e.javaClass.simpleName + " " + (e.message ?: "")).lowercase()
+        return e is org.tukaani.xz.CorruptedInputException ||
+            text.contains("broken or unsupported archive: no header") ||
+            text.contains("range coder") ||
+            text.contains("corrupted data")
     }
 
     /**

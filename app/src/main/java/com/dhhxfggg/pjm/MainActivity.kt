@@ -17,9 +17,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.dhhxfggg.pjm.domain.service.SystemDeleteWriteback
-import com.dhhxfggg.pjm.domain.service.TakeoverNotifications
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.domain.util.OriginalFileDeleter
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.ui.component.PjmNotice
 import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
@@ -30,7 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * PJM 终端控制器 - 安全与稳定性核心。
@@ -136,21 +135,27 @@ class MainActivity : ComponentActivity() {
                                 FileUtils.uriStillExists(appContext, Uri.parse(uri))
                             }
                         val deletedUris = partition.deleted.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
-                        val remainingUris = partition.remaining.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
-                        if (deletedUris.isNotEmpty()) markTakeoverDeletesResolved(deletedUris)
+                        var remainingUris = partition.remaining.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+                        val extraDeleted = mutableListOf<Uri>()
                         if (remainingUris.isNotEmpty()) {
-                            // 未删掉的保持 DELETE_FAILED，并给一条可点开重试的失败提示（A-4）
-                            TakeoverNotifications.notifyDeleteFailures(appContext, remainingUris)
+                            // 系统框里取消勾选的项，再用路径/特权/SAF 直删通道兜底一次；仍删不掉的不进自动重试循环
+                            val fallback = OriginalFileDeleter.deleteDirectly(appContext, remainingUris)
+                            extraDeleted.addAll(fallback.deleted)
+                            remainingUris = fallback.remaining
                         }
+                        if (extraDeleted.isNotEmpty()) markTakeoverDeletesResolved(extraDeleted)
+                        if (deletedUris.isNotEmpty()) markTakeoverDeletesResolved(deletedUris)
                         withContext(Dispatchers.Main) {
                             when {
-                                remainingUris.isEmpty() ->
+                                remainingUris.isEmpty() && extraDeleted.isEmpty() ->
                                     AppNoticeBus.success(title = getString(R.string.toast_original_files_deleted))
-                                deletedUris.isEmpty() ->
+                                remainingUris.isEmpty() ->
+                                    AppNoticeBus.success(title = getString(R.string.toast_cleaned_originals).format(deletedUris.size + extraDeleted.size))
+                                deletedUris.isEmpty() && extraDeleted.isEmpty() ->
                                     AppNoticeBus.warning(title = getString(R.string.toast_delete_original_manual))
                                 else ->
                                     AppNoticeBus.warning(
-                                        title = getString(R.string.toast_takeover_partial, candidates.size, deletedUris.size),
+                                        title = getString(R.string.toast_takeover_partial, candidates.size, deletedUris.size + extraDeleted.size),
                                     )
                             }
                         }
@@ -294,6 +299,23 @@ class MainActivity : ComponentActivity() {
         }
 
         PjmLogger.i("MainActivity", "Triggering delete for ${filteredUris.size} URIs")
+        // 先尝试零弹窗直删：所有文件访问（File API 真实路径）、已授权的 SAF 树、特权通道（内置 shell / Shizuku）
+        // 都能在不弹系统授权框的情况下把原件删掉；只有这些通道都删不掉的剩余项才弹系统/自定义确认框。
+        MainApplication.applicationScope.launch(Dispatchers.IO) {
+            val direct = OriginalFileDeleter.deleteDirectly(applicationContext, filteredUris)
+            if (direct.deleted.isNotEmpty()) markTakeoverDeletesResolved(direct.deleted)
+            val remaining = direct.remaining
+            withContext(Dispatchers.Main) {
+                if (remaining.isEmpty()) {
+                    AppNoticeBus.success(title = getString(R.string.toast_cleaned_originals).format(direct.deleted.size))
+                    return@withContext
+                }
+                launchSystemOrCustomDelete(remaining)
+            }
+        }
+    }
+
+    private fun launchSystemOrCustomDelete(filteredUris: List<Uri>) {
         val intentSender = FileUtils.createDeleteRequest(this, filteredUris)
         if (intentSender != null) {
             PjmLogger.d("MainActivity", "MediaStore intent generated successfully")
@@ -325,52 +347,24 @@ class MainActivity : ComponentActivity() {
      * 取消时已经删成功的文件不会回写账本，设置页会一直显示「N 个原文件删不掉」。
      */
     private fun performFinalDelete(uris: List<Uri>) {
-        // 界面可能先被销毁，所以这里只捕获不依赖 Activity 实例的东西：
-        // 应用上下文、已经解析好的文案、以及 ViewModel 的引用。
         val appContext = applicationContext
         val successTemplate = getString(R.string.toast_cleaned_originals)
         val manualMsg = getString(R.string.toast_delete_original_manual)
         MainApplication.applicationScope.launch(Dispatchers.IO) {
-            var deletedCount = 0
-            // 只回写**真正删掉**的那些 uri：
-            // 只要 deletedCount > 0 就把整批 uris 标成已删除，会连同没删掉的也一起改掉，
-            // 接管账本里的 DELETE_FAILED 提前变成 IMPORTED，
-            // 设置页「N 个文件删不掉」提前归零，磁盘上却还留着文件 —— 账本在说谎。
-            val deletedUris = mutableListOf<Uri>()
-            uris.forEach { uri ->
-                try {
-                    val isDoc = android.provider.DocumentsContract.isDocumentUri(appContext, uri)
-                    val ok =
-                        if (isDoc) {
-                            android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, uri)
-                        } else if (uri.scheme == "file") {
-                            val path = uri.path
-                            path != null && File(path).delete()
-                        } else if (uri.scheme == "content") {
-                            // 普通 media/content URI：让 provider 自己删（MediaStore 等允许时返回删除行数）
-                            appContext.contentResolver.delete(uri, null, null) > 0
-                        } else {
-                            false
-                        }
-                    if (ok) {
-                        deletedCount++
-                        deletedUris.add(uri)
-                    }
-                } catch (e: Exception) {
-                    PjmLogger.e("MainActivity", "Delete failed for $uri", e)
-                }
-            }
+            val result = OriginalFileDeleter.deleteDirectly(appContext, uris)
+            val deletedCount = result.deleted.size
+            val deletedUris = result.deleted
             if (deletedCount > 0) {
-                // 自定义弹窗这条回退路径同样要回写账本：用户确实删掉了，
-                // 设置页的「N 个文件删不掉」必须跟着归零，否则界面在说谎。
-                // 只回写成功集合，失败的保持 DELETE_FAILED。
-                if (deletedUris.isNotEmpty()) takeoverViewModel.markDeletesResolved(deletedUris)
+                // 只回写真实删掉的 URI：未删掉的保持 DELETE_FAILED，账本不说谎
+                takeoverViewModel.markDeletesResolved(deletedUris)
                 withContext(Dispatchers.Main) {
-                    AppNoticeBus.success(title = successTemplate.format(deletedCount))
+                    if (result.allDeleted) {
+                        AppNoticeBus.success(title = successTemplate.format(deletedCount))
+                    } else {
+                        AppNoticeBus.warning(title = getString(R.string.toast_takeover_partial, uris.size, deletedCount))
+                    }
                 }
             } else {
-                // 普通 content:// 既不是 document 也不是 file 时，这里什么都删不掉。
-                // 必须明确告知用户需要手动删除，否则用户会以为已经删掉了。
                 withContext(Dispatchers.Main) {
                     AppNoticeBus.warning(title = manualMsg)
                 }

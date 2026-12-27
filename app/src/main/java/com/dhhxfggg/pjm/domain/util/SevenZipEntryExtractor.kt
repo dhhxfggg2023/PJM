@@ -69,14 +69,12 @@ internal object SevenZipEntryExtractor {
                 while (entry != null) {
                     if (!entry.isDirectory && entry.size > 0) {
                         if (!isEntryEncrypted(entry)) return true
-                        sevenZ.getInputStream(entry).use { stream ->
-                            val buffer = ByteArray(PASSWORD_PROBE_BYTES)
-                            var remaining = PASSWORD_PROBE_BYTES
-                            while (remaining > 0) {
-                                val n = stream.read(buffer, 0, remaining)
-                                if (n < 0) break
-                                remaining -= n
-                            }
+                        val buffer = ByteArray(PASSWORD_PROBE_BYTES)
+                        var remaining = PASSWORD_PROBE_BYTES
+                        while (remaining > 0) {
+                            val n = sevenZ.read(buffer, 0, remaining)
+                            if (n < 0) break
+                            remaining -= n
                         }
                         return true
                     }
@@ -167,8 +165,23 @@ internal object SevenZipEntryExtractor {
                         if (password == null) throw SevenZipUtils.EncryptedArchiveException(fileName)
                     }
                     onStatus(context.getString(R.string.status_extracting, entry.name))
-                    val entryStream = s7f.getInputStream(entry)
-                    val progressStream = SevenZipUtils.BatchProgressInputStream(entryStream, onProgress)
+                    // 必须直接读 s7f 本身（顺序流），不能在 nextEntry() 之后再调 getInputStream(entry)：
+                    // 后者走随机访问分支，会重开整个固实块并从头解压跳过前面所有条目，
+                    // 在固实压缩包上形成 O(N²) 重复解压（几百 MB 的包要跑几分钟都解不完前几个条目）。
+                    // close() 置为空操作：调用方关闭包装流时不能关掉共享的 SevenZFile 流。
+                    val currentEntryStream =
+                        object : InputStream() {
+                            override fun read(): Int = s7f.read()
+
+                            override fun read(
+                                b: ByteArray,
+                                off: Int,
+                                len: Int,
+                            ): Int = s7f.read(b, off, len)
+
+                            override fun close() {}
+                        }
+                    val progressStream = SevenZipUtils.BatchProgressInputStream(currentEntryStream, onProgress)
                     // 统计实际解出的字节数：7z 的 AES 解密不校验密码，密码错误时
                     // 会解出一段长度不符的乱码而不是报错。调用方读干后比对声明大小，
                     // 是唯一不依赖下游抛异常的判据。

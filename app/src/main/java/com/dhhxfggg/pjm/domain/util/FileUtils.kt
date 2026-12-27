@@ -823,16 +823,7 @@ object FileUtils {
     private fun getPathFromUri(
         context: Context,
         uri: Uri,
-    ): String? {
-        if (uri.scheme == "file") return uri.path
-        return try {
-            context.contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    ): String? = OriginalFileDeleter.resolveRealPath(context, uri)
 
     private fun getMediaUriFromPath(
         context: Context,

@@ -36,7 +36,10 @@ object IngestionEngine {
 
     /** 入库任务进度 id */
     private const val TASK_STORE = "store"
-    private val IO_BUFFER_SIZE = CabinetManager.ADAPTIVE_BUFFER_SIZE
+
+    // 每个递归条目都会新建一个 BufferedInputStream，这里用 64KB 而非 1MB：
+    // mark 只需容纳 2KB 探测头，1MB/条目在大包（几十上百条目）下会造成大量大对象分配与 GC。
+    private const val IO_BUFFER_SIZE = 64 * 1024
 
     /**
      * mark 上限。`openPjmContent` 最多预读 5 字节（magic 与版本字节），
