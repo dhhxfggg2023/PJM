@@ -106,7 +106,7 @@ internal fun GeneralPluginsSection(
             Column(modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Normal)) {
                 TextActionButton(
                     text = stringResource(R.string.pjm_plugin_manage_expand),
-                    icon = if (manageExpanded) iconPack.actionCheck else iconPack.actionImport,
+                    icon = if (manageExpanded) iconPack.actionChevronDown else iconPack.actionChevron,
                     onClick = { manageExpanded = !manageExpanded },
                 )
                 if (manageExpanded) {
