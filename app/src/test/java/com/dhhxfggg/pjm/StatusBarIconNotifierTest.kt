@@ -45,6 +45,7 @@ class StatusBarIconNotifierTest {
         assertTrue(notification.flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)
         assertTrue(notification.smallIcon != null || notification.icon != 0)
         assertEquals(context.getString(com.dhhxfggg.pjm.R.string.status_bar_icon_title), notification.extras.getString(android.app.Notification.EXTRA_TITLE))
+        assertEquals("下拉栏只要标题+小图标，小字留空", null, notification.extras.getString(android.app.Notification.EXTRA_TEXT))
     }
 
     @Test

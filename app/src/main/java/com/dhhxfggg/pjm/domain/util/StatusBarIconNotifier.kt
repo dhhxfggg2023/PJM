@@ -89,7 +89,6 @@ internal object StatusBarIconNotifier {
             .Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_status_bar_icon)
             .setContentTitle(title)
-            .setContentText(context.getString(R.string.status_bar_icon_desc))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)

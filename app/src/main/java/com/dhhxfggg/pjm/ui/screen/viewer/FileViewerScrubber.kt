@@ -130,10 +130,11 @@ internal fun BoxScope.QuickScrollScrubber(
             Modifier.pointerInput(totalItems) {
                 val thumbPx = thumbHeight.toPx()
                 val slopPx = 16.dp.toPx()
+                val travelPx = (size.height - thumbPx).coerceAtLeast(1f)
                 detectDragGestures(
                     onDragStart = { offset ->
                         val current = scrollFraction().coerceIn(0f, 1f)
-                        val top = (size.height - thumbPx) * current
+                        val top = travelPx * current
                         // 命中滑块（含容差）才进入拖动
                         if (offset.y >= top - slopPx && offset.y <= top + thumbPx + slopPx) {
                             dragging = true
@@ -143,7 +144,8 @@ internal fun BoxScope.QuickScrollScrubber(
                     onDrag = { change, _ ->
                         if (dragging) {
                             change.consume()
-                            dragFraction = (change.position.y / size.height).coerceIn(0f, 1f)
+                            // 手指按在滑块中心时，轨道顶=0、底=1；不再需要把手指顶到屏幕边缘才到 100%
+                            dragFraction = ((change.position.y - thumbPx / 2f) / travelPx).coerceIn(0f, 1f)
                             onScrubToFraction(dragFraction)
                         }
                     },
@@ -157,6 +159,8 @@ internal fun BoxScope.QuickScrollScrubber(
             Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
+                // 上下留出安全距，避开屏幕底边与系统手势区，滑块拖到底也能稳稳抓住
+                .padding(vertical = PjmSpacing.Large)
                 .width(26.dp)
                 .alpha(alpha)
                 .then(semanticsModifier)

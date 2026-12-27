@@ -1682,7 +1682,6 @@
     <string name="file_perm_manage_in_system">前往系统应用设置页管理全部权限</string>
     <string name="status_bar_icon_channel_name">状态栏小图标</string>
     <string name="status_bar_icon_title">PJM 已在运行</string>
-    <string name="status_bar_icon_desc">状态栏小图标已开启，可在下拉栏折叠或划掉</string>
     <string name="settings_title_status_bar_icon">状态栏小图标</string>
     <string name="settings_desc_status_bar_icon">常驻一条静默通知显示小图标（不发提示音、不震动）；开启需允许通知权限，也可在下拉栏隐藏</string>
 </resources>
