@@ -17,6 +17,9 @@ object RtfText {
     /** 段落数上限，防病态输入把内存撑爆 */
     private const val MAX_PARAGRAPHS = 200_000
 
+    /** 每个段落都要压缩空白，正则只编译一次 */
+    private val WS = Regex("[ \\t\\u00A0]+")
+
     /**
      * 解析 RTF 字节为段落。
      *
@@ -211,7 +214,7 @@ object RtfText {
         }
 
         private fun flushParagraph() {
-            val text = line.toString().replace(Regex("[ \\t\\u00A0]+"), " ").trim()
+            val text = line.toString().replace(WS, " ").trim()
             line.clear()
             if (text.isNotEmpty() && paragraphs.size < MAX_PARAGRAPHS) paragraphs.add(text)
         }

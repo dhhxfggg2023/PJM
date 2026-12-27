@@ -255,5 +255,7 @@ object ChapterDetection {
         return out
     }
 
-    private fun normalizeTitle(raw: String): String = raw.replace(Regex("\\s+"), " ").trim()
+    private val WS = Regex("\\s+")
+
+    private fun normalizeTitle(raw: String): String = raw.replace(WS, " ").trim()
 }
