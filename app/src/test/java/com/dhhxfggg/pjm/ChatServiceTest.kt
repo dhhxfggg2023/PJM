@@ -348,7 +348,9 @@ class ChatServiceTest {
     }
 
     /** 连续 4 轮取图，最后收尾：最后一次请求必须仍带着工具刚取回的图 */
-    private class ImageToolLoopProvider : AiProvider {
+    private class ImageToolLoopProvider(
+        private val answerAfterTools: String = "看到了",
+    ) : AiProvider {
         override val id: String = "image-tool-loop"
         val requests = mutableListOf<AiRequest>()
         private var round = 0
@@ -381,8 +383,8 @@ class ChatServiceTest {
                         ),
                 )
             } else {
-                onDelta("看到了")
-                AiResult.Success("看到了", id)
+                onDelta(answerAfterTools)
+                AiResult.Success(answerAfterTools, id)
             }
         }
     }
@@ -572,6 +574,26 @@ class ChatServiceTest {
                 "MAX_STEPS 收尾请求必须仍带工具图片，否则模型看不到刚取回的图",
                 final.history.any { message -> message.images.isNotEmpty() },
             )
+        }
+
+    /**
+     * 模型连续调工具后最后一轮没给文字总结：不能报「服务返回了空内容」，
+     * 要以本轮工具回执作为兜底回答，且不能让用户看到内部边界标记。
+     */
+    @Test
+    fun emptyFinalAnswerFallsBackToToolReceipts() =
+        runBlocking {
+            val provider = ImageToolLoopProvider(answerAfterTools = "")
+            val (service, _) = service(provider = provider, tools = listOf(ImageTool()))
+            val session = service.createSession("看图")
+
+            val result = service.send(session.id, "看图")
+
+            assertTrue(result is ChatService.ChatResult.Success)
+            val answer = service.messages(session.id).last { it.role == ChatService.ROLE_ASSISTANT }
+            assertTrue(answer.content.isNotBlank())
+            assertFalse(answer.content.contains(ToolEnvelope.BEGIN_MARKER))
+            assertFalse(answer.content.contains(ToolEnvelope.END_MARKER))
         }
 
     /**

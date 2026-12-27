@@ -4,6 +4,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.ChatDao
 import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
+import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 
 /**
  * 把一轮 AI 回答落库：正文、推理、用量、工具附件的持久化与替换清理。
@@ -166,8 +167,8 @@ internal class ChatAnswerStore(
         if (receipts.isEmpty()) return ""
         return receipts
             .joinToString("\n\n") { it.content.trim() }
-            .replace(Regex("<<<PJM_DATA_BEGIN_[0-9a-f]+>>>"), "")
-            .replace(Regex("<<<PJM_DATA_END_[0-9a-f]+>>>"), "")
+            .replace(ToolEnvelope.BEGIN_MARKER, "")
+            .replace(ToolEnvelope.END_MARKER, "")
             .trim()
     }
 }
