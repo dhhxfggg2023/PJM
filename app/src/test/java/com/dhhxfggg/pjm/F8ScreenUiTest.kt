@@ -71,13 +71,11 @@ class F8ScreenUiTest {
     )
 
     /**
-     * 删除确认弹窗**默认不勾选任何一项**（#179）。
-     *
-     * 旧实现默认全选，弹窗一打开就是「全删」：
-     * 用户只看一眼标题就点确认，整批文件就没了。
+     * 删除确认弹窗**默认全选**，用户不必每次再点一次「全选」；
+     * 不想删的逐项取消勾选即可。
      */
     @Test
-    fun deleteDialogStartsWithNothingSelected() {
+    fun deleteDialogStartsWithAllSelected() {
         val candidates = listOf(entity("others/a.txt", "a.txt"), entity("others/b.txt", "b.txt"))
         composeRule.setContent {
             PJMTheme(settings = testSettings) {
@@ -89,16 +87,16 @@ class F8ScreenUiTest {
                 )
             }
         }
-        // 确认按钮文案带选中数量：初始必须是 0，且按钮禁用
-        val confirmLabel = str(R.string.action_delete_selected).format(0)
-        composeRule.onNodeWithText(confirmLabel).assertIsDisplayed().assertIsNotEnabled()
+        // 确认按钮文案带选中数量：初始就是全选且可点
+        val confirmLabel = str(R.string.action_delete_selected).format(candidates.size)
+        composeRule.onNodeWithText(confirmLabel).assertIsDisplayed().assertIsEnabled()
     }
 
     /**
-     * 勾选后确认按钮才可用 —— 不可逆操作的闸门。
+     * 取消勾选后可一键全选回来；全不选时确认按钮禁用。
      */
     @Test
-    fun deleteDialogEnablesConfirmOnlyAfterSelection() {
+    fun deleteDialogTogglesBetweenAllAndNone() {
         val candidates = listOf(entity("others/a.txt", "a.txt"))
         composeRule.setContent {
             PJMTheme(settings = testSettings) {
@@ -110,8 +108,10 @@ class F8ScreenUiTest {
                 )
             }
         }
+        // 初始默认全选，点「取消全选」后变为 0 且禁用
+        composeRule.onNodeWithText(str(R.string.action_deselect_all)).performClick()
         composeRule.onNodeWithText(str(R.string.action_delete_selected).format(0)).assertIsNotEnabled()
-        // 点「全选」后应变为 1 并可点
+        // 再点「全选」恢复为 1 并可点
         composeRule.onNodeWithText(str(R.string.action_select_all)).performClick()
         composeRule
             .onNodeWithText(str(R.string.action_delete_selected).format(1))
@@ -136,7 +136,6 @@ class F8ScreenUiTest {
                 )
             }
         }
-        composeRule.onNodeWithText(str(R.string.action_select_all)).performClick()
         composeRule.onNodeWithText(str(R.string.action_delete_selected).format(2)).performClick()
         assertEquals("确认时必须带上全部勾选项", 2, confirmed.size)
     }

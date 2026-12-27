@@ -1,7 +1,9 @@
 package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.domain.util.AudioLabeler
+import com.dhhxfggg.pjm.domain.util.FileUtils
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -13,7 +15,8 @@ class AudioLabelerTest {
         base.isEmpty() ||
             base.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) ||
             (base.length >= 16 && base.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) ||
-            (base.length >= 9 && base.all { it.isDigit() })
+            (base.length >= 9 && base.all { it.isDigit() }) ||
+            base.matches(Regex("^-?[0-9]{1,6}_[0-9]{10,}$|^[0-9]{10,}_[0-9]{1,6}$"))
     }
 
     @Test
@@ -42,6 +45,14 @@ class AudioLabelerTest {
     fun overLongTitleIsTruncated() {
         val result = AudioLabeler.resolve("123456789.flac", "标".repeat(300), "flac", machine)
         assertEquals(AudioLabeler.MAX_TITLE_LENGTH + ".flac".length, result.length)
+    }
+
+    @Test
+    fun telegramNumericIdNameIsReplacedByTagTitle() {
+        // 真机样本：Telegram 保存到 Android/data 的音频名形如 5_6161158262881265685.mp3
+        val tgName = "5_6161158262881265685.mp3"
+        assertTrue(FileUtils.isMachineNameText(tgName))
+        assertEquals("晴天.mp3", AudioLabeler.resolve(tgName, "晴天", "mp3", machine))
     }
 
     @Test

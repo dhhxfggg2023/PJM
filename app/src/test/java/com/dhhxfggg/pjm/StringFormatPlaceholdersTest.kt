@@ -79,6 +79,15 @@ class StringFormatPlaceholdersTest {
         assertEquals("只在 values-en 里有（缺中文）", emptySet<String>(), en - zh)
     }
 
+    @Test
+    fun contextBudgetDescriptionResolvesModeLabelInsteadOfShowingResourceId() {
+        val source = File("src/main/java/com/dhhxfggg/pjm/ui/screen/AiContextBudgetSettings.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "上下文预算摘要的 %1\$s 必须传解析后的字符串，不能把 modeLabel 的 Int 资源 ID 直接传进去（会显示 2131624058）",
+            source.contains("stringResource(R.string.ai_hub_context_budget_desc, stringResource(modeLabel(mode)))"),
+        )
+    }
+
     private fun defaultDir(): File = File(resDir, "values")
 
     /**

@@ -326,11 +326,17 @@ object FileUtils {
         if (UUID_PATTERN.matches(base)) return true
         if (base.length >= 16 && base.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) return true
         if (base.length >= 9 && base.all { it.isDigit() }) return true
+        // Telegram 保存到 Android/data 的机器名：可选连字符/数字前缀 + 下划线 + 长数字 ID
+        // 真机样本：5_6161158262881265685、-6154391877373861498_121
+        if (TELEGRAM_NUMERIC_ID_PATTERN.matches(base)) return true
         return false
     }
 
     private val UUID_PATTERN =
         Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    private val TELEGRAM_NUMERIC_ID_PATTERN =
+        Regex("^-?[0-9]{1,6}_[0-9]{10,}$|^[0-9]{10,}_[0-9]{1,6}$")
 
     /**
      * 取得一个文件名为规范名、可由 FileProvider 暴露的副本。

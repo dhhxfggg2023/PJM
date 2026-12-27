@@ -51,7 +51,7 @@ internal fun AiContextBudgetSettings(
             SettingsButton(
                 icon = iconPack.setAi,
                 title = stringResource(R.string.ai_hub_context_budget),
-                description = stringResource(R.string.ai_hub_context_budget_desc, modeLabel(mode)),
+                description = stringResource(R.string.ai_hub_context_budget_desc, stringResource(modeLabel(mode))),
                 onClick = { showPicker = true },
             )
         }
