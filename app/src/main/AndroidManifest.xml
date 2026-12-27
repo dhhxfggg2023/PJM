@@ -21,8 +21,8 @@
          因为我们在 AudioPlaybackService 里把 onUpdateNotification 重写成空实现。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <!-- POST_NOTIFICATIONS：**不主动申请、也从不发通知**。
-         保留声明只为让 Media3 万一走到 startForeground 时不因缺权限出异常。 -->
+    <!-- POST_NOTIFICATIONS：按需申请，仅在用户主动开启「状态栏小图标」时请求授权并发一条静默常驻通知；
+         其余路径（接管/播放/入库）不发通知。保留声明也让 Media3 万一走到 startForeground 时不因缺权限出异常。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

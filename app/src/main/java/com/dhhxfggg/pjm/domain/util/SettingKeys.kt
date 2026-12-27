@@ -177,6 +177,9 @@ object SettingKeys {
     /** 被收起的底部页签 id（逗号分隔，见 NavTab.id） */
     val HIDDEN_NAV_TABS = SettingKey.StrKey("hidden_nav_tabs")
 
+    /** 状态栏常驻小图标（按需手动开启的静默通知） */
+    val STATUS_BAR_ICON_ENABLED = SettingKey.BoolKey("status_bar_icon_enabled")
+
     /** 全部设置项（供遍历与校验用） */
     val all: List<SettingKey<*>> =
         listOf(
@@ -199,6 +202,7 @@ object SettingKeys {
             COVER_ENABLED,
             COVER_REFRESH,
             HIDDEN_NAV_TABS,
+            STATUS_BAR_ICON_ENABLED,
         )
 
     private val byName: Map<String, SettingKey<*>> = all.associateBy { it.name }

@@ -24,6 +24,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CryptoUtils
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.StatusBarIconNotifier
 import com.dhhxfggg.pjm.ui.component.DeleteOriginalConfirmDialog
 import com.dhhxfggg.pjm.ui.component.GatewaysOverlay
 import com.dhhxfggg.pjm.ui.component.GlobalProgressHost
@@ -89,6 +90,11 @@ internal fun MainActivityRoot(
     val requestPassword by rememberUpdatedState(onRequestPassword)
     val deleteUris by rememberUpdatedState(onDeleteUris)
     val context = LocalContext.current
+    // 状态栏常驻小图标：只在用户于「外观」页手动开启且已授予通知权限时投递；
+    // 关闭或权限被系统收回时立即撤销，默认关闭不打扰。
+    LaunchedEffect(settings.statusBarIconEnabled, context) {
+        StatusBarIconNotifier.sync(context, settings.statusBarIconEnabled)
+    }
 
     // 文案在**组合期**取好，不在协程里用 context.getString 现读：
     // 后者拿的是创建时的 Configuration，切换语言/字体后不会跟着变（lint 的

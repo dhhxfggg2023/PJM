@@ -1665,4 +1665,9 @@
     <string name="file_perm_install_apks_granted">Allowed: downloaded updates can launch the system installer</string>
     <string name="file_perm_install_apks_missing">Not allowed: Android will ask when installing an update</string>
     <string name="file_perm_manage_in_system">Manage all permissions in system settings</string>
+    <string name="status_bar_icon_channel_name">Status bar icon</string>
+    <string name="status_bar_icon_title">PJM is running</string>
+    <string name="status_bar_icon_desc">Status bar icon is on; swipe it away to hide</string>
+    <string name="settings_title_status_bar_icon">Status bar icon</string>
+    <string name="settings_desc_status_bar_icon">Keeps one silent notification for a status bar icon (no sound or vibration); requires notification permission and can be hidden from the shade</string>
 </resources>

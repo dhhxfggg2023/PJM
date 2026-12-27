@@ -1,19 +1,25 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import android.Manifest
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.domain.util.AppLocale
+import com.dhhxfggg.pjm.domain.util.StatusBarIconNotifier
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.navigation.NavTab
 import com.dhhxfggg.pjm.ui.navigation.NavTabPolicy
@@ -150,6 +156,12 @@ internal fun AppearanceSettings(
     settingsViewModel: SettingsViewModel,
     onSelectBg: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            // 用户拒绝授权时保持开关关闭，避免「开关开着却没有图标」的假象
+            settingsViewModel.updateSetting(Settings.KEY_STATUS_BAR_ICON_ENABLED, granted && StatusBarIconNotifier.hasPermission(context))
+        }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SettingsCategory(title = stringResource(R.string.settings_cat_interaction)) {
             SettingsSwitch(
@@ -302,6 +314,26 @@ internal fun AppearanceSettings(
                     }
                 }
             }
+        }
+        SettingsCategory(title = stringResource(R.string.settings_title_status_bar_icon)) {
+            SettingsSwitch(
+                icon = Lucide.PanelTop,
+                title = stringResource(R.string.settings_title_status_bar_icon),
+                description = stringResource(R.string.settings_desc_status_bar_icon),
+                checked = settings.statusBarIconEnabled,
+                onCheckedChange = { checked ->
+                    if (!checked) {
+                        settingsViewModel.updateSetting(Settings.KEY_STATUS_BAR_ICON_ENABLED, false)
+                    } else if (StatusBarIconNotifier.hasPermission(context)) {
+                        settingsViewModel.updateSetting(Settings.KEY_STATUS_BAR_ICON_ENABLED, true)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        // 按需申请：只有用户主动点开这个开关时才弹系统通知授权框
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        settingsViewModel.updateSetting(Settings.KEY_STATUS_BAR_ICON_ENABLED, false)
+                    }
+                },
+            )
         }
         SettingsBottomSpacer()
     }

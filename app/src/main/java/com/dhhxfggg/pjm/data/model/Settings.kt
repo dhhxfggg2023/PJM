@@ -79,6 +79,9 @@ object Settings {
      */
     val KEY_HIDDEN_NAV_TABS = SettingKeys.HIDDEN_NAV_TABS.name
 
+    /** 状态栏常驻小图标（按需手动开启） */
+    val KEY_STATUS_BAR_ICON_ENABLED = SettingKeys.STATUS_BAR_ICON_ENABLED.name
+
     /** 设置的内存快照；各字段默认值即首次安装时的行为 */
     @androidx.compose.runtime.Immutable
     data class AppSettings(
@@ -105,5 +108,6 @@ object Settings {
         val coverRefresh: String = "each",
         /** 被收起的底部页签 id 集合；主页永远可见，不在此列 */
         val hiddenNavTabs: Set<String> = emptySet(),
+        val statusBarIconEnabled: Boolean = false,
     )
 }
