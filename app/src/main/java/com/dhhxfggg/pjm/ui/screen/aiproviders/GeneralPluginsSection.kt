@@ -28,6 +28,7 @@ import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.UiText
+import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.TextActionButton
@@ -220,7 +221,7 @@ internal fun GeneralPluginsSection(
             onDismissRequest = { pendingUninstall = null },
             title = stringResource(R.string.pjm_plugin_uninstall),
             confirmButton = {
-                TextActionButton(
+                DangerConfirmButton(
                     text = stringResource(R.string.pjm_plugin_uninstall),
                     onClick = {
                         pendingUninstall = null
