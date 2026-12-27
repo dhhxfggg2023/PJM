@@ -327,7 +327,7 @@ object CryptoUtils {
                                             if (isCancelled()) throw kotlinx.coroutines.CancellationException("encrypt cancelled")
                                             zos.write(buffer, 0, len)
                                             processedBytes += len
-                                            val fraction = (processedBytes.toFloat() / totalSize).coerceIn(0f, 1f)
+                                            val fraction = (processedBytes.toFloat() / totalSize).coerceIn(0f, 0.99f)
                                             if (fraction - lastReported >= 0.01f) {
                                                 lastReported = fraction
                                                 onProgress(fraction)
@@ -337,7 +337,6 @@ object CryptoUtils {
                                     zos.closeArchiveEntry()
                                 }
                                 zos.finish()
-                                if (lastReported < 1f) onProgress(1f)
                             } finally {
                                 // 缓冲里是待写盘的用户明文，归池前显式擦除
                                 CabinetManager.releaseBuffer(buffer, secure = true)
@@ -365,6 +364,7 @@ object CryptoUtils {
                         }
                     }
                     PjmLogger.i(TAG, "Successfully encrypted ${inputUris.size} files to $outputPath")
+                    onProgress(1f)
                 } catch (e: Exception) {
                     CabinetManager.shredFile(tmpFile)
                     PjmLogger.e(TAG, "Encryption failed for $outputPath", e)

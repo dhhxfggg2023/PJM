@@ -86,7 +86,8 @@ object CabinetPackager {
                                 outputPath = volumeFile.absolutePath,
                                 isCancelled = { CabinetManager.isTaskCancelled(CabinetManager.TASK_ENCRYPT) },
                             ) { p ->
-                                onProgress(((processed + p * groupSize) / totalSize).coerceIn(0f, 1f))
+                                // 加密写入动作占链路 0–88%；只有所有卷都写完才填满该段
+                                onProgress((ProgressChains.ENCRYPT.first() * ((processed + p * groupSize) / totalSize)).coerceIn(0f, 1f))
                             }.getOrThrow()
                         // 二次校验：容器必须存在且非空，否则同样按失败回滚
                         if (!volumeFile.isFile || volumeFile.length() <= 0L) {
@@ -126,7 +127,11 @@ object CabinetPackager {
                     }
                     throw t
                 }
+                // 所有卷加密、校验、写索引均已完成，加密写入段填满
+                onProgress(ProgressChains.ENCRYPT.first())
                 CabinetManager.triggerRefresh()
+                // 刷新收尾动作进行中；整条链路的 100% 由调用方（CabinetService / RandomPickController）在返回成功后给出
+                onProgress(0.94f)
                 groups.size
             }
         }
@@ -156,7 +161,7 @@ object CabinetPackager {
                         context = context,
                         inputUris = uris,
                         outputPath = volumeFile.absolutePath,
-                        onProgress = onProgress,
+                        onProgress = { p -> onProgress(ProgressChains.ENCRYPT.first() * p.coerceIn(0f, 1f)) },
                     ).getOrThrow()
                 if (!volumeFile.isFile || volumeFile.length() <= 0L) {
                     throw java.io.IOException("容器未生成或为空: " + volumeFile.name)
@@ -187,7 +192,9 @@ object CabinetPackager {
                     runCatching { CabinetManager.shredFile(volumeFile) }
                     throw t
                 }
+                onProgress(ProgressChains.ENCRYPT.first())
                 CabinetManager.triggerRefresh()
+                onProgress(0.94f)
                 volumeFile
             }
         }

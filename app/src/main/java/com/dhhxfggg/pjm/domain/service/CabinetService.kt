@@ -14,6 +14,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.IngestionStatus
 import com.dhhxfggg.pjm.domain.util.OperationResult
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.ProgressChains
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -167,8 +168,10 @@ class CabinetService : Service() {
                                 repository.storeFiles(
                                     uris = uris,
                                     password = password,
-                                    onStatus = { reportProgress(it, taskId = taskId) },
-                                    onProgress = { reportProgress(null, (it * 100).toInt(), taskId = taskId) },
+                                    // 入库引擎自己按阶段边界更新顶部横幅（含 150ms 文案节流），
+                                    // 这里不再用整数百分比二次覆盖，避免精度丢失与阶段信息被冲掉。
+                                    onStatus = {},
+                                    onProgress = {},
                                     onUnsupported = { _, _ -> },
                                 )
                             // 整批都在等密码输入时**不发** OperationResult.Success：
@@ -186,14 +189,13 @@ class CabinetService : Service() {
                             }
                         }
                         ACTION_ENCRYPT -> {
-                            CabinetManager.updateProgress(0f, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
+                            CabinetManager.updateProgress(0f, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT, stages = ProgressChains.ENCRYPT)
                             val volumes =
                                 repository
                                     .packAndEncrypt(uris) { progress ->
-                                        reportProgress(getString(R.string.status_encrypting), (progress * 100).toInt(), taskId = taskId)
-                                        CabinetManager.updateProgress(progress, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT)
+                                        CabinetManager.updateProgress(progress, getString(R.string.status_encrypting), taskId = TASK_ENCRYPT, stages = ProgressChains.ENCRYPT)
                                     }.getOrThrow()
-                            CabinetManager.updateProgress(1f, getString(R.string.status_encrypt_success), taskId = TASK_ENCRYPT)
+                            CabinetManager.updateProgress(1f, getString(R.string.status_encrypt_success), taskId = TASK_ENCRYPT, stages = ProgressChains.ENCRYPT)
                             CabinetManager.notifyResult(
                                 OperationResult.Success(
                                     action = ACTION_ENCRYPT,
@@ -218,7 +220,8 @@ class CabinetService : Service() {
                     val errorText =
                         reason?.let { getString(R.string.error_processing_failed, it) }
                             ?: getString(R.string.error_read_failed)
-                    CabinetManager.updateProgress(0f, errorText, taskId = taskId, isError = true)
+                    val stages = if (action == ACTION_ENCRYPT) ProgressChains.ENCRYPT else ProgressChains.INGESTION
+                    CabinetManager.updateProgress(0f, errorText, taskId = taskId, isError = true, stages = stages)
                     CabinetManager.notifyResult(OperationResult.Error(action, errorText))
                     delay(2.seconds)
                 } finally {
@@ -243,33 +246,6 @@ class CabinetService : Service() {
 
         return START_NOT_STICKY
     }
-
-    /**
-     * 只更新应用内进度（`CabinetManager.activeTasks` → [com.dhhxfggg.pjm.ui.component.GlobalProgressHost]）。
-     *
-     * 这里**没有任何通知代码**：进度只走应用内自绘的进度卡，通知栏保持干净。
-     */
-    private fun reportProgress(
-        status: String?,
-        progress: Int = -1,
-        taskId: String,
-    ) {
-        if (progress >= 0) {
-            CabinetManager.updateProgress(progress / 100f, status ?: currentTaskMessage(taskId), taskId = taskId)
-        } else if (status != null) {
-            CabinetManager.updateProgress(currentTaskProgress(taskId), status, taskId = taskId)
-        }
-    }
-
-    private fun currentTaskMessage(taskId: String): String =
-        CabinetManager.activeTasks.value
-            .firstOrNull { it.taskId == taskId }
-            ?.message ?: ""
-
-    private fun currentTaskProgress(taskId: String): Float =
-        CabinetManager.activeTasks.value
-            .firstOrNull { it.taskId == taskId }
-            ?.progress ?: 0f
 
     override fun onBind(intent: Intent?): IBinder? = null
 

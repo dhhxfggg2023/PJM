@@ -42,6 +42,8 @@ internal object IngestionArchiveHelper {
         uriFailedCount: AtomicInteger,
         reportStatus: (String) -> Unit,
         reportProgress: (Long) -> Unit,
+        /** 读取/物化阶段（把 content:// 拷到本地或合并分卷）上报的源字节数；默认并入 [reportProgress] 保持旧调用兼容。 */
+        reportPrepareProgress: (Long) -> Unit = reportProgress,
     ): Outcome {
         val autoExtract = FileUtils.isArchiveFile(name) && isAutoExtractEnabled
         if (autoExtract) {
@@ -56,6 +58,7 @@ internal object IngestionArchiveHelper {
                     uriFailedCount,
                     reportStatus,
                     reportProgress,
+                    reportPrepareProgress,
                 )
             if (r != Outcome.Continue) return r
         }
@@ -88,13 +91,14 @@ internal object IngestionArchiveHelper {
         uriFailedCount: AtomicInteger,
         reportStatus: (String) -> Unit,
         reportProgress: (Long) -> Unit,
+        reportPrepareProgress: (Long) -> Unit,
     ): Outcome {
         reportStatus(context.getString(R.string.status_extracting, name))
         var materializedLocal: File? = null
         try {
             val localFile =
                 if (uri.scheme == "content") {
-                    SevenZipUtils.materializeForReuse(context, uri, name, reportProgress).also { materializedLocal = it }
+                    SevenZipUtils.materializeForReuse(context, uri, name, reportPrepareProgress).also { materializedLocal = it }
                 } else {
                     uri.path?.let { File(it) }?.takeIf { it.isFile }
                 }
@@ -220,6 +224,10 @@ internal object IngestionArchiveHelper {
         fileDao: FileDao,
         onStatus: (String) -> Unit,
         onProgress: (Long) -> Unit,
+        /** 合并分卷（把各卷拼到临时文件）阶段上报的读取字节数；默认并入 [onProgress]。 */
+        onPrepareProgress: (Long) -> Unit = onProgress,
+        /** 解压/解密/回退读取阶段上报的处理字节数；默认并入 [onProgress]。 */
+        onProcessProgress: (Long) -> Unit = onProgress,
     ): SplitUnitResult {
         val entities = mutableListOf<FileEntity>()
         val failed = AtomicInteger(0)
@@ -232,6 +240,8 @@ internal object IngestionArchiveHelper {
                 parts = unit.parts,
                 onStatus = onStatus,
                 onProgress = onProgress,
+                onCopyProgress = onPrepareProgress,
+                onExtractProgress = onProcessProgress,
             ) { entryName, inputStream ->
                 IngestionEngine.processRecursiveStream(
                     context,
@@ -260,7 +270,7 @@ internal object IngestionArchiveHelper {
                 IngestionEngine.processRecursiveStream(
                     context,
                     partName,
-                    ProgressInputStream(input, onProgress),
+                    ProgressInputStream(input, onProcessProgress),
                     entities,
                     fileDao,
                     onStatus,

@@ -42,6 +42,7 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.CabinetManager
+import com.dhhxfggg.pjm.domain.util.ChainProgress
 import com.dhhxfggg.pjm.domain.util.OperationTask
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -54,13 +55,19 @@ import com.dhhxfggg.pjm.ui.theme.PresetLavender
 import com.dhhxfggg.pjm.ui.theme.PresetRose
 import com.dhhxfggg.pjm.ui.theme.PresetSage
 
-/** 主界面顶部全局进度区：多个并行操作共享一条分色进度条，无任务时改挂版本更新横幅。 */
+/**
+ * 主界面顶部全局进度区：进行中的操作共享一条分色进度条，无任务时改挂版本更新横幅。
+ *
+ * 同一条链路的多个动作共用一个 taskId，阶段边界写在 [OperationTask.stages] 上；
+ * 多个并行任务则各占一段，任务内部仍保留自己的动作分段。
+ */
 @Composable
 internal fun BoxScope.GlobalProgressHost(tasks: List<OperationTask>) {
     val current = tasks.firstOrNull()
     var shown by remember { mutableStateOf<List<OperationTask>>(emptyList()) }
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(current) {
+    // 以整个列表为 key：首任务已完成后，其余并行任务或阶段文案继续变化时也要刷新
+    LaunchedEffect(tasks) {
         if (current != null) {
             shown = tasks
             visible = true
@@ -92,7 +99,7 @@ internal fun BoxScope.GlobalProgressHost(tasks: List<OperationTask>) {
                 isIndeterminate = aggregate.isIndeterminate,
                 stages = aggregate.stages,
                 segmentProgress = aggregate.segmentProgress,
-                activeSegmentIndex = activeIndex,
+                activeSegmentIndex = aggregate.activeSegmentIndex,
                 onCancel = {
                     shownTasks.getOrNull(activeIndex)?.taskId?.let {
                         CabinetManager.requestCancelTask(it)
@@ -117,23 +124,45 @@ internal data class AggregateProgress(
     val isIndeterminate: Boolean,
     val stages: List<Float>,
     val segmentProgress: List<Float>,
+    val activeSegmentIndex: Int = -1,
 )
 
-/** 多任务共享一条进度条：按任务数均分，每段一个颜色，全部完成才到 100%。 */
+/**
+ * 共享进度条的聚合规则：一条进度条、多段不同颜色。
+ *
+ * - 单个任务带 [OperationTask.stages]（同一条链路的多个动作，如查重、导入、打包）：
+ *   保留它自己的阶段边界，每个动作一段独立颜色；已完成动作整段填满，当前动作只填自己那一段，
+ *   总进度就是任务进度，最后一个动作未完成前不会到 100%。
+ * - 多个任务并行：每个任务先按任务数均分总长度，任务内部若有阶段再按阶段边界细分，
+ *   所以单任务与多任务走同一套分段逻辑，不会把链路阶段退化成单色。
+ * - 全部任务/动作完成才到 100%。
+ */
 internal fun aggregateProgress(tasks: List<OperationTask>): AggregateProgress {
     if (tasks.isEmpty()) return AggregateProgress(0f, "", false, emptyList(), emptyList())
     val count = tasks.size
     val bounds = mutableListOf<Float>()
     val fills = mutableListOf<Float>()
+    val taskStartIndex = IntArray(count)
     var total = 0f
     tasks.forEachIndexed { index, task ->
-        val span = 1f / count
+        val taskSpan = 1f / count
+        val taskStart = taskSpan * index
+        val taskEnd = if (index == count - 1) 1f else taskSpan * (index + 1)
         val local = if (task.isError) 1f else task.progress.coerceIn(0f, 1f)
-        total += span * local
-        bounds.add((span * (index + 1)).coerceAtMost(1f))
-        fills.add(local)
+        total += taskSpan * local
+        taskStartIndex[index] = bounds.size
+        val own = if (task.stages.size >= 2) ChainProgress.normalize(task.stages) else listOf(1f)
+        own.forEachIndexed { i, boundary ->
+            // 任务内按自身阶段边界细分；最后一段的绝对边界钉在 taskEnd，避免浮点误差产生零宽段
+            val absolute =
+                if (i == own.lastIndex) taskEnd else (taskStart + taskSpan * boundary).coerceIn(taskStart, taskEnd)
+            bounds.add(absolute)
+            val segmentStart = if (i == 0) 0f else own[i - 1]
+            fills.add(((local - segmentStart) / (boundary - segmentStart)).coerceIn(0f, 1f))
+        }
     }
-    val active = tasks.firstOrNull { it.progress < 1f && !it.isError } ?: tasks.first()
+    val activeTaskIndex = tasks.indexOfFirst { it.progress < 1f && !it.isError }.let { if (it < 0) count - 1 else it }
+    val active = tasks[activeTaskIndex]
     val done = tasks.count { it.progress >= 1f || it.isError }
     val message =
         if (count > 1) {
@@ -141,12 +170,21 @@ internal fun aggregateProgress(tasks: List<OperationTask>): AggregateProgress {
         } else {
             active.message
         }
+    val activeSegmentIndex =
+        if (tasks[activeTaskIndex].progress >= 1f && !tasks[activeTaskIndex].isError) {
+            bounds.lastIndex
+        } else {
+            val base = taskStartIndex[activeTaskIndex]
+            val ownCount = bounds.size - base
+            (base until base + ownCount).firstOrNull { fills[it] < 1f } ?: (base + ownCount - 1)
+        }
     return AggregateProgress(
         progress = total.coerceIn(0f, 1f),
         message = message,
         isIndeterminate = tasks.any { it.isIndeterminate } && total < 1f,
         stages = bounds,
         segmentProgress = fills,
+        activeSegmentIndex = activeSegmentIndex,
     )
 }
 

@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetNaming
 import com.dhhxfggg.pjm.domain.util.PjmLogger
+import com.dhhxfggg.pjm.domain.util.ProgressChains
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -62,7 +63,16 @@ class RandomPickController(
                 return@launch
             }
             try {
-                CabinetManager.updateProgress(0.05f, app.getString(R.string.status_random_pick), taskId = CabinetManager.TASK_ENCRYPT)
+                val stages = ProgressChains.ENCRYPT
+
+                fun report(
+                    p: Float,
+                    msg: String,
+                    isError: Boolean = false,
+                ) {
+                    CabinetManager.updateProgress(p, msg, taskId = CabinetManager.TASK_ENCRYPT, isError = isError, stages = stages)
+                }
+                report(0.05f, app.getString(R.string.status_random_pick))
                 // 从图片库随机取 count 张，不足时取全部
                 val entities = pickRandomImages(count.coerceIn(1, MAX_RANDOM_PICK))
                 if (entities.isEmpty()) {
@@ -81,7 +91,7 @@ class RandomPickController(
                     onDone(false)
                     return@launch
                 }
-                CabinetManager.updateProgress(0.1f, app.getString(R.string.status_encrypting), taskId = CabinetManager.TASK_ENCRYPT)
+                report(0.1f, app.getString(R.string.status_encrypting))
                 val timeStamp = CabinetNaming.readableTimestamp()
                 // 抽取数量有限，不需要分卷，直接生成单个 .pjm 容器
                 val result =
@@ -92,28 +102,23 @@ class RandomPickController(
                         baseName = "Random_$timeStamp",
                         fileDao = fileDao,
                         onProgress = { p ->
-                            CabinetManager.updateProgress(
-                                0.1f + 0.85f * p,
-                                app.getString(R.string.status_encrypting),
-                                taskId = CabinetManager.TASK_ENCRYPT,
-                            )
+                            // packUrisSingle 已映射到 ENCRYPT 链的 0–0.94：
+                            // 前段 0–0.88 为加密写入，后段 0.88–0.94 为写索引与刷新
+                            val chained =
+                                if (p <= 0.88f) {
+                                    0.1f + 0.78f * (p / 0.88f)
+                                } else {
+                                    0.88f + 0.06f * ((p - 0.88f) / 0.06f)
+                                }
+                            report(chained.coerceIn(0f, 0.94f), app.getString(R.string.status_encrypting))
                         },
                     )
                 if (result.isSuccess) {
-                    CabinetManager.updateProgress(
-                        1f,
-                        app.getString(R.string.toast_random_pick_done, images.size),
-                        taskId = CabinetManager.TASK_ENCRYPT,
-                    )
+                    report(1f, app.getString(R.string.toast_random_pick_done, images.size))
                     AppNoticeBus.success(title = app.getString(R.string.toast_random_pick_done, images.size))
                     onDone(true)
                 } else {
-                    CabinetManager.updateProgress(
-                        0f,
-                        app.getString(R.string.error_export_failed_simple),
-                        taskId = CabinetManager.TASK_ENCRYPT,
-                        isError = true,
-                    )
+                    report(0f, app.getString(R.string.error_export_failed_simple), isError = true)
                     onDone(false)
                 }
                 delay(1500)

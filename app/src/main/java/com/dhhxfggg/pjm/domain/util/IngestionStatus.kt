@@ -32,17 +32,23 @@ internal object IngestionStatus {
         onStatus: (String) -> Unit,
         onProgress: (Float) -> Unit,
         passwordRequired: Int = 0,
+        progress: IngestionProgress? = null,
     ) {
         // 等待用户输入密码：不宣称「任务全部完成」，也不标红为失败，只明确提示有几包在等密码
         if (passwordRequired > 0 && failed == 0) {
             val msg = context.getString(R.string.status_archive_password_required_count, passwordRequired)
             onStatus(msg)
-            CabinetManager.updateProgress(1f, msg, taskId = CabinetTasks.TASK_STORE, isError = false)
+            // 还在等密码：链路没有走完，绝不能显示 100%；进度停在实际完成的位置（含阶段边界）
+            val snap = progress?.snapshot() ?: IngestionProgress(1L, 1).snapshot()
+            onProgress(snap.progress)
+            CabinetManager.updateProgress(snap.progress, msg, taskId = CabinetTasks.TASK_STORE, isError = false, stages = snap.stages)
             return
         }
         val message = finalMessage(context, imported, failed)
         onStatus(message)
-        onProgress(1f)
-        CabinetManager.updateProgress(1f, message, taskId = CabinetTasks.TASK_STORE, isError = failed > 0)
+        // 所有动作真正完成：complete() 是唯一返回 1f 的入口；失败仍保留 100% + 标红（既有测试契约）
+        val snap = (progress ?: IngestionProgress(1L, 1)).complete()
+        onProgress(snap.progress)
+        CabinetManager.updateProgress(snap.progress, message, taskId = CabinetTasks.TASK_STORE, isError = failed > 0, stages = snap.stages)
     }
 }

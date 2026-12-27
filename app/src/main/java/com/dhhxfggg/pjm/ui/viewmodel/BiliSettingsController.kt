@@ -174,6 +174,7 @@ class BiliSettingsController(
                 return@launch
             }
             try {
+                val chain = ChainReporter(CabinetManager.TASK_BILI_IMPORT_MERGED, ProgressChains.BILI_IMPORT)
                 withContext(CabinetManager.PjmDispatchers.IO) {
                     val total = items.size
                     val mergedAutoDelete = settingsProvider().biliMergedAutoDelete
@@ -188,12 +189,8 @@ class BiliSettingsController(
                     val importedOk = mutableSetOf<BiliBridge.MergedVideoItem>()
 
                     items.forEachIndexed { index, item ->
-                        val progress = (index + 1).toFloat() / total
-                        CabinetManager.updateProgress(
-                            progress,
-                            app.getString(R.string.status_processing_bili_batch, index + 1, total, item.name),
-                            taskId = CabinetManager.TASK_BILI_IMPORT_MERGED,
-                        )
+                        // 进入第 index 条只推进到 index/total，本条真正处理完才推进到 (index+1)/total
+                        chain.report(0, index.toFloat() / total, app.getString(R.string.status_processing_bili_batch, index + 1, total, item.name))
 
                         val input =
                             try {
@@ -215,6 +212,7 @@ class BiliSettingsController(
                                     importedOk.add(item)
                                 }
                         }
+                        chain.report(0, (index + 1).toFloat() / total, app.getString(R.string.status_processing_bili_batch, index + 1, total, item.name))
                     }
 
                     if (mergedAutoDelete) {
@@ -230,12 +228,10 @@ class BiliSettingsController(
                 // cleanupEmptyBiliDirs 虽是 suspend，内部并没有切线程：它会做 Shizuku IPC 并递归
                 // 遍历 Android/data/<pkg>/download。写在 withContext(IO) 之外就会跑在主线程，
                 // 批量导入完成后卡 UI 甚至 ANR。
+                chain.report(1, 0f, app.getString(R.string.status_clearing_cache))
                 withContext(CabinetManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
-                CabinetManager.updateProgress(
-                    1f,
-                    app.getString(R.string.status_all_tasks_complete),
-                    taskId = CabinetManager.TASK_BILI_IMPORT_MERGED,
-                )
+                chain.report(1, 1f, app.getString(R.string.status_clearing_cache))
+                chain.complete(app.getString(R.string.status_all_tasks_complete))
                 delay(1000.milliseconds)
             } catch (e: CancellationException) {
                 throw e
@@ -357,17 +353,13 @@ class BiliSettingsController(
                 return@launch
             }
             try {
+                val chain = ChainReporter(CabinetManager.TASK_BILI_IMPORT, ProgressChains.BILI_IMPORT)
                 withContext(CabinetManager.PjmDispatchers.IO) {
                     val total = items.size
                     val biliAutoDelete = settingsProvider().biliAutoDelete
 
                     items.forEachIndexed { index, item ->
-                        val progress = (index + 1).toFloat() / total
-                        CabinetManager.updateProgress(
-                            progress,
-                            app.getString(R.string.status_processing_bili_batch, index + 1, total, item.title),
-                            taskId = CabinetManager.TASK_BILI_IMPORT,
-                        )
+                        chain.report(0, index.toFloat() / total, app.getString(R.string.status_processing_bili_batch, index + 1, total, item.title))
 
                         val tempMp4 = File(app.cacheDir, "bili_merge_${System.nanoTime()}.mp4")
 
@@ -435,11 +427,14 @@ class BiliSettingsController(
                             // 兜底清理：异常与取消路径也会走到这里
                             runCatching { tempMp4.delete() }
                         }
+                        chain.report(0, (index + 1).toFloat() / total, app.getString(R.string.status_processing_bili_batch, index + 1, total, item.title))
                     }
                 }
                 // 同 TASK_BILI_IMPORT_MERGED：这行会做 Shizuku IPC 与递归遍历，必须放在 IO 上。
+                chain.report(1, 0f, app.getString(R.string.status_clearing_cache))
                 withContext(CabinetManager.PjmDispatchers.IO) { BiliBridge.cleanupEmptyBiliDirs(app) }
-                CabinetManager.updateProgress(1f, app.getString(R.string.status_all_tasks_complete), taskId = CabinetManager.TASK_BILI_IMPORT)
+                chain.report(1, 1f, app.getString(R.string.status_clearing_cache))
+                chain.complete(app.getString(R.string.status_all_tasks_complete))
                 delay(1000.milliseconds)
             } catch (e: CancellationException) {
                 throw e

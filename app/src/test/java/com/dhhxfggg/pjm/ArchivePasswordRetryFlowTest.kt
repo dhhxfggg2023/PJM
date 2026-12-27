@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.OperationResult
+import com.dhhxfggg.pjm.domain.util.ProgressChains
 import com.dhhxfggg.pjm.domain.util.SettingKeys
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import kotlinx.coroutines.flow.first
@@ -19,6 +20,7 @@ import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.EncryptionMethod
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -83,6 +85,11 @@ class ArchivePasswordRetryFlowTest {
             val first = IngestionEngine.store(context = context, uris = listOf(uri), fileDao = db.fileDao(), password = null)
             assertEquals("需要密码不能计入解压失败", 0, first.failed)
             assertEquals("缺密码时不得入库任何内容", 0, first.imported)
+            val waiting = CabinetManager.activeTasks.value.firstOrNull { it.taskId == CabinetTasks.TASK_STORE }
+            assertTrue("等待密码时进度横幅必须仍在", waiting != null)
+            assertEquals("等待密码时不能标红为失败", false, waiting!!.isError)
+            assertFalse("还在等密码，链路没有完成，绝不能显示 100%", waiting.progress >= 1f)
+            assertEquals(ProgressChains.INGESTION, waiting.stages)
 
             val result = emitted.lastOrNull()
             assertTrue("必须发出 PasswordRequired，实际=$result", result is OperationResult.PasswordRequired)
@@ -93,6 +100,10 @@ class ArchivePasswordRetryFlowTest {
             val second = IngestionEngine.store(context = context, uris = result.uris, fileDao = db.fileDao(), password = "flowpass")
             assertEquals(1, second.imported)
             assertEquals(0, second.failed)
+            val done = CabinetManager.activeTasks.value.firstOrNull { it.taskId == CabinetTasks.TASK_STORE }
+            assertTrue("导入完成后进度横幅必须带分色阶段", done != null)
+            assertEquals(1f, done!!.progress, 0.0001f)
+            assertEquals(ProgressChains.INGESTION, done.stages)
             val names =
                 db
                     .fileDao()

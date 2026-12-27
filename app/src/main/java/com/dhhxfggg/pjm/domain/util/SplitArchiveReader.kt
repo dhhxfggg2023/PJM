@@ -47,6 +47,10 @@ internal object SplitArchiveReader {
         parts: List<Pair<Int, Uri>>,
         onStatus: (String) -> Unit = {},
         onProgress: (Long) -> Unit = {},
+        /** 合并分卷（拼接/落盘）阶段上报的读取字节数；默认并入 [onProgress] 保持旧调用兼容。 */
+        onCopyProgress: (Long) -> Unit = onProgress,
+        /** 解压/解密阶段上报的处理字节数；默认并入 [onProgress] 保持旧调用兼容。 */
+        onExtractProgress: (Long) -> Unit = onProgress,
         onEntry: suspend (String, InputStream) -> Unit,
     ): SevenZipUtils.ExtractOutcome {
         if (parts.isEmpty()) return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
@@ -54,9 +58,9 @@ internal object SplitArchiveReader {
         if (!dir.mkdirs()) return SevenZipUtils.ExtractOutcome.NOT_AN_ARCHIVE
         try {
             return when (group.style) {
-                SplitArchiveSet.Style.NUMERIC_SUFFIX -> extractJoined(context, group, parts, dir, onStatus, onProgress, onEntry)
-                SplitArchiveSet.Style.PKZIP_SPAN -> extractZipSpan(context, group, parts, dir, onStatus, onProgress, onEntry)
-                SplitArchiveSet.Style.RAR_PART -> extractRarVolumes(context, group, parts, dir, onStatus, onProgress, onEntry)
+                SplitArchiveSet.Style.NUMERIC_SUFFIX -> extractJoined(context, group, parts, dir, onStatus, onCopyProgress, onExtractProgress, onEntry)
+                SplitArchiveSet.Style.PKZIP_SPAN -> extractZipSpan(context, group, parts, dir, onStatus, onCopyProgress, onExtractProgress, onEntry)
+                SplitArchiveSet.Style.RAR_PART -> extractRarVolumes(context, group, parts, dir, onStatus, onCopyProgress, onExtractProgress, onEntry)
             }
         } finally {
             runCatching { dir.deleteRecursively() }
@@ -70,7 +74,8 @@ internal object SplitArchiveReader {
         parts: List<Pair<Int, Uri>>,
         dir: File,
         onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
+        onCopyProgress: (Long) -> Unit,
+        onExtractProgress: (Long) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ): SevenZipUtils.ExtractOutcome {
         // 目标名带上内层扩展名：`formatOf` 靠扩展名分派，丢了这个名字就只剩魔数一条判据
@@ -79,7 +84,7 @@ internal object SplitArchiveReader {
         onStatus(context.getString(R.string.status_joining_volumes, group.base))
         try {
             FileOutputStream(target).use { out ->
-                parts.forEach { (_, uri) -> copyPart(context, uri, out, onProgress) }
+                parts.forEach { (_, uri) -> copyPart(context, uri, out, onCopyProgress) }
             }
         } catch (e: Exception) {
             PjmLogger.e(TAG, "分卷拼接失败: " + group.base, e)
@@ -100,7 +105,7 @@ internal object SplitArchiveReader {
             displayName = group.base,
             format = format,
             onStatus = onStatus,
-            onProgress = onProgress,
+            onProgress = onExtractProgress,
             onEntry = onEntry,
         )
     }
@@ -112,7 +117,8 @@ internal object SplitArchiveReader {
         parts: List<Pair<Int, Uri>>,
         dir: File,
         onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
+        onCopyProgress: (Long) -> Unit,
+        onExtractProgress: (Long) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ): SevenZipUtils.ExtractOutcome {
         val base = safeName(group.base)
@@ -122,7 +128,7 @@ internal object SplitArchiveReader {
                     // 卷号还原成规范文件名：`X.z01`、`X.z02`…，末卷 `X.zip`
                     val name = if (index == SplitArchiveSet.LAST_SPAN_INDEX) "$base.zip" else "$base.z%02d".format(index)
                     val f = File(dir, name)
-                    FileOutputStream(f).use { out -> copyPart(context, uri, out, onProgress) }
+                    FileOutputStream(f).use { out -> copyPart(context, uri, out, onCopyProgress) }
                     f
                 }
             } catch (e: Exception) {
@@ -137,7 +143,7 @@ internal object SplitArchiveReader {
             segments = segments,
             displayName = group.base,
             onStatus = onStatus,
-            onProgress = onProgress,
+            onProgress = onExtractProgress,
             onEntry = onEntry,
         )
     }
@@ -149,7 +155,8 @@ internal object SplitArchiveReader {
         parts: List<Pair<Int, Uri>>,
         dir: File,
         onStatus: (String) -> Unit,
-        onProgress: (Long) -> Unit,
+        onCopyProgress: (Long) -> Unit,
+        onExtractProgress: (Long) -> Unit,
         onEntry: suspend (String, InputStream) -> Unit,
     ): SevenZipUtils.ExtractOutcome {
         val base = safeName(group.base)
@@ -158,7 +165,7 @@ internal object SplitArchiveReader {
                 val files =
                     parts.map { (index, uri) ->
                         val f = File(dir, "$base.part$index.rar")
-                        FileOutputStream(f).use { out -> copyPart(context, uri, out, onProgress) }
+                        FileOutputStream(f).use { out -> copyPart(context, uri, out, onCopyProgress) }
                         f
                     }
                 files.first()
@@ -172,7 +179,7 @@ internal object SplitArchiveReader {
             displayName = group.base,
             format = SevenZipUtils.ArchiveFormat.RAR,
             onStatus = onStatus,
-            onProgress = onProgress,
+            onProgress = onExtractProgress,
             onEntry = onEntry,
         )
     }

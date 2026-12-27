@@ -17,7 +17,6 @@ import java.io.*
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -62,7 +61,6 @@ object IngestionEngine {
     ): IngestionSummary =
         withContext(CabinetManager.PjmDispatchers.IO) {
             val totalBytes = uris.sumOf { FileUtils.getFileSize(context, it) }.coerceAtLeast(1L)
-            val globalProcessedBytes = AtomicLong(0L)
             val failedCount = AtomicInteger(0)
 
             val settings = SettingsManager.getSettingsFlow(SettingsManager.productionStore(context)).first()
@@ -73,47 +71,24 @@ object IngestionEngine {
             // 关闭「自动解压」时不分组：用户的意图就是原样保存，多卷就该按多个文件入库。
             val splitUnits = if (isAutoExtractEnabled) IngestionArchiveHelper.planSplitUnits(context, uris) else emptyMap()
 
+            // 同一条入库链路的分色进度条：读取/物化/合并分卷 → 解压/解密/写入 → 写库提交 → 刷新收尾。
+            // 只有真正计入的工作单元才推进阶段；重复 URI、分卷非首卷在去重时已提前退出，不计入。
+            val totalUnits =
+                uris
+                    .distinct()
+                    .count { uri ->
+                        val unit = splitUnits[uri]
+                        unit == null || unit.leaderUri == uri
+                    }.coerceAtLeast(1)
+            val progress = IngestionProgress(totalBytes, totalUnits)
             // 顶部横幅进度（独立任务 id，可与其他任务并行）
             val storingLabel = context.getString(R.string.status_storing)
-            CabinetManager.updateProgress(0.02f, storingLabel, taskId = TASK_STORE)
+            val publisher = IngestionProgressPublisher(progress, storingLabel, onStatus, onProgress, TASK_STORE)
+            publisher.start()
 
-            // 进度节流的两个游标：多个并发协程会同时写它们。
-            // AtomicFloat 是 Java 9+ 的 API，minSdk 24 的设备上没有；
-            // 这里用一个 AtomicReference<Float> 代替，并在同一个 synchronized 里
-            // 完成「读-判定-写」，保证并发时不会有两个协程同时通过节流判定（#58）。
-            val progressThrottle = ProgressThrottle()
+            fun reportStatus(message: String) = publisher.status(message)
 
-            val statusLock = Any()
-            var lastStatus = ""
-            var lastStatusAt = 0L
-
-            fun currentTaskStatus(): String = synchronized(statusLock) { lastStatus.ifEmpty { storingLabel } }
-
-            fun reportStatus(message: String) {
-                val now = System.currentTimeMillis()
-                synchronized(statusLock) {
-                    // 非关键状态 150ms 内合并刷新（含不同文件名的条目文案），避免高条目数包上万次刷新 StateFlow
-                    if (now - lastStatusAt < 150L && lastStatus.isNotEmpty()) return
-                    lastStatus = message
-                    lastStatusAt = now
-                }
-                onStatus(message)
-            }
-
-            fun reportProgress(processedInThisStep: Long) {
-                if (processedInThisStep <= 0) return
-                val totalProcessed = globalProcessedBytes.addAndGet(processedInThisStep)
-                val currentProgress = (totalProcessed.toFloat() / totalBytes).coerceIn(0f, 1f)
-                val currentTime = System.currentTimeMillis()
-                // 节流判定与写入在同一个锁里完成：
-                // 并发时只有抢到的那一路会回调进度，不会两个协程同时通过判定（#58）。
-                if (progressThrottle.shouldReport(currentProgress, currentTime)) {
-                    onProgress(currentProgress)
-                    // 顶部横幅只带进度、不覆盖 onStatus 的阶段文案：
-                    // 否则「正在解压」与「正在存放」会随每次进度回调轮番闪烁。
-                    CabinetManager.updateProgress(currentProgress, currentTaskStatus(), taskId = TASK_STORE)
-                }
-            }
+            fun reportProgress(processedInThisStep: Long) = publisher.processBytes(processedInThisStep)
 
             // 只记录以普通文件入库成功的源 uri；容器解密入库的不记录，避免进入「删除原件」询问
             val deletableOriginals = Collections.synchronizedList(mutableListOf<Uri>())
@@ -164,8 +139,12 @@ object IngestionEngine {
                                             unit = splitUnit,
                                             fileDao = fileDao,
                                             onStatus = ::reportStatus,
-                                            onProgress = { reportProgress(it) },
+                                            onProgress = publisher::prepareBytes,
+                                            onPrepareProgress = publisher::prepareBytes,
+                                            onProcessProgress = publisher::processBytes,
                                         )
+                                    // 拼接/解压全部返回：处理动作真正完成（之后才是写库提交）
+                                    publisher.unitProcessed()
                                     failedCount.addAndGet(result.failed)
                                     if (result.entities.isNotEmpty()) {
                                         if (commitEntities(context, fileDao, result.entities)) {
@@ -180,6 +159,7 @@ object IngestionEngine {
                                         // 与普通文件的判定口径一致
                                         failedCount.incrementAndGet()
                                     }
+                                    publisher.unitSettled()
                                     return@withPermit
                                 }
                                 // 与接管服务共用去重账本：同一文件已由接管路径**收尾**时直接跳过，
@@ -199,6 +179,7 @@ object IngestionEngine {
                                         // DELETE_FAILED 与崩溃残留的 PENDING 例外，理由见上方注释。
                                         PjmLogger.i(TAG, "已由接管服务处理，分享导入跳过: $uri (status=" + existing?.status + ")")
                                         skippedCount.incrementAndGet()
+                                        publisher.unitFinished()
                                         return@withPermit // 不增加 failedCount，也不登记为可删
                                     }
                                     // 崩溃残留的 PENDING：原文件既没进库也没被删，用户重新分享它时
@@ -245,7 +226,7 @@ object IngestionEngine {
                                         // 不把加密原始数据当普通文件入库而污染 others 分类。
                                         reportStatus(context.getString(R.string.status_decrypting, name))
                                         context.contentResolver.openInputStream(uri)?.use { input ->
-                                            val progressInput = ProgressInputStream(input) { reportProgress(it) }
+                                            val progressInput = ProgressInputStream(input) { publisher.processBytes(it) }
                                             processRecursiveStream(
                                                 context,
                                                 name,
@@ -271,6 +252,7 @@ object IngestionEngine {
                                                 uriFailedCount = uriFailedCount,
                                                 reportStatus = ::reportStatus,
                                                 reportProgress = ::reportProgress,
+                                                reportPrepareProgress = publisher::prepareBytes,
                                             )
                                         ) {
                                             IngestionArchiveHelper.Outcome.Continue -> Unit
@@ -278,19 +260,24 @@ object IngestionEngine {
                                                 passwordRequiredCount.incrementAndGet()
                                                 if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
                                                 CabinetManager.notifyResult(OperationResult.PasswordRequired(name, listOf(uri)))
+                                                publisher.unitFinished()
                                                 return@withPermit
                                             }
                                             IngestionArchiveHelper.Outcome.Failed -> {
                                                 failedCount.incrementAndGet()
                                                 if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                publisher.unitFinished()
                                                 return@withPermit
                                             }
                                             IngestionArchiveHelper.Outcome.EmptyArchive -> {
                                                 if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                publisher.unitFinished()
                                                 return@withPermit
                                             }
                                         }
                                     }
+                                    // 解压/解密/普通文件流全部处理完：写入动作完成，接下来才是写库提交
+                                    publisher.unitProcessed()
                                     if (uriEntities.isNotEmpty()) {
                                         // 逐文件即时入库：用户选中的文件「导进去一个、库里出现一个」。
                                         // 以前整批攒到末尾才 upsertAll，导入期间库是空的、判断「索引与磁盘
@@ -325,9 +312,11 @@ object IngestionEngine {
                                         if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
                                         PjmLogger.w(TAG, "未产出任何实体，源 URI 不列入可删除: $name")
                                     }
+                                    publisher.unitSettled()
                                 } catch (e: Exception) {
                                     shredEntities(context, uriEntities)
                                     if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                    publisher.unitSettled()
                                     if (e is CancellationException) throw e
                                     PjmLogger.e(TAG, "Processing fail: $name", e)
                                     failedCount.incrementAndGet()
@@ -353,8 +342,15 @@ object IngestionEngine {
                 deletableOriginals.clear()
             } finally {
                 passwordChars?.let { java.util.Arrays.fill(it, '0') }
-                if (!cancelled) IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress, passwordRequiredCount.get())
-                CabinetManager.triggerRefresh()
+                if (!cancelled) {
+                    // 收尾动作：先进入「刷新索引/收尾」段，刷新真正返回后才允许到 100%
+                    publisher.finalizing(0f)
+                    CabinetManager.triggerRefresh()
+                    publisher.finalizing(1f)
+                    IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress, passwordRequiredCount.get(), progress)
+                } else {
+                    CabinetManager.triggerRefresh()
+                }
             }
             IngestionSummary(importedCount.get(), skippedCount.get(), failedCount.get(), deletableUris = deletableOriginals.toList(), passwordRequiredCount = passwordRequiredCount.get())
         }
@@ -554,37 +550,6 @@ object IngestionEngine {
                 ze = zais.nextEntry
             }
         }
-    }
-
-    /**
-     * 进度回调的节流器。
-     *
-     * 「读游标 → 判断 → 写游标」必须是一个原子步骤：
-     * 入库是并发多路（MAX_PARALLEL_TASKS 2~4 路），多条流会同时调 reportProgress。
-     * 用两个普通 var 先读后写的话，两个协程都可能通过节流判定，各自回调一次进度。
-     * 后果只是进度回调多打几次，但属于数据竞争（#58）。
-     *
-     * 这里用一把小锁把整段判定包住，锁的粒度极小（只有几个字段的读写），
-     * 不会成为并发入库的瓶颈。
-     */
-    private class ProgressThrottle {
-        private val lock = Any()
-        private var lastProgress = -1f
-        private var lastTime = 0L
-
-        /** 跨过 1% 或距上次超过 500ms 才放行；放行时同步更新游标 */
-        fun shouldReport(
-            progress: Float,
-            now: Long,
-        ): Boolean =
-            synchronized(lock) {
-                val allowed = (progress - lastProgress >= 0.01f) || (now - lastTime > 500)
-                if (allowed) {
-                    lastProgress = progress
-                    lastTime = now
-                }
-                allowed
-            }
     }
 
     private class ProgressInputStream(
