@@ -258,9 +258,8 @@ internal fun LiveProcessBlock(
     iconPack: IconPack,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val running =
-        events.count { it is ToolStreamEvent.Started } -
-            events.count { it is ToolStreamEvent.Finished }
+    val started = events.count { it is ToolStreamEvent.Started }
+    val running = started - events.count { it is ToolStreamEvent.Finished }
     var expanded by remember { mutableStateOf(true) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Surface(
@@ -284,7 +283,7 @@ internal fun LiveProcessBlock(
                 )
                 Spacer(Modifier.width(PjmSpacing.Tight))
                 Text(
-                    text = stringResource(R.string.chat_live_process, events.size, running.coerceAtLeast(0)),
+                    text = stringResource(R.string.chat_live_process, started, running.coerceAtLeast(0)),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -306,7 +305,11 @@ internal fun LiveProcessBlock(
                             is ToolStreamEvent.Started ->
                                 stringResource(R.string.chat_tool_step_running, event.toolName)
                             is ToolStreamEvent.Finished ->
-                                stringResource(R.string.chat_tool_step_ok, event.toolName)
+                                when (event.status) {
+                                    "denied" -> stringResource(R.string.chat_tool_step_denied, event.toolName)
+                                    "error" -> stringResource(R.string.chat_tool_step_error, event.toolName)
+                                    else -> stringResource(R.string.chat_tool_step_ok, event.toolName)
+                                }
                         }
                     ProcessStep(label = label, text = "")
                 }
