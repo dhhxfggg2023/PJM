@@ -45,6 +45,10 @@ class PjmPluginProvider(
 ) : AiProvider {
     override val id: String = AiProviderRegistry.PLUGIN_PROVIDER_PREFIX + pluginId
 
+    /** 思考增量接收器：聊天轮次临时挂上，与 RemoteAiProvider 同口径 */
+    @Volatile
+    var reasoningSink: ((String) -> Unit)? = null
+
     /** 本插件实例专属的有界调用执行器：坏插件死循环不会耗尽宿主 Dispatchers.IO */
     private val callRunner = PluginCallRunner(name = pluginId, cooldownMs = circuitCooldownMs, onTripped = onTimeoutTripped)
 
@@ -131,7 +135,10 @@ class PjmPluginProvider(
                                 argumentDeltas.computeIfAbsent(callId) { StringBuilder() }.append(delta)
                             }
                         }
-                        "reasoning" -> Unit
+                        "reasoning" -> {
+                            val delta = obj["reasoning"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                            if (delta.isNotEmpty()) reasoningSink?.invoke(delta)
+                        }
                         else -> Unit
                     }
                 }

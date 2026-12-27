@@ -562,179 +562,181 @@ class ChatService
             val provider =
                 selection.provider
                     ?: return ChatResult.Unavailable(selection.capabilities.reason ?: AiFailureMessages.str(R.string.ai_err_ai_unavailable))
-            // 思考增量走流式 sink（不改 AiProvider 接口，避免波及所有假 provider）
-            val remoteProvider = provider as? RemoteAiProvider
-            remoteProvider?.reasoningSink = onReasoningDelta
-            var round = 0
-            // 重复调用检测：模型卡在同一个调用上时，给它一次提示换策略，
-            // 而不是让它撞墙（撞墙的表现是「突然停了」，用户看不懂）。
-            val streak = RepeatStreak()
-            // 硬约束：同一个调用本轮只真正执行一次（[RepeatStreak] 只是建议，模型仍可能重复提案）
-            val executed = mutableSetOf<String>()
-            // 工具本轮取回、还没回喂给模型的图片。
-            // 每次请求带上后即清空 —— 图片很贵，只在取回后的那一轮发一次。
-            val pendingToolImages = mutableListOf<ToolImage>()
-            // AI 本轮要发给用户的文件（`send_file_to_user`）：挂到最终回答下面。
-            // 放在这一层而不是工具里：工具不碰聊天记录，写入只由 finish 做。
-            val sentFiles = mutableListOf<ChatAttachmentEntity>()
-            // 整轮合计 token（多步工具轮会重发历史，只看最后一轮会低估）
-            var usageTotal = AiTokenUsage.NONE
-            // 最后一次请求用量：只由它决定「上下文占了多少」
-            var lastUsage = AiTokenUsage.NONE
-            // 每轮单独记一份，供 UI 显示「这一问 = x 轮」
-            var rounds = 0
+            val reasoningSink = ReasoningSink(onReasoningDelta).attach(provider)
+            try {
+                var round = 0
+                // 重复调用检测：模型卡在同一个调用上时，给它一次提示换策略，
+                // 而不是让它撞墙（撞墙的表现是「突然停了」，用户看不懂）。
+                val streak = RepeatStreak()
+                // 硬约束：同一个调用本轮只真正执行一次（[RepeatStreak] 只是建议，模型仍可能重复提案）
+                val executed = mutableSetOf<String>()
+                // 工具本轮取回、还没回喂给模型的图片。
+                // 每次请求带上后即清空 —— 图片很贵，只在取回后的那一轮发一次。
+                val pendingToolImages = mutableListOf<ToolImage>()
+                // AI 本轮要发给用户的文件（`send_file_to_user`）：挂到最终回答下面。
+                // 放在这一层而不是工具里：工具不碰聊天记录，写入只由 finish 做。
+                val sentFiles = mutableListOf<ChatAttachmentEntity>()
+                // 整轮合计 token（多步工具轮会重发历史，只看最后一轮会低估）
+                var usageTotal = AiTokenUsage.NONE
+                // 最后一次请求用量：只由它决定「上下文占了多少」
+                var lastUsage = AiTokenUsage.NONE
+                // 每轮单独记一份，供 UI 显示「这一问 = x 轮」
+                var rounds = 0
 
-            while (round < MAX_TOOL_ROUNDS) {
-                round++
-                val result =
+                while (round < MAX_TOOL_ROUNDS) {
+                    round++
+                    val result =
+                        provider.generateStreaming(
+                            // 图片只在**第一轮**带：后续轮次是在处理工具结果，
+                            // 模型已经看过那张图了。重复发一遍既贵又没必要。
+                            request =
+                                buildRequest(
+                                    sessionId = sessionId,
+                                    streak = streak,
+                                    inputImages = if (round == 1) inputImages else emptyList(),
+                                    currentText = if (round == 1) currentText else null,
+                                    contextWindow = contextWindow,
+                                    mood = mood,
+                                    beforeId = beforeId,
+                                    excludeIds = excludeIds,
+                                    // 带上工具刚取回的图，构建请求后立即清空（只发这一轮）
+                                    toolImages = pendingToolImages.toList(),
+                                ).also { pendingToolImages.clear() },
+                            onDelta = onDelta,
+                            toolsJson = toolsJson,
+                        )
+                    when (result) {
+                        is AiResult.Unavailable -> return ChatResult.Unavailable(result.reason)
+
+                        is AiResult.Failed -> return ChatResult.Failed(result.message)
+
+                        is AiResult.Success -> {
+                            usageTotal += result.usage
+                            lastUsage = result.usage
+                            rounds++
+                            // 流中途断了：这是半截回答，**不能**当完整答案收尾，
+                            // 更不能拿半截工具参数去执行工具（参数被切断时调用必然失败，
+                            // 失败回执还会把上下文弄脏）。收到多少就交多少，标记成截断。
+                            if (result.truncated) {
+                                return answerStore.finish(
+                                    sessionId = sessionId,
+                                    raw = result.text,
+                                    endReason = AiEndReason.TRUNCATED,
+                                    reasoning = result.reasoning,
+                                    usage = usageTotal,
+                                    contextUsage = lastUsage,
+                                    rounds = rounds,
+                                    replaceFrom = replaceFrom,
+                                    sentFiles = sentFiles,
+                                )
+                            }
+                            // 工具提议随结果一起返回 —— 不再挂在 Provider 的可变状态上
+                            val proposals = result.toolCalls
+                            // 没有工具提议：这就是最终回答。
+                            if (proposals.isEmpty()) {
+                                return answerStore.finish(
+                                    sessionId = sessionId,
+                                    raw = result.text,
+                                    endReason = AiEndReason.COMPLETED,
+                                    reasoning = result.reasoning,
+                                    usage = usageTotal,
+                                    contextUsage = lastUsage,
+                                    rounds = rounds,
+                                    replaceFrom = replaceFrom,
+                                    sentFiles = sentFiles,
+                                )
+                            }
+                            // 撤掉本轮正文：它只是「模型要先查再答」的前奏。
+                            onReset()
+                            val fresh = proposals.filter { executed.add(it.name + "|" + it.arguments) }
+                            if (fresh.isEmpty()) {
+                                // 全部是重复调用：再跑一轮也只是拿到同样的结果，
+                                // 交给下面的收尾分支让它直接总结。
+                                PjmLogger.i(TAG, "工具提议全部重复，提前收尾：session=$sessionId round=$round")
+                                break
+                            }
+                            for (call in fresh) {
+                                onToolEvent(ToolStreamEvent.Started(call.name))
+                                val envelope = toolRunner.runTool(sessionId, call, gate)
+                                onToolEvent(ToolStreamEvent.Finished(call.name, envelope.kind))
+                                // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
+                                // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
+                                pendingToolImages.addAll(envelope.images)
+                                attachmentPreparer.collectSentFiles(envelope, sentFiles)
+                                chatDao.insertMessage(
+                                    ChatMessageEntity(
+                                        sessionId = sessionId,
+                                        role = ROLE_TOOL,
+                                        content = envelope.text,
+                                        createdAt = System.currentTimeMillis(),
+                                        toolName = call.name,
+                                        // 结局单独落一列：成功 / 被闸门拒绝 / 执行出错
+                                        // 在正文里长得一样，分出来用户才看得见「闸门挡掉了什么」。
+                                        toolStatus = envelope.kind,
+                                        // 原生 tool 消息要带调用标识 —— 回喂时靠它配对
+                                        toolCallId = call.id.ifBlank { null },
+                                        // 这一轮「为什么去调工具」的推理过程要存下来：
+                                        // 带 tools 的请求里，DeepSeek 要求声明了 tool_calls 的
+                                        // assistant 消息回传 reasoning_content，否则 400。
+                                        // 项目不落库那条 assistant，所以存在配对的工具行上，
+                                        // 装配请求时再取回来（见 `buildMessages` 的 flushTools）。
+                                        reasoning = result.reasoning?.takeIf { it.isNotBlank() },
+                                    ),
+                                )
+                                streak.observe(call)
+                            }
+                            // 回到循环：工具结果已落库，下一轮重新读历史就会带上它。
+                            continue
+                        }
+                    }
+                }
+                // 轮次用完：让模型基于已有信息给最终回答。
+                // **不带 tools** —— 再给工具它就会接着调，永远收不了尾。
+                //
+                // **不传 streak**：streak 的警告是「你已经连续 N 次用同样参数调用了同一个工具」。
+                // 收尾这一步模型根本没有再调工具，这条提示是**事实错误**的上下文，
+                // 反而会让模型以为自己还在重复调用，把最终答案也带上一句道歉。
+                val final =
                     provider.generateStreaming(
-                        // 图片只在**第一轮**带：后续轮次是在处理工具结果，
-                        // 模型已经看过那张图了。重复发一遍既贵又没必要。
                         request =
                             buildRequest(
                                 sessionId = sessionId,
-                                streak = streak,
-                                inputImages = if (round == 1) inputImages else emptyList(),
-                                currentText = if (round == 1) currentText else null,
+                                streak = null,
                                 contextWindow = contextWindow,
                                 mood = mood,
                                 beforeId = beforeId,
                                 excludeIds = excludeIds,
-                                // 带上工具刚取回的图，构建请求后立即清空（只发这一轮）
+                                // 收尾请求也必须带上刚取回的工具图；否则模型只看到文字回执，
+                                // 会按「工具成功」继续回答，但实际看不到图。
                                 toolImages = pendingToolImages.toList(),
                             ).also { pendingToolImages.clear() },
                         onDelta = onDelta,
-                        toolsJson = toolsJson,
+                        toolsJson = null,
                     )
-                when (result) {
-                    is AiResult.Unavailable -> return ChatResult.Unavailable(result.reason)
-
-                    is AiResult.Failed -> return ChatResult.Failed(result.message)
-
-                    is AiResult.Success -> {
-                        usageTotal += result.usage
-                        lastUsage = result.usage
-                        rounds++
-                        // 流中途断了：这是半截回答，**不能**当完整答案收尾，
-                        // 更不能拿半截工具参数去执行工具（参数被切断时调用必然失败，
-                        // 失败回执还会把上下文弄脏）。收到多少就交多少，标记成截断。
-                        if (result.truncated) {
-                            return answerStore.finish(
-                                sessionId = sessionId,
-                                raw = result.text,
-                                endReason = AiEndReason.TRUNCATED,
-                                reasoning = result.reasoning,
-                                usage = usageTotal,
-                                contextUsage = lastUsage,
-                                rounds = rounds,
-                                replaceFrom = replaceFrom,
-                                sentFiles = sentFiles,
-                            )
-                        }
-                        // 工具提议随结果一起返回 —— 不再挂在 Provider 的可变状态上
-                        val proposals = result.toolCalls
-                        // 没有工具提议：这就是最终回答。
-                        if (proposals.isEmpty()) {
-                            return answerStore.finish(
-                                sessionId = sessionId,
-                                raw = result.text,
-                                endReason = AiEndReason.COMPLETED,
-                                reasoning = result.reasoning,
-                                usage = usageTotal,
-                                contextUsage = lastUsage,
-                                rounds = rounds,
-                                replaceFrom = replaceFrom,
-                                sentFiles = sentFiles,
-                            )
-                        }
-                        // 撤掉本轮正文：它只是「模型要先查再答」的前奏。
-                        onReset()
-                        val fresh = proposals.filter { executed.add(it.name + "|" + it.arguments) }
-                        if (fresh.isEmpty()) {
-                            // 全部是重复调用：再跑一轮也只是拿到同样的结果，
-                            // 交给下面的收尾分支让它直接总结。
-                            PjmLogger.i(TAG, "工具提议全部重复，提前收尾：session=$sessionId round=$round")
-                            break
-                        }
-                        for (call in fresh) {
-                            onToolEvent(ToolStreamEvent.Started(call.name))
-                            val envelope = toolRunner.runTool(sessionId, call, gate)
-                            onToolEvent(ToolStreamEvent.Finished(call.name, envelope.kind))
-                            // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
-                            // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
-                            pendingToolImages.addAll(envelope.images)
-                            attachmentPreparer.collectSentFiles(envelope, sentFiles)
-                            chatDao.insertMessage(
-                                ChatMessageEntity(
-                                    sessionId = sessionId,
-                                    role = ROLE_TOOL,
-                                    content = envelope.text,
-                                    createdAt = System.currentTimeMillis(),
-                                    toolName = call.name,
-                                    // 结局单独落一列：成功 / 被闸门拒绝 / 执行出错
-                                    // 在正文里长得一样，分出来用户才看得见「闸门挡掉了什么」。
-                                    toolStatus = envelope.kind,
-                                    // 原生 tool 消息要带调用标识 —— 回喂时靠它配对
-                                    toolCallId = call.id.ifBlank { null },
-                                    // 这一轮「为什么去调工具」的推理过程要存下来：
-                                    // 带 tools 的请求里，DeepSeek 要求声明了 tool_calls 的
-                                    // assistant 消息回传 reasoning_content，否则 400。
-                                    // 项目不落库那条 assistant，所以存在配对的工具行上，
-                                    // 装配请求时再取回来（见 `buildMessages` 的 flushTools）。
-                                    reasoning = result.reasoning?.takeIf { it.isNotBlank() },
-                                ),
-                            )
-                            streak.observe(call)
-                        }
-                        // 回到循环：工具结果已落库，下一轮重新读历史就会带上它。
-                        continue
-                    }
-                }
-            }
-            // 轮次用完：让模型基于已有信息给最终回答。
-            // **不带 tools** —— 再给工具它就会接着调，永远收不了尾。
-            //
-            // **不传 streak**：streak 的警告是「你已经连续 N 次用同样参数调用了同一个工具」。
-            // 收尾这一步模型根本没有再调工具，这条提示是**事实错误**的上下文，
-            // 反而会让模型以为自己还在重复调用，把最终答案也带上一句道歉。
-            val final =
-                provider.generateStreaming(
-                    request =
-                        buildRequest(
+                return when (final) {
+                    is AiResult.Success ->
+                        answerStore.finish(
                             sessionId = sessionId,
-                            streak = null,
-                            contextWindow = contextWindow,
-                            mood = mood,
-                            beforeId = beforeId,
-                            excludeIds = excludeIds,
-                            // 收尾请求也必须带上刚取回的工具图；否则模型只看到文字回执，
-                            // 会按「工具成功」继续回答，但实际看不到图。
-                            toolImages = pendingToolImages.toList(),
-                        ).also { pendingToolImages.clear() },
-                    onDelta = onDelta,
-                    toolsJson = null,
-                )
-            return when (final) {
-                is AiResult.Success ->
-                    answerStore.finish(
-                        sessionId = sessionId,
-                        // 模型连续调完工具后最后一轮没给文字总结时，不能整轮判失败：
-                        // 工具回执本身就是这一轮的真实成果，把它作为回答兜底展示。
-                        raw = final.text.ifBlank { answerStore.toolFallbackText(sessionId, beforeId) },
-                        // 工具轮次用尽后的收尾也可能被流中断：此时回答同样只是半截。
-                        // 不能因为「已经走到 MAX_STEPS」就把它当完整回答落库 ——
-                        // 历史里那条回答会看起来正常，而用户看到的是停在半句话的文本。
-                        endReason = if (final.truncated) AiEndReason.TRUNCATED else AiEndReason.MAX_STEPS,
-                        reasoning = final.reasoning,
-                        usage = usageTotal + final.usage,
-                        contextUsage = final.usage,
-                        rounds = rounds + 1,
-                        replaceFrom = replaceFrom,
-                        sentFiles = sentFiles,
-                    )
+                            // 模型连续调完工具后最后一轮没给文字总结时，不能整轮判失败：
+                            // 工具回执本身就是这一轮的真实成果，把它作为回答兜底展示。
+                            raw = final.text.ifBlank { answerStore.toolFallbackText(sessionId, beforeId) },
+                            // 工具轮次用尽后的收尾也可能被流中断：此时回答同样只是半截。
+                            // 不能因为「已经走到 MAX_STEPS」就把它当完整回答落库 ——
+                            // 历史里那条回答会看起来正常，而用户看到的是停在半句话的文本。
+                            endReason = if (final.truncated) AiEndReason.TRUNCATED else AiEndReason.MAX_STEPS,
+                            reasoning = final.reasoning,
+                            usage = usageTotal + final.usage,
+                            contextUsage = final.usage,
+                            rounds = rounds + 1,
+                            replaceFrom = replaceFrom,
+                            sentFiles = sentFiles,
+                        )
 
-                is AiResult.Unavailable -> ChatResult.Unavailable(final.reason)
-                is AiResult.Failed -> ChatResult.Failed(final.message)
+                    is AiResult.Unavailable -> ChatResult.Unavailable(final.reason)
+                    is AiResult.Failed -> ChatResult.Failed(final.message)
+                }
+            } finally {
+                reasoningSink.clear()
             }
         }
 
