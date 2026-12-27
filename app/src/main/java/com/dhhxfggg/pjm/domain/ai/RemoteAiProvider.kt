@@ -56,6 +56,10 @@ class RemoteAiProvider(
 ) : AiProvider {
     override val id: String = ID
 
+    /** 思考增量接收器：聊天轮次临时挂上；不改 AiProvider 接口以免波及全部假 provider */
+    @Volatile
+    var reasoningSink: ((String) -> Unit)? = null
+
     /**
      *
      * 「现在用哪个服务、哪个模型、哪个 Key」只有 [AiProviderStore] 知道。
@@ -147,7 +151,7 @@ class RemoteAiProvider(
                         includeUsage = false,
                         withMaxTokens = variant.withMaxTokens,
                     )
-                val attempt = callOnce(config, body, stream = false) {}
+                val attempt = callOnce(config, body, stream = false, onDelta = {})
                 last = attempt.result
                 lastRejected = attempt.rejected
                 if (isReasoningRejection(attempt.rejectDetail)) skipReasoning = true
@@ -158,17 +162,7 @@ class RemoteAiProvider(
             retryWithoutVision(config, request, {}, last, lastRejected)
         }
 
-    /**
-     *
-     * 混在一起会让「关掉流式」变成运行时分支而不是两个明确入口。
-     * ### 请求被拒时逐级降级
-     * 有的网关收到不认识的 `stream_options` 直接 400；有的模型不支持 `tools`，
-     * `max_completion_tokens` 而不是 `max_tokens`。
-     * 把最完整的那一版请求**只发一次**行不通：任何一个字段不被接受就是一次失败 ——
-     * 所以按「能力从全到简」依次尝试，**只有 4xx（请求被拒）才降级**；
-     *
-     * 输出上限），`messages` 与 system prompt 一个字节都不动。
-     */
+    /** 流式入口：按「能力从全到简」逐级降级，仅 4xx 才降级；messages 与 system prompt 不动 */
     override suspend fun generateStreaming(
         request: AiRequest,
         onDelta: (String) -> Unit,
@@ -545,7 +539,7 @@ class RemoteAiProvider(
                                 activeSource.get()?.cancel()
                                 return
                             }
-                            if (chunk.reasoning.isNotEmpty()) RemoteStreamLimits.appendBounded(reasoning, chunk.reasoning) {}
+                            if (chunk.reasoning.isNotEmpty()) RemoteStreamLimits.appendBounded(reasoning, chunk.reasoning, reasoningSink ?: {})
                             chunk.toolCalls.forEach { piece ->
                                 if (builders.size >= RemoteStreamLimits.MAX_TOOL_CALLS_PER_STREAM && !builders.containsKey(piece.index)) return@forEach
                                 val builder = builders.computeIfAbsent(piece.index) { RemoteAiResponseParser.ToolCallBuilder() }

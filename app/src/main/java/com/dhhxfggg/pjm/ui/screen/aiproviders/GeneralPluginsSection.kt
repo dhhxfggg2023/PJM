@@ -70,6 +70,8 @@ internal fun GeneralPluginsSection(
     }
     var busy by remember { mutableStateOf(false) }
     var pendingUninstall by remember { mutableStateOf<PjmPluginManifest?>(null) }
+    var manageExpanded by remember { mutableStateOf(false) }
+    var showAllPlugins by remember { mutableStateOf(false) }
     val installed = remember(revision) { manager.installed() }
     val importFailed = stringResource(R.string.pjm_plugin_import_failed)
     val openFailed = stringResource(R.string.pjm_plugin_open_failed)
@@ -102,20 +104,28 @@ internal fun GeneralPluginsSection(
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsCategory(title = stringResource(R.string.pjm_plugin_section_title)) {
             Column(modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Normal)) {
-                Text(
-                    text = stringResource(R.string.pjm_plugin_section_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                TextActionButton(
+                    text = stringResource(R.string.pjm_plugin_manage_expand),
+                    icon = if (manageExpanded) iconPack.actionCheck else iconPack.actionImport,
+                    onClick = { manageExpanded = !manageExpanded },
                 )
-                Spacer(Modifier.height(PjmSpacing.Small))
-                TonalActionButton(
-                    text = stringResource(R.string.pjm_plugin_import),
-                    icon = iconPack.actionImport,
-                    enabled = !busy,
-                    onClick = { picker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
-                )
-                Spacer(Modifier.height(PjmSpacing.Tight))
-                PrivatePluginSourcesSection(onInstalled = { revision++ })
+                if (manageExpanded) {
+                    Spacer(Modifier.height(PjmSpacing.Small))
+                    Text(
+                        text = stringResource(R.string.pjm_plugin_section_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(PjmSpacing.Small))
+                    TonalActionButton(
+                        text = stringResource(R.string.pjm_plugin_import),
+                        icon = iconPack.actionImport,
+                        enabled = !busy,
+                        onClick = { picker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
+                    )
+                    Spacer(Modifier.height(PjmSpacing.Tight))
+                    PrivatePluginSourcesSection(onInstalled = { revision++ })
+                }
             }
         }
         if (installed.isEmpty()) {
@@ -127,7 +137,9 @@ internal fun GeneralPluginsSection(
                 )
             }
         } else {
-            installed.forEach { manifest ->
+            val collapsedLimit = 2
+            val visible = if (showAllPlugins) installed else installed.take(collapsedLimit)
+            visible.forEach { manifest ->
                 SettingsCategory(title = manifest.name + "  v" + manifest.version) {
                     Column(modifier = Modifier.fillMaxWidth().padding(PjmSpacing.Normal)) {
                         Text(
@@ -184,6 +196,19 @@ internal fun GeneralPluginsSection(
                             )
                         }
                     }
+                }
+            }
+            if (installed.size > collapsedLimit) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter)) {
+                    TextActionButton(
+                        text =
+                            if (showAllPlugins) {
+                                stringResource(R.string.pjm_plugin_show_less)
+                            } else {
+                                stringResource(R.string.pjm_plugin_show_all, installed.size)
+                            },
+                        onClick = { showAllPlugins = !showAllPlugins },
+                    )
                 }
             }
         }

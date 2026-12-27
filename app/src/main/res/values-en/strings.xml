@@ -483,6 +483,7 @@
     <string name="ai_search_group">Web search</string>
     <string name="ai_search_desc">When on, the AI can search the web; services with page extraction can also read page text. DeepSeek official search can reuse the key of the current official DeepSeek chat service; other services need their own key or URL. For search-only services (Brave, Bocha, Serper, SearXNG, Custom), the app fetches page text directly.</string>
     <string name="ai_search_enable">Enable web search</string>
+    <string name="ai_search_test_connection">Test connection</string>
     <string name="ai_search_provider">Search service</string>
     <string name="ai_search_not_configured">Not configured</string>
     <string name="ai_search_pick_provider">Pick a search service</string>
@@ -1325,6 +1326,9 @@
     <string name="ai_plugin_account_remove_desc">This removes “%1$s” from the plugin and clears its sign-in credentials. You will need to sign in again to use it; other accounts are unaffected.</string>
     <string name="ai_plugin_account_remove_confirm">Remove account</string>
     <string name="pjm_plugin_section_title">Installed plugin packages</string>
+    <string name="pjm_plugin_manage_expand">Manage / import plugins</string>
+    <string name="pjm_plugin_show_all">Show all %1$d plugins</string>
+    <string name="pjm_plugin_show_less">Collapse plugin list</string>
     <string name="pjm_plugin_section_desc">Import plugin packages (.pjmplugin) to add capabilities PJM gets from plugins; what a plugin does is defined by its own declaration. Plugins live only in the app\'s private storage and can be disabled or uninstalled at any time.</string>
     <string name="pjm_plugin_import">Import plugin package</string>
     <string name="pjm_plugin_import_failed">Plugin import failed</string>
@@ -1370,6 +1374,8 @@
     <string name="chat_tool_group">Tool %1$s results · %2$d runs</string>
     <string name="chat_tool_group_item">Run %1$d / %2$d</string>
     <string name="chat_round_process">%1$d steps this round · expand to view</string>
+    <string name="chat_live_process">%1$d steps (%2$d running)</string>
+    <string name="chat_tool_step_running">%1$s · running…</string>
     <string name="chat_round_step_reasoning">Reasoning</string>
     <string name="chat_round_step_tool">Tool %1$s</string>
     <!-- Tool outcome: executed / blocked by the permission policy / failed.

@@ -132,6 +132,8 @@ fun ChatScreen(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     // 流式正文单独一个流：token 到达只重组这一处
     val streaming by viewModel.streaming.collectAsStateWithLifecycle()
+    val liveReasoning by viewModel.liveReasoning.collectAsStateWithLifecycle()
+    val liveToolEvents by viewModel.liveToolEvents.collectAsStateWithLifecycle()
     // 待批准的请求：闸门裁决成「要问一次」时，工具执行正挂起在这里等用户
     val pendingApproval by viewModel.pendingApproval.collectAsStateWithLifecycle()
     val iconPack = rememberIconPack()
@@ -162,11 +164,7 @@ fun ChatScreen(
     // 会觉得应用替自己说了话。
     var inputText by remember { mutableStateOf("") }
 
-    // 停止生成时把排着的插话还回输入框。
-    //
-    // 插话时输入框被清空、内容进了待发队列；用户若随即点「停止」，
-    // 那条内容会被丢掉，用户看不到任何提示 —— 「输入了、点了发送、什么都没发生」。
-    // 还原回输入框，内容就还在，由用户决定要不要再发。
+    // 停止生成时把排着的插话还回输入框，避免「点了发送却什么都没发生」
     val restoredDraft = state.restoredDraft
     LaunchedEffect(restoredDraft) {
         val draft = restoredDraft ?: return@LaunchedEffect
@@ -404,6 +402,8 @@ fun ChatScreen(
                             endNote = state.endNote,
                             sessionId = state.sessionId,
                             streaming = streaming,
+                            liveReasoning = liveReasoning,
+                            liveToolEvents = liveToolEvents,
                             pendingApproval = pendingApproval,
                             iconPack = iconPack,
                             audio = audio,

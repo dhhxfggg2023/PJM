@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
+import com.dhhxfggg.pjm.domain.ai.ToolStreamEvent
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -239,6 +241,74 @@ private fun ProcessStep(
                         .verticalScroll(rememberScrollState())
                         .padding(PjmSpacing.Small),
             )
+        }
+    }
+}
+
+/**
+ * 本轮进行中的实时过程：思考增量 + 工具逐条状态，不等整轮结束即可查看。
+ * 默认展开，让用户直接看到「正在做什么」；点标题可折叠。
+ */
+@Composable
+internal fun LiveProcessBlock(
+    reasoning: String,
+    events: List<ToolStreamEvent>,
+    iconPack: IconPack,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val running =
+        events.count { it is ToolStreamEvent.Started } -
+            events.count { it is ToolStreamEvent.Finished }
+    var expanded by remember { mutableStateOf(true) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = AppShapes.inner,
+            color = scheme.surfaceVariant.copy(alpha = 0.22f),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = if (expanded) iconPack.actionChevronDown else iconPack.actionChevron,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(PjmSpacing.Tight))
+                Text(
+                    text = stringResource(R.string.chat_live_process, events.size, running.coerceAtLeast(0)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (expanded) {
+            Spacer(Modifier.height(PjmSpacing.Hair))
+            Column(modifier = Modifier.fillMaxWidth().padding(start = PjmSpacing.Small)) {
+                if (reasoning.isNotBlank()) {
+                    ProcessStep(
+                        label = stringResource(R.string.chat_round_step_reasoning),
+                        text = reasoning,
+                    )
+                }
+                events.forEach { event ->
+                    val label =
+                        when (event) {
+                            is ToolStreamEvent.Started ->
+                                stringResource(R.string.chat_tool_step_running, event.toolName)
+                            is ToolStreamEvent.Finished ->
+                                stringResource(R.string.chat_tool_step_ok, event.toolName)
+                        }
+                    ProcessStep(label = label, text = "")
+                }
+            }
         }
     }
 }

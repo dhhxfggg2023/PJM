@@ -150,4 +150,24 @@ internal class ChatAnswerStore(
         }
         replaced.second.forEach(imageStore::delete)
     }
+
+    /**
+     * 连续工具调用后模型未给文字总结时的兜底正文。
+     * 取本轮已落库的工具回执，去掉内部边界标记，避免用户看到原始协议文本。
+     */
+    suspend fun toolFallbackText(
+        sessionId: String,
+        beforeId: Long,
+    ): String {
+        val receipts =
+            chatDao
+                .messages(sessionId)
+                .filter { it.id > beforeId && it.role == ChatService.ROLE_TOOL && it.content.isNotBlank() }
+        if (receipts.isEmpty()) return ""
+        return receipts
+            .joinToString("\n\n") { it.content.trim() }
+            .replace(Regex("<<<PJM_DATA_BEGIN_[0-9a-f]+>>>"), "")
+            .replace(Regex("<<<PJM_DATA_END_[0-9a-f]+>>>"), "")
+            .trim()
+    }
 }

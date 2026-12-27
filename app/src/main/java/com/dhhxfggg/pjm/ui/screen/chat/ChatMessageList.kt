@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.ToolStreamEvent
 import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -40,6 +41,8 @@ internal fun ChatMessageList(
     endNote: ChatEndNote?,
     sessionId: String?,
     streaming: String,
+    liveReasoning: String,
+    liveToolEvents: List<ToolStreamEvent>,
     pendingApproval: ChatService.ApprovalRequest?,
     iconPack: IconPack,
     audio: ChatAudioController,
@@ -112,6 +115,15 @@ internal fun ChatMessageList(
         if (streaming.isNotEmpty()) {
             item(key = "streaming", contentType = "streaming") {
                 StreamingBubble(text = streaming, iconPack = iconPack, onCopyCode = copyCode)
+            }
+        }
+        if (isBusy && (liveReasoning.isNotBlank() || liveToolEvents.isNotEmpty())) {
+            item(key = "live_process", contentType = "live_process") {
+                LiveProcessBlock(
+                    reasoning = liveReasoning,
+                    events = liveToolEvents,
+                    iconPack = iconPack,
+                )
             }
         }
         if (isBusy && streaming.isEmpty()) {

@@ -400,6 +400,10 @@ class ChatService
             onDelta: (String) -> Unit = {},
             onReset: () -> Unit = {},
             onUserMessageStored: suspend (String, Long) -> Unit = { _, _ -> },
+            /** 思考过程增量回调，供界面实时展示 */
+            onReasoningDelta: (String) -> Unit = {},
+            /** 工具开始/完成事件，供界面逐条实时展示（不等整轮结束） */
+            onToolEvent: (ToolStreamEvent) -> Unit = {},
         ): ChatResult {
             if (providerRegistry.providers().isEmpty()) AiStartupGate.awaitReady()
             val now = System.currentTimeMillis()
@@ -476,6 +480,8 @@ class ChatService
                     mood = effectiveMood,
                     onDelta = onDelta,
                     onReset = onReset,
+                    onReasoningDelta = onReasoningDelta,
+                    onToolEvent = onToolEvent,
                 )
             } catch (cancel: CancellationException) {
                 // ### 取消时由**落库的这一层**删掉这笔提问
@@ -518,6 +524,8 @@ class ChatService
             mood: MoodState? = null,
             onDelta: (String) -> Unit,
             onReset: () -> Unit,
+            onReasoningDelta: (String) -> Unit = {},
+            onToolEvent: (ToolStreamEvent) -> Unit = {},
         ): ChatResult {
             // 闸门读两样东西：动作类别的三档，以及逐个能力的停用名单。
             // 名单在**这一轮开始时**读一次并整轮沿用 —— 与策略快照同一个口径：
@@ -554,22 +562,14 @@ class ChatService
             val provider =
                 selection.provider
                     ?: return ChatResult.Unavailable(selection.capabilities.reason ?: AiFailureMessages.str(R.string.ai_err_ai_unavailable))
-
+            // 思考增量走流式 sink（不改 AiProvider 接口，避免波及所有假 provider）
+            val remoteProvider = provider as? RemoteAiProvider
+            remoteProvider?.reasoningSink = onReasoningDelta
             var round = 0
             // 重复调用检测：模型卡在同一个调用上时，给它一次提示换策略，
             // 而不是让它撞墙（撞墙的表现是「突然停了」，用户看不懂）。
             val streak = RepeatStreak()
-            // 本轮已经**执行过**的工具调用（名字 + 参数）。
-            //
-            // ### 为什么光有提示不够
-            // [RepeatStreak] 在第 3 次时给模型加一句提醒，但提醒只是**建议** ——
-            // 模型完全可能在第 4 轮照旧再调一次，四次一模一样的结果
-            // 在聊天流里排成四行「工具 list_cabinet 的结果」，用户看到的是
-            // 一段毫无信息量的重复。
-            //
-            // 所以这里再加一道硬约束：**同一个调用本轮只真正执行一次**。
-            // 重复提案不再执行、也不再落库，直接判定「这轮没有任何新信息」，
-            // 立刻进入收尾（不带 tools），避免把轮次白白烧光。
+            // 硬约束：同一个调用本轮只真正执行一次（[RepeatStreak] 只是建议，模型仍可能重复提案）
             val executed = mutableSetOf<String>()
             // 工具本轮取回、还没回喂给模型的图片。
             // 每次请求带上后即清空 —— 图片很贵，只在取回后的那一轮发一次。
@@ -577,19 +577,9 @@ class ChatService
             // AI 本轮要发给用户的文件（`send_file_to_user`）：挂到最终回答下面。
             // 放在这一层而不是工具里：工具不碰聊天记录，写入只由 finish 做。
             val sentFiles = mutableListOf<ChatAttachmentEntity>()
-            // 本轮全部调用的 token 累加器。
-            //
-            // ### 为什么必须在这里累加，而不是每次调用各自报
-            // 一次排查会连调多轮工具，每一轮都是一次完整的请求 ——
-            // 历史越长，后续每一轮的 prompt_tokens 越大。
-            // 只显示「最后一次」会严重低估（一次排查可能连调多轮工具，
-            // 最后一轮的输入包含了之前全部的工具输出）。
-            // 用户问「这一问花了多少」时，要的是**整轮合计**。
+            // 整轮合计 token（多步工具轮会重发历史，只看最后一轮会低估）
             var usageTotal = AiTokenUsage.NONE
-            // 最后一次请求的用量。它与合计值**不是一回事**：
-            // 多步工具调用会把整段历史重发多遍，合计描述「这一问花了多少」，
-            // 而「上下文占了多少」只由最后一次请求决定 ——
-            // 拿合计值除以窗口会得到一个系统性偏大的占用率。
+            // 最后一次请求用量：只由它决定「上下文占了多少」
             var lastUsage = AiTokenUsage.NONE
             // 每轮单独记一份，供 UI 显示「这一问 = x 轮」
             var rounds = 0
@@ -667,7 +657,9 @@ class ChatService
                             break
                         }
                         for (call in fresh) {
+                            onToolEvent(ToolStreamEvent.Started(call.name))
                             val envelope = toolRunner.runTool(sessionId, call, gate)
+                            onToolEvent(ToolStreamEvent.Finished(call.name, envelope.kind))
                             // 看图工具会带回图片字节：暂存起来，下一轮请求随工具结果一起回喂。
                             // 图片字节不落库（本轮有效），只有文本回执照常写进历史。
                             pendingToolImages.addAll(envelope.images)
@@ -726,7 +718,9 @@ class ChatService
                 is AiResult.Success ->
                     answerStore.finish(
                         sessionId = sessionId,
-                        raw = final.text,
+                        // 模型连续调完工具后最后一轮没给文字总结时，不能整轮判失败：
+                        // 工具回执本身就是这一轮的真实成果，把它作为回答兜底展示。
+                        raw = final.text.ifBlank { answerStore.toolFallbackText(sessionId, beforeId) },
                         // 工具轮次用尽后的收尾也可能被流中断：此时回答同样只是半截。
                         // 不能因为「已经走到 MAX_STEPS」就把它当完整回答落库 ——
                         // 历史里那条回答会看起来正常，而用户看到的是停在半句话的文本。

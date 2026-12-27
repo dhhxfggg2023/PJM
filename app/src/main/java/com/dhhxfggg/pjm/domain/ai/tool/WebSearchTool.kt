@@ -181,6 +181,21 @@ class WebSearchTool
                 SearchParseResult.Failure("搜索请求失败：" + (e.message ?: e.javaClass.simpleName))
             }
 
+        /**
+         * 连通性自检：用当前保存的配置发一次最小请求，返回给用户看的结论。
+         * 与模型调用无关，只验证「地址 + Key + 协议」这套配置能否真的搜到东西。
+         */
+        suspend fun testConnection(): String =
+            withContext(Dispatchers.IO) {
+                val access =
+                    searchAccess.resolve()
+                        ?: return@withContext "联网搜索未配置完整，请检查开关、服务、Key 与地址"
+                when (val outcome = request(access, "test", 1)) {
+                    is SearchParseResult.Success -> "连通正常（${access.provider.title}，返回 ${outcome.hits.size} 条结果）"
+                    is SearchParseResult.Failure -> "连接失败：${outcome.reason}"
+                }
+            }
+
         /** 组载荷：结构化字段，模型伪造不出一个「结构化字段」 */
         private fun buildPayload(
             query: String,

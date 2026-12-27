@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.ui.screen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,6 +64,27 @@ internal fun AiSearchSettings(
                 checked = settings.enabled,
                 onCheckedChange = { viewModel.saveSearch(settings.copy(enabled = it)) },
             )
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter)) {
+                TextActionButton(
+                    text = stringResource(R.string.ai_search_test_connection),
+                    icon = iconPack.actionCheck,
+                    enabled = !state.searchTesting,
+                    onClick = { viewModel.testSearchConnection() },
+                )
+            }
+            state.searchTestResult?.let { result ->
+                Text(
+                    text = result,
+                    style = MaterialTheme.typography.bodySmall,
+                    color =
+                        if (result.startsWith("连通正常")) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
+                )
+            }
             SettingsButton(
                 icon = iconPack.actionSearch,
                 title = stringResource(R.string.ai_search_provider),

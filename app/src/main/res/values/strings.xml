@@ -508,6 +508,7 @@
     <string name="ai_search_group">联网搜索</string>
     <string name="ai_search_desc">开启后 AI 可以自己上网查资料；支持正文提取的服务还能读取网页正文。DeepSeek 官方搜索可复用当前官方对话服务的 Key，其他服务需要自己填写 Key 或地址；仅支持搜索的服务（Brave、博查、Serper、SearXNG、自定义）会由应用直接抓取网页正文。</string>
     <string name="ai_search_enable">启用联网搜索</string>
+    <string name="ai_search_test_connection">测试连通性</string>
     <string name="ai_search_provider">搜索服务</string>
     <string name="ai_search_not_configured">未配置</string>
     <string name="ai_search_pick_provider">选择搜索服务</string>
@@ -1336,6 +1337,9 @@
     <string name="ai_plugin_account_remove_desc">将从插件中移除「%1$s」并清除它的登录凭据，之后需要重新登录才能使用；其他账号不受影响。</string>
     <string name="ai_plugin_account_remove_confirm">确认移除</string>
     <string name="pjm_plugin_section_title">已安装的插件包</string>
+    <string name="pjm_plugin_manage_expand">管理 / 导入插件</string>
+    <string name="pjm_plugin_show_all">查看全部 %1$d 个插件</string>
+    <string name="pjm_plugin_show_less">收起插件列表</string>
     <string name="pjm_plugin_section_desc">导入插件包（.pjmplugin）为 PJM 增加由插件扩展的能力，具体能做什么以插件声明为准。插件只放在本机应用私有目录，可随时停用或卸载。</string>
     <string name="pjm_plugin_import">导入插件包</string>
     <string name="pjm_plugin_import_failed">插件导入失败</string>
@@ -1381,6 +1385,8 @@
     <string name="chat_tool_group">工具 %1$s 的结果 · 共 %2$d 次</string>
     <string name="chat_tool_group_item">第 %1$d / %2$d 次</string>
     <string name="chat_round_process">本轮执行了 %1$d 步 · 展开查看</string>
+    <string name="chat_live_process">正在执行 %1$d 步（进行中 %2$d）</string>
+    <string name="chat_tool_step_running">%1$s · 执行中…</string>
     <string name="chat_round_step_reasoning">思考过程</string>
     <string name="chat_round_step_tool">工具 %1$s</string>
     <!-- 工具回执的结局：成功 / 被授权策略拒绝 / 执行出错。
