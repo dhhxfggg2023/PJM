@@ -225,22 +225,24 @@ private fun ProcessStep(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = AppShapes.inner,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f),
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(PjmSpacing.Small),
-            )
+        if (text.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = AppShapes.inner,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f),
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(PjmSpacing.Small),
+                )
+            }
         }
     }
 }
