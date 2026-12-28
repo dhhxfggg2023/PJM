@@ -221,6 +221,23 @@ androidComponents {
     }
 }
 
+// S12：release 变体单测只跑「release 敏感契约」子集（R8/JNI keep 规则、备份规则、
+// 权限源码守卫、门禁脚本契约），其余业务/慢测已由 Debug 全量覆盖，避免 300+ 测试类
+// 在两个变体各跑一遍。任务名与 X_TEST_RELEASE marker 保持不变。
+tasks.withType<Test>().configureEach {
+    if (name == "testReleaseUnitTest") {
+        filter {
+            isFailOnNoMatchingTests = true
+            includeTestsMatching("com.dhhxfggg.pjm.PjmPluginKeepRulesTest")
+            includeTestsMatching("com.dhhxfggg.pjm.SandboxJniKeepRulesTest")
+            includeTestsMatching("com.dhhxfggg.pjm.BackupRulesExclusionTest")
+            includeTestsMatching("com.dhhxfggg.pjm.OnDemandPermissionSourceGuardTest")
+            includeTestsMatching("com.dhhxfggg.pjm.Gate4ScriptContractTest")
+            includeTestsMatching("com.dhhxfggg.pjm.ReleaseUnitTestSubsetContractTest")
+        }
+    }
+}
+
 // 门禁：release 构建必须有正式签名。缺 keystore.properties / 证书文件时在打包前失败，
 // 而不是产出一个签名不对、别人装不上的"正式包"（debug 构建不受影响）。
 gradle.taskGraph.whenReady {

@@ -8,6 +8,7 @@ import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetScanner
+import com.dhhxfggg.pjm.domain.util.CabinetTasks
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.IntegritySweeper
 import kotlinx.coroutines.runBlocking
@@ -40,6 +41,8 @@ class IntegritySweeperTest {
 
     @Before
     fun setUp() {
+        // 进程级任务单例可能残留活跃占位：sweep 让位轮询会 delay(30s)，必须先归零
+        CabinetTasks.resetForTest()
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         fileDao = db.fileDao()
@@ -53,6 +56,7 @@ class IntegritySweeperTest {
 
     @After
     fun tearDown() {
+        CabinetTasks.resetForTest()
         db.close()
     }
 

@@ -378,9 +378,16 @@ class F8ViewModelTest {
         val repo = FakeRepository()
         repo.failDelete = false
         val vm = FileViewerViewModel(app, repo)
+        val done = java.util.concurrent.CountDownLatch(1)
         AppNoticeBus.clear()
-        runInBackground { vm.deleteFile(entity("a.jpg")) }
-        waitUntil { AppNoticeBus.currentOrNull() != null }
+        runInBackground {
+            vm.deleteFile(entity("a.jpg"))
+            done.countDown()
+        }
+        // 删除完成后再断言，绝不能等一个「成功提示」——成功路径本就不发提示，
+        // 旧实现 waitUntil { notice != null } 每次空等满 10 秒超时。
+        assertTrue("删除协程应在超时前完成", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        flush()
         val notice = AppNoticeBus.currentOrNull()
         assertTrue(
             "删除成功时不应弹失败提示（实际: " + notice?.title + "）",
