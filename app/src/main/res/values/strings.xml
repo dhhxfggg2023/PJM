@@ -1355,6 +1355,11 @@
     <string name="pjm_plugin_import">导入插件包</string>
     <string name="pjm_plugin_import_failed">插件导入失败</string>
     <string name="pjm_plugin_import_success">已导入插件</string>
+    <string name="pjm_plugin_import_confirm_title">确认导入插件包</string>
+    <string name="pjm_plugin_import_confirm_action">确认导入</string>
+    <string name="pjm_plugin_import_confirm_dex">将安装 %1$d 个 DEX 文件，约 %2$s</string>
+    <string name="pjm_plugin_import_confirm_warning">插件包包含将在本机运行的原生代码（DEX），能按其声明访问网络主机并扩展应用能力。请只导入你信任来源的插件包。</string>
+    <string name="pjm_plugin_import_confirm_upgrade">已安装同 ID 插件 v%1$s，确认导入会升级并替换它。</string>
     <string name="pjm_private_sources">私有插件源</string>
     <string name="pjm_private_sources_desc">从自己的 GitHub 私有仓库 Release 下载安装 .pjmplugin。令牌以 AndroidKeyStore 加密保存在本机，只用于访问该私有仓库。</string>
     <string name="pjm_private_source_add">添加私有源</string>

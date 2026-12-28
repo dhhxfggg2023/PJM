@@ -70,6 +70,8 @@ internal fun GeneralPluginsSection(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var busy by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<PjmPluginInstaller.Preview.Ok?>(null) }
+    var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var pendingUninstall by remember { mutableStateOf<PjmPluginManifest?>(null) }
     var manageExpanded by remember { mutableStateOf(false) }
     var showAllPlugins by remember { mutableStateOf(false) }
@@ -81,23 +83,34 @@ internal fun GeneralPluginsSection(
     val importSuccess = stringResource(R.string.pjm_plugin_import_success)
     val cannotReadFile = stringResource(R.string.plugin_install_cannot_read_file)
 
+    fun reportImport(result: PjmPluginInstaller.Result) {
+        revision++
+        when (result) {
+            is PjmPluginInstaller.Result.Ok -> AppNoticeBus.success(title = importSuccess + labelSeparator + result.manifest.name)
+            is PjmPluginInstaller.Result.Failed -> AppNoticeBus.warning(title = importFailed + labelSeparator + result.reason.asString(context))
+        }
+    }
+
     val picker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
+            // S22：选中文件后先只读预览包声明，弹窗确认前绝不安装/写盘
             scope.launch {
                 busy = true
-                val result =
+                val preview =
                     try {
-                        context.contentResolver.openInputStream(uri)?.use { stream -> manager.install(stream) }
-                            ?: PjmPluginInstaller.Result.Failed(UiText.DynamicString(cannotReadFile))
+                        context.contentResolver.openInputStream(uri)?.use { stream -> manager.preview(stream) }
+                            ?: PjmPluginInstaller.Preview.Failed(UiText.DynamicString(cannotReadFile))
                     } catch (e: Exception) {
-                        PjmPluginInstaller.Result.Failed(UiText.DynamicString(e.message ?: cannotReadFile))
+                        PjmPluginInstaller.Preview.Failed(UiText.DynamicString(e.message ?: cannotReadFile))
                     }
                 busy = false
-                revision++
-                when (result) {
-                    is PjmPluginInstaller.Result.Ok -> AppNoticeBus.success(title = importSuccess + labelSeparator + result.manifest.name)
-                    is PjmPluginInstaller.Result.Failed -> AppNoticeBus.warning(title = importFailed + labelSeparator + result.reason.asString(context))
+                when (preview) {
+                    is PjmPluginInstaller.Preview.Ok -> {
+                        pendingImportUri = uri
+                        pendingImport = preview
+                    }
+                    is PjmPluginInstaller.Preview.Failed -> AppNoticeBus.warning(title = importFailed + labelSeparator + preview.reason.asString(context))
                 }
             }
         }
@@ -214,6 +227,36 @@ internal fun GeneralPluginsSection(
             }
         }
         SettingsBottomSpacer()
+    }
+
+    pendingImport?.let { preview ->
+        PjmPluginImportConfirmDialog(
+            preview = preview,
+            existingVersion = installed.firstOrNull { it.id == preview.manifest.id }?.version,
+            onDismiss = {
+                pendingImport = null
+                pendingImportUri = null
+            },
+            onConfirm = {
+                val uri = pendingImportUri
+                pendingImport = null
+                pendingImportUri = null
+                if (uri != null) {
+                    scope.launch {
+                        busy = true
+                        val result =
+                            try {
+                                context.contentResolver.openInputStream(uri)?.use { stream -> manager.install(stream) }
+                                    ?: PjmPluginInstaller.Result.Failed(UiText.DynamicString(cannotReadFile))
+                            } catch (e: Exception) {
+                                PjmPluginInstaller.Result.Failed(UiText.DynamicString(e.message ?: cannotReadFile))
+                            }
+                        busy = false
+                        reportImport(result)
+                    }
+                }
+            },
+        )
     }
 
     pendingUninstall?.let { manifest ->

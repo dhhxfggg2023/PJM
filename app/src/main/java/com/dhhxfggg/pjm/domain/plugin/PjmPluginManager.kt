@@ -74,6 +74,12 @@ class PjmPluginManager
         /** 全部已安装插件（含停用的） */
         fun installed(): List<PjmPluginManifest> = installer.installed()
 
+        /** 只读预览一个本地插件包（不安装、不写盘）；规则与 [PjmPluginInstaller.installFrom] 相同 */
+        suspend fun preview(input: InputStream): PjmPluginInstaller.Preview =
+            withContext(Dispatchers.IO) {
+                synchronized(lock) { installer.preview(input) }
+            }
+
         /** 插件是否启用（默认启用） */
         fun isEnabled(id: String): Boolean = prefs.getBoolean(enabledKey(id), true)
 

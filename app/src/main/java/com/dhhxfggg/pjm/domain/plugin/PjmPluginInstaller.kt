@@ -58,8 +58,21 @@ class PjmPluginInstaller(
 
     fun dirOf(id: String): File = File(rootDir, id)
 
-    /**
-     * 从输入流导入（或升级）一个插件包。
+    /** 只读预览插件包：不写盘，只返回包声明与实际会安装的 DEX 总字节数。 */
+    fun preview(input: InputStream): Preview {
+        val scratch = File(rootDir, ".preview-" + System.nanoTime())
+        try {
+            if (!scratch.mkdirs() && !scratch.isDirectory) return Preview.Failed(AiFailureMessages.str(R.string.plugin_install_staging_failed))
+            return inspect(input, scratch)
+        } catch (e: Exception) {
+            PjmLogger.w(TAG, "插件预览失败", e)
+            return Preview.Failed(AiFailureMessages.template(R.string.plugin_install_exception, AiFailureMessages.lit(e.message ?: e.javaClass.simpleName)))
+        } finally {
+            scratch.deleteRecursively()
+        }
+    }
+
+    /** 从输入流导入（或升级）一个插件包。
      *
      * @return 成功时返回 manifest；失败返回可读原因，且不留下半个包。
      */
@@ -67,24 +80,9 @@ class PjmPluginInstaller(
         val staging = File(rootDir, ".staging-" + System.nanoTime())
         try {
             if (!staging.mkdirs() && !staging.isDirectory) return Result.Failed(AiFailureMessages.str(R.string.plugin_install_staging_failed))
-            val entries = extractZip(input, staging) ?: return Result.Failed(AiFailureMessages.str(R.string.plugin_install_invalid_zip))
-            val manifestBytes = entries[PjmPluginProtocol.MANIFEST_FILE] ?: return Result.Failed(AiFailureMessages.template(R.string.plugin_install_missing_manifest, AiFailureMessages.lit(PjmPluginProtocol.MANIFEST_FILE)))
-            if (manifestBytes.size > MAX_MANIFEST_BYTES) return Result.Failed(AiFailureMessages.str(R.string.plugin_install_manifest_too_large))
-            val parsed = PjmPluginManifestCodec.decode(String(manifestBytes, Charsets.UTF_8))
-            val manifest =
-                when (parsed) {
-                    is PjmPluginManifestCodec.Parsed.Invalid -> return Result.Failed(parsed.problem)
-                    is PjmPluginManifestCodec.Parsed.Ok -> parsed.manifest
-                }
-            manifest.dexFiles.forEach { dex ->
-                val file = File(staging, dex)
-                if (!file.isFile || file.length() <= 0L) return Result.Failed(AiFailureMessages.template(R.string.plugin_install_missing_dex, AiFailureMessages.lit(dex)))
-                // DEX 文件头必须是 dex\n 或 cdex（压缩 DEX），防止把任意文件当代码加载。
-                val header = file.inputStream().use { readUpTo(it, 4) }
-                if (!isDexHeader(header)) return Result.Failed(AiFailureMessages.template(R.string.plugin_install_bad_dex_header, AiFailureMessages.lit(dex)))
-            }
-            // 只保留 manifest 与声明的 dex，其它条目不进正式目录
-            entries.keys.filter { it != PjmPluginProtocol.MANIFEST_FILE && it !in manifest.dexFiles }.forEach { name -> File(staging, name).delete() }
+            val inspected = inspect(input, staging)
+            if (inspected is Preview.Failed) return Result.Failed(inspected.reason)
+            val manifest = (inspected as Preview.Ok).manifest
             val target = File(rootDir, manifest.id)
             val backup = File(rootDir, ".old-" + manifest.id + "-" + System.nanoTime())
             if (target.exists() && !target.renameTo(backup)) return Result.Failed(AiFailureMessages.str(R.string.plugin_install_replace_failed))
@@ -100,6 +98,34 @@ class PjmPluginInstaller(
         } finally {
             staging.deleteRecursively()
         }
+    }
+
+    /** 解包并校验（manifest、DEX 存在且头部合法），把要保留的文件整理进 scratch；非法包返回失败原因，预览/安装共用同一规则。 */
+    private fun inspect(
+        input: InputStream,
+        scratch: File,
+    ): Preview {
+        val entries = extractZip(input, scratch) ?: return Preview.Failed(AiFailureMessages.str(R.string.plugin_install_invalid_zip))
+        val manifestBytes = entries[PjmPluginProtocol.MANIFEST_FILE] ?: return Preview.Failed(AiFailureMessages.template(R.string.plugin_install_missing_manifest, AiFailureMessages.lit(PjmPluginProtocol.MANIFEST_FILE)))
+        if (manifestBytes.size > MAX_MANIFEST_BYTES) return Preview.Failed(AiFailureMessages.str(R.string.plugin_install_manifest_too_large))
+        val parsed = PjmPluginManifestCodec.decode(String(manifestBytes, Charsets.UTF_8))
+        val manifest =
+            when (parsed) {
+                is PjmPluginManifestCodec.Parsed.Invalid -> return Preview.Failed(parsed.problem)
+                is PjmPluginManifestCodec.Parsed.Ok -> parsed.manifest
+            }
+        var dexBytes = 0L
+        manifest.dexFiles.forEach { dex ->
+            val file = File(scratch, dex)
+            if (!file.isFile || file.length() <= 0L) return Preview.Failed(AiFailureMessages.template(R.string.plugin_install_missing_dex, AiFailureMessages.lit(dex)))
+            // DEX 文件头必须是 dex\n 或 cdex（压缩 DEX），防止把任意文件当代码加载。
+            val header = file.inputStream().use { readUpTo(it, 4) }
+            if (!isDexHeader(header)) return Preview.Failed(AiFailureMessages.template(R.string.plugin_install_bad_dex_header, AiFailureMessages.lit(dex)))
+            dexBytes += file.length()
+        }
+        // 只保留 manifest 与声明的 dex，其它条目不进正式目录
+        entries.keys.filter { it != PjmPluginProtocol.MANIFEST_FILE && it !in manifest.dexFiles }.forEach { name -> File(scratch, name).delete() }
+        return Preview.Ok(manifest, dexBytes)
     }
 
     /** 卸载：删除插件目录 */
@@ -171,6 +197,18 @@ class PjmPluginInstaller(
         if (header.size < 4) return false
         val magic = String(header, Charsets.ISO_8859_1)
         return magic.startsWith("dex\n") || magic == "cdex"
+    }
+
+    /** 只读预览结果：Ok 含包声明和实际会安装的 DEX 总字节数；Failed 含可读原因。 */
+    sealed interface Preview {
+        data class Ok(
+            val manifest: PjmPluginManifest,
+            val dexBytes: Long,
+        ) : Preview
+
+        data class Failed(
+            val reason: UiText,
+        ) : Preview
     }
 
     sealed interface Result {

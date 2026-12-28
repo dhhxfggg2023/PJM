@@ -1344,6 +1344,11 @@
     <string name="pjm_plugin_import">Import plugin package</string>
     <string name="pjm_plugin_import_failed">Plugin import failed</string>
     <string name="pjm_plugin_import_success">Plugin imported</string>
+    <string name="pjm_plugin_import_confirm_title">Confirm plugin import</string>
+    <string name="pjm_plugin_import_confirm_action">Import</string>
+    <string name="pjm_plugin_import_confirm_dex">Will install %1$d DEX file(s), about %2$s</string>
+    <string name="pjm_plugin_import_confirm_warning">This plugin package contains native code (DEX) that runs on this device, can reach the hosts it declares, and extends app capabilities. Import only packages you trust.</string>
+    <string name="pjm_plugin_import_confirm_upgrade">A plugin with the same ID is already installed (v%1$s); importing will upgrade and replace it.</string>
     <string name="pjm_private_sources">Private plugin sources</string>
     <string name="pjm_private_sources_desc">Download and install .pjmplugin from your own private GitHub repository Releases. The token is encrypted with AndroidKeyStore on this device and only used for that repository.</string>
     <string name="pjm_private_source_add">Add private source</string>
