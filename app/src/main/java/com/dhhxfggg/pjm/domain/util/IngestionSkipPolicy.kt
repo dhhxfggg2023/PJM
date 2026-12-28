@@ -63,4 +63,17 @@ internal object IngestionSkipPolicy {
         // 必须重新走完整入库流程，否则这次导入永远进不去。
         return false
     }
+
+    /**
+     * 接管扫描遇到账本 PENDING 时，这条记录是否属于崩溃残留、应当删掉占位并重新入库。
+     *
+     * 与 [shouldSkip] 同一判据的镜像：活跃 PENDING（本进程登记且未超过 10 分钟）必须保留并跳过，
+     * 早于本进程、超过 10 分钟或时间未知的残留才回收。单独命名而不是让调用方对 shouldSkip 取反，
+     * 避免语义写反导致活跃占位被删除、同一文件重复入库。
+     */
+    fun shouldReclaimPendingOnScan(
+        createdAt: Long?,
+        now: Long = System.currentTimeMillis(),
+        processStartedAt: Long = processStartedWallClock,
+    ): Boolean = createdAt != null && !shouldSkip(TakeoverStatus.PENDING, createdAt, now, processStartedAt)
 }

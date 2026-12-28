@@ -264,15 +264,15 @@ object TakeoverScanEngine {
                         // PENDING 写入后进程被杀或 onStopJob 打断会残留：
                         // 超过门限视为崩溃残留，删掉记录让它重走入库：
                         // 原文件既不再入库也不会被删，且这是一条误报的失败。
-                        // 超过阈值视为崩溃残留：删掉记录，让它重新走完整入库流程。
-                        if (IngestionSkipPolicy.shouldSkip(TakeoverStatus.PENDING, existing.createdAt)) {
+                        // 注意：shouldSkip 的 true 是「应当跳过」；这里要找的是应回收的残留，
+                        // 必须用显式镜像判定，绝不能把活跃 PENDING 当残留删掉后重复导入。
+                        if (IngestionSkipPolicy.shouldReclaimPendingOnScan(existing.createdAt)) {
                             takeoverJobDao.deleteByUriAndStatus(existing.uri, TakeoverStatus.PENDING)
                             PjmLogger.i(TAG, "清理崩溃残留的 PENDING 记录，重新入库: " + existing.uri)
                         } else {
                             // 另一条通道/上一轮刚标了 PENDING、还在处理中：水位不动，等它出结果
                             budgetExhausted = true
                             break
-                            continue
                         }
                     }
                     TakeoverStatus.IMPORT_FAILED -> {
