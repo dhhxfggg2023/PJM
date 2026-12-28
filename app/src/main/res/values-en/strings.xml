@@ -484,6 +484,12 @@
     <string name="ai_search_desc">When on, the AI can search the web; services with page extraction can also read page text. DeepSeek official search can reuse the key of the current official DeepSeek chat service; other services need their own key or URL. For search-only services (Brave, Bocha, Serper, SearXNG, Custom), the app fetches page text directly.</string>
     <string name="ai_search_enable">Enable web search</string>
     <string name="ai_search_test_connection">Test connection</string>
+    <string name="ai_search_test_ok">Connected (%1$s, %2$d results)</string>
+    <string name="ai_search_test_not_configured">Web search is not configured completely. Check the toggle, provider, API key and address.</string>
+    <string name="ai_search_test_failed">Connection failed: %1$s</string>
+    <string name="ai_search_test_unavailable">Web search tool is not available yet</string>
+    <string name="pager_arrow_previous">Previous</string>
+    <string name="pager_arrow_next">Next</string>
     <string name="ai_search_provider">Search service</string>
     <string name="ai_search_not_configured">Not configured</string>
     <string name="ai_search_pick_provider">Pick a search service</string>

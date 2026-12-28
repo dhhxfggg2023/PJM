@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.ui.screen
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,11 +23,23 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.search.SearchProvider
+import com.dhhxfggg.pjm.domain.ai.tool.SearchTestOutcome
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
 import com.dhhxfggg.pjm.ui.viewmodel.AiSettingsViewModel
+
+internal fun isSearchTestSuccess(outcome: SearchTestOutcome): Boolean = outcome is SearchTestOutcome.Success
+
+@StringRes
+internal fun searchTestOutcomeResId(outcome: SearchTestOutcome): Int =
+    when (outcome) {
+        is SearchTestOutcome.Success -> R.string.ai_search_test_ok
+        SearchTestOutcome.NotConfigured -> R.string.ai_search_test_not_configured
+        SearchTestOutcome.Unavailable -> R.string.ai_search_test_unavailable
+        is SearchTestOutcome.Failure -> R.string.ai_search_test_failed
+    }
 
 /**
  * 联网搜索页：用哪家搜索、Key / 地址 / 自定义协议填什么。
@@ -73,11 +86,17 @@ internal fun AiSearchSettings(
                 )
             }
             state.searchTestResult?.let { result ->
+                val formatArgs: Array<out Any> =
+                    when (result) {
+                        is SearchTestOutcome.Success -> arrayOf<Any>(result.providerTitle, result.hitCount)
+                        is SearchTestOutcome.Failure -> arrayOf<Any>(result.reason)
+                        SearchTestOutcome.NotConfigured, SearchTestOutcome.Unavailable -> emptyArray<Any>()
+                    }
                 Text(
-                    text = result,
+                    text = stringResource(searchTestOutcomeResId(result), *formatArgs),
                     style = MaterialTheme.typography.bodySmall,
                     color =
-                        if (result.startsWith("连通正常")) {
+                        if (isSearchTestSuccess(result)) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.error

@@ -185,14 +185,14 @@ class WebSearchTool
          * 连通性自检：用当前保存的配置发一次最小请求，返回给用户看的结论。
          * 与模型调用无关，只验证「地址 + Key + 协议」这套配置能否真的搜到东西。
          */
-        suspend fun testConnection(): String =
+        suspend fun testConnection(): SearchTestOutcome =
             withContext(Dispatchers.IO) {
                 val access =
                     searchAccess.resolve()
-                        ?: return@withContext "联网搜索未配置完整，请检查开关、服务、Key 与地址"
+                        ?: return@withContext SearchTestOutcome.NotConfigured
                 when (val outcome = request(access, "test", 1)) {
-                    is SearchParseResult.Success -> "连通正常（${access.provider.title}，返回 ${outcome.hits.size} 条结果）"
-                    is SearchParseResult.Failure -> "连接失败：${outcome.reason}"
+                    is SearchParseResult.Success -> SearchTestOutcome.Success(access.provider.title, outcome.hits.size)
+                    is SearchParseResult.Failure -> SearchTestOutcome.Failure(outcome.reason)
                 }
             }
 

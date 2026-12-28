@@ -1,14 +1,22 @@
 package com.dhhxfggg.pjm.ui.component
 
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dhhxfggg.pjm.R
+
+private val PagerArrowMinTouchSize = 48.dp
 
 /**
  * 翻页箭头（`‹` / `›`）：在「上一项 / 下一项」之间切换。
@@ -26,6 +34,7 @@ import androidx.compose.ui.unit.sp
  * 尺寸与禁用态在**一处**定义，4 个调用点共用。
  *
  * @param forward true = `›`（下一项），false = `‹`（上一项）
+ * @param contentDescription 可选的无障碍标签覆盖；默认按方向取「上一项 / 下一项」
  */
 @Composable
 fun PagerArrowButton(
@@ -33,14 +42,21 @@ fun PagerArrowButton(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
+    val label = contentDescription ?: stringResource(if (forward) R.string.pager_arrow_next else R.string.pager_arrow_previous)
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.size(40.dp),
+        modifier =
+            modifier
+                .heightIn(min = PagerArrowMinTouchSize)
+                .widthIn(min = PagerArrowMinTouchSize)
+                .semantics { this.contentDescription = label },
     ) {
         Text(
             text = if (forward) "›" else "‹",
+            modifier = Modifier.clearAndSetSemantics {},
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             // 字号固定：箭头要比旁边的标题明显大一点才看得出是控件，

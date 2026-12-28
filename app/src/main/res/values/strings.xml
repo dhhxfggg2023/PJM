@@ -509,6 +509,12 @@
     <string name="ai_search_desc">开启后 AI 可以自己上网查资料；支持正文提取的服务还能读取网页正文。DeepSeek 官方搜索可复用当前官方对话服务的 Key，其他服务需要自己填写 Key 或地址；仅支持搜索的服务（Brave、博查、Serper、SearXNG、自定义）会由应用直接抓取网页正文。</string>
     <string name="ai_search_enable">启用联网搜索</string>
     <string name="ai_search_test_connection">测试连通性</string>
+    <string name="ai_search_test_ok">连通正常（%1$s，返回 %2$d 条结果）</string>
+    <string name="ai_search_test_not_configured">联网搜索未配置完整，请检查开关、服务、Key 与地址</string>
+    <string name="ai_search_test_failed">连接失败：%1$s</string>
+    <string name="ai_search_test_unavailable">联网搜索工具未就绪</string>
+    <string name="pager_arrow_previous">上一项</string>
+    <string name="pager_arrow_next">下一项</string>
     <string name="ai_search_provider">搜索服务</string>
     <string name="ai_search_not_configured">未配置</string>
     <string name="ai_search_pick_provider">选择搜索服务</string>

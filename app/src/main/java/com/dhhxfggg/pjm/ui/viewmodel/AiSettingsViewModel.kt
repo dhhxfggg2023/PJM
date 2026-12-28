@@ -44,7 +44,9 @@ import com.dhhxfggg.pjm.domain.ai.search.SearchSettings
 import com.dhhxfggg.pjm.domain.ai.search.SearchSettingsStore
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
+import com.dhhxfggg.pjm.domain.ai.tool.SearchTestOutcome
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
+import com.dhhxfggg.pjm.domain.ai.tool.WebSearchTool
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -728,10 +730,13 @@ class AiSettingsViewModel
             viewModelScope.launch {
                 _state.update { it.copy(searchTesting = true, searchTestResult = null) }
                 val outcome =
-                    runCatching {
-                        (toolRegistry.byName("web_search") as? com.dhhxfggg.pjm.domain.ai.tool.WebSearchTool)?.testConnection()
-                            ?: "联网搜索工具未就绪"
-                    }.getOrElse { e -> "连接失败：" + (e.message ?: e.javaClass.simpleName) }
+                    try {
+                        (toolRegistry.byName("web_search") as? WebSearchTool)?.testConnection() ?: SearchTestOutcome.Unavailable
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        SearchTestOutcome.Failure(e.message ?: e.javaClass.simpleName)
+                    }
                 _state.update { it.copy(searchTesting = false, searchTestResult = outcome) }
             }
         }
@@ -771,12 +776,7 @@ class AiSettingsViewModel
             updatePolicy { AgentPolicy() }
         }
 
-        /**
-         * 清除全部对话记录。
-         *
-         * 不可逆操作，界面上必须先二次确认 —— 这里只负责执行。
-         * 人格不跟着清：那是用户手写的配置，与「聊天记录」是两件事。
-         */
+        /** 清除全部对话记录（界面负责二次确认；人格不跟着清）。 */
         fun clearHistory(onDone: (Boolean) -> Unit = {}) {
             viewModelScope.launch {
                 runCatching { chatService.clearAll() }
@@ -813,7 +813,7 @@ class AiSettingsViewModel
             /** 联网搜索配置 */
             val searchSettings: SearchSettings = SearchSettings(),
             val searchTesting: Boolean = false,
-            val searchTestResult: String? = null,
+            val searchTestResult: SearchTestOutcome? = null,
             /** 长期记忆开关 */
             val memorySettings: AiMemorySettings = AiMemorySettings(),
             /** 记忆库（画像 + 条目） */
