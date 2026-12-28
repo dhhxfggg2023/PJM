@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.net
 
+import com.dhhxfggg.pjm.domain.ai.search.PublicOnlyDns
 import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.CancellationException
@@ -171,8 +172,7 @@ class SegmentedDownloader(
      */
     private val allowUrl: (String) -> Boolean = { true },
 ) {
-    // 跳转必须由 [probe] 手动跟：OkHttp 的自动跳转不会再过 WebUrlGuard，
-    // 一个公网地址 302 到 127.0.0.1 就能绕过入口检查。
+    // 跳转由 [probe] 手动跟（OkHttp 自动跳转不再过 WebUrlGuard，公网 302 到内网就能绕过）。
     private val client = client.newBuilder().followRedirects(false).build()
 
     /**
@@ -628,9 +628,9 @@ class SegmentedDownloader(
         fun defaultClient(): OkHttpClient =
             OkHttpClient
                 .Builder()
+                .dns(PublicOnlyDns()) // 只解析到公网地址，封堵 DNS rebinding / 别名指向内网
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
-                // 跳转由 probe 手动跟，见类声明的说明
                 .followRedirects(false)
                 .build()
 

@@ -129,8 +129,8 @@ object WebUrlGuard {
         return isPrivateIpv4(ipv4)
     }
 
-    private fun isPrivateAddress(address: InetAddress): Boolean {
-        if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress) {
+    internal fun isPrivateAddress(address: InetAddress): Boolean {
+        if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) {
             return true
         }
         if (address is Inet4Address) {
@@ -230,6 +230,8 @@ object WebUrlGuard {
             // 192.0.0.0/24：IETF 协议分配段，含 NAT64 与部分云的元数据代理，
             // 公网不可路由。放行它等于给探测本机服务留了一条口子。
             a == 192 && b == 0 -> true
+            a in 224..239 -> true // 224.0.0.0/4 multicast
+            a == 255 && b == 255 -> true // 255.255.255.0/24 broadcast range
             else -> false
         }
     }

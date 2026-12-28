@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.sandbox
 
+import com.dhhxfggg.pjm.domain.ai.search.PublicOnlyDns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -270,6 +271,8 @@ internal class SandboxHttpFetcher(
         fun defaultClient(): OkHttpClient =
             OkHttpClient
                 .Builder()
+                // 生产默认只解析公网地址：封堵 DNS rebinding / 别名指向 127.0.0.1、内网。
+                .dns(PublicOnlyDns())
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(false)

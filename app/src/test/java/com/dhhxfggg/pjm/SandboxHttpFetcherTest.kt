@@ -4,7 +4,9 @@ import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpFetcher
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpPolicy
 import kotlinx.coroutines.runBlocking
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -13,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.InetAddress
 
 /**
  * 沙箱网络出口的抓取行为：逐跳重定向、体积上限、真实发请求。
@@ -67,9 +70,28 @@ class SandboxHttpFetcherTest {
         },
     )
 
-    private fun fetcher(vararg hosts: String) = SandboxHttpFetcher(policy(hosts.toSet() + localHosts()))
+    private fun fetcher(vararg hosts: String) = SandboxHttpFetcher(policy(hosts.toSet() + localHosts()), client = loopbackClient())
 
     private fun url(path: String) = server.url(path).toString()
+
+    /**
+     * 生产默认客户端挂 [com.dhhxfggg.pjm.domain.ai.search.PublicOnlyDns] 只解析公网地址；
+     * MockWebServer 只能监听 127.0.0.1，测试用显式注入回环解析的客户端放行本地服务，
+     * 与同一测试中放开 WebUrlGuard 回环规则是同一目的。严格 DNS 行为由 PublicOnlyDnsTest 覆盖。
+     */
+    private fun loopbackClient(): OkHttpClient =
+        OkHttpClient
+            .Builder()
+            .dns(
+                object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> =
+                        if (hostname == "127.0.0.1" || hostname.equals("localhost", ignoreCase = true)) {
+                            listOf(InetAddress.getByName("127.0.0.1"))
+                        } else {
+                            Dns.SYSTEM.lookup(hostname)
+                        }
+                },
+            ).build()
 
     @Test
     fun fetchesBodyAndStatus() {
@@ -129,6 +151,7 @@ class SandboxHttpFetcherTest {
         val tight =
             SandboxHttpFetcher(
                 policy(localHosts(), maxResponseBytes = 100),
+                client = loopbackClient(),
             )
         val outcome = runBlocking { tight.fetch(url("/big")) }
         assertTrue("超限响应必须被拒，实际 " + outcome, outcome is SandboxHttpFetcher.Outcome.Failed)
@@ -160,6 +183,7 @@ class SandboxHttpFetcherTest {
                 credentials = creds,
                 credentialScope = localHosts(),
                 credentialTransportGuard = { true },
+                client = loopbackClient(),
             )
         runBlocking {
             f.fetch(
@@ -190,6 +214,7 @@ class SandboxHttpFetcherTest {
                 credentials = creds,
                 credentialScope = localHosts(),
                 credentialTransportGuard = { true },
+                client = loopbackClient(),
             )
         val smuggled = "x" + SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER + "y"
         runBlocking { f.fetch(url("/x"), headers = mapOf("Authorization" to smuggled)) }
@@ -237,6 +262,7 @@ class SandboxHttpFetcherTest {
                 // 刻意留空：能访问，但不许用凭据
                 credentialScope = emptySet(),
                 credentialTransportGuard = { true },
+                client = loopbackClient(),
             )
         runBlocking {
             f.fetch(
@@ -265,6 +291,7 @@ class SandboxHttpFetcherTest {
                 policy = policy(localHosts()),
                 credentials = creds,
                 credentialScope = localHosts(),
+                client = loopbackClient(),
             )
         val outcome =
             runBlocking {
@@ -293,6 +320,7 @@ class SandboxHttpFetcherTest {
                 credentialScope = localHosts(),
                 credentialTransportGuard = { url -> url.isHttps },
                 transportOverrideForTest = { url -> url.newBuilder().scheme("http").build() },
+                client = loopbackClient(),
             )
         val first = url("/start").replace("http://", "https://")
         server.enqueue(
@@ -351,6 +379,7 @@ class SandboxHttpFetcherTest {
                 credentials = creds,
                 credentialScope = setOf("example.test"),
                 transportOverrideForTest = { logical -> server.url(logical.encodedPath) },
+                client = loopbackClient(),
             )
         server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
         val outcome =
@@ -378,6 +407,7 @@ class SandboxHttpFetcherTest {
                 credentialScope = setOf("host-a.test", "host-b.test"),
                 credentialTransportGuard = { true },
                 transportOverrideForTest = { logical -> server.url(logical.encodedPath) },
+                client = loopbackClient(),
             )
         server.enqueue(
             MockResponse()

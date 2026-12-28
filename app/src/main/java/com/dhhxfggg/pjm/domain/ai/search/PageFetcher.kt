@@ -93,6 +93,8 @@ class PageFetcher
         private val client =
             OkHttpClient
                 .Builder()
+                // 域名必须解析到公网地址：封堵公网域名指向 127.0.0.1/内网（DNS rebinding / 别名）。
+                .dns(PublicOnlyDns())
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .callTimeout(20, TimeUnit.SECONDS)
                 .build()
