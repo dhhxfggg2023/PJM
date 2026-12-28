@@ -20,9 +20,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,13 +28,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.core.content.FileProvider
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Upload
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.db.AppDatabase
-import com.dhhxfggg.pjm.domain.backup.AppRestarter
-import com.dhhxfggg.pjm.domain.backup.BackupRestoreEngine
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmSwitch
@@ -45,14 +41,11 @@ import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
-import dagger.hilt.android.EntryPointAccessors
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.dhhxfggg.pjm.ui.viewmodel.FullBackupViewModel
 import java.io.File
 
 /** 全量备份页面状态（单一事实来源；所有弹窗由它驱动）。 */
-internal data class FullBackupUiState(
+data class FullBackupUiState(
     val mode: Mode = Mode.IDLE,
     val exportPassword: String = "",
     val exportConfirmPassword: String = "",
@@ -73,27 +66,16 @@ internal data class FullBackupUiState(
     }
 }
 
-/** Hilt EntryPoint：全量恢复必须用生产同一个 Hilt `AppDatabase` 单例。 */
-@dagger.hilt.EntryPoint
-@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
-internal interface FullBackupEntryPoint {
-    fun appDatabase(): AppDatabase
-}
-
 /**
  * 全量备份与恢复二级页（设置列表 → 「全量数据备份与恢复」）。
+ * 页面只负责文件选择/分享与状态呈现；加密、校验、恢复与数据库句柄均有 ViewModel 承担。
  */
 @Composable
-internal fun FullBackupSettingsPage() {
+internal fun FullBackupSettingsPage(viewModel: FullBackupViewModel = hiltViewModel()) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var state by remember { mutableStateOf(FullBackupUiState()) }
-
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val exportSuccess = stringResource(R.string.pjm_backup_export_success)
     val shareTitle = stringResource(R.string.pjm_backup_share_chooser_title)
-    val badPassMsg = stringResource(R.string.pjm_backup_verify_failed_bad_pass)
-    val invalidFmt = stringResource(R.string.pjm_backup_verify_failed_invalid)
-    val restoreFailFmt = stringResource(R.string.pjm_backup_restore_failed)
     val workingExportMsg = stringResource(R.string.pjm_backup_export_working)
 
     fun shareBackupFile(file: File) {
@@ -112,13 +94,14 @@ internal fun FullBackupSettingsPage() {
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                val label =
-                    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) c.getString(0) else null
-                    } ?: uri.lastPathSegment.orEmpty()
-                state = FullBackupUiState(mode = FullBackupUiState.Mode.RESTORE_PASSWORD, pendingUri = uri, pendingUriLabel = label)
+                viewModel.onRestoreFilePicked(uri)
             }
         }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.onExportReady = { shareBackupFile(it) }
+        viewModel.onPickRestoreRequested = { restorePicker.launch(arrayOf("application/octet-stream", "*/*")) }
+    }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SettingsCategory(title = stringResource(R.string.pjm_backup_section_scope)) {
@@ -134,17 +117,13 @@ internal fun FullBackupSettingsPage() {
                 icon = Lucide.Download,
                 title = stringResource(R.string.pjm_backup_create_action),
                 description = stringResource(R.string.pjm_backup_create_desc),
-                onClick = {
-                    if (!state.busy) state = FullBackupUiState(mode = FullBackupUiState.Mode.EXPORT_PASSWORD)
-                },
+                onClick = { viewModel.openExportDialog() },
             )
             SettingsButton(
                 icon = Lucide.Upload,
                 title = stringResource(R.string.pjm_backup_restore_action),
                 description = stringResource(R.string.pjm_backup_restore_desc),
-                onClick = {
-                    if (!state.busy) restorePicker.launch(arrayOf("application/octet-stream", "*/*"))
-                },
+                onClick = { viewModel.requestPickRestoreFile() },
             )
             state.errorMessage?.let { err ->
                 Text(
@@ -169,133 +148,18 @@ internal fun FullBackupSettingsPage() {
 
     FullBackupDialogs(
         state = state,
-        onExportPasswordChange = { state = state.copy(exportPassword = it) },
-        onExportConfirmPasswordChange = { state = state.copy(exportConfirmPassword = it) },
-        onIncludeCredentialsChange = { state = state.copy(includeCredentials = it) },
-        onStartExport = { pass, cred ->
-            val chars = pass.toCharArray()
-            val label = "pjm-full-" + System.currentTimeMillis() + ".pjmbak"
-            state = state.copy(mode = FullBackupUiState.Mode.WORKING, busy = true, errorMessage = null)
-            scope.launch {
-                val result =
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val db = EntryPointAccessors.fromApplication(context.applicationContext, FullBackupEntryPoint::class.java).appDatabase()
-                            val dir = File(context.cacheDir, "encrypted_exports").apply { mkdirs() }
-                            dir.listFiles()?.filter { it.name.endsWith(".pjmbak") }?.forEach { it.delete() }
-                            val out = File(dir, label)
-                            BackupRestoreEngine.createEncryptedBackup(context, db, out, chars, includeCredentials = cred)
-                            out
-                        }
-                    }
-                chars.fill('\u0000')
-                result.fold(
-                    onSuccess = { file ->
-                        state = FullBackupUiState()
-                        AppNoticeBus.info(title = exportSuccess)
-                        shareBackupFile(file)
-                    },
-                    onFailure = { e ->
-                        state = FullBackupUiState(errorMessage = e.message ?: badPassMsg)
-                    },
-                )
-            }
-        },
-        onPickRestoreFile = { restorePicker.launch(arrayOf("*/*")) },
-        onRestorePasswordChange = { state = state.copy(restorePassword = it) },
-        onVerifyRestorePassword = {
-            val uri = state.pendingUri ?: return@FullBackupDialogs
-            val chars = state.restorePassword.toCharArray()
-            state = state.copy(busy = true, errorMessage = null)
-            scope.launch {
-                val res =
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val tmpDir = context.getDir("s", 0)
-                            val tmp = File(tmpDir, "in_${System.nanoTime() % 1_000_000}.pjmbak")
-                            try {
-                                context.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                                    ?: throw java.io.IOException("cannot read uri")
-                                val manifest = BackupRestoreEngine.inspectEncryptedBackup(context, tmp, chars)
-                                manifest
-                            } finally {
-                                tmp.delete()
-                            }
-                        }
-                    }
-                chars.fill('\u0000')
-                res.fold(
-                    onSuccess = { m ->
-                        state = state.copy(mode = FullBackupUiState.Mode.RESTORE_CONFIRM, verifiedCounts = m.counts, busy = false, errorMessage = null)
-                    },
-                    onFailure = { e ->
-                        val msg =
-                            if (e is BackupRestoreEngine.InvalidBackupException && e.message?.contains("口令错误") == true) {
-                                badPassMsg
-                            } else {
-                                invalidFmt.format(e.message ?: e.javaClass.simpleName)
-                            }
-                        state = state.copy(mode = FullBackupUiState.Mode.RESTORE_PASSWORD, busy = false, errorMessage = msg)
-                    },
-                )
-            }
-        },
-        onConfirmRestore = {
-            val uri = state.pendingUri ?: return@FullBackupDialogs
-            val chars = state.restorePassword.toCharArray()
-            state = state.copy(mode = FullBackupUiState.Mode.WORKING, busy = true, errorMessage = null)
-            scope.launch {
-                val res =
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val tmpDir = context.getDir("s", 0)
-                            val tmp = File(tmpDir, "r_${System.nanoTime() % 1_000_000}.pjmbak")
-                            try {
-                                context.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                                    ?: throw java.io.IOException("cannot read uri")
-                                val entry = EntryPointAccessors.fromApplication(context.applicationContext, FullBackupEntryPoint::class.java)
-                                val db = entry.appDatabase()
-                                val liveFile = context.getDatabasePath("pjm_app_database")
-                                BackupRestoreEngine.restoreEncryptedBackup(
-                                    context = context,
-                                    source = tmp,
-                                    password = chars,
-                                    closeLiveDatabase = { runCatching { db.close() } },
-                                    reopenLiveDatabase = {
-                                        // 新库句柄只供恢复器做 integrity/version 复核；成功后进程立即重启
-                                        androidx.room.Room
-                                            .databaseBuilder(context.applicationContext, AppDatabase::class.java, liveFile.absolutePath)
-                                            .addMigrations(*AppDatabase.MIGRATIONS)
-                                            .setJournalMode(androidx.room.RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                                            .build()
-                                    },
-                                    databaseFile = liveFile,
-                                )
-                            } finally {
-                                tmp.delete()
-                            }
-                        }
-                    }
-                chars.fill('\u0000')
-                res.fold(
-                    onSuccess = {
-                        state = FullBackupUiState()
-                        // 数据库已替换并关闭旧实例；立即重启进程加载新数据与干净单例
-                        AppRestarter.restartAfterRestore(context)
-                    },
-                    onFailure = { e ->
-                        state = FullBackupUiState(errorMessage = restoreFailFmt.format(e.message ?: e.javaClass.simpleName))
-                        // 回滚已经重新打开了库；同样重启确保所有单例与 DataStore 状态干净
-                        AppRestarter.restartAfterRestore(context)
-                    },
-                )
-            }
-        },
-        onDismiss = { if (!state.busy) state = FullBackupUiState() },
+        onExportPasswordChange = viewModel::onExportPasswordChange,
+        onExportConfirmPasswordChange = viewModel::onExportConfirmPasswordChange,
+        onIncludeCredentialsChange = viewModel::onIncludeCredentialsChange,
+        onStartExport = { _, _ -> viewModel.startExport() },
+        onPickRestoreFile = { viewModel.requestPickRestoreFile() },
+        onRestorePasswordChange = viewModel::onRestorePasswordChange,
+        onVerifyRestorePassword = viewModel::verifyRestorePassword,
+        onConfirmRestore = viewModel::confirmRestore,
+        onDismiss = viewModel::dismiss,
     )
 }
 
-/** 无状态弹窗：便于组合测试直接驱动所有分支。 */
 @Composable
 internal fun FullBackupDialogs(
     state: FullBackupUiState,

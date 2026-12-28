@@ -31,6 +31,7 @@ import com.dhhxfggg.pjm.ui.component.GlobalProgressHost
 import com.dhhxfggg.pjm.ui.component.PjmNotice
 import com.dhhxfggg.pjm.ui.component.PjmNoticeTone
 import com.dhhxfggg.pjm.ui.component.PrivacyShieldOverlay
+import com.dhhxfggg.pjm.ui.component.RestoreReportHost
 import com.dhhxfggg.pjm.ui.navigation.AppNavHost
 import com.dhhxfggg.pjm.ui.navigation.Screen
 import com.dhhxfggg.pjm.ui.theme.AppTheme
@@ -246,6 +247,9 @@ internal fun MainActivityRoot(
                         onConfirm = onConfirmDelete,
                     )
                 }
+
+                // 冷启动后展示一次全量恢复结论（成功摘要或失败原因与回滚汇总）
+                RestoreReportHost()
 
                 // 后台隐私层：先用不透明底色盖住整棵导航树（旧的 80.dp 全树模糊已移除），
                 // 再叠 PrivacyShieldOverlay 的盾牌图标。FLAG_SECURE 同时负责最近任务快照。

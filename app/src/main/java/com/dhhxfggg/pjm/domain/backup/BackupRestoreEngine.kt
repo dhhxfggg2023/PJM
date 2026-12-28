@@ -50,6 +50,7 @@ object BackupRestoreEngine {
     class InvalidBackupException(
         message: String,
         cause: Throwable? = null,
+        val reason: RestoreFailureReason = RestoreFailureReason.INVALID_FORMAT,
     ) : Exception(message, cause)
 
     /** 创建加密的 `.pjmbak`：快照写入临时 zip → 密码加密 → 删除未加密临时 zip */
@@ -102,7 +103,18 @@ object BackupRestoreEngine {
             // 串行化整个恢复流程（与导出互斥）
             BackupSnapshotCoordinator.snapshotMutex.withLock {
                 // 阶段一：解密 + 完整离线校验（出错时绝不动现有库）
-                val staging = stageAndValidate(appContext, source, password)
+                val staging =
+                    try {
+                        stageAndValidate(appContext, source, password)
+                    } catch (t: Throwable) {
+                        runCatching {
+                            RestoreReportStore.savePending(
+                                appContext,
+                                RestoreReport(success = false, failureReason = reasonOf(t), rollbackAttempted = false),
+                            )
+                        }
+                        throw t
+                    }
                 val rollback = File(appContext.getDir("s", 0), "rb_${System.nanoTime() % 1_000_000}").apply { mkdirs() }
                 var dbClosed = false
                 try {
@@ -138,11 +150,11 @@ object BackupRestoreEngine {
                     try {
                         val version = activeDb.openHelper.writableDatabase.version
                         if (version != AppDatabase.VERSION) {
-                            throw InvalidBackupException("重开后的数据库版本不一致：$version != ${AppDatabase.VERSION}")
+                            throw InvalidBackupException("重开后的数据库版本不一致：$version != ${AppDatabase.VERSION}", reason = RestoreFailureReason.INTEGRITY_FAILED)
                         }
                         activeDb.openHelper.writableDatabase.query("PRAGMA integrity_check").use { c ->
                             if (!c.moveToFirst() || !c.getString(0).equals("ok", true)) {
-                                throw InvalidBackupException("恢复后的数据库完整性检查失败")
+                                throw InvalidBackupException("恢复后的数据库完整性检查失败", reason = RestoreFailureReason.INTEGRITY_FAILED)
                             }
                         }
                     } catch (e: Exception) {
@@ -185,33 +197,56 @@ object BackupRestoreEngine {
                     // 全部成功：清理回滚副本与临时目录
                     rollback.deleteRecursively()
                     staging.deleteRecursively()
+                    runCatching {
+                        RestoreReportStore.savePending(appContext, RestoreReport(success = true, restoredCounts = manifest.counts))
+                    }
                     RestoreResult(success = true, counts = manifest.counts)
                 } catch (t: Throwable) {
                     PjmLogger.w(TAG, "恢复失败，开始回滚到恢复前状态", t as? Exception)
-                    rollbackLiveState(
-                        appContext = appContext,
-                        rollback = rollback,
-                        databaseFile = databaseFile,
-                        prefsBackup = File(rollback, "datastore"),
-                        prefsNames = runCatching { prefsFromZipNames(staging) }.getOrDefault(emptyList()),
-                        livePrefsDir = File(appContext.filesDir, "datastore"),
-                        liveArchive = MemoryArchive.file(appContext),
-                        hadArchive = File(rollback, "memory_archive.jsonl").isFile,
-                        knowledgeBackup = File(rollback, "knowledge"),
-                        liveKnowledgeDir = File(appContext.filesDir, "knowledge"),
-                        closeLiveDatabase = {
-                            if (dbClosed) {
-                                // 用参数传入的关闭钩子关闭调用方持有的句柄；测试/生产均通过该钩子释放
-                                runCatching { closeLiveDatabase() }
-                            }
-                        },
-                        reopenLiveDatabase = reopenLiveDatabase,
-                    )
+                    val rollbackReport =
+                        RestoreRollbackRunner.rollback(
+                            appContext = appContext,
+                            rollback = rollback,
+                            databaseFile = databaseFile,
+                            prefsBackup = File(rollback, "datastore"),
+                            prefsNames = runCatching { prefsFromZipNames(staging) }.getOrDefault(emptyList()),
+                            livePrefsDir = File(appContext.filesDir, "datastore"),
+                            liveArchive = MemoryArchive.file(appContext),
+                            hadArchive = File(rollback, "memory_archive.jsonl").isFile,
+                            knowledgeBackup = File(rollback, "knowledge"),
+                            liveKnowledgeDir = File(appContext.filesDir, "knowledge"),
+                            closeLiveDatabase = {
+                                if (dbClosed) {
+                                    runCatching { closeLiveDatabase() }
+                                }
+                            },
+                            reopenLiveDatabase = reopenLiveDatabase,
+                        )
                     staging.deleteRecursively()
-                    rollback.deleteRecursively()
+                    if (rollbackReport.allSucceeded) rollback.deleteRecursively()
+                    runCatching {
+                        RestoreReportStore.savePending(
+                            appContext,
+                            RestoreReport(
+                                success = false,
+                                failureReason = reasonOf(t),
+                                rollbackAttempted = dbClosed,
+                                rollbackFailedSteps = rollbackReport.failedSteps,
+                                rollbackBackupRetained = !rollbackReport.allSucceeded,
+                            ),
+                        )
+                    }
                     throw t
                 }
             }
+        }
+
+    /** 按异常类型归类失败原因，UI 不依赖中文异常措辞。 */
+    internal fun reasonOf(t: Throwable): RestoreFailureReason =
+        when {
+            t is InvalidBackupException -> t.reason
+            t is java.io.IOException -> RestoreFailureReason.IO_ERROR
+            else -> RestoreFailureReason.UNKNOWN
         }
 
     /** 阶段一：解密到隔离目录并做全部安全校验，返回已解压且校验通过的目录 */
@@ -220,7 +255,7 @@ object BackupRestoreEngine {
         source: File,
         password: CharArray,
     ): File {
-        if (!source.isFile) throw InvalidBackupException("备份文件不存在")
+        if (!source.isFile) throw InvalidBackupException("备份文件不存在", reason = RestoreFailureReason.IO_ERROR)
         val base = context.getDir("s", 0)
         val work = File(base, "w_${System.nanoTime() % 10_000_000}")
         work.mkdirs()
@@ -229,7 +264,7 @@ object BackupRestoreEngine {
             try {
                 BackupCrypto.decrypt(source, encZip, password)
             } catch (e: BackupCrypto.BadPasswordOrCorruptedException) {
-                throw InvalidBackupException("口令错误或备份包已损坏", e)
+                throw InvalidBackupException("口令错误或备份包已损坏", e, reason = RestoreFailureReason.BAD_PASSWORD)
             }
 
             val unzipped = File(work, "u").apply { mkdirs() }
@@ -241,14 +276,14 @@ object BackupRestoreEngine {
                 while (true) {
                     val entry = zin.nextEntry ?: break
                     count++
-                    if (count > MAX_ENTRY_COUNT) throw InvalidBackupException("备份包条目数量超过上限")
+                    if (count > MAX_ENTRY_COUNT) throw InvalidBackupException("备份包条目数量超过上限", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
                     if (entry.isDirectory || !BackupSnapshotFormat.isAllowedEntryName(entry.name)) {
-                        throw InvalidBackupException("备份包含不允许的条目路径：${entry.name}")
+                        throw InvalidBackupException("备份包含不允许的条目路径：${entry.name}", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
                     }
-                    if (!seen.add(entry.name)) throw InvalidBackupException("备份包含重复条目：${entry.name}")
+                    if (!seen.add(entry.name)) throw InvalidBackupException("备份包含重复条目：${entry.name}", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
                     val outFile = File(unzipped, entry.name)
                     if (!outFile.canonicalPath.startsWith(unzipped.canonicalPath + File.separator)) {
-                        throw InvalidBackupException("条目路径越界：${entry.name}")
+                        throw InvalidBackupException("条目路径越界：${entry.name}", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
                     }
                     outFile.parentFile?.mkdirs()
                     var entryBytes = 0L
@@ -259,8 +294,8 @@ object BackupRestoreEngine {
                             if (n < 0) break
                             entryBytes += n
                             totalBytes += n
-                            if (entryBytes > MAX_SINGLE_ENTRY_BYTES) throw InvalidBackupException("条目过大：${entry.name}")
-                            if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) throw InvalidBackupException("备份解压后总大小超过上限")
+                            if (entryBytes > MAX_SINGLE_ENTRY_BYTES) throw InvalidBackupException("条目过大：${entry.name}", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
+                            if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) throw InvalidBackupException("备份解压后总大小超过上限", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
                             out.write(buf, 0, n)
                         }
                     }
@@ -270,25 +305,25 @@ object BackupRestoreEngine {
             encZip.delete()
 
             val manifestFile = File(unzipped, BackupSnapshotFormat.MANIFEST_ENTRY)
-            if (!manifestFile.isFile) throw InvalidBackupException("备份缺少 manifest.json")
+            if (!manifestFile.isFile) throw InvalidBackupException("备份缺少 manifest.json", reason = RestoreFailureReason.INVALID_FORMAT)
             val manifest = readManifest(unzipped)
             if (manifest.roomSchemaVersion > AppDatabase.VERSION) {
-                throw InvalidBackupException("备份来自更高版本的数据库（schema ${manifest.roomSchemaVersion} > 本机 ${AppDatabase.VERSION}），请先升级应用")
+                throw InvalidBackupException("备份来自更高版本的数据库（schema ${manifest.roomSchemaVersion} > 本机 ${AppDatabase.VERSION}），请先升级应用", reason = RestoreFailureReason.SCHEMA_TOO_NEW)
             }
             // manifest 记录的所有哈希都必须与实收文件一致；且必须包含 Room 快照与 manifest 除外的每一条非凭据/凭据文件
             val actualPayload = seen.filter { it != BackupSnapshotFormat.MANIFEST_ENTRY }.toSet()
             if (!manifest.entrySha256.keys.containsAll(actualPayload)) {
                 val missing = actualPayload - manifest.entrySha256.keys
-                throw InvalidBackupException("manifest 缺少以下条目的校验值：${missing.joinToString()}")
+                throw InvalidBackupException("manifest 缺少以下条目的校验值：${missing.joinToString()}", reason = RestoreFailureReason.INVALID_FORMAT)
             }
             for ((name, expectedHash) in manifest.entrySha256) {
                 val f = File(unzipped, name)
-                if (!f.isFile) throw InvalidBackupException("manifest 引用的条目不存在：$name")
-                if (sha256HexFile(f) != expectedHash) throw InvalidBackupException("条目校验和不匹配（备份不完整或被修改）：$name")
+                if (!f.isFile) throw InvalidBackupException("manifest 引用的条目不存在：$name", reason = RestoreFailureReason.INVALID_FORMAT)
+                if (sha256HexFile(f) != expectedHash) throw InvalidBackupException("条目校验和不匹配（备份不完整或被修改）：$name", reason = RestoreFailureReason.CHECKSUM_MISMATCH)
             }
 
             val dbFile = File(unzipped, BackupSnapshotFormat.ROOM_DB_ENTRY)
-            if (!dbFile.isFile) throw InvalidBackupException("备份缺少数据库快照")
+            if (!dbFile.isFile) throw InvalidBackupException("备份缺少数据库快照", reason = RestoreFailureReason.INVALID_FORMAT)
             validateSnapshotDatabase(context.applicationContext, dbFile)
             // 预解析全部偏好条目（确认非损坏文件）
             loadDataStoreEntries(unzipped)
@@ -301,7 +336,7 @@ object BackupRestoreEngine {
 
     private fun readManifest(stagingRoot: File): BackupSnapshotFormat.Manifest {
         val raw = File(stagingRoot, BackupSnapshotFormat.MANIFEST_ENTRY).readText(Charsets.UTF_8)
-        return BackupSnapshotFormat.decodeManifest(raw) ?: throw InvalidBackupException("manifest.json 格式无法识别或版本不受支持")
+        return BackupSnapshotFormat.decodeManifest(raw) ?: throw InvalidBackupException("manifest.json 格式无法识别或版本不受支持", reason = RestoreFailureReason.INVALID_FORMAT)
     }
 
     private fun validateSnapshotDatabase(
@@ -312,12 +347,12 @@ object BackupRestoreEngine {
         try {
             db.rawQuery("PRAGMA integrity_check", null).use { c ->
                 if (!c.moveToFirst() || !c.getString(0).equals("ok", true)) {
-                    throw InvalidBackupException("备份中的数据库文件已损坏（integrity_check 未通过）")
+                    throw InvalidBackupException("备份中的数据库文件已损坏（integrity_check 未通过）", reason = RestoreFailureReason.INTEGRITY_FAILED)
                 }
             }
             val version = db.version
             if (version <= 0 || version > AppDatabase.VERSION) {
-                throw InvalidBackupException("备份数据库版本 $version 不受支持（当前 ${AppDatabase.VERSION}）")
+                throw InvalidBackupException("备份数据库版本 $version 不受支持（当前 ${AppDatabase.VERSION}）", reason = RestoreFailureReason.SCHEMA_TOO_NEW)
             }
             // 若版本低于当前版本，在隔离临时库上先升级 schema 到当前版本再提交（见下）
             if (version < AppDatabase.VERSION) {
@@ -344,12 +379,12 @@ object BackupRestoreEngine {
         try {
             db.openHelper.writableDatabase // 触发 onUpgrade / schema 校验
             if (db.openHelper.writableDatabase.version != AppDatabase.VERSION) {
-                throw InvalidBackupException("备份数据库迁移后版本仍不一致")
+                throw InvalidBackupException("备份数据库迁移后版本仍不一致", reason = RestoreFailureReason.INTEGRITY_FAILED)
             }
         } catch (e: InvalidBackupException) {
             throw e
         } catch (e: Exception) {
-            throw InvalidBackupException("备份数据库无法安全迁移到当前版本：${e.message}", e)
+            throw InvalidBackupException("备份数据库无法安全迁移到当前版本：${e.message}", e, reason = RestoreFailureReason.INVALID_FORMAT)
         } finally {
             db.close()
         }
@@ -361,15 +396,15 @@ object BackupRestoreEngine {
         val out = sortedMapOf<String, ByteArray>()
         dir.listFiles { f -> f.isFile && f.name.endsWith(BackupSnapshotFormat.PREFERENCES_SUFFIX) }?.forEach { f ->
             val store = f.name.removeSuffix(BackupSnapshotFormat.PREFERENCES_SUFFIX)
-            if (store !in BackupSnapshotFormat.ALLOWED_DATASTORES) throw InvalidBackupException("非白名单偏好文件：${f.name}")
-            if (f.length() > 8L * 1024 * 1024) throw InvalidBackupException("偏好文件过大：${f.name}")
+            if (store !in BackupSnapshotFormat.ALLOWED_DATASTORES) throw InvalidBackupException("非白名单偏好文件：${f.name}", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
+            if (f.length() > 8L * 1024 * 1024) throw InvalidBackupException("偏好文件过大：${f.name}", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
             val bytes = f.readBytes()
             // 试解析一次（拒绝损坏的 protobuf），并在恢复前再次确保不含凭据键
             val parsed =
                 runCatching { PreferencesFileSerializer.readFrom(ByteArrayInputStream(bytes)) }
-                    .getOrElse { throw InvalidBackupException("偏好文件 ${f.name} 格式损坏") }
+                    .getOrElse { throw InvalidBackupException("偏好文件 ${f.name} 格式损坏", reason = RestoreFailureReason.INVALID_FORMAT) }
             if (parsed.asMap().keys.any { BackupSnapshotFormat.isForbiddenPreferenceKey(it.name) }) {
-                throw InvalidBackupException("偏好文件 $store 含有禁止恢复的凭据键")
+                throw InvalidBackupException("偏好文件 $store 含有禁止恢复的凭据键", reason = RestoreFailureReason.ENTRY_OR_PATH_REJECTED)
             }
             out[store] = bytes
         }
@@ -411,60 +446,6 @@ object BackupRestoreEngine {
         snapshotDb.copyTo(tmp, overwrite = true)
         com.dhhxfggg.pjm.domain.util.DurableFiles
             .replaceFile(tmp, targetDb)
-    }
-
-    private suspend fun rollbackLiveState(
-        appContext: Context,
-        rollback: File,
-        databaseFile: File,
-        prefsBackup: File,
-        prefsNames: List<String>,
-        livePrefsDir: File,
-        liveArchive: File,
-        hadArchive: Boolean,
-        knowledgeBackup: File,
-        liveKnowledgeDir: File,
-        closeLiveDatabase: () -> Unit,
-        reopenLiveDatabase: () -> AppDatabase,
-    ) {
-        runCatching { closeLiveDatabase() }
-        // 1. 还原 DB（dbDir 为空说明还没替换过 DB，不动它）
-        val dbBackupDir = File(rollback, "db")
-        if (dbBackupDir.isDirectory) {
-            for (suffix in listOf("", "-wal", "-shm", "-journal")) {
-                val bak = File(dbBackupDir, "live.db$suffix")
-                val dst = File(databaseFile.absolutePath + suffix)
-                if (bak.isFile) bak.copyTo(dst, overwrite = true) else dst.delete()
-            }
-            runCatching { reopenLiveDatabase() }
-        }
-        // 2. 还原偏好：必须走 `updateData` 写回，同时刷新磁盘与 DataStore 的**内存缓存**——
-        //    只复制文件而不更新缓存，下一次任意 edit 就会把备份里的值重新覆盖回来（已用测试验证）。
-        for (name in prefsNames) {
-            val bakFile = File(prefsBackup, "$name.preferences_pb")
-            val restoredPrefs =
-                if (bakFile.isFile) {
-                    runCatching { bakFile.inputStream().use { PreferencesFileSerializer.readFrom(it) } }.getOrNull()
-                } else {
-                    null
-                }
-            runCatching {
-                getOrCreateContextDataStore(appContext, name).updateData {
-                    restoredPrefs ?: androidx.datastore.preferences.core
-                        .emptyPreferences()
-                }
-            }
-        }
-        // 3. 还原冷库
-        runCatching {
-            val old = File(rollback, "memory_archive.jsonl")
-            if (hadArchive && old.isFile) DurableFiles.writeAtomically(liveArchive, old.readText(Charsets.UTF_8)) else liveArchive.delete()
-        }
-        // 4. 还原知识库
-        runCatching {
-            if (liveKnowledgeDir.exists()) liveKnowledgeDir.deleteRecursively()
-            if (knowledgeBackup.isDirectory) knowledgeBackup.copyRecursively(liveKnowledgeDir, overwrite = true)
-        }
     }
 
     private fun restoreCredentialsIfPresent(
