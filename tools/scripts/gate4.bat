@@ -20,6 +20,8 @@ call :run_group tail
 for %%M in (X_COMPILE X_KTLINT X_GUARD X_ENCODING X_ARCH X_DESIGN X_CLASS_SIZE X_TEST X_TEST_RELEASE X_COVERAGE X_LINT X_RELEASE_R8) do call :print_marker %%M
 
 echo ALL_DONE
+rem Release daemon heap after full gate so it does not linger idle for hours
+call "%HERE%g.bat" --stop >nul 2>&1
 exit /b %RC%
 
 :run_group
