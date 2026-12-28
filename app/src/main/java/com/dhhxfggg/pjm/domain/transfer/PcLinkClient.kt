@@ -45,51 +45,6 @@ data class PcFile(
     val date: String,
 )
 
-/** 快速通道（8789 裸 TCP）的字节级读取器；抽成独立类便于单测（#260）。两条硬性约定：
- * 1. 响应头按字节读（中文 UTF-8 字节数>字符数，按字符读会卡到超时）；
- * 2. body 必须按字节读满 Content-Length（少读一字节下个请求就当残留字节是响应头，协议错位）。 */
-internal class FastChannelReader(
-    private val input: java.io.InputStream,
-) {
-    /**
-     * 读一行 ASCII 响应头（每字符对应一字节）。
-     *
-     * @return 去掉结尾 CRLF 的一行；流已结束且没有读到任何字符时返回 null；
-     *   流已结束但读到过部分内容时返回已读到的内容（不丢弃）。
-     */
-    fun readAsciiLine(): String? {
-        val sb = StringBuilder()
-        while (true) {
-            val c = input.read()
-            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
-            if (c == '\r'.code) {
-                // 行尾是 CRLF：吃掉 LF
-                input.read()
-                return sb.toString()
-            }
-            sb.append(c.toChar())
-        }
-    }
-
-    /**
-     * 按字节精确读满 len 字节。
-     *
-     * @return 实际读到的字节数（小于 len 表示对端提前断开）
-     */
-    fun readFully(
-        buffer: ByteArray,
-        len: Int,
-    ): Int {
-        var read = 0
-        while (read < len) {
-            val n = input.read(buffer, read, len - read)
-            if (n <= 0) break
-            read += n
-        }
-        return read
-    }
-}
-
 /**
  * 电脑端 PJM-Link 工具（127.0.0.1:8788，经 adb reverse 打通）的客户端。
  * 手机是驱动方：状态、文件夹清单、逐个文件下载都由这里发起。
@@ -102,7 +57,7 @@ class PcLinkClient(
      */
     private val authTokenProvider: () -> String? = { null },
 ) {
-    private fun authHeader(): String? = authTokenProvider()?.takeIf { it.isNotBlank() }
+    private val authClient = TransferAuthClient(authTokenProvider)
 
     // 快速上传通道：PC 端在 8789 开了裸 TCP 接收器，专门服务大量小文件推送。
     // 裸 TCP 的每请求开销与整体吞吐都明显优于逐个走 HTTP 请求，
@@ -308,6 +263,7 @@ class PcLinkClient(
 
         // 头部值去掉 CR/LF，防止破坏协议；中文按 UTF-8 写入（PC 端同样按 UTF-8 解析）
         fun header(v: String) = v.replace("\r", "").replace("\n", "")
+        val signed = authClient.sign("POST", "/")
         val head =
             "POST / HTTP/1.1\r\n" +
                 "Content-Type: application/octet-stream\r\n" +
@@ -318,7 +274,7 @@ class PcLinkClient(
                 "X-PJM-Uuid: " + header(uuid) + "\r\n" +
                 "X-PJM-Index: " + index + "\r\n" +
                 "X-PJM-Total: " + total + "\r\n" +
-                (authHeader()?.let { "X-PJM-Token: " + header(it) + "\r\n" } ?: "") +
+                (signed?.headerLines() ?: "") +
                 "\r\n"
         conn.out.write(head.toByteArray(Charsets.UTF_8))
         var sent = 0L
@@ -342,16 +298,23 @@ class PcLinkClient(
         val status = conn.readAsciiLine() ?: error("快速通道无响应")
         if (!status.contains("200")) error("快速通道响应异常：" + status)
         var contentLength = 0
+        var serverAuth: String? = null
         while (true) {
             val line = conn.readAsciiLine() ?: error("快速通道响应头提前结束")
             if (line.isEmpty()) break
             if (line.startsWith("Content-Length:", ignoreCase = true)) {
                 contentLength = line.substringAfter(':').trim().toInt()
             }
+            if (line.startsWith(TransferHmac.HEADER_SERVER_AUTH + ":", ignoreCase = true)) {
+                serverAuth = line.substringAfter(':').trim()
+            }
         }
         val body = ByteArray(contentLength)
         val read = conn.readFully(body, contentLength)
-        return String(body, 0, read, Charsets.UTF_8).contains("\"skipped\":true")
+        val text = String(body, 0, read, Charsets.UTF_8)
+        // 服务端回证校验（fail-closed）：电脑端必须证明持有同一令牌，否则拒绝本次结果
+        if (signed != null && !signed.verifyServerHeader(serverAuth)) error("快速通道服务端回证无效")
+        return text.contains("\"skipped\":true")
     }
 
     /** 原 HttpListener 上传路径（电脑端兼容 / 快速通道不可用时的回退） */
@@ -383,7 +346,8 @@ class PcLinkClient(
         conn.setRequestProperty("Content-Type", "application/octet-stream")
         conn.setRequestProperty("X-PJM-Index", index.toString())
         conn.setRequestProperty("X-PJM-Total", total.toString())
-        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
+        val signed = authClient.sign("POST", "/api/pc/upload?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name) + "&uuid=" + enc(uuid))
+        signed?.applyTo(conn)
         conn.setFixedLengthStreamingMode(length)
         try {
             var sent = 0L
@@ -408,6 +372,7 @@ class PcLinkClient(
                     ?.use { it.readText() }
                     .orEmpty()
             if (code != 200) error("HTTP " + code + " " + text)
+            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
             return text.contains("\"skipped\":true")
         } finally {
             activeConnections.untrack(guard)
@@ -460,17 +425,17 @@ class PcLinkClient(
         conn.connectTimeout = 8000
         conn.readTimeout = 30000
         conn.requestMethod = "GET"
-        // 取回方向同样必须带令牌：与上传、握手一致，电脑端按 X-PJM-Token 校验。
-        // 少了它，取回这一路会被当成未授权（401），而上传却完全正常 ——
-        // 表现就是「只能发不能收」，失败还只是一句没有原因的 HTTP 401。
-        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
+        // 取回方向同样必须带 HMAC 挑战头：与上传、握手一致，电脑端校验客户端证明并回证。
+        val signed = authClient.sign("GET", "/api/pc/file?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name))
+        signed?.applyTo(conn)
         try {
             val code = conn.responseCode
             // 401 单独说一句：它几乎总是「电脑端与手机的令牌对不上」
             // （电脑端读到的是上一轮的令牌文件，或还没读到）。
             // 只报 "HTTP 401" 的话，用户完全不知道该看哪一边。
-            if (code == 401) error("HTTP 401：传输令牌不匹配，请让电脑端重新读取令牌后重试")
+            if (code == 401) error("HTTP 401：传输认证失败，请让电脑端重新读取令牌后重试")
             if (code != 200) error("HTTP " + code)
+            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
             val total = conn.contentLengthLong
             var read = 0L
             target.parentFile?.mkdirs()
@@ -513,9 +478,12 @@ class PcLinkClient(
         conn.connectTimeout = 1500
         conn.readTimeout = 8000
         conn.requestMethod = "GET"
-        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
+        val signed = authClient.sign("GET", path)
+        signed?.applyTo(conn)
         try {
-            if (conn.responseCode != 200) error("HTTP " + conn.responseCode)
+            val code = conn.responseCode
+            if (code != 200) error("HTTP " + code)
+            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
@@ -532,10 +500,13 @@ class PcLinkClient(
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        authHeader()?.let { conn.setRequestProperty("X-PJM-Token", it) }
+        val signed = authClient.sign("POST", path)
+        signed?.applyTo(conn)
         try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode != 200) error("HTTP " + conn.responseCode)
+            val code = conn.responseCode
+            if (code != 200) error("HTTP " + code)
+            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()

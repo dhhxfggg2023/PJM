@@ -411,13 +411,22 @@ function Invoke-PullJob {
         $url = 'http://127.0.0.1:8787/api/files?category=&from=0&to=0'
         Write-Log '正在获取手机文件清单…'
         $script:PjmToken = Get-PjmToken -AdbPath ([string]$Runtime.State.Adb)
-$pjmToken = $script:PjmToken
+        $pjmToken = $script:PjmToken
+        $Runtime.State.Token = $pjmToken
         $req = [System.Net.HttpWebRequest]::Create($url)
         $req.Timeout = 20000
         $req.ReadWriteTimeout = 30000
-        if (-not [string]::IsNullOrEmpty($pjmToken)) { $req.Headers['X-PJM-Token'] = $pjmToken }
+        $manifestAuth = $null
+        if (-not [string]::IsNullOrEmpty($pjmToken)) {
+            $manifestAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery '/api/files?category=&from=0&to=0'
+            Add-PjmAuthHeaders -Request $req -Auth $manifestAuth
+        }
         $Runtime.CurrentWeb = $req
         $resp = $req.GetResponse()
+        if ($null -ne $manifestAuth -and -not (Test-PjmServerAuth -Auth $manifestAuth -Actual ([string]$resp.Headers['X-PJM-Server-Auth']))) {
+            $resp.Close()
+            throw '手机端回证无效：传输认证失败（HMAC 挑战）'
+        }
         $reader = [IO.StreamReader]::new($resp.GetResponseStream(), [Text.Encoding]::UTF8)
         $json = $reader.ReadToEnd()
         $reader.Close()
@@ -492,11 +501,19 @@ $pjmToken = $script:PjmToken
                 $web.Timeout = 20000
                 $web.ReadWriteTimeout = 30000
                 $web.KeepAlive = $false
-                if (-not [string]::IsNullOrEmpty($pjmToken)) { $web.Headers['X-PJM-Token'] = $pjmToken }
+                $fileAuth = $null
+                if (-not [string]::IsNullOrEmpty($pjmToken)) {
+                    $fileAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery ('/api/file?path=' + [Uri]::EscapeDataString($p))
+                    Add-PjmAuthHeaders -Request $web -Auth $fileAuth
+                }
                 if ($partLen -gt 0) { [void]$web.AddRange($partLen) }
                 $Runtime.CurrentWeb = $web
                 $resp = $web.GetResponse()
                 $code = [int]$resp.StatusCode
+                if ($null -ne $fileAuth -and -not (Test-PjmServerAuth -Auth $fileAuth -Actual ([string]$resp.Headers['X-PJM-Server-Auth']))) {
+                    $resp.Close()
+                    throw '手机端回证无效：传输认证失败（HMAC 挑战）'
+                }
                 $append = $false
                 if ($code -eq 206) { $append = $true }
                 elseif ($code -eq 200) {
@@ -566,20 +583,122 @@ $pjmToken = $script:PjmToken
 
 
 
-# 手机端每次开启传输服务都会把令牌写到外部私有目录，PC 经 adb 读到 $script:PjmToken。
-# 电脑端服务（8788/8789）用它校验所有来自手机的请求。
-# 读不到令牌时拒绝（手机端 2.1.6+ 都会写令牌，没有兼容理由再放行）。
-# 匹配手机端的 fail-closed：宁可让用户重启一次传输服务，也不让回环服务在无鉴权状态下处理文件。
-function Test-PcRequestToken {
-    param($Headers, [string]$TokenFromFastChannel = $null)
-    $expected = $script:PjmToken
-    if ([string]::IsNullOrEmpty($expected)) { return $false }
-    $actual = $TokenFromFastChannel
-    if ([string]::IsNullOrEmpty($actual) -and $null -ne $Headers) {
-        $actual = [string]$Headers['X-PJM-Token']
+$script:HmacVersion = 'pjm-hmac-v1'
+$script:HmacClockSkewMs = 120000
+$script:HmacMaxNonces = 8192
+$script:PcServerAuthProof = ''
+
+# HMAC-SHA256 hex digest for the transfer challenge protocol (same spec string as Android TransferHmac).
+function Get-PjmHmacHex {
+    param([string]$Token, [string]$Message)
+    $mac = [System.Security.Cryptography.HMACSHA256]::new($script:Utf8.GetBytes($Token))
+    try {
+        $digest = $mac.ComputeHash($script:Utf8.GetBytes($Message))
+        return ([BitConverter]::ToString($digest) -replace '-', '').ToLowerInvariant()
+    } finally { $mac.Dispose() }
+}
+
+function Get-PjmAuthProof {
+    param([string]$Token, [string]$Role, [string]$Method, [string]$PathAndQuery, [string]$Timestamp, [string]$Nonce)
+    $message = $script:HmacVersion + [char]10 + $Role + [char]10 + $Method.ToUpperInvariant() + [char]10 + $PathAndQuery + [char]10 + $Timestamp + [char]10 + $Nonce
+    return (Get-PjmHmacHex -Token $Token -Message $message)
+}
+
+function New-PjmAuthNonce {
+    $bytes = [byte[]]::new(16)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return ([BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
+function New-PjmClientAuth {
+    param([string]$Token, [string]$Method, [string]$PathAndQuery)
+    $nonce = New-PjmAuthNonce
+    $ts = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString([Globalization.CultureInfo]::InvariantCulture)
+    return @{
+        Nonce = $nonce
+        Timestamp = $ts
+        ClientProof = Get-PjmAuthProof -Token $Token -Role 'client' -Method $Method -PathAndQuery $PathAndQuery -Timestamp $ts -Nonce $nonce
+        ServerProof = Get-PjmAuthProof -Token $Token -Role 'server' -Method $Method -PathAndQuery $PathAndQuery -Timestamp $ts -Nonce $nonce
     }
-    if ([string]::IsNullOrEmpty($actual)) { return $false }
-    return [string]::Equals($expected, $actual, [StringComparison]::Ordinal)
+}
+
+function Add-PjmAuthHeaders {
+    param($Request, [hashtable]$Auth)
+    if ($null -eq $Auth) { return }
+    $Request.Headers['X-PJM-Nonce'] = [string]$Auth.Nonce
+    $Request.Headers['X-PJM-Timestamp'] = [string]$Auth.Timestamp
+    $Request.Headers['X-PJM-Auth'] = [string]$Auth.ClientProof
+}
+
+function Test-PjmServerAuth {
+    param([hashtable]$Auth, [string]$Actual)
+    if ($null -eq $Auth -or [string]::IsNullOrEmpty($Actual)) { return $false }
+    return [string]::Equals([string]$Auth.ServerProof, $Actual.Trim().ToLowerInvariant(), [StringComparison]::Ordinal)
+}
+
+function Get-PjmHeaderValue {
+    param($Headers, [string]$Name)
+    if ($null -eq $Headers) { return $null }
+    if ($Headers -is [System.Collections.IDictionary]) {
+        foreach ($k in @($Headers.Keys)) {
+            if ([string]::Equals([string]$k, $Name, [StringComparison]::OrdinalIgnoreCase)) { return [string]$Headers[$k] }
+        }
+        return $null
+    }
+    $v = $Headers[$Name]
+    if ($null -ne $v) { return [string]$v }
+    return $null
+}
+
+# Server side HMAC challenge verification (replaces the old plaintext X-PJM-Token bearer check).
+# On success stores the server proof in $script:PcServerAuthProof so response writers can attach it.
+# The phone writes the shared token to its external files dir; PC reads it via adb into $Runtime.State.Token.
+# No token means reject (fail-closed), same as the old bearer check.
+function Test-PcRequestToken {
+    param($Runtime, $Headers, [string]$Method = 'GET', [string]$PathAndQuery = '/')
+    $script:PcServerAuthProof = ''
+    $token = ''
+    if ($null -ne $Runtime -and $null -ne $Runtime.State) { $token = [string]$Runtime.State.Token }
+    if ([string]::IsNullOrEmpty($token)) { $token = $script:PjmToken }
+    if ([string]::IsNullOrEmpty($token)) { return $false }
+    $nonce = Get-PjmHeaderValue $Headers 'x-pjm-nonce'
+    $ts = Get-PjmHeaderValue $Headers 'x-pjm-timestamp'
+    $auth = Get-PjmHeaderValue $Headers 'x-pjm-auth'
+    if ([string]::IsNullOrEmpty($nonce) -or [string]::IsNullOrEmpty($ts) -or [string]::IsNullOrEmpty($auth)) { return $false }
+    if ($nonce -notmatch '^[0-9a-f]{32}$') { return $false }
+    if ($auth -notmatch '^[0-9a-f]{64}$') { return $false }
+    $tsNum = [long]0
+    if (-not [long]::TryParse($ts, [ref]$tsNum)) { return $false }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ([Math]::Abs($now - $tsNum) -gt $script:HmacClockSkewMs) { return $false }
+    $expected = Get-PjmAuthProof -Token $token -Role 'client' -Method $Method -PathAndQuery $PathAndQuery -Timestamp $ts -Nonce $nonce
+    if (-not [string]::Equals($expected, $auth, [StringComparison]::Ordinal)) { return $false }
+    $lock = $null
+    $nonces = $null
+    if ($null -ne $Runtime) {
+        $lock = $Runtime.AuthLock
+        $nonces = $Runtime.AuthNonces
+    }
+    if ($null -eq $lock -or $null -eq $nonces) {
+        if ($null -eq $script:PcAuthLock) { $script:PcAuthLock = [object]::new(); $script:PcAuthNonces = @{} }
+        $lock = $script:PcAuthLock
+        $nonces = $script:PcAuthNonces
+    }
+    [System.Threading.Monitor]::Enter($lock)
+    try {
+        foreach ($key in @($nonces.Keys)) {
+            if ([long]$nonces[$key] -le $now) { $nonces.Remove($key) }
+        }
+        if ($nonces.ContainsKey($nonce)) { return $false }
+        $nonces[$nonce] = $tsNum + $script:HmacClockSkewMs + 1
+        while ($nonces.Count -gt $script:HmacMaxNonces) {
+            $first = @($nonces.Keys)[0]
+            $nonces.Remove($first)
+        }
+    } finally { [System.Threading.Monitor]::Exit($lock) }
+    $script:PcServerAuthProof = Get-PjmAuthProof -Token $token -Role 'server' -Method $Method -PathAndQuery $PathAndQuery -Timestamp $ts -Nonce $nonce
+    return $true
 }
 
 function Write-HttpText {
@@ -588,6 +707,7 @@ function Write-HttpText {
         $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
         $Context.Response.StatusCode = $Code
         $Context.Response.ContentType = 'application/json; charset=utf-8'
+        if (-not [string]::IsNullOrEmpty($script:PcServerAuthProof)) { $Context.Response.AddHeader('X-PJM-Server-Auth', $script:PcServerAuthProof) }
         $Context.Response.ContentLength64 = $bytes.Length
         $Context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
         $Context.Response.OutputStream.Close()
@@ -680,6 +800,7 @@ function Send-FileResponse {
         $Context.Response.StatusCode = 200
         $Context.Response.ContentType = 'application/octet-stream'
         $Context.Response.ContentLength64 = $file.Length
+        if (-not [string]::IsNullOrEmpty($script:PcServerAuthProof)) { $Context.Response.AddHeader('X-PJM-Server-Auth', $script:PcServerAuthProof) }
         $Context.Response.AddHeader('Content-Disposition', ('attachment; filename*=UTF-8''' + [Uri]::EscapeDataString($Name)))
         $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
         try {
@@ -751,6 +872,7 @@ function Test-PushLive {
 #   POST / HTTP/1.1
 #   Content-Length: <字节数>
 #   X-PJM-Cat / X-PJM-Date / X-PJM-Name / X-PJM-Uuid / X-PJM-Index / X-PJM-Total
+#   X-PJM-Nonce / X-PJM-Timestamp / X-PJM-Auth (HMAC challenge, path '/', method POST)
 #   <body>
 # 返回一行 JSON：{"ok":true,...} 或 {"ok":false,"error":"..."}
 # 注意：手机端会先经 adb reverse tcp:8789 连到本端口，全程走 USB，不耗手机流量。
@@ -765,7 +887,7 @@ public class PjmFastUpload
 {
     public sealed class Req
     {
-        public string Cat, Date, Name, Uuid, Token;
+        public string Cat, Date, Name, Uuid, Nonce, Timestamp, Auth;
         public int Index, Total;
         public long Length;
     }
@@ -802,7 +924,9 @@ public class PjmFastUpload
                 case "x-pjm-uuid": req.Uuid = v; break;
                 case "x-pjm-index": int.TryParse(v, out req.Index); break;
                 case "x-pjm-total": int.TryParse(v, out req.Total); break;
-                case "x-pjm-token": req.Token = v; break;
+                case "x-pjm-nonce": req.Nonce = v; break;
+                case "x-pjm-timestamp": req.Timestamp = v; break;
+                case "x-pjm-auth": req.Auth = v; break;
             }
         }
         return req;
@@ -824,11 +948,17 @@ public class PjmFastUpload
 
     public static void WriteOk(Stream ns, bool ok, string json)
     {
+        WriteOk(ns, ok, json, null);
+    }
+
+    public static void WriteOk(Stream ns, bool ok, string json, string serverAuth)
+    {
         byte[] body = Encoding.UTF8.GetBytes(json);
         string CRLF = "" + (char)13 + (char)10;
+        string proof = string.IsNullOrEmpty(serverAuth) ? "" : ("X-PJM-Server-Auth: " + serverAuth + CRLF);
         byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 " + (ok ? "200 OK" : "400 Bad Request") + CRLF +
             "Content-Type: application/json; charset=utf-8" + CRLF +
-            "Content-Length: " + body.Length + CRLF +
+            "Content-Length: " + body.Length + CRLF + proof +
             "Connection: keep-alive" + CRLF + CRLF);
         ns.Write(head, 0, head.Length);
         ns.Write(body, 0, body.Length);
@@ -864,11 +994,13 @@ function Receive-FastUpload {
     $number = [int]$Req.Total
     $buf = [byte[]]::new(262144)
 
-    if (-not (Test-PcRequestToken -Headers $null -TokenFromFastChannel ([string]$Req.Token))) {
+    $fastHeaders = @{ 'x-pjm-nonce' = [string]$Req.Nonce; 'x-pjm-timestamp' = [string]$Req.Timestamp; 'x-pjm-auth' = [string]$Req.Auth }
+    if (-not (Test-PcRequestToken -Runtime $Runtime -Headers $fastHeaders -Method 'POST' -PathAndQuery '/')) {
         [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
         [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"auth","upgrade":1}')
         return
     }
+    $fastProof = $script:PcServerAuthProof
     if ($script:Categories -notcontains $cat) {
         [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
         [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"bad category"}')
@@ -910,7 +1042,7 @@ function Receive-FastUpload {
         $push.skipped = [int]$push.skipped + 1
         $push.done = $index
         Write-Log ('已在电脑上，跳过：' + $cat + '/' + $date + '/' + $safe)
-        [PjmFastUpload]::WriteOk($Stream, $true, '{"ok":true,"skipped":true}')
+        [PjmFastUpload]::WriteOk($Stream, $true, '{"ok":true,"skipped":true}', $fastProof)
         return
     }
 
@@ -930,7 +1062,7 @@ function Receive-FastUpload {
         $push.lastAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Write-Log ('已接收：' + $target.Name + '（' + (Format-Bytes $written) + '）')
         $json = '{"ok":true,"skipped":false,"name":' + (ConvertTo-Json -InputObject $target.Name) + ',"size":' + $written + '}'
-        [PjmFastUpload]::WriteOk($Stream, $true, $json)
+        [PjmFastUpload]::WriteOk($Stream, $true, $json, $fastProof)
     } catch {
         $push.failed = [int]$push.failed + 1
         if ($null -ne $fs) { try { $fs.Dispose() } catch { } }
@@ -1122,7 +1254,9 @@ function Invoke-ServerLoop {
             try {
                 $path = $ctx.Request.Url.AbsolutePath
                 $query = $ctx.Request.QueryString
-                if (-not (Test-PcRequestToken -Headers $ctx.Request.Headers)) {
+                $rawUrl = $ctx.Request.RawUrl
+                if (-not (Test-PcRequestToken -Runtime $Runtime -Headers $ctx.Request.Headers -Method $ctx.Request.HttpMethod -PathAndQuery $rawUrl)) {
+                    $script:PcServerAuthProof = ''
                     Write-HttpText $ctx 401 '{"ok":false,"error":"auth","upgrade":1}'
                     continue
                 }
@@ -1213,6 +1347,7 @@ function New-Runtime {
         Free = [long]0
         Total = [long]0
         Writable = $false
+        Token = ''
     })
     $task = [hashtable]::Synchronized(@{
         active = $false
@@ -1252,6 +1387,8 @@ function New-Runtime {
         CurrentWeb = $null
         CurrentAdb = $null
         Job = $null
+        AuthLock = [object]::new()
+        AuthNonces = [hashtable]::Synchronized(@{})
     })
 }
 
@@ -1296,7 +1433,12 @@ function Ensure-Connection {
         }
         return
     }
-    if ($serial -eq $script:Serial -and $Runtime.State.Device -eq '已连接') { return }
+    if ($serial -eq $script:Serial -and $Runtime.State.Device -eq '已连接') {
+        # Token file can rotate each time transfer is re-enabled on the phone; refresh without rebuilding tunnels.
+        $freshToken = Get-PjmToken -AdbPath $adb
+        if (-not [string]::IsNullOrEmpty($freshToken) -and $freshToken -ne [string]$Runtime.State.Token) { $Runtime.State.Token = $freshToken }
+        return
+    }
     Write-Log ('设备变化：' + ($script:Serial) + ' → ' + $serial + '，重建 USB 隧道')
     $script:Serial = $serial
     $fwd = Invoke-Adb -AdbPath $adb -Arguments 'forward tcp:8787 tcp:8787' -TimeoutMs 3000 -Runtime $Runtime
@@ -1304,6 +1446,8 @@ function Ensure-Connection {
     $revFast = Invoke-Adb -AdbPath $adb -Arguments 'reverse tcp:8789 tcp:8789' -TimeoutMs 3000 -Runtime $Runtime
     if ($fwd.ExitCode -eq 0 -and $rev.ExitCode -eq 0 -and $revFast.ExitCode -eq 0) {
         $Runtime.State.Device = '已连接'
+        $freshToken = Get-PjmToken -AdbPath $adb
+        if (-not [string]::IsNullOrEmpty($freshToken)) { $Runtime.State.Token = $freshToken }
         Write-Log ('隧道已重建：设备 ' + $serial)
     } else {
         $Runtime.State.Device = '隧道建立失败'
@@ -1363,6 +1507,7 @@ function Initialize-Connection {
     } else {
         Write-Log ('快速上传 adb reverse 失败（将回退到 8788）：' + ($rFast.Err + $rFast.Out).Trim()) '警告'
     }
+    $Runtime.State.Token = Get-PjmToken -AdbPath $adb
 }
 
 function Start-Pull {

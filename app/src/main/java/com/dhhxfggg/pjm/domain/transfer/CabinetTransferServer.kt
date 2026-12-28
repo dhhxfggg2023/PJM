@@ -9,7 +9,6 @@ import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.RejectedExecutionException
@@ -18,8 +17,9 @@ import java.util.concurrent.RejectedExecutionException
  *
  *
  * 安全边界说明：回环地址**不按 UID 隔离**，同机任意应用都能连 127.0.0.1:8787。
- * 鉴权：数据接口（`/`、`/file`、`/api/…`）要求请求头 `X-PJM-Token` 或查询参数 `?token=` 与
- * [authTokenProvider] 返回的令牌一致，否则 401（响应体带 `upgrade:1`，让旧 PJM-Link 能提示「请更新」）。
+ * 鉴权（S21 HMAC 双向挑战）：数据接口要求每请求带 X-PJM-Nonce / X-PJM-Timestamp / X-PJM-Auth，
+ * 服务端用 [authTokenProvider] 的令牌校验客户端证明并回 X-PJM-Server-Auth 回证；固定明文令牌不再接受，
+ * 否则 401（响应体带 `upgrade:1`）。
  * `/api/hello` 保持开放，只报告端口与是否需要鉴权，便于 PC 端在拿令牌前先探测。
  * 令牌只防「同机其它应用误连/顺手抓一把」：回环地址不按 UID 隔离，能读应用外部私有目录的进程
  * 同样能读到令牌文件，因此本服务仍只适用于「通过 adb 隧道、设备上无可信疑虑」的场景，不是加密通道。
@@ -35,6 +35,8 @@ class CabinetTransferServer(
      */
     private val authTokenProvider: () -> String? = { null },
 ) {
+    private val authGuard = TransferAuthGuard()
+
     private var serverSocket: ServerSocket? = null
 
     /**
@@ -307,17 +309,22 @@ class CabinetTransferServer(
                 val out = BufferedOutputStream(client.getOutputStream())
                 val path = target.substringBefore('?')
                 val query = parseQuery(target.substringAfter('?', ""))
-
-                // 数据端点必须带令牌（/api/hello 保持开放，供 PC 探测版本与鉴权能力）。
-                // 老版 PJM-Link 不带令牌会收到 401 + upgrade 提示；浏览器访问用 ?token=<令牌>。
-                if (isTokenRequired(path) && !isAuthorized(headers, query)) {
-                    writeUnauthorized(out)
-                    out.flush()
-                    return
+                val token = authTokenProvider()?.takeIf { it.isNotBlank() }
+                // 数据端点必须过 HMAC 双向挑战（/api/hello 保持开放，供 PC 探测版本与鉴权能力）
+                if (isTokenRequired(path) && token != null) {
+                    if (!authGuard.verifyAndRecord(token, method, target, headers)) {
+                        writeUnauthorized(out)
+                        out.flush()
+                        return
+                    }
+                } else {
+                    authGuard.clearResponseProof()
                 }
+                // 回证：本连接刚认证通过时在最终响应头里带上 X-PJM-Server-Auth
+                serverAuthHeader = authGuard.responseHeaderLine()
 
                 when {
-                    path == "/" || path == "/index.html" -> writeIndex(out, query, query["token"] ?: headers["x-pjm-token"])
+                    path == "/" || path == "/index.html" -> writeIndex(out, query)
                     path == "/file" || path == "/api/file" -> writeFile(out, method, query["path"].orEmpty(), headers["range"])
                     path == "/api/hello" -> writeHello(out)
                     path == "/api/files" -> writeFilesJson(out, query)
@@ -408,12 +415,8 @@ class CabinetTransferServer(
     private fun writeIndex(
         out: OutputStream,
         query: Map<String, String>,
-        token: String?,
     ) {
-        // 令牌透传：浏览器是「按链接跳转」而非按请求头，不往链接里带上令牌，
-        // 用户点第一个文件/下一页就会 401。表头/分页/文件链接全都继承当前令牌。
-        val tokenQuery = if (token.isNullOrEmpty()) "" else "&token=" + urlEncode(token)
-        val tokenInput = if (token.isNullOrEmpty()) "" else "<input type='hidden' name='token' value='" + escape(token) + "'>"
+        // HMAC 协议不再把令牌/挑战放进链接或隐藏域：每次请求都必须重新签名，链接只保留路径与筛选参数
         val category = query["category"].orEmpty()
         val from = query["from"].orEmpty()
         val to = query["to"].orEmpty()
@@ -450,7 +453,7 @@ class CabinetTransferServer(
             .append(" 个文件 · ")
             .append(formatSize(totalBytes))
             .append("</p>")
-        body.append("<form method='get' action='/'>").append(tokenInput)
+        body.append("<form method='get' action='/'>")
 
         body.append("<select name='category'><option value=''>全部分类</option>")
         listOf("images" to "图片", "videos" to "视频", "bili_videos" to "B站视频", "audios" to "音频", "texts" to "文本", "pjm" to "PJM 容器", "others" to "其它").forEach { (key, label) ->
@@ -469,7 +472,6 @@ class CabinetTransferServer(
             body
                 .append("<li><a href='/file?path=")
                 .append(urlEncode(entity.relativePath))
-                .append(tokenQuery)
                 .append("'>")
             body
                 .append(escape(nameCache.getOrPut(entity.relativePath) { displayName(entity) }))
@@ -478,7 +480,7 @@ class CabinetTransferServer(
                 .append("</span></li>")
         }
         // 上一页/下一页：只带筛选参数 + page，不再把整份清单塞进一页
-        val listQuery = "category=" + urlEncode(category) + "&from=" + urlEncode(from) + "&to=" + urlEncode(to) + tokenQuery
+        val listQuery = "category=" + urlEncode(category) + "&from=" + urlEncode(from) + "&to=" + urlEncode(to)
         body
             .append("</ul><p class='muted'>第 ")
             .append(page + 1)
@@ -595,6 +597,7 @@ class CabinetTransferServer(
                 .append("\r\n")
         }
         header.append("Content-Disposition: attachment; filename*=UTF-8''").append(urlEncode(displayName(entity))).append("\r\n")
+        header.append(serverAuthHeader)
         header.append("Connection: close\r\n\r\n")
         out.write(header.toString().toByteArray(Charsets.UTF_8))
         if (method == "HEAD") return
@@ -634,26 +637,17 @@ class CabinetTransferServer(
             path == "/api/file" ||
             path == "/api/files"
 
-    private fun isAuthorized(
-        headers: Map<String, String>,
-        query: Map<String, String>,
-    ): Boolean {
-        val expected = authTokenProvider() ?: return true
-        val supplied = headers["x-pjm-token"] ?: query["token"] ?: return false
-        // 常量时间比较，避免按字节提前返回
-        return MessageDigest.isEqual(
-            expected.toByteArray(Charsets.UTF_8),
-            supplied.toByteArray(Charsets.UTF_8),
-        )
-    }
+    /** 本连接刚通过 HMAC 认证时的回证头行；由 handle 在校验后写入，每个请求覆盖 */
+    private var serverAuthHeader: String = ""
 
     private fun writeUnauthorized(out: OutputStream) {
+        serverAuthHeader = ""
         writeText(
             out = out,
             code = 401,
             contentType = "application/json; charset=utf-8",
-            body = "{\"error\":\"auth\",\"upgrade\":1,\"hint\":\"请更新 PJM-Link，或带 ?token=<令牌> 访问\"}",
-            extraHeaders = "WWW-Authenticate: PJM-Token\r\n",
+            body = "{\"error\":\"auth\",\"upgrade\":1,\"hint\":\"请更新 PJM-Link（HMAC 挑战协议）\"}",
+            extraHeaders = "WWW-Authenticate: PJM-Hmac\r\n",
         )
     }
 
@@ -667,7 +661,7 @@ class CabinetTransferServer(
         val bytes = body.toByteArray(Charsets.UTF_8)
         val head =
             "HTTP/1.1 " + statusText(code) + "\r\nContent-Type: " + contentType +
-                "\r\nContent-Length: " + bytes.size + "\r\n" + extraHeaders +
+                "\r\nContent-Length: " + bytes.size + "\r\n" + extraHeaders + serverAuthHeader +
                 "Connection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.UTF_8))
         out.write(bytes)

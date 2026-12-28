@@ -64,7 +64,7 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 - 资源柜里的文件**以明文存放在应用私有目录**（`/data/user/0/com.dhhxfggg.pjm/files/pjm_vault/`）。只有 `.pjm` 容器经过变换。应用私有目录由 Android 沙箱保护，但 root、可调试包（debuggable）或备份都可以读到。
 - `allowBackup` 已关闭，且备份规则排除了资源柜目录，避免系统云备份把明文带走。
 - 仓库不包含任何密钥、签名文件或令牌（`local.properties`、`*.keystore`、`*.jks` 已被 `.gitignore` 排除）。
-- 「传输到电脑」的回环服务（`127.0.0.1:8787`）每次开启都会生成一个随机令牌，写在 `/sdcard/Android/data/com.dhhxfggg.pjm/files/pjm_transfer_token`；数据接口必须带 `X-PJM-Token`，否则返回 401。所以**用浏览器直接访问要手动带上 `?token=<该文件内容>`**，电脑端脚本会自动读取。该令牌只防同机其他应用误连，不是加密：能读应用外部私有目录的进程同样能拿到它。
+- 「传输到电脑」的回环服务（`127.0.0.1:8787`）每次开启都会生成一个随机令牌，写在 `/sdcard/Android/data/com.dhhxfggg.pjm/files/pjm_transfer_token`（电脑端工具会自动读取）。数据接口（`/`、`/file`、`/api/…`）不再接收明文 `X-PJM-Token` 或查询参数 `?token=`，而是要求每个请求带 `X-PJM-Nonce`（一次性随机数）、`X-PJM-Timestamp`（毫秒时间戳，允许 ±120 秒偏差）和 `X-PJM-Auth`（对 `pjm-hmac-v1` 规范串的 HMAC-SHA256 证明，绑定方法、路径与查询串）；服务端校验通过后回 `X-PJM-Server-Auth` 回证，客户端同样会校验。重放同一 nonce、篡改方法/路径/时间戳或只带旧令牌头都会 401，`/api/hello` 保持开放。因此**浏览器无法再带令牌直接浏览索引页**，请使用配套的 PJM-Link 工具。该令牌只防同机其他应用误连与抓包重放，不是加密：能读应用外部私有目录的进程同样能拿到它。
 - **本地网络权限**：应用 targetSdk 36（Android 16），不访问真实局域网：传输服务只绑 `127.0.0.1` 经 adb forward 接入，其余联网请求均为公网 HTTPS。按 Google 官方指引，targetSdk < 37 的应用由系统通过 `INTERNET` 隐式获得本地网络访问，因此清单**不声明也不在运行时申请** `ACCESS_LOCAL_NETWORK` / `NEARBY_WIFI_DEVICES`，避免提前触发「附近的设备」权限分组；未来升到 targetSdk 37 时需同步声明并申请 `ACCESS_LOCAL_NETWORK`（或改用系统设备选择器）。
 - 更新检查会校验下载地址的域名白名单，并比对 APK 签名与已安装版本一致，防止中间人替换安装包。debug 与 release 使用**两套独立证书**：debug 用工具链自动生成的调试证书，release 用 `keystore.properties` 指向的正式证书；release 缺配置时构建直接失败，不会回退 debug 签名。
 

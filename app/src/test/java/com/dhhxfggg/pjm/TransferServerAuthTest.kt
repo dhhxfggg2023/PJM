@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm
 
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.transfer.CabinetTransferServer
+import com.dhhxfggg.pjm.domain.transfer.TransferHmac
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,13 +19,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 传输服务令牌鉴权回归测试。
+ * 传输服务 HMAC 双向挑战回归测试（S21）。
  *
- * 背景：回环端口不按 UID 隔离，同机任意应用都能连 127.0.0.1:8787。
- * 加令牌后必须满足三件事，否则要么裸奔、要么浏览器自己都打不开：
- * 1. 不带令牌的数据接口一律 401（且响应体标明 auth，旧客户端可据 upgrade 提示更新）；
- * 2. 带 `X-PJM-Token` 或 `?token=` 可正常访问；
- * 3. 索引页把令牌透传进文件/分页链接，否则点第一个文件就 401。
+ * 旧协议在 X-PJM-Token 明文携带固定令牌，可被同机抓包重放。现在每个受保护请求必须带
+ * X-PJM-Nonce / X-PJM-Timestamp / X-PJM-Auth（HMAC-SHA256），服务端校验后回 X-PJM-Server-Auth。
+ * 同时验证：没有任何鉴权头的请求 401；明文 X-PJM-Token 头不再被接受；重放同一 nonce 401。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -49,6 +48,14 @@ class TransferServerAuthTest {
             importedAt = 1_700_000_000_000L,
         )
 
+    private data class Reply(
+        val code: Int,
+        val body: String,
+        val serverAuth: String?,
+        val nonce: String,
+        val timestamp: String,
+    )
+
     @Before
     fun setUp() {
         cabinetRoot = tmp.newFolder("cabinet")
@@ -72,64 +79,109 @@ class TransferServerAuthTest {
         server.stop()
     }
 
-    private fun request(
+    private fun send(
         path: String,
-        headerToken: String? = null,
-    ): Triple<Int, String, String> {
+        signingToken: String? = token,
+        method: String = "GET",
+        nonce: String = TransferHmac.newNonce(),
+        timestamp: String = System.currentTimeMillis().toString(),
+        legacyHeader: String? = null,
+    ): Reply {
         val conn = URL("http://127.0.0.1:${server.port}$path").openConnection() as HttpURLConnection
         conn.connectTimeout = 5000
         conn.readTimeout = 5000
-        if (headerToken != null) conn.setRequestProperty("X-PJM-Token", headerToken)
+        conn.requestMethod = method
+        if (signingToken != null) {
+            conn.setRequestProperty(TransferHmac.HEADER_NONCE, nonce)
+            conn.setRequestProperty(TransferHmac.HEADER_TIMESTAMP, timestamp)
+            conn.setRequestProperty(TransferHmac.HEADER_AUTH, TransferHmac.clientProof(signingToken, method, path, timestamp, nonce))
+        }
+        if (legacyHeader != null) conn.setRequestProperty("X-PJM-Token", legacyHeader)
         val code = conn.responseCode
+        val serverAuth = conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH)
         val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes().decodeToString() } ?: ""
         conn.disconnect()
-        return Triple(code, body, path)
+        return Reply(code, body, serverAuth, nonce, timestamp)
     }
 
     @Test
-    fun filesJson_withoutToken_is401() {
-        val (code, body, _) = request("/api/files")
-        assertEquals("无令牌必须拒绝", 401, code)
-        assertTrue("响应体要能让旧客户端识别出是鉴权问题：$body", body.contains("\"auth\""))
+    fun dataEndpointsWithoutAuthAre401() {
+        for (path in listOf("/api/files", "/", "/file?path=images/20260101_0000.jpg")) {
+            val reply = send(path, signingToken = null)
+            assertEquals("$path 无鉴权必须拒绝", 401, reply.code)
+            assertTrue("401 响应体要能让旧客户端识别鉴权问题：${reply.body}", reply.body.contains("\"auth\""))
+            assertFalse("401 响应不得带服务端回证", reply.serverAuth != null)
+        }
     }
 
     @Test
-    fun filesJson_withHeaderToken_is200() {
-        val (code, body, _) = request("/api/files", headerToken = token)
-        assertEquals("带正确令牌应放行", 200, code)
-        assertTrue("清单里应有相对路径：$body", body.contains(entity.relativePath))
+    fun signedRequestIsAcceptedAndCarriesValidServerProof() {
+        val reply = send("/api/files")
+        assertEquals("带合法 HMAC 的请求应放行", 200, reply.code)
+        assertTrue("清单里应有相对路径：${reply.body}", reply.body.contains(entity.relativePath))
+        val expected = TransferHmac.serverProof(token, "GET", "/api/files", reply.timestamp, reply.nonce)
+        assertTrue("服务端回证必须匹配本次请求，实际 ${reply.serverAuth}", reply.serverAuth != null && TransferHmac.constantTimeEquals(expected, reply.serverAuth))
     }
 
     @Test
-    fun filesJson_withWrongToken_is401() {
-        val (code, _, _) = request("/api/files", headerToken = "wrong")
-        assertEquals(401, code)
+    fun wrongTokenHmacIs401() {
+        assertEquals(401, send("/api/files", signingToken = "wrong-token").code)
     }
 
     @Test
-    fun hello_staysOpenAndAdvertisesAuth() {
-        // /api/hello 必须保持开放：PC 端要在拿到令牌前先探测版本与端口
-        val (code, body, _) = request("/api/hello")
-        assertEquals(200, code)
-        assertTrue("hello 应声明需要鉴权：$body", body.contains("\"auth\":1"))
+    fun legacyPlainTokenHeaderIsRejected() {
+        val plain = send("/api/files", signingToken = null, legacyHeader = token)
+        assertEquals("固定明文令牌已退役，不得再放行", 401, plain.code)
+        val query = send("/api/files?token=$token", signingToken = null)
+        assertEquals("查询参数明文令牌不得再放行", 401, query.code)
     }
 
     @Test
-    fun indexPage_passesTokenIntoFileLinks() {
-        val (code, body, _) = request("/?token=$token")
-        assertEquals(200, code)
-        assertTrue("文件链接必须带上令牌，否则点一下就 401：$body", body.contains("/file?path=") && body.contains("token=$token"))
+    fun replayOfSameNonceIsRejected() {
+        val nonce = TransferHmac.newNonce()
+        val first = send("/api/files", nonce = nonce)
+        assertEquals(200, first.code)
+        val second = send("/api/files", nonce = nonce)
+        assertEquals("同一 nonce 重放必须拒绝", 401, second.code)
     }
 
     @Test
-    fun indexPage_withoutToken_is401() {
-        val (code, _, _) = request("/")
-        assertEquals(401, code)
+    fun proofIsBoundToMethodAndPath() {
+        val ts = System.currentTimeMillis().toString()
+        val nonce = TransferHmac.newNonce()
+        val conn = URL("http://127.0.0.1:${server.port}/api/files").openConnection() as HttpURLConnection
+        conn.setRequestProperty(TransferHmac.HEADER_NONCE, nonce)
+        conn.setRequestProperty(TransferHmac.HEADER_TIMESTAMP, ts)
+        conn.setRequestProperty(TransferHmac.HEADER_AUTH, TransferHmac.clientProof(token, "GET", "/api/hello", ts, nonce))
+        assertEquals("用 /api/hello 的签名伪造 /api/files 必须拒绝", 401, conn.responseCode)
+        conn.disconnect()
     }
 
     @Test
-    fun noTokenProvider_keepsLegacyOpenBehaviour() {
-        // authTokenProvider 返回 null 表示不鉴权（单测/旧行为）
+    fun helloStaysOpenAndAdvertisesAuth() {
+        // /api/hello 必须保持开放：PC 端要在拿令牌前先探测版本与端口
+        val reply = send("/api/hello", signingToken = null)
+        assertEquals(200, reply.code)
+        assertTrue("hello 应声明需要鉴权：${reply.body}", reply.body.contains("\"auth\":1"))
+        assertFalse("开放接口不回证", reply.serverAuth != null)
+    }
+
+    @Test
+    fun signedIndexPageReturnsLinksWithoutLeakingToken() {
+        val reply = send("/")
+        assertEquals(200, reply.code)
+        assertTrue("索引页必须输出文件链接：${reply.body}", reply.body.contains("/file?path=images%2F20260101_0000.jpg"))
+        assertFalse("索引页不得再把明文令牌拼进链接或隐藏域", reply.body.contains(token))
+        assertFalse("索引页不得再把 token 查询参数带回链接", reply.body.contains("token="))
+    }
+
+    @Test
+    fun indexPageWithoutAuthIs401() {
+        assertEquals(401, send("/", signingToken = null).code)
+    }
+
+    @Test
+    fun noTokenProviderKeepsLegacyOpenBehaviour() {
         val open =
             CabinetTransferServer(
                 cabinetRoot = cabinetRoot,
