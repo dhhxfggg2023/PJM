@@ -33,7 +33,7 @@ object TakeoverStarter {
 
     /** JobScheduler 任务 id（固定值，只用于「有没有登记过」判断） */
     private const val JOB_ID = 4201
-    private const val JOB_INTERVAL_MS = 15L * 60 * 1000
+    internal const val JOB_INTERVAL_MS = 15L * 60 * 1000
     private const val JOB_FLEX_MS = 5L * 60 * 1000
 
     @EntryPoint

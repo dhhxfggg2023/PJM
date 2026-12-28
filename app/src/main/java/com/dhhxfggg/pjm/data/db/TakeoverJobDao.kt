@@ -145,6 +145,13 @@ interface TakeoverJobDao {
     @Query("DELETE FROM takeover_jobs WHERE status IN (:statuses)")
     suspend fun clearByStatus(statuses: List<String>)
 
+    /** 用户点击「立即重试」：仅把入库失败行复位为 PENDING，不触碰DELETE_FAILED。 */
+    @Query("UPDATE takeover_jobs SET status = :toStatus WHERE status = :fromStatus")
+    suspend fun resetImportFailuresToPending(
+        fromStatus: String,
+        toStatus: String,
+    )
+
     /**
      * 前台确认删除成功后，把对应账本行从 DELETE_FAILED 改回 IMPORTED。
      *

@@ -31,6 +31,7 @@ import com.composables.icons.lucide.*
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.domain.service.TakeoverBackgroundPermission
+import com.dhhxfggg.pjm.domain.service.TakeoverBackgroundVerdict
 import com.dhhxfggg.pjm.domain.service.TakeoverPrefs
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCheckbox
@@ -134,14 +135,46 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
         TakeoverPermissionSection(enabled = enabled)
 
         if (enabled && managedApps.isNotEmpty()) {
-            val lastScanAt = rememberTickLastScan(context)
-            val ageMin = if (lastScanAt > 0L) ((System.currentTimeMillis() - lastScanAt) / 60_000L).toInt() else -1
+            val status = rememberTakeoverBackgroundStatus(context)
+            val verdict = TakeoverBackgroundVerdict.evaluate(status.lastScanAt, status.gapCount)
             SettingsCategory(title = stringResource(R.string.takeover_background_title)) {
                 StatusLine(
-                    text = if (lastScanAt <= 0L) stringResource(R.string.takeover_status_no_scan) else stringResource(R.string.takeover_status_last_scan, SimpleDateFormat("HH:mm", androidx.compose.ui.platform.LocalLocale.current.platformLocale).format(Date(lastScanAt)), ageMin.coerceAtLeast(0)),
-                    ok = ageMin in 0..5,
+                    text =
+                        if (status.lastScanAt <= 0L) {
+                            stringResource(R.string.takeover_status_no_scan)
+                        } else {
+                            stringResource(
+                                R.string.takeover_status_last_scan,
+                                SimpleDateFormat("HH:mm", androidx.compose.ui.platform.LocalLocale.current.platformLocale).format(Date(status.lastScanAt)),
+                                verdict.ageMin,
+                            )
+                        },
+                    ok = verdict.kind == TakeoverBackgroundVerdict.Kind.OK,
                 )
-                Text(text = stringResource(R.string.takeover_status_verdict_bad, ageMin), style = MaterialTheme.typography.bodySmall, color = if (ageMin in 0..5) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight))
+                val gapText =
+                    if (status.gapCount <= 0) {
+                        stringResource(R.string.takeover_status_no_gap)
+                    } else {
+                        stringResource(
+                            R.string.takeover_status_gap,
+                            status.gapCount,
+                            SimpleDateFormat("HH:mm", androidx.compose.ui.platform.LocalLocale.current.platformLocale).format(Date(status.lastGapAt)),
+                            (status.lastGapMs / 60_000L).toInt(),
+                        )
+                    }
+                StatusLine(text = gapText, ok = status.gapCount == 0)
+                val verdictText =
+                    when (verdict.kind) {
+                        TakeoverBackgroundVerdict.Kind.NONE -> stringResource(R.string.takeover_status_verdict_none)
+                        TakeoverBackgroundVerdict.Kind.OK -> stringResource(R.string.takeover_status_verdict_ok)
+                        TakeoverBackgroundVerdict.Kind.BAD -> stringResource(R.string.takeover_status_verdict_bad, verdict.ageMin)
+                    }
+                Text(
+                    text = verdictText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (verdict.kind == TakeoverBackgroundVerdict.Kind.BAD) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
+                )
                 SettingsButton(icon = Lucide.Settings, title = stringResource(R.string.takeover_background_battery_page), description = stringResource(R.string.takeover_background_battery_page_desc), onClick = { TakeoverBackgroundPermission.openBatteryPage(context) })
             }
         }
@@ -160,6 +193,11 @@ internal fun AppsTakeoverSettings(takeoverViewModel: TakeoverViewModel) {
                         icon = Lucide.ShieldAlert,
                         text = stringResource(R.string.takeover_failure_import_count, importFailures),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SettingsButton(
+                        icon = Lucide.RefreshCw,
+                        title = stringResource(R.string.takeover_retry_failed_imports),
+                        onClick = { takeoverViewModel.retryFailedImports() },
                     )
                 }
                 SettingsButton(
@@ -423,14 +461,29 @@ private fun AppIcon(
     }
 }
 
+private fun readBackgroundStatus(context: android.content.Context): BackgroundStatus =
+    BackgroundStatus(
+        lastScanAt = TakeoverPrefs.lastScanAt(context),
+        gapCount = TakeoverPrefs.backgroundGapCount(context),
+        lastGapAt = TakeoverPrefs.lastBackgroundGapAt(context),
+        lastGapMs = TakeoverPrefs.lastBackgroundGapMs(context),
+    )
+
+internal data class BackgroundStatus(
+    val lastScanAt: Long,
+    val gapCount: Int,
+    val lastGapAt: Long,
+    val lastGapMs: Long,
+)
+
 @Composable
-private fun rememberTickLastScan(context: android.content.Context): Long {
-    var lastScanAt by remember { mutableStateOf(TakeoverPrefs.lastScanAt(context)) }
+private fun rememberTakeoverBackgroundStatus(context: android.content.Context): BackgroundStatus {
+    var status by remember { mutableStateOf(readBackgroundStatus(context)) }
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(5000)
-            lastScanAt = TakeoverPrefs.lastScanAt(context)
+            status = readBackgroundStatus(context)
         }
     }
-    return lastScanAt
+    return status
 }

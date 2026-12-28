@@ -87,7 +87,7 @@ class TakeoverJobService : JobService() {
                         // 每次唤醒至少留下一次「扫描过」的痕迹：
                         // 设置页靠它判断后台到底还在不在跑。
                         TakeoverPrefs.markScan(this@TakeoverJobService)
-                        TakeoverPrefs.markTick(this@TakeoverJobService)
+                        TakeoverPrefs.markTick(this@TakeoverJobService, expectedGapMs = TakeoverStarter.JOB_INTERVAL_MS)
                         if (!outcome.budgetExhausted) break
                         PjmLogger.i(TAG, "兜底任务第 " + rounds + " 轮用尽预算（已处理 " + outcome.handled + " 个），继续下一轮")
                     }

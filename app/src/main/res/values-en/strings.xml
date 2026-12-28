@@ -881,6 +881,7 @@
     <string name="takeover_failure_delete_count">%1$d file(s) are safely in the cabinet, but the originals could not be deleted (tap the failure notification to retry).</string>
     <string name="takeover_failure_import_count">%1$d import(s) failed: the originals are still in the gallery, nothing was lost.</string>
     <string name="takeover_clear_failures">Clear failure records</string>
+    <string name="takeover_retry_failed_imports">Retry failed imports now</string>
     <string name="takeover_picker_title">Choose apps to take over</string>
     <string name="takeover_picker_hint">Select apps, then confirm. Apps already taken over are not listed.</string>
     <string name="takeover_picker_loading">Loading installed apps…</string>

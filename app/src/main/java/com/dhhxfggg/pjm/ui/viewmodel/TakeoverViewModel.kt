@@ -224,4 +224,20 @@ class TakeoverViewModel
                 }
             }
         }
+
+        /** 用户点击「立即重试」：把 IMPORT_FAILED 行复位为 PENDING 并立刻触发一轮扫描。 */
+        fun retryFailedImports() {
+            viewModelScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        takeoverJobDao.resetImportFailuresToPending(TakeoverStatus.IMPORT_FAILED, TakeoverStatus.PENDING)
+                        TakeoverPrefs.markScan(app)
+                    }
+                    TakeoverStarter.start(app)
+                }.onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    PjmLogger.e("TakeoverViewModel", "重试入库失败记录时出错", e as? Exception)
+                }
+            }
+        }
     }
