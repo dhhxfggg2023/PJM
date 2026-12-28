@@ -1,15 +1,7 @@
 package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import androidx.core.content.edit
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * 解压密码记忆：用户成功解开一个加密压缩包后，把密码留下来，下次自动尝试。
@@ -30,10 +22,7 @@ object ArchivePasswordStore {
     private const val KEY_PAYLOADS = "payloads"
     private const val KEY_ENABLED = "enabled"
 
-    private const val KEYSTORE = "AndroidKeyStore"
     private const val KEY_ALIAS = "pjm_archive_password_key"
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val GCM_TAG_BITS = 128
 
     /** 最多记住多少个密码；超出按最久未使用淘汰 */
     internal const val MAX_ENTRIES = 12
@@ -51,15 +40,7 @@ object ArchivePasswordStore {
     private val lock = Any()
 
     /** 密钥库是否可用；不可用时整个功能停用（见类注释） */
-    private val keystoreAvailable: Boolean by lazy {
-        runCatching {
-            KeyStore.getInstance(KEYSTORE).apply { load(null) }
-            true
-        }.getOrElse {
-            PjmLogger.w(TAG, "密钥库不可用，解压密码记忆已停用（不会明文存储）", it)
-            false
-        }
-    }
+    private val keystoreAvailable: Boolean get() = KeystoreCipher.isAvailable()
 
     /**
      * 已保存密码是否可用。
@@ -188,44 +169,7 @@ object ArchivePasswordStore {
         prefs(context).edit { putString(KEY_PAYLOADS, encrypt(plain)) }
     }
 
-    private fun secretKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec
-                .Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                // 不要求用户认证：解压发生在后台服务里，强行要求锁屏密码会让导入直接失败
-                .setUserAuthenticationRequired(false)
-                .build(),
-        )
-        return generator.generateKey()
-    }
+    private fun encrypt(plain: String): String = KeystoreCipher.seal(KEY_ALIAS, plain).orEmpty()
 
-    private fun encrypt(plain: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-        val iv = cipher.iv
-        val body = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        // iv 长度随实现变化，把它拼在前面，解密时按前缀切开
-        return Base64.encodeToString(iv, Base64.NO_WRAP) + "." + Base64.encodeToString(body, Base64.NO_WRAP)
-    }
-
-    private fun decrypt(payload: String): String? =
-        runCatching {
-            val sep = payload.indexOf('.')
-            if (sep <= 0) return null
-            val iv = Base64.decode(payload.substring(0, sep), Base64.NO_WRAP)
-            val body = Base64.decode(payload.substring(sep + 1), Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            String(cipher.doFinal(body), Charsets.UTF_8)
-        }.getOrElse {
-            // 密钥被清除（用户清除应用数据、换机恢复备份）时解不开，按「没有保存过」处理，
-            // 而不要抛给调用方：密码记忆是增强项，坏了不能让导入失败。
-            PjmLogger.w(TAG, "解密已保存密码失败，按无记录处理", it)
-            null
-        }
+    private fun decrypt(payload: String): String? = KeystoreCipher.open(KEY_ALIAS, payload)
 }
