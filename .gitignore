@@ -83,7 +83,10 @@ personal/
 #   docs/    —— 设计文档、审查报告、开发日志
 # 它们留在本机：用户级 skill 在 ~/.agents/skills/pjm-project/。
 skills/
-.github/
+.github/*
+!.github/workflows/
+.github/workflows/*
+!.github/workflows/*.yml
 .dsh/
 .agents/
 
