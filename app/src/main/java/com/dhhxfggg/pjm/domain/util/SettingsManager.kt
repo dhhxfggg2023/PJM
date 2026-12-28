@@ -5,21 +5,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.*
 import com.dhhxfggg.pjm.data.model.Settings
+import com.dhhxfggg.pjm.domain.ai.AiCredentialStore
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginSecureStore
+import com.dhhxfggg.pjm.domain.sandbox.SandboxCredentialStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
-
-/** 凭据类 SharedPreferences：恢复出厂设置不能清，否则无法恢复 */
-private const val CREDENTIAL_PREFS = "ai_credential_store"
-private const val ARCHIVE_PASSWORD_PREFS = "archive_password_store"
-
-/** 通用插件宿主按主机保存的加密凭据（与 PjmPluginSecureStore.PREFS 同名） */
-internal const val PLUGIN_CREDENTIAL_PREFS = "pjm_plugin_secrets"
-
-/** QuickJS 沙箱插件按主机保存的加密凭据（与 SandboxCredentialStore.PREFS 同名） */
-internal const val SANDBOX_CREDENTIAL_PREFS = "sandbox_credentials"
 
 /**
  * 设置库。
@@ -293,11 +286,10 @@ class SettingsManager
             // 先读出，清空后再写回。
             val namingDone = isPjmNamingMigrationDone()
             val migrationDone = store.data.first()[KEY_MIGRATION_DONE] ?: false
-            // 第三个一次性迁移标志藏在 pjm_misc_prefs 里（文本分类迁移）。
+            // 第三个一次性迁移标志由 MigrationFlags 管理（文本分类迁移）。
             // 只保住 DataStore 的两个、却把这一个随 shared_prefs 一起清空，
             // 下次冷启动会重跑分类迁移，把用户手动调回「其他」的文件又挪进「文本」。
-            val miscPrefs = context.getSharedPreferences("pjm_misc_prefs", Context.MODE_PRIVATE)
-            val textsMigrated = miscPrefs.getBoolean("texts_category_migrated", false)
+            val textsMigrated = MigrationFlags.isTextsCategoryMigrated(context)
             store.edit { preferences ->
                 preferences.clear()
                 if (migrationDone) preferences[KEY_MIGRATION_DONE] = true
@@ -314,10 +306,10 @@ class SettingsManager
             // 同样不随个性化设置一起清。插件登录态文件 pjm_plugin_host 只存启停偏好，可以清。
             val preserved =
                 setOf(
-                    CREDENTIAL_PREFS,
-                    ARCHIVE_PASSWORD_PREFS,
-                    PLUGIN_CREDENTIAL_PREFS,
-                    SANDBOX_CREDENTIAL_PREFS,
+                    AiCredentialStore.PREFS_FILE_NAME,
+                    ArchivePasswordStore.PREFS_FILE_NAME,
+                    PjmPluginSecureStore.PREFS_FILE_NAME,
+                    SandboxCredentialStore.PREFS_FILE_NAME,
                 )
             runCatching {
                 val spDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
@@ -341,7 +333,7 @@ class SettingsManager
             // 历史迁移会在已被清空的库上重跑一次。
             // 重置是低频的破坏性操作，多等几毫秒换"确定生效"是对的。
             if (textsMigrated) {
-                miscPrefs.edit().putBoolean("texts_category_migrated", true).commit()
+                MigrationFlags.markTextsCategoryMigrated(context)
             }
         }
     }

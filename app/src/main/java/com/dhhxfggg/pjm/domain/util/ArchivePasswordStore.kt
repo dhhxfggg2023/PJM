@@ -18,7 +18,7 @@ import androidx.core.content.edit
  */
 object ArchivePasswordStore {
     private const val TAG = "ArchivePasswordStore"
-    private const val PREFS = "archive_password_store"
+    internal const val PREFS_FILE_NAME = "archive_password_store"
     private const val KEY_PAYLOADS = "payloads"
     private const val KEY_ENABLED = "enabled"
 
@@ -145,7 +145,7 @@ object ArchivePasswordStore {
         val usedAt: Long,
     )
 
-    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
     private fun load(context: Context): List<Entry> {
         val raw = prefs(context).getString(KEY_PAYLOADS, null) ?: return emptyList()

@@ -26,7 +26,9 @@ import com.dhhxfggg.pjm.domain.util.PjmLogger
  */
 object AiCredentialStore {
     private const val TAG = "AiCredentialStore"
-    private const val PREFS = "ai_credential_store"
+
+    /** 凭据 SharedPreferences 文件名：升级读取与恢复出厂保护集的唯一来源，字面值不可改 */
+    internal const val PREFS_FILE_NAME = "ai_credential_store"
 
     /**
      * 密钥库别名的前缀。
@@ -107,7 +109,7 @@ object AiCredentialStore {
     /** 档案 id → 密钥库别名 */
     internal fun aliasOf(profileId: String): String = "$KEY_ALIAS_PREFIX.$profileId"
 
-    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
     private fun encrypt(
         profileId: String,

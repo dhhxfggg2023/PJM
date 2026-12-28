@@ -40,6 +40,7 @@ import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.FingerprintBackfill
 import com.dhhxfggg.pjm.domain.util.FrameMonitor
 import com.dhhxfggg.pjm.domain.util.IntegritySweeper
+import com.dhhxfggg.pjm.domain.util.MigrationFlags
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.domain.util.ThumbnailSyncManager
@@ -62,10 +63,11 @@ class MainApplication :
     SingletonImageLoader.Factory {
     companion object {
         /**
+         * 全局后台任务作用域（委托给 [AppBackgroundScope.scope]）。
          *
-         * 未捕获的异常会沿作用域冒泡到线程的默认处理器，直接让整个应用崩溃。
-         * 后台补齐缩略图、命名迁移、后台删除等都在这个作用域里跑，
-         * 任何一处漏掉的异常都会变成用户看到的闪退。
+         * 底层是 SupervisorJob + Dispatchers.IO + CoroutineExceptionHandler：
+         * 子任务未捕获的异常会被统一拦截并记录日志（见 [PjmLogger]），不会冒泡导致整个应用崩溃。
+         * 后台补齐缩略图、命名迁移、后台删除等都在这个作用域里跑。
          */
         val applicationScope: CoroutineScope get() = AppBackgroundScope.scope
 
@@ -343,8 +345,7 @@ class MainApplication :
             if (isUnitTest) return@launch
             delay(3200)
             runCatching {
-                val prefs = getSharedPreferences("pjm_misc_prefs", MODE_PRIVATE)
-                if (prefs.getBoolean("texts_category_migrated", false)) return@launch
+                if (MigrationFlags.isTextsCategoryMigrated(this@MainApplication)) return@launch
                 val entry = EntryPointAccessors.fromApplication(this@MainApplication, MainAppEntryPoint::class.java)
                 val dao = entry.fileDao()
                 // 必须连磁盘一起搬：全量同步按目录重建索引、category 完全由所在目录决定。
@@ -359,7 +360,7 @@ class MainApplication :
                         shouldMove = { name -> FileUtils.isTextFile(name) },
                     )
                 // 只有真正搬完才置位标志：抛异常时走 onFailure，下次启动继续重试剩余文件
-                prefs.edit().putBoolean("texts_category_migrated", true).apply()
+                MigrationFlags.markTextsCategoryMigrated(this@MainApplication)
                 if (moved > 0) PjmLogger.i("MainApplication", "文本分类迁移完成: " + moved + " 个文件")
             }.onFailure { e -> PjmLogger.w("MainApplication", "文本分类迁移跳过: " + e.message) }
         }

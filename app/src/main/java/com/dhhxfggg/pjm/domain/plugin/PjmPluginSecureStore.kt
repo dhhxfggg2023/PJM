@@ -53,7 +53,7 @@ class PjmPluginSecureStore(
     private val backend: PluginSecretBackend = KeystoreSecretBackend,
 ) {
     private val prefs by lazy {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE)
     }
 
     /** 读一个值；不存在、密钥库不可用或解不开都返回 null（按「没有存过」处理）。 */
@@ -160,7 +160,7 @@ class PjmPluginSecureStore(
 
     companion object {
         private const val TAG = "PjmPluginSecureStore"
-        private const val PREFS = "pjm_plugin_secrets"
+        internal const val PREFS_FILE_NAME = "pjm_plugin_secrets"
         private const val ALIAS_PREFIX = "pjm_plugin_cred_"
         const val MAX_KEY_CHARS = 128
         private val PLUGIN_ID = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")

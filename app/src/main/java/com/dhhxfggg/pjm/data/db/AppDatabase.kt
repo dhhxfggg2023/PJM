@@ -23,8 +23,8 @@ import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
  * 3. 未注册迁移而版本不一致时 App 直接崩溃（fail-fast）：宁可启动即报错，也不静默删库重建，
  *    否则用户会以为文件全部丢失。
  *
- * 迁移表自 v9→v10 起建立：v8 及更早的数据库没有迁移路径，会按上面的规则崩溃。
- * 若确认仍有 v8 在网，补 MIGRATION_8_9 或提供升级引导。
+ * 迁移链支持从 v8 起逐级迁移到最新版本（[MIGRATION_8_9] 起已注册在 [MIGRATIONS]）。
+ * v7 及更早的数据库没有迁移路径，会按上面的规则 fail-fast（直接崩溃）。
  */
 @Database(
     entities = [
@@ -568,7 +568,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         val MIGRATIONS: Array<Migration> =
             arrayOf(
-                /** 显式迁移注册表：从 v9→v10 起，每升一版追加一条；禁止 destructive fallback。 */
+                /** 显式迁移注册表：从 v8→v9 起，每升一版追加一条；禁止 destructive fallback。 */
                 MIGRATION_8_9,
                 MIGRATION_9_10,
                 MIGRATION_10_11,

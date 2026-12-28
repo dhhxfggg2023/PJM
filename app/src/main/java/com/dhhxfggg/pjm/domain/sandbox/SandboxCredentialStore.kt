@@ -36,7 +36,7 @@ internal class SandboxCredentialStore(
     private val context: Context,
 ) : CredentialSource {
     private val prefs by lazy {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE)
     }
 
     /** 某个主机是否已有凭据（给 UI 与模型看的只有这个布尔值） */
@@ -120,7 +120,7 @@ internal class SandboxCredentialStore(
             return withoutPort.removeSuffix(".").takeIf { it.isNotEmpty() }
         }
 
-        private const val PREFS = "sandbox_credentials"
+        internal const val PREFS_FILE_NAME = "sandbox_credentials"
         private const val PREFIX = "cred."
         private const val ALIAS_PREFIX = "pjm_sandbox_cred_"
     }
