@@ -61,7 +61,10 @@ interface TakeoverJobDao {
      * 只在登记时用（[register]）；之后的状态流转用 [updateStatus] 即可。
      */
     @Query(
-        "UPDATE takeover_jobs SET status = :status, size = :size, lastModified = :lastModified WHERE uri = :uri",
+        "UPDATE takeover_jobs SET status = :status, " +
+            "size = CASE WHEN :size > 0 THEN :size ELSE size END, " +
+            "lastModified = CASE WHEN :lastModified > 0 THEN :lastModified ELSE lastModified END " +
+            "WHERE uri = :uri",
     )
     suspend fun updateStatusWithIdentity(
         uri: String,
@@ -107,6 +110,21 @@ interface TakeoverJobDao {
     /** 删除单条记录：清掉进程被杀后残留的 PENDING 行，使其重新走完整入库流程 */
     @Query("DELETE FROM takeover_jobs WHERE uri = :uri")
     suspend fun deleteByUri(uri: String)
+
+    /** CAS 删除：仅当当前状态仍等于期望状态时删除，避免抹掉别的通道刚写入的活跃 PENDING/DELETE_FAILED。 */
+    @Query("DELETE FROM takeover_jobs WHERE uri = :uri AND status = :expectedStatus")
+    suspend fun deleteByUriAndStatus(
+        uri: String,
+        expectedStatus: String,
+    ): Int
+
+    /** CAS 状态更新：仅当当前状态仍等于 fromStatus 时推进，返回受影响行数。 */
+    @Query("UPDATE takeover_jobs SET status = :status WHERE uri = :uri AND status = :fromStatus")
+    suspend fun updateStatusIfFrom(
+        uri: String,
+        fromStatus: String,
+        status: String,
+    ): Int
 
     /** 按状态统计的行数流（设置页的失败提示行） */
     @Query("SELECT COUNT(*) FROM takeover_jobs WHERE status = :status")

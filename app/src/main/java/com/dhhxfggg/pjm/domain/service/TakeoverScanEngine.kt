@@ -17,6 +17,7 @@ import com.dhhxfggg.pjm.data.model.TakeoverStatus
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
+import com.dhhxfggg.pjm.domain.util.IngestionSkipPolicy
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.TakeoverIdentity
 import com.dhhxfggg.pjm.domain.util.TakeoverImportTaskId
@@ -76,9 +77,6 @@ object TakeoverScanEngine {
 
     /** 幂等键前缀：`file://` + 绝对路径，与历史目录深扫写入的 `Uri.fromFile(file).toString()` 完全一致 */
     private const val FILE_KEY_PREFIX = "file://"
-
-    /** PENDING 超过这个时长视为进程被杀的残留，允许重新入库 */
-    private const val STALE_PENDING_MS = 10L * 60 * 1000
 
     /**
      * 可以被 7 天清理的收尾状态。
@@ -267,11 +265,13 @@ object TakeoverScanEngine {
                         // 超过门限视为崩溃残留，删掉记录让它重走入库：
                         // 原文件既不再入库也不会被删，且这是一条误报的失败。
                         // 超过阈值视为崩溃残留：删掉记录，让它重新走完整入库流程。
-                        if (System.currentTimeMillis() - existing.createdAt > STALE_PENDING_MS) {
-                            takeoverJobDao.deleteByUri(existing.uri)
+                        if (IngestionSkipPolicy.shouldSkip(TakeoverStatus.PENDING, existing.createdAt)) {
+                            takeoverJobDao.deleteByUriAndStatus(existing.uri, TakeoverStatus.PENDING)
                             PjmLogger.i(TAG, "清理崩溃残留的 PENDING 记录，重新入库: " + existing.uri)
                         } else {
                             // 另一条通道/上一轮刚标了 PENDING、还在处理中：水位不动，等它出结果
+                            budgetExhausted = true
+                            break
                             continue
                         }
                     }
@@ -301,7 +301,7 @@ object TakeoverScanEngine {
                                 lastModifiedSec = candidateMtimeSec(item),
                             )
                         if (!TakeoverIdentity.sameFile(recorded, actual)) {
-                            takeoverJobDao.deleteByUri(existing.uri)
+                            takeoverJobDao.deleteByUriAndStatus(existing.uri, TakeoverStatus.PENDING)
                             PjmLogger.i(TAG, "接管账本命中同名但不同的文件，作废旧行重新接管: " + item.uri)
                             // 不推进水位：当前文件要重新走一遍接管流程。
                             continue
@@ -333,7 +333,7 @@ object TakeoverScanEngine {
                     delete = { deleteOrTrash(context, item.uri, item.dataPath) },
                 )
             if (outcome == ImportDeleteOutcome.IMPORT_FAILED) {
-                takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORT_FAILED)
+                takeoverJobDao.updateStatusIfFrom(key, TakeoverStatus.PENDING, TakeoverStatus.IMPORT_FAILED)
                 PjmLogger.w(TAG, "入库失败，保留原文件: " + item.uri)
                 // 第一轮就因权限失败时不能静默：受限场景下每条候选都会走到这里，
                 // 由提示侧限流（6 小时一条），用户回到应用时能看到「接管受限」提示条。
@@ -354,9 +354,9 @@ object TakeoverScanEngine {
             }
             importAttempts.remove(key)
             if (outcome == ImportDeleteOutcome.DELETED) {
-                takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
+                takeoverJobDao.updateStatusIfFrom(key, TakeoverStatus.PENDING, TakeoverStatus.IMPORTED)
             } else {
-                takeoverJobDao.updateStatus(key, TakeoverStatus.DELETE_FAILED)
+                takeoverJobDao.updateStatusIfFrom(key, TakeoverStatus.PENDING, TakeoverStatus.DELETE_FAILED)
                 failedDeletes.add(item.uri)
             }
             // 只有这两种收尾状态才算"真的走完了"，可以推进水位越过这一行
@@ -605,7 +605,7 @@ object TakeoverScanEngine {
                     if (!TakeoverIdentity.sameFile(recorded, actual)) {
                         // 不是同一个文件：旧账本行描述的是另一个（已经不存在的）文件。
                         // 删掉旧行，让当前这个文件按新文件重新走一遍接管流程。
-                        takeoverJobDao.deleteByUri(key)
+                        takeoverJobDao.deleteByUriAndStatus(key, TakeoverStatus.DELETE_FAILED)
                         PjmLogger.i(TAG, "接管账本命中同名但不同的文件，作废旧行重新接管: " + file.absolutePath)
                         continue
                     }
@@ -614,7 +614,7 @@ object TakeoverScanEngine {
                     // 无法区分。删除是不可逆操作，宁可让原件留在相册里让用户自己处理，
                     // 也不能赌一把同名文件是不是当初那个 —— 赌错就是销毁用户的新数据。
                     if (!TakeoverIdentity.isKnown(existing.size, existing.lastModified)) {
-                        takeoverJobDao.deleteByUri(key)
+                        takeoverJobDao.deleteByUriAndStatus(key, TakeoverStatus.DELETE_FAILED)
                         PjmLogger.w(
                             TAG,
                             "接管账本缺少文件身份，无法确认同名文件是否同一个，放弃自动补删（原件保留）: " +
@@ -623,7 +623,7 @@ object TakeoverScanEngine {
                         continue
                     }
                     if (file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath)) {
-                        takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
+                        takeoverJobDao.updateStatusIfFrom(key, TakeoverStatus.DELETE_FAILED, TakeoverStatus.IMPORTED)
                         PjmLogger.i(TAG, "补删历史失败原件成功: " + file.absolutePath)
                     }
                     continue
@@ -651,7 +651,7 @@ object TakeoverScanEngine {
                     delete = { file.delete() || deleteViaPrivilegedChannel(context, file.absolutePath) },
                 )
             if (outcome == ImportDeleteOutcome.IMPORT_FAILED) {
-                takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORT_FAILED)
+                takeoverJobDao.updateStatusIfFrom(key, TakeoverStatus.PENDING, TakeoverStatus.IMPORT_FAILED)
                 // 只有真正失败这一次才递增；与媒体通道同一计数，一轮不再双加。
                 giveUpImport(key)
                 PjmLogger.w(TAG, "目录接管入库失败，保留原文件: " + file.absolutePath)
@@ -670,10 +670,10 @@ object TakeoverScanEngine {
             }
             importAttempts.remove(key)
             if (outcome == ImportDeleteOutcome.DELETED) {
-                takeoverJobDao.updateStatus(key, TakeoverStatus.IMPORTED)
+                takeoverJobDao.updateStatusIfFrom(key, TakeoverStatus.PENDING, TakeoverStatus.IMPORTED)
                 handled++
             } else {
-                takeoverJobDao.updateStatus(key, TakeoverStatus.DELETE_FAILED)
+                takeoverJobDao.updateStatusIfFrom(key, TakeoverStatus.PENDING, TakeoverStatus.DELETE_FAILED)
                 failedDeletes.add(uri)
                 handled++
             }

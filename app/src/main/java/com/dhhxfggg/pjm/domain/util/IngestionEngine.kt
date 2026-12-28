@@ -186,7 +186,7 @@ object IngestionEngine {
                                     // 崩溃残留的 PENDING：原文件既没进库也没被删，用户重新分享它时
                                     // 必须删掉旧行、按新文件重新走完整入库流程，否则这次导入永远进不去。
                                     if (existing?.status == TakeoverStatus.PENDING) {
-                                        dao.deleteByUri(existing.uri)
+                                        dao.deleteByUriAndStatus(existing.uri, TakeoverStatus.PENDING)
                                     }
                                     // 占位：接管服务见到 PENDING 会跳过，避免重复处理。
                                     // 登记时一并记下文件身份（大小 + 修改时间）：
@@ -259,19 +259,19 @@ object IngestionEngine {
                                             IngestionArchiveHelper.Outcome.Continue -> Unit
                                             is IngestionArchiveHelper.Outcome.NeedPassword -> {
                                                 passwordRequiredCount.incrementAndGet()
-                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                if (dao != null && jobKey != null) dao.deleteByUriAndStatus(jobKey, TakeoverStatus.PENDING)
                                                 CabinetManager.notifyResult(OperationResult.PasswordRequired(name, listOf(uri), archiveOutcome.isWrongPassword))
                                                 publisher.unitFinished()
                                                 return@withPermit
                                             }
                                             IngestionArchiveHelper.Outcome.Failed -> {
                                                 failedCount.incrementAndGet()
-                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                if (dao != null && jobKey != null) dao.deleteByUriAndStatus(jobKey, TakeoverStatus.PENDING)
                                                 publisher.unitFinished()
                                                 return@withPermit
                                             }
                                             IngestionArchiveHelper.Outcome.EmptyArchive -> {
-                                                if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                                if (dao != null && jobKey != null) dao.deleteByUriAndStatus(jobKey, TakeoverStatus.PENDING)
                                                 publisher.unitFinished()
                                                 return@withPermit
                                             }
@@ -293,7 +293,7 @@ object IngestionEngine {
                                         } else {
                                             // 写库失败：这一路的副本回滚，账本占位撤销，计一次失败
                                             shredEntities(context, uriEntities)
-                                            if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                            if (dao != null && jobKey != null) dao.deleteByUriAndStatus(jobKey, TakeoverStatus.PENDING)
                                             failedCount.incrementAndGet()
                                         }
                                         // 部分条目失败：这一批整体入库了，但有条目没能进来，
@@ -304,19 +304,19 @@ object IngestionEngine {
                                         // 条目级失败且这一路一个都没解出来（例如压缩包解压失败）：
                                         // 计一次失败，撤销账本占位，不把损坏的源 URI 列入可删除原件。
                                         if (uriFailedCount.get() > 0 && dao != null && jobKey != null) {
-                                            dao.deleteByUri(jobKey)
+                                            dao.deleteByUriAndStatus(jobKey, TakeoverStatus.PENDING)
                                         }
                                         // 一个条目都没产出：这个 URI 整体算 1 次失败，
                                         // 不再叠加条目级计数（否则同一个 URI 被数成两次）
                                         failedCount.incrementAndGet()
                                         // 未产出实体：撤销账本占位，使接管服务仍有机会处理该文件
-                                        if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                        if (dao != null && jobKey != null) dao.deleteByUriAndStatus(jobKey, TakeoverStatus.PENDING)
                                         PjmLogger.w(TAG, "未产出任何实体，源 URI 不列入可删除: $name")
                                     }
                                     publisher.unitSettled()
                                 } catch (e: Exception) {
                                     shredEntities(context, uriEntities)
-                                    if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
+                                    if (dao != null && jobKey != null) dao.deleteByUriAndStatus(jobKey, TakeoverStatus.PENDING)
                                     publisher.unitSettled()
                                     if (e is CancellationException) throw e
                                     PjmLogger.e(TAG, "Processing fail: $name", e)
@@ -373,7 +373,7 @@ object IngestionEngine {
         // 否则会重新出现「库中有行、账本仍是占位」的状态
         withContext(NonCancellable) {
             keys.forEach { key ->
-                runCatching { dao.updateStatus(key, TakeoverStatus.IMPORTED) }
+                runCatching { dao.updateStatusIfFrom(key, TakeoverStatus.PENDING, TakeoverStatus.IMPORTED) }
                     .onFailure { PjmLogger.w(TAG, "账本标记 IMPORTED 失败（不影响已入库结果）: $key", it) }
             }
         }
