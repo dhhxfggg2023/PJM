@@ -49,9 +49,10 @@ fun PagerArrowButton(
         onClick = onClick,
         enabled = enabled,
         modifier =
-            modifier
+            Modifier
                 .heightIn(min = PagerArrowMinTouchSize)
                 .widthIn(min = PagerArrowMinTouchSize)
+                .then(modifier)
                 .semantics { this.contentDescription = label },
     ) {
         Text(

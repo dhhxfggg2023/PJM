@@ -2,6 +2,9 @@ package com.dhhxfggg.pjm
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -13,6 +16,7 @@ import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.ui.component.PagerArrowButton
 import com.dhhxfggg.pjm.ui.theme.PJMTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +41,16 @@ class PagerArrowButtonA11yTest {
         }
         composeRule.onNodeWithContentDescription(str(R.string.pager_arrow_previous)).assertExists()
         composeRule.onNodeWithContentDescription(str(R.string.pager_arrow_next)).assertExists()
+        composeRule
+            .onNodeWithContentDescription(str(R.string.pager_arrow_previous))
+            .fetchSemanticsNode()
+            .config
+            .let { cfg -> assertFalse("上一项按钮合并语义里不应残留 ‹ 字符 Text 属性", cfg.contains(SemanticsProperties.Text)) }
+        composeRule
+            .onNodeWithContentDescription(str(R.string.pager_arrow_next))
+            .fetchSemanticsNode()
+            .config
+            .let { cfg -> assertFalse("下一项按钮合并语义里不应残留 › 字符 Text 属性", cfg.contains(SemanticsProperties.Text)) }
     }
 
     @Test
@@ -44,7 +58,7 @@ class PagerArrowButtonA11yTest {
         var clicks = 0
         composeRule.setContent {
             PJMTheme(settings = Settings.AppSettings()) {
-                PagerArrowButton(forward = true, enabled = true, onClick = { clicks++ })
+                PagerArrowButton(forward = true, enabled = true, onClick = { clicks++ }, modifier = Modifier.size(16.dp))
             }
         }
         composeRule
