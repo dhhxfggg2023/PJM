@@ -33,14 +33,17 @@ fun isCoveredBySafTreeIds(
     absolutePath: String,
     treeDocumentIds: List<String>,
 ): Boolean {
-    val normalized = absolutePath.replace("\\", "/").trimEnd('/')
-    val storageRoots = listOf("/storage/emulated/0", "/sdcard")
+    // /sdcard 与 /storage/emulated/0 是同一存储的两种写法，子树授权也必须对两者都成立
+    val normalized =
+        absolutePath
+            .replace("\\", "/")
+            .trimEnd('/')
+            .replaceFirst("/sdcard/", "/storage/emulated/0/")
+            .replace("/sdcard", "/storage/emulated/0")
     return treeDocumentIds.any { docId ->
         if (!docId.startsWith("primary:")) return@any false
         val rel = docId.removePrefix("primary:").trimStart('/').trimEnd('/')
         val target = if (rel.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/" + rel
-        normalized == target ||
-            normalized.startsWith(target + "/") ||
-            storageRoots.any { root -> rel.isEmpty() && normalized.startsWith(root + "/") }
+        normalized == target || normalized.startsWith(target + "/")
     }
 }
