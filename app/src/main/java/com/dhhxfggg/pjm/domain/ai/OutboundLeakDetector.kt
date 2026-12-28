@@ -162,16 +162,45 @@ internal object OutboundLeakDetector {
     }
 
     private fun base64DecodedTexts(outbound: String): List<String> {
-        val out = ArrayList<String>()
-        Regex("[A-Za-z0-9+/_-]{32,}={0,2}").findAll(outbound).forEach { match ->
-            val token = match.value
-            runCatching {
-                val flags = if (token.contains('-') || token.contains('_')) Base64.URL_SAFE or Base64.NO_WRAP else Base64.DEFAULT or Base64.NO_WRAP
-                val bytes = Base64.decode(token, flags)
-                val decoded = String(bytes, Charsets.UTF_8)
-                if (decoded.isNotBlank()) out.add(decoded)
+        val decoded = LinkedHashSet<String>()
+        // 三类变体都要扫：
+        //  - 原文（普通 Base64）；
+        //  - URL 解码后（query/JSON 里 %2B %2F %3D 参数被百分号编码，直接扫原文匹配不到完整 token）；
+        //  - 去分隔符后（MIME 76 列折行、每几十字插空格/换行/标点，会把一条 Base64 拆成多段，
+        //    逐段解码后各自不足 24 个归一字符，长文本窗口匹配就漏过）。
+        val urlDecoded = percentDecoded(outbound)
+        val compact = stripBase64Separators(urlDecoded)
+        val compactRaw = stripBase64Separators(outbound)
+        for (candidate in listOf(outbound, urlDecoded, compactRaw, compact)) {
+            // 16 字符阈值覆盖「受保护短行（12..23 字符）」的 Base64 形态（约 16..32 字符）。
+            Regex("[A-Za-z0-9+/_-]{16,}={0,2}").findAll(candidate).forEach { match ->
+                val token = match.value
+                runCatching {
+                    val flags = if (token.contains('-') || token.contains('_')) Base64.URL_SAFE or Base64.NO_WRAP else Base64.DEFAULT or Base64.NO_WRAP
+                    val bytes = Base64.decode(token, flags)
+                    val text = String(bytes, Charsets.UTF_8)
+                    if (text.isNotBlank()) decoded.add(text)
+                }
             }
         }
-        return out
+        return decoded.toList()
     }
+
+    /** 百分号解码（最多两轮，与 [normalize] 的容错口径一致）；不把 Base64 的 '+' 当作空格。 */
+    private fun percentDecoded(text: String): String {
+        if (text.indexOf('%') < 0) return text
+        var current = text
+        repeat(2) {
+            current = runCatching { URLDecoder.decode(current.replace("+", "%2B"), Charsets.UTF_8.name()) }.getOrDefault(current)
+        }
+        return current
+    }
+
+    /** 去掉 Base64 字母表之外的字符（空白、换行、标点、零宽字符等），让被折行的 token 重新连起来。 */
+    private fun stripBase64Separators(text: String): String =
+        buildString(text.length) {
+            for (c in text) {
+                if (c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '+' || c == '/' || c == '-' || c == '_' || c == '=') append(c)
+            }
+        }
 }
