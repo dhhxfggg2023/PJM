@@ -49,8 +49,55 @@ class ChatImageStore
             }.onFailure { PjmLogger.w(TAG, "保存聊天附图失败", it) }
                 .getOrNull()
 
+        /** 把文件名解析成 chat_images 根目录下的直接子文件；含路径分隔符、..、绝对路径或指向目录外的符号链接一律返回 null */
+        private fun resolve(name: String): File? {
+            if (name.isEmpty() || name == "." || name == ".." || name.indexOf('\u0000') >= 0) return null
+            if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) return null
+            val dir = runCatching { root.canonicalFile }.getOrNull() ?: return null
+            val candidate = runCatching { File(dir, name).canonicalFile }.getOrNull() ?: return null
+            if (candidate.parentFile != dir) return null
+            return candidate
+        }
+
+        /** 最近读过的附图字节的有界 LRU 缓存；删除/清空时必须同步失效，避免把已删的图又画出来 */
+        private val cacheLock = Any()
+
+        private val cache = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
+
+        private var cacheBytes = 0L
+
+        private fun cacheGet(name: String): ByteArray? = synchronized(cacheLock) { cache[name] }
+
+        private fun cachePut(
+            name: String,
+            bytes: ByteArray,
+        ) {
+            if (bytes.size > MAX_CACHE_BYTES) return
+            synchronized(cacheLock) {
+                cache.remove(name)?.let { cacheBytes -= it.size }
+                cache[name] = bytes
+                cacheBytes += bytes.size
+                val iterator = cache.entries.iterator()
+                while (cache.size > MAX_CACHE_ENTRIES || cacheBytes > MAX_CACHE_BYTES) {
+                    if (!iterator.hasNext()) break
+                    val eldest = iterator.next()
+                    cacheBytes -= eldest.value.size
+                    iterator.remove()
+                }
+            }
+        }
+
+        private fun cacheRemove(name: String) {
+            synchronized(cacheLock) { cache.remove(name)?.let { cacheBytes -= it.size } }
+        }
+
         /** 读回一张图；文件不在或超过上限时返回 null（被清理过、换了设备、或不是合法的聊天附图） */
-        fun load(name: String): ByteArray? = runCatching { File(root, name).takeIf { it.isFile }?.readBytesCapped() }.getOrNull()
+        fun load(name: String): ByteArray? {
+            cacheGet(name)?.let { return it }
+            val bytes = runCatching { resolve(name)?.takeIf { it.isFile }?.readBytesCapped() }.getOrNull() ?: return null
+            cachePut(name, bytes)
+            return bytes
+        }
 
         /**
          * 这张图的磁盘文件；不在时返回 null。
@@ -59,15 +106,20 @@ class ChatImageStore
          * `chat_messages.imagePath` 上，字节在本目录里，而新附件在
          * `chat_attachments/`。查看器要能同时找到两边，所以需要这个访问口。
          */
-        fun file(name: String): File? = runCatching { File(root, name).takeIf { it.isFile } }.getOrNull()
+        fun file(name: String): File? = runCatching { resolve(name)?.takeIf { it.isFile } }.getOrNull()
 
         /** 删除一张图；文件不在也算成功 */
         fun delete(name: String) {
-            runCatching { File(root, name).delete() }
+            cacheRemove(name)
+            runCatching { resolve(name)?.delete() }
         }
 
         /** 清空全部附图（一键清除聊天记录时用） */
         fun clearAll() {
+            synchronized(cacheLock) {
+                cache.clear()
+                cacheBytes = 0L
+            }
             runCatching { root.deleteRecursively() }
         }
 
@@ -79,5 +131,11 @@ class ChatImageStore
 
             /** 统一扩展名：字节在写盘前已被重新编码成 JPEG */
             private const val SUFFIX = ".jpg"
+
+            /** 附图内存缓存的总字节上限（有界 LRU，超出淘汰最久未用的） */
+            private const val MAX_CACHE_BYTES = 8L * 1024 * 1024
+
+            /** 附图内存缓存的条数上限 */
+            private const val MAX_CACHE_ENTRIES = 24
         }
     }
