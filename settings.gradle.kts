@@ -20,6 +20,10 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "PJM"
+// 源码守卫任务（checkArchitecture/checkClassSizes/checkUnifiedComponents/checkSourceEncoding/checkDesignTokens）
+// 的实现与接线集中在 included build build-logic/；任务路径仍在 :app 下不变。
+includeBuild("build-logic")
+
 include(":app")
 // Baseline Profile 生成器 + Macrobenchmark（O10）。
 //
