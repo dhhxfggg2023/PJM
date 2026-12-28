@@ -37,8 +37,7 @@ object IngestionEngine {
     /** 入库任务进度 id */
     private const val TASK_STORE = "store"
 
-    // 每个递归条目都会新建一个 BufferedInputStream，这里用 64KB 而非 1MB：
-    // mark 只需容纳 2KB 探测头，1MB/条目在大包（几十上百条目）下会造成大量大对象分配与 GC。
+    // 每条目新建 BufferedInputStream，64KB 兼顾 2KB 探测头与多条目分配开销。
     private const val IO_BUFFER_SIZE = 64 * 1024
 
     /**
@@ -61,6 +60,8 @@ object IngestionEngine {
         onUnsupported: (Uri, String) -> Unit = { _, _ -> },
         /** 分享入库时传入，与接管服务共用去重账本；接管路径已自行登记，此处不传 */
         takeoverJobDao: TakeoverJobDao? = null,
+        /** 进度与取消标志的任务 id（接管传 [TakeoverImportTaskId.ID] 隔离） */
+        taskId: String = CabinetTasks.TASK_STORE,
     ): IngestionSummary =
         withContext(CabinetManager.PjmDispatchers.IO) {
             val totalBytes = uris.sumOf { FileUtils.getFileSize(context, it) }.coerceAtLeast(1L)
@@ -75,7 +76,6 @@ object IngestionEngine {
             val splitUnits = if (isAutoExtractEnabled) IngestionArchiveHelper.planSplitUnits(context, uris) else emptyMap()
 
             // 同一条入库链路的分色进度条：读取/物化/合并分卷 → 解压/解密/写入 → 写库提交 → 刷新收尾。
-            // 只有真正计入的工作单元才推进阶段；重复 URI、分卷非首卷在去重时已提前退出，不计入。
             val totalUnits =
                 uris
                     .distinct()
@@ -86,7 +86,7 @@ object IngestionEngine {
             val progress = IngestionProgress(totalBytes, totalUnits)
             // 顶部横幅进度（独立任务 id，可与其他任务并行）
             val storingLabel = context.getString(R.string.status_storing)
-            val publisher = IngestionProgressPublisher(progress, storingLabel, onStatus, onProgress, TASK_STORE)
+            val publisher = IngestionProgressPublisher(progress, storingLabel, onStatus, onProgress, taskId)
             publisher.start()
 
             fun reportStatus(message: String) = publisher.status(message)
@@ -100,8 +100,6 @@ object IngestionEngine {
             // 真正写入数据库的条数（与用户选中的文件数可能不同：跳过/失败的不计入）
             val importedCount = AtomicInteger(0)
             // 因「已由接管服务处理过」而跳过的条数。必须如实上报：
-            // 把 skipped 固定成 0，界面会显示「成功 0 · 跳过 0」，
-            // 用户看到的是一次既没成功也没跳过的静默失败。
             val skippedCount = AtomicInteger(0)
             val passwordRequiredCount = AtomicInteger(0)
             var cancelled = false
@@ -116,7 +114,7 @@ object IngestionEngine {
                     uris.forEach { uri ->
                         launch {
                             jobSemaphore.withPermit {
-                                if (CabinetManager.isTaskCancelled(TASK_STORE)) {
+                                if (CabinetManager.isTaskCancelled(taskId)) {
                                     throw CancellationException("入库已取消")
                                 }
                                 if (!processedUris.add(uri)) {
@@ -150,7 +148,7 @@ object IngestionEngine {
                                     publisher.unitProcessed()
                                     failedCount.addAndGet(result.failed)
                                     if (result.entities.isNotEmpty()) {
-                                        if (commitEntities(context, fileDao, result.entities)) {
+                                        if (commitEntities(context, fileDao, result.entities, taskId)) {
                                             importedCount.addAndGet(result.entities.size)
                                             deletableOriginals.addAll(result.deletableUris)
                                         } else {
@@ -286,11 +284,11 @@ object IngestionEngine {
                                         // 以前整批攒到末尾才 upsertAll，导入期间库是空的、判断「索引与磁盘
                                         // 不一致」的提示还会跳出来；全部成功才落库也意味着中途失败一个，
                                         // 其余已经解好的文件跟着白导。
-                                        if (commitEntities(context, fileDao, uriEntities)) {
+                                        if (commitEntities(context, fileDao, uriEntities, taskId)) {
                                             importedCount.addAndGet(uriEntities.size)
                                             if (!isPjm) deletableOriginals.add(uri)
                                             if (dao != null && jobKey != null) {
-                                                markJobKeysImported(takeoverJobDao, listOf(jobKey))
+                                                markJobKeysImported(takeoverJobDao, listOf(jobKey), taskId)
                                             }
                                         } else {
                                             // 写库失败：这一路的副本回滚，账本占位撤销，计一次失败
@@ -350,7 +348,7 @@ object IngestionEngine {
                     publisher.finalizing(0f)
                     CabinetManager.triggerRefresh()
                     publisher.finalizing(1f)
-                    IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress, passwordRequiredCount.get(), progress)
+                    IngestionStatus.reportFinal(context, importedCount.get(), failedCount.get(), onStatus, onProgress, passwordRequiredCount.get(), progress, taskId)
                 } else {
                     CabinetManager.triggerRefresh()
                 }
@@ -368,6 +366,7 @@ object IngestionEngine {
     private suspend fun markJobKeysImported(
         dao: TakeoverJobDao?,
         keys: Collection<String>,
+        taskId: String = CabinetTasks.TASK_STORE,
     ) {
         if (dao == null || keys.isEmpty()) return
         // 必须用 NonCancellable：这是在为已入库结果补记账，调用方此刻取消协程不能中断它，
@@ -398,9 +397,10 @@ object IngestionEngine {
         context: Context,
         fileDao: FileDao,
         entities: List<FileEntity>,
+        taskId: String = CabinetTasks.TASK_STORE,
     ): Boolean {
         // 提交前先检查取消：一旦进入提交段，就不能再用回滚副本处理取消。
-        if (!currentCoroutineContext().isActive || CabinetManager.isTaskCancelled(TASK_STORE)) return false
+        if (!currentCoroutineContext().isActive || CabinetManager.isTaskCancelled(taskId)) return false
         return try {
             // 提交阶段不可取消：Room 的挂起写可能在事务已经提交之后才抛 CancellationException，
             // 调用方无法区分「没写进去」和「已经提交」，会把已提交的副本 shred 成幽灵条目。

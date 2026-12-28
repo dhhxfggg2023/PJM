@@ -15,9 +15,11 @@ import com.dhhxfggg.pjm.data.model.ManagedAppEntity
 import com.dhhxfggg.pjm.data.model.TakeoverJobEntity
 import com.dhhxfggg.pjm.data.model.TakeoverStatus
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
+import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import com.dhhxfggg.pjm.domain.util.TakeoverIdentity
+import com.dhhxfggg.pjm.domain.util.TakeoverImportTaskId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -859,22 +861,20 @@ object TakeoverScanEngine {
                     context = context,
                     uris = listOf(uri),
                     fileDao = fileDao,
+                    taskId = TakeoverImportTaskId.ID,
                 )
-            // 成功判据必须是「入库了 **或** 明确跳过了」。
-            // 只看 imported > 0 时，重复 URI 被判定为跳过（imported=0, skipped>0）
-            // 会被记成入库失败 → 重试 3 轮后 giveUpImport 放弃并推进水位 ——
-            // 文件既没进库也不再被接管（#88）。
+            // 跳过也算成功：否则重复 URI 会被重试耗尽后推进水位（#88）
             val ok = summary.imported > 0 || summary.skipped > 0
-            // 入库成功说明当前通道可用；把受限缓存写回 false，设置页状态才能恢复。
             if (summary.imported > 0) TakeoverPrefs.setRestricted(context, false)
             ok
         } catch (e: kotlinx.coroutines.CancellationException) {
-            // 取消不是「入库失败」：IngestionEngine 会回滚已写的副本，
-            // 这里若吞掉取消并返回 false，调用方会继续走失败分支甚至删除原件。
+            // 取消不是入库失败：吞掉会让调用方继续走失败分支甚至删原件
             throw e
         } catch (e: Throwable) {
             PjmLogger.e(TAG, "接管入库异常: " + uri, e)
             false
+        } finally {
+            kotlinx.coroutines.withContext<Unit>(kotlinx.coroutines.NonCancellable) { CabinetManager.clearProgress(TakeoverImportTaskId.ID) }
         }
 
     /** 入库完成之后、删除原件之前的唯一收尾顺序。 */
