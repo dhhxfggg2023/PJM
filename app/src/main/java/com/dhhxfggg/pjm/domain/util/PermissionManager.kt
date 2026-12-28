@@ -101,6 +101,18 @@ object PermissionManager {
     fun canReadTakeoverMedia(context: Context): Boolean = hasMediaReadAccess(context)
 
     /**
+     * 本地网络权限（Android 17 / API 37 起强制）的按需申请列表。
+     * 规则由 [LocalNetworkAccessPolicy] 单一持有：targetSdk < 37 时由系统通过 `INTERNET` 隐式授予，
+     * 官方要求不得声明或运行时申请，因此当前 targetSdk 36 恒返回空数组；未来升到 37 后才会非空。
+     * 调用方只在此数组非空时才可发起申请，启动流程与现有界面均不得提前弹出。
+     */
+    fun localNetworkRuntimePermissions(context: Context): Array<String> =
+        LocalNetworkAccessPolicy.runtimeRequestPermissions(
+            context.applicationInfo.targetSdkVersion,
+            Build.VERSION.SDK_INT,
+        )
+
+    /**
      * 打开系统「所有文件访问」专属设置页（Android 11+）。**只在用户明确点击时调用。**
      * 低版本退化为应用详情页。
      */

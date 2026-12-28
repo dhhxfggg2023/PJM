@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.util.PermissionManager
 import com.dhhxfggg.pjm.domain.util.canConfirmFolderSelection
 import com.dhhxfggg.pjm.domain.util.isCoveredBySafTreeIds
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,6 +36,14 @@ class PermissionGateTest {
     @Test
     fun freshInstallHasNoAllFilesAccess() {
         assertFalse(PermissionManager.hasAllFilesAccess(context))
+    }
+
+    @Test
+    fun localNetworkRuntimePermissionsStayEmptyAtCurrentTargetSdk() {
+        // targetSdk 36：即便运行在 Android 17 设备上也不得申请 ACCESS_LOCAL_NETWORK（官方隐式授予规则）
+        val targetSdk = context.applicationInfo.targetSdkVersion
+        assertEquals("本测试机 targetSdk 应为 36", 36, targetSdk)
+        assertTrue("targetSdk 36 在 Android 17 设备上也无需申请本地网络权限", PermissionManager.localNetworkRuntimePermissions(context).isEmpty())
     }
 
     @Test

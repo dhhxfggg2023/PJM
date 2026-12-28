@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm
 
+import com.dhhxfggg.pjm.domain.util.LocalNetworkAccessPolicy
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,5 +55,26 @@ class OnDemandPermissionSourceGuardTest {
         val browser = withoutComments(read("ui/component/PjmFileBrowser.kt"))
         assertTrue("目录选择器须提供独立的 onRequestAllFilesAccess 回调，不能错接到 SAF", browser.contains("onRequestAllFilesAccess"))
         assertTrue("目录选择器必须用纯判定函数决定是否允许确认选中目录", browser.contains("canConfirmFolderSelection"))
+    }
+
+    @Test
+    fun localNetworkPermissionIsNotRequestedBeforeTargetSdk37() {
+        // targetSdk < 37：官方要求不要在清单声明或运行时申请 ACCESS_LOCAL_NETWORK；
+        // PJM 也没有 NEARBY_WIFI_DEVICES 的合法无线发现/点对点用途。全源码不得出现请求或权限字符串。
+        val forbidden = listOf("ACCESS_LOCAL_NETWORK", "NEARBY_WIFI_DEVICES", "RESTRICT_LOCAL_NETWORK")
+        val mainRoot = File("src/main")
+        val hits = mutableListOf<String>()
+        mainRoot.walkTopDown().filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }.forEach { file ->
+            val text = file.readText(Charsets.UTF_8)
+            if (file.name == "LocalNetworkAccessPolicy.kt" || file.name == "AndroidManifest.xml") return@forEach
+            withoutComments(text).let { code ->
+                for (token in forbidden) if (code.contains(token)) hits += file.name + ":" + token
+            }
+        }
+        assertTrue("targetSdk 36 不应出现本地网络权限请求/常量：$hits", hits.isEmpty())
+        assertFalse(
+            "LocalNetworkAccessPolicy 当前对所有平台不应产生运行时申请",
+            LocalNetworkAccessPolicy.requiresRuntimeRequest(targetSdk = 36, deviceSdk = 37),
+        )
     }
 }
