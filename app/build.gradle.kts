@@ -150,6 +150,8 @@ android {
     }
 
     lint {
+        // 存量 warning 进基线：只要求不新增，不影响 lint error 严格拦截。
+        baseline = file("lint-baseline.xml")
         // 门禁：lint 报 error 就中断构建。之前这里两项都是 false，
         // 于是「导出的组件没有权限保护」这类 error 一路跟着包发出去，只能靠人肉审。
         abortOnError = true
@@ -243,7 +245,7 @@ tasks.withType<Test>().configureEach {
 gradle.taskGraph.whenReady {
     val packagingRelease =
         allTasks.any { task ->
-            task.project.name == "app" &&
+            task.path.startsWith(":app:") &&
                 task.name.contains("Release", ignoreCase = true) &&
                 (task.name.startsWith("package") || task.name.startsWith("bundle") || task.name.startsWith("assemble"))
         }
@@ -488,9 +490,13 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         tasks.named("testReleaseUnitTest"),
         ":core:domain:jacocoTestReport",
     )
+    // 配置缓存：参数在配置期求值并声明为任务输入，doLast 里不得访问 project。
+    val skipCoverageRatchet = providers.gradleProperty("skipCoverageRatchet").map { it.toBoolean() }.orElse(false)
+    inputs.property("skipCoverageRatchet", skipCoverageRatchet)
+    val coverageDomainBaselineFile = layout.projectDirectory.file("coverage-domain-baseline.txt").asFile
     doLast {
         // 仅供定向调试（例如 -Ptests 跑部分测试类时）临时跳过棘轮断言；完整门禁不传该参数，默认严格检查。
-        val skipRatchet = project.findProperty("skipCoverageRatchet")?.toString()?.toBoolean() == true
+        val skipRatchet = skipCoverageRatchet.get()
         val xml =
             reports.xml.outputLocation
                 .get()
@@ -513,7 +519,7 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
             }
         }
 
-        val baselineFile = file("coverage-domain-baseline.txt")
+        val baselineFile = coverageDomainBaselineFile
         require(baselineFile.isFile) { "缺少 domain 分组覆盖率基线：${baselineFile.absolutePath}" }
         val groupLines = Regex("<package name=\"([^\"]+)\"[^>]*>(.*?)</package>", RegexOption.DOT_MATCHES_ALL)
         val groupCounters = Regex("<counter type=\"LINE\" missed=\"(\\d+)\" covered=\"(\\d+)\"\\s*/>").findAll(xmlText).toList()

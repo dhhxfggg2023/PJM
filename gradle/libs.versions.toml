@@ -181,14 +181,11 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 # ---- Baseline Profile / Macrobenchmark ----
 # benchmark-macro-junit4：Macrobenchmark 测试基类（帧时序、启动耗时）
 androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmark" }
-# benchmark-junit4：设备上直接跑基准（生成 Profile 的那一类）
-androidx-benchmark-junit4 = { group = "androidx.benchmark", name = "benchmark-junit4", version.ref = "benchmark" }
 
 androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiAutomator" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-android-library = { id = "com.android.library", version.ref = "agp" }
 # com.android.test：只含测试代码的模块（Baseline Profile 生成器 / Macrobenchmark）
 android-test = { id = "com.android.test", version.ref = "agp" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
