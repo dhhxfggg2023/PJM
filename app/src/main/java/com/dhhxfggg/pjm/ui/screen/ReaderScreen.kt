@@ -91,40 +91,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-private const val POSITION_SAVE_DEBOUNCE_MS = 400L
-internal const val LAYOUT_DEBOUNCE_MS = 150L
-private const val INITIAL_CHROME_HIDE_DELAY_MS = 2200L
-internal val READER_TOP_BAR_HEIGHT = 52.dp
-
-/** 页脚（章节名 + 页码）占用的底部留白；真正的底部还要叠加系统导航条高度 */
-internal val READER_FOOTER_BAND = 28.dp
-
-/**
- *
- * 一次翻页会冲过头再弹回来 —— 阅读时这会让人以为「翻多了」。
- * 220ms 的线性收尾与其它页面的位移节奏一致，也足够快。
- */
-private const val PAGE_TURN_MS = 220
-
-/** 翻一屏用的动画：同样不用弹簧，避免手指停下后还在弹 */
-private val SCROLL_STEP_SPEC: androidx.compose.animation.core.AnimationSpec<Float> =
-    tween(PAGE_TURN_MS, easing = FastOutSlowInEasing)
-
-internal const val PREF_FONT_SIZE = "font_size"
-internal const val PREF_LINE_SPACING = "line_spacing"
-internal const val PREF_PARAGRAPH_SPACING = "paragraph_spacing_dp"
-internal const val PREF_MARGIN_DP = "margin_dp"
-internal const val PREF_THEME_INDEX = "theme_index"
-internal const val PREF_LAST_LIGHT_THEME = "last_light_theme"
-internal const val PREF_LAST_DARK_THEME = "last_dark_theme"
-internal const val PREF_FONT_FAMILY = "font_family"
-internal const val PREF_VOLUME_KEY_PAGING = "volume_key_paging"
-internal const val PREF_PAGE_TURN = "page_turn_mode"
-internal const val PREF_TAP_TURN = "tap_turn_mode"
-internal const val PREF_INDENT = "paragraph_indent_em"
-internal const val PREF_KEEP_SCREEN_ON = "keep_screen_on"
-internal const val PREF_BRIGHTNESS = "reader_brightness"
-
 @Suppress("WrongConstant")
 @Composable
 fun ReaderScreen(
@@ -841,14 +807,4 @@ private tailrec fun Context.findActivity(): Activity? =
         is Activity -> this
         is ContextWrapper -> baseContext.findActivity()
         else -> null
-    }
-
-private fun readerFailureMessageRes(reason: BookLoadFailure): Int =
-    when (reason) {
-        BookLoadFailure.UNSUPPORTED_FORMAT -> R.string.reader_fail_unsupported_format
-        BookLoadFailure.FILE_UNREADABLE -> R.string.reader_fail_unreadable
-        BookLoadFailure.CORRUPTED -> R.string.reader_fail_corrupted
-        BookLoadFailure.DRM_PROTECTED -> R.string.reader_fail_drm
-        BookLoadFailure.FIXED_LAYOUT -> R.string.reader_fail_fixed_layout
-        BookLoadFailure.DECODE_FAILED -> R.string.reader_fail_decode
     }
