@@ -335,4 +335,66 @@ class SandboxHttpFetcherTest {
         assertTrue("超时必须及时返回，实际 " + elapsed + "ms", elapsed < 2_000)
         assertEquals("必须真的发出请求", 1, server.requestCount)
     }
+
+    /** 默认凭据传输守卫必须同时要求 HTTPS 与 443 端口，防止凭据发往同主机的非标准 HTTPS 端口。 */
+    @Test
+    fun credentialIsRejectedOnNonDefaultHttpsPortByDefault() {
+        val creds =
+            object : com.dhhxfggg.pjm.domain.sandbox.CredentialSource {
+                override fun reveal(host: String): String? = "REAL-SECRET"
+            }
+        // 不显式传 credentialTransportGuard，直接验证生产默认值；逻辑 URL 为 https 8443，
+        // 传输层映射到本地 MockWebServer，使旧默认守卫（只看 isHttps）会真实放行并发包。
+        val f =
+            SandboxHttpFetcher(
+                policy = policy(setOf("example.test")),
+                credentials = creds,
+                credentialScope = setOf("example.test"),
+                transportOverrideForTest = { logical -> server.url(logical.encodedPath) },
+            )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+        val outcome =
+            runBlocking {
+                f.fetch(
+                    "https://example.test:8443/x",
+                    headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
+                )
+            }
+        assertTrue("默认凭据守卫必须拒绝非 443 端口，实际 $outcome", outcome is SandboxHttpFetcher.Outcome.Failed)
+        assertEquals("非 443 端口的凭据请求不得离开宿主", 0, server.requestCount)
+    }
+
+    /** 带凭据占位符的请求被 302 到不同源（不同主机）时，即使目标也在白名单与 credentialScope 内也不得发第二跳。 */
+    @Test
+    fun credentialIsNotForwardedAcrossCrossOriginRedirect() {
+        val creds =
+            object : com.dhhxfggg.pjm.domain.sandbox.CredentialSource {
+                override fun reveal(host: String): String? = "REAL-SECRET"
+            }
+        val f =
+            SandboxHttpFetcher(
+                policy = policy(setOf("host-a.test", "host-b.test")),
+                credentials = creds,
+                credentialScope = setOf("host-a.test", "host-b.test"),
+                credentialTransportGuard = { true },
+                transportOverrideForTest = { logical -> server.url(logical.encodedPath) },
+            )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .setHeader("Location", "https://host-b.test/step"),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("should not be reached"))
+        val outcome =
+            runBlocking {
+                f.fetch(
+                    "https://host-a.test/start",
+                    headers = mapOf("Authorization" to SandboxHttpFetcher.CREDENTIAL_PLACEHOLDER),
+                )
+            }
+        assertTrue("跨源重定向携带凭据必须被拒，实际 $outcome", outcome is SandboxHttpFetcher.Outcome.Failed)
+        assertEquals("跨源第二跳发出前必须被拦下", 1, server.requestCount)
+        val firstHop = server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("首跳同源凭据仍正常注入", "REAL-SECRET", firstHop?.getHeader("Authorization"))
+    }
 }

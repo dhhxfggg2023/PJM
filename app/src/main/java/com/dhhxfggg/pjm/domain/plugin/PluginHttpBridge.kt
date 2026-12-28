@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm.domain.plugin
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -48,14 +49,19 @@ data class PluginStreamResult(
 )
 
 /**
- * 插件 HTTP 出口：宿主代发请求，插件拿不到 socket，也拿不到宿主内部对象。
+ * 插件 HTTP 出口：约束主动经宿主 HTTP 桥代发的请求逐跳白名单与协议安全。
+ *
+ * 原生 DEX 插件代码本身拥有应用进程权限，安装时应审慎确认权限声明。
  *
  * ### 安全边界
  * - 主机必须命中插件 manifest 的 `allowHosts`（精确匹配，小写化后比较）；
  * - 只允许 HTTPS；仅回环地址（127.0.0.1 / localhost / ::1）允许明文，供本机服务与测试；
- * - 重定向由宿主手动跟随，每一跳重新校验主机与协议；
+ * - 重定向由宿主手动跟随，每一跳重新校验主机与协议；跨源跳转剥离凭据请求头；
  * - 不转发宿主自己的任何 Cookie / 凭据；插件只能带自己请求头里的东西；
  * - 响应体有上限（防压缩炸弹 / 拖垮内存）。
+ *
+ * @param allowLoopbackHttp 仅作用于 allowHosts 命中的回环地址（127.0.0.1 / localhost / ::1），
+ * 允许这些回环地址使用明文 HTTP；不放宽远端主机的明文 HTTP。
  */
 class PluginHttpBridge(
     client: OkHttpClient = defaultClient(),
@@ -91,15 +97,11 @@ class PluginHttpBridge(
                             return PluginHttpResponse(status = 0, contentType = "", body = "", error = "重定向次数过多")
                         }
                         val location = response.header("Location") ?: return PluginHttpResponse(status = 0, contentType = "", body = "", error = "重定向缺少 Location")
-                        val resolved =
-                            response.request.url
-                                .resolve(location)
-                                ?.toString()
+                        val next =
+                            migrateForRedirect(response.request.url, location, response.code, currentRequest)
                                 ?: return PluginHttpResponse(status = 0, contentType = "", body = "", error = "重定向目标无法解析")
-                        if (response.code == 303) {
-                            currentRequest = currentRequest.copy(method = "GET", body = null)
-                        }
-                        current = resolved
+                        current = next.url
+                        currentRequest = next.request
                         continue
                     }
                     val bytes =
@@ -130,15 +132,16 @@ class PluginHttpBridge(
         onEvent: (eventName: String, data: String) -> Boolean,
     ): PluginStreamResult {
         var current = request.url.trim()
+        var currentRequest = request
         var redirects = 0
         while (true) {
             val verdict = authorize(current, allowHosts)
             if (verdict != null) return PluginStreamResult(status = 0, contentType = "", error = verdict)
             val built =
-                buildRequest(current, request, acceptSse = true)
+                buildRequest(current, currentRequest, acceptSse = true)
                     ?: return PluginStreamResult(status = 0, contentType = "", error = "请求无法构造（地址或请求头非法）")
             val call = client.newCall(built)
-            call.timeout().timeout(request.timeoutMs.coerceIn(1_000L, MAX_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+            call.timeout().timeout(currentRequest.timeoutMs.coerceIn(1_000L, MAX_TIMEOUT_MS), TimeUnit.MILLISECONDS)
             try {
                 val response = call.execute()
                 if (response.code in REDIRECT_CODES) {
@@ -147,10 +150,11 @@ class PluginHttpBridge(
                         return PluginStreamResult(status = 0, contentType = "", error = "重定向次数过多")
                     }
                     val location = response.header("Location") ?: return PluginStreamResult(status = 0, contentType = "", error = "重定向缺少 Location")
-                    current = response.request.url
-                        .resolve(location)
-                        ?.toString()
-                        ?: return PluginStreamResult(status = 0, contentType = "", error = "重定向目标无法解析")
+                    val next =
+                        migrateForRedirect(response.request.url, location, response.code, currentRequest)
+                            ?: return PluginStreamResult(status = 0, contentType = "", error = "重定向目标无法解析")
+                    current = next.url
+                    currentRequest = next.request
                     continue
                 }
                 response.use { resp ->
@@ -175,6 +179,37 @@ class PluginHttpBridge(
             }
         }
     }
+
+    private data class RedirectHop(
+        val url: String,
+        val request: PluginHttpRequest,
+    )
+
+    /** 计算下一跳地址与请求：方法按 301/302/303/307/308 迁移，跨源时剥离凭据头（不区分大小写）。 */
+    private fun migrateForRedirect(
+        previousUrl: HttpUrl,
+        location: String,
+        statusCode: Int,
+        request: PluginHttpRequest,
+    ): RedirectHop? {
+        val nextUrl = previousUrl.resolve(location) ?: return null
+        val method = request.method.trim().uppercase()
+        val migrated =
+            when {
+                (statusCode == 301 || statusCode == 302) && method == "POST" -> request.copy(method = "GET", body = null)
+                statusCode == 303 && method != "GET" && method != "HEAD" -> request.copy(method = "GET", body = null)
+                else -> request
+            }
+        val nextRequest =
+            if (originOf(previousUrl) != originOf(nextUrl)) {
+                migrated.copy(headers = migrated.headers.filterKeys { it.lowercase() !in CREDENTIAL_HEADERS })
+            } else {
+                migrated
+            }
+        return RedirectHop(url = nextUrl.toString(), request = nextRequest)
+    }
+
+    private fun originOf(url: HttpUrl): String = "${url.scheme}://${url.host.lowercase()}:${url.port}"
 
     private fun pumpSse(
         source: BufferedSource,
@@ -301,6 +336,7 @@ class PluginHttpBridge(
         private val ALLOWED_METHODS = setOf("GET", "POST", "PUT", "DELETE", "HEAD")
         private val HEADER_NAME = Regex("^[A-Za-z0-9-]{1,64}$")
         private val FORBIDDEN_HEADERS = setOf("host", "content-length", "connection", "transfer-encoding", "proxy-authorization", "cookie")
+        private val CREDENTIAL_HEADERS = setOf("authorization", "x-api-key", "proxy-authorization", "x-auth-token")
 
         fun isEventStream(contentType: String): Boolean {
             val type = contentType.toMediaTypeOrNull() ?: return false

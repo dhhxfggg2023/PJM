@@ -66,11 +66,11 @@ internal class SandboxHttpFetcher(
      */
     private val credentialScope: Set<String> = emptySet(),
     /**
-     * 凭据传输的协议闸门。生产默认只允许 HTTPS：凭据占位符只能走加密连接，
+     * 凭据传输的协议与端口闸门。生产默认只允许 HTTPS 443 端口：凭据占位符只能走标准端口的加密连接，
      * 且重定向到明文 HTTP 必须在发出下一跳之前拒绝。测试用注入点与 [SandboxHttpPolicy] 的
      * guard 同属一种模式（MockWebServer 只能监听本地明文回环）。
      */
-    private val credentialTransportGuard: (HttpUrl) -> Boolean = { it.isHttps },
+    private val credentialTransportGuard: (HttpUrl) -> Boolean = { it.isHttps && it.port == 443 },
     /**
      * 仅测试可见的传输层改写：生产为空，按策略解析出的真实 URL 发请求。
      * 用于在只能监听本地明文回环的 MockWebServer 上验证 HTTPS 凭据与重定向守卫。
@@ -113,13 +113,19 @@ internal class SandboxHttpFetcher(
             withContext(Dispatchers.IO) {
                 var current = url
                 var redirects = 0
+                var initialOrigin: String? = null
                 while (true) {
                     val verdict = policy.authorize(current)
                     if (verdict is SandboxHttpPolicy.Verdict.Rejected) return@withContext Outcome.Failed(verdict.reason)
                     val target = (verdict as SandboxHttpPolicy.Verdict.Allowed).url
+                    val targetOrigin = originOf(target)
+                    val startOrigin = initialOrigin ?: targetOrigin.also { initialOrigin = it }
                     val wantsCredential = headers.values.any { it == CREDENTIAL_PLACEHOLDER }
                     if (wantsCredential && target.host.lowercase() in credentialScope && !credentialTransportGuard(target)) {
                         return@withContext Outcome.Failed("凭据只能通过 HTTPS 发送，已拒绝明文请求或协议降级重定向")
+                    }
+                    if (wantsCredential && targetOrigin != startOrigin) {
+                        return@withContext Outcome.Failed("凭据请求不允许跨源重定向携带凭据（重定向目标仍受白名单约束）")
                     }
 
                     val request =
@@ -222,6 +228,8 @@ internal class SandboxHttpFetcher(
         if (host.lowercase() !in credentialScope) return value
         return credentials?.reveal(host) ?: value
     }
+
+    private fun originOf(url: HttpUrl): String = "${url.scheme}://${url.host.lowercase()}:${url.port}"
 
     /** 限长读取；超限返回 null */
     private fun readCapped(

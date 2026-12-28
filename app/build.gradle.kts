@@ -327,7 +327,7 @@ dependencies {
     // 日志
 
     // AI：远端模型的 HTTP 层与 JSON 序列化
-    // okhttp 必须与 Coil 带来的 4.12.0 同版本（升大版本会把 Coil 一起拖进迁移）
+    // okhttp 保持 4.12.x 补丁线（POM 传递依赖与 Coil 3.5.0 兼容，4.12.1 含安全修复；不升大版本）
     implementation(libs.okhttp)
     // SSE 分帧交给官方库，不自己拆字节流
     implementation(libs.okhttp.sse)

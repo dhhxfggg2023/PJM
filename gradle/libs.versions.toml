@@ -8,8 +8,9 @@ ksp = "2.3.15"
 hilt = "2.61"
 kotlin = "2.4.10"
 ktlint = "14.2.0"
-# okhttp 与 Coil 3.5.0 带来的版本逐位相同（实测 coil-network-okhttp 的 POM）
-okhttp = "4.12.0"
+# okhttp 保持 4.12.x 补丁线：POM 传递依赖与 4.12.0 一致，与 Coil 3.5.0 兼容；
+# 4.12.1 是补丁线安全修复（封堵泄露私钥的 eMudhra 中间证书），由 Gradle 仲裁替换 Coil 带入的 4.12.0。
+okhttp = "4.12.1"
 # 必须与项目里已锁定的 kotlinx-serialization-core 同版本：
 # 迁移测试各模块要同版本才能一起解析（见 app/build.gradle.kts 的说明）
 serialization = "1.8.1"
@@ -149,9 +150,9 @@ commonmark = { group = "org.commonmark", name = "commonmark", version.ref = "com
 commonmark-ext-gfm-tables = { group = "org.commonmark", name = "commonmark-ext-gfm-tables", version.ref = "commonmark" }
 
 # ---- HTTP ----
-# okhttp 4.12.0 已由 coil-network-okhttp 间接带进 runtime classpath，
+# okhttp 已由 coil-network-okhttp 间接带进 runtime classpath，
 # 但那是 runtime 作用域、编译期不可见 —— 这里显式声明才能 import。
-# 版本必须与 Coil 带来的**逐位相同**：升大版本会把 Coil 一起拖进迁移。
+# 保持 4.12.x 补丁线（POM 传递依赖一致，与 Coil 3.5.0 兼容）：补丁线安全修复可跟，升大版本会把 Coil 一起拖进迁移。
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 # SSE 分帧交给官方库，不自己拆字节流（data: 前缀、空行分帧、[DONE] 结束）
 okhttp-sse = { group = "com.squareup.okhttp3", name = "okhttp-sse", version.ref = "okhttp" }
