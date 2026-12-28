@@ -36,7 +36,7 @@ object NamedShareFile {
     ): File {
         val src = CabinetManager.getFileFromEntity(context, entity)
         if (!src.exists()) return src
-        val displayName = normalizedDisplayName(entity)
+        val displayName = FileUtils.normalizedDisplayName(entity)
         // 磁盘名已是规范名（容器或已规范命名的文件）时直接返回
         if (src.name == displayName) return src
 
@@ -45,7 +45,7 @@ object NamedShareFile {
         // `../../../databases/x` 的标题会让副本落到 cacheDir 之外（#74）。
         // 清洗规则与 CabinetPaths.safeFileName 一致：去路径分隔符与控制字符、
         // 挡掉 `..`，并截到合理长度。
-        val safeName = sanitizeFileNameForShare(displayName)
+        val safeName = FileUtils.sanitizeFileNameForShare(displayName)
 
         val dir = File(context.cacheDir, NAMED_SHARE_DIR)
         runCatching { dir.mkdirs() }
