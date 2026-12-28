@@ -77,22 +77,32 @@ internal class ChatContextProvider(
     fun inject(
         messages: List<AiMessage>,
         blocks: List<String>,
-    ): List<AiMessage> {
-        val suffix = mergedBlockText(blocks) ?: return messages
-        val index = messages.indexOfLast { it.role == AiTurn.ROLE_USER }
-        // 没有任何用户消息（理论上不会发生）：只能单独补一条，至少不丢上下文。
-        if (index < 0) return messages + AiMessage(role = AiTurn.ROLE_USER, content = suffix)
-        return messages.toMutableList().apply {
-            val anchor = this[index]
-            this[index] = anchor.copy(content = anchor.content + BLOCK_SEPARATOR + suffix)
-        }
-    }
+    ): List<AiMessage> = injectInto(messages, blocks)
 
     companion object {
         private const val TAG = "ChatContextProvider"
 
         /** 注入块与正文、以及各块之间的分隔符 */
         const val BLOCK_SEPARATOR = "\n\n"
+
+        /**
+         * 纯函数形式的动态块注入：把合并后的后缀追加到最后一条 user 消息尾部。
+         *
+         * 与 [inject] 同一实现；抽到伴生对象是为了请求装配可以在不构造 DataStore 协作者的情况下做纯 JVM 回归。
+         */
+        fun injectInto(
+            messages: List<AiMessage>,
+            blocks: List<String>,
+        ): List<AiMessage> {
+            val suffix = mergedBlockText(blocks) ?: return messages
+            val index = messages.indexOfLast { it.role == AiTurn.ROLE_USER }
+            // 没有任何用户消息（理论上不会发生）：只能单独补一条，至少不丢上下文。
+            if (index < 0) return messages + AiMessage(role = AiTurn.ROLE_USER, content = suffix)
+            return messages.toMutableList().apply {
+                val anchor = this[index]
+                this[index] = anchor.copy(content = anchor.content + BLOCK_SEPARATOR + suffix)
+            }
+        }
 
         /**
          * 把一组注入块拼成一段后缀；没有可用块时返回 null。

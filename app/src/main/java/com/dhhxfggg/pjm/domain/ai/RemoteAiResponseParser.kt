@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.ai
 
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -48,6 +49,7 @@ internal object RemoteAiResponseParser {
             first["message"]
                 ?.jsonObject
                 ?.get("content")
+                ?.takeIf { it !is JsonNull }
                 ?.jsonPrimitive
                 ?.content
                 .orEmpty()

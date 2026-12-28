@@ -462,6 +462,8 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
                     "**/Dagger*.class",
                     "**/*_HiltComponents_*.class",
                     "**/Hilt_*.class",
+                    // Room 生成的数据访问实现（仅生成代码，无源码执行行；未跑到的 DAO 占满分母）
+                    "**/data/db/*_Impl.class",
                 )
             },
             // 聚合 :core:domain 的纯 JVM 字节码（包名仍在 domain.* 下，与 :app 原口径连续可比）
@@ -514,8 +516,8 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         val covered = lineMatch.groupValues[2].toLong()
         val ratio = covered.toDouble() / (missed + covered).coerceAtLeast(1L)
         if (!skipRatchet) {
-            require(ratio >= 0.11) {
-                "行覆盖率低于基线 11%：实际 ${String.format("%.2f", ratio * 100)}%（covered=$covered missed=$missed）"
+            require(ratio >= 0.14) {
+                "行覆盖率低于基线 14%：实际 ${String.format("%.2f", ratio * 100)}%（covered=$covered missed=$missed）"
             }
         }
 

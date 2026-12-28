@@ -14,7 +14,8 @@ import java.util.concurrent.TimeUnit
 /**
  * 插件 HTTP 桥的重定向安全：跨源剥离凭据头、标准方法迁移与同域凭据保留。
  *
- * 用两个不同端口的 MockWebServer 构成天然不同 origin，URL 统一取 server.url(...) 的 127.0.0.1 地址。
+ * 用两个不同端口的 MockWebServer 构成天然不同 origin；URL 统一显式取 http://127.0.0.1:<port>/...，
+ * 不依赖本机 hosts 把 127.0.0.1 反解成哪个主机名（MockWebServer.url 默认取本地主机名，可能不是 127.0.0.1）。
  */
 class PluginHttpRedirectSecurityTest {
     private lateinit var serverA: MockWebServer
@@ -43,14 +44,14 @@ class PluginHttpRedirectSecurityTest {
         serverA.enqueue(
             MockResponse()
                 .setResponseCode(302)
-                .setHeader("Location", serverB.url("/next").toString()),
+                .setHeader("Location", "http://127.0.0.1:${serverB.port}/next"),
         )
         serverB.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
 
         val response =
             bridge.execute(
                 PluginHttpRequest(
-                    url = serverA.url("/start").toString(),
+                    url = "http://127.0.0.1:${serverA.port}/start",
                     headers = mapOf("Authorization" to "Bearer secret", "x-api-key" to "key1"),
                 ),
                 allowHosts = allowHosts,
@@ -67,7 +68,7 @@ class PluginHttpRedirectSecurityTest {
         serverA.enqueue(
             MockResponse()
                 .setResponseCode(303)
-                .setHeader("Location", serverB.url("/done").toString()),
+                .setHeader("Location", "http://127.0.0.1:${serverB.port}/done"),
         )
         serverB.enqueue(
             MockResponse()
@@ -79,7 +80,7 @@ class PluginHttpRedirectSecurityTest {
         val result =
             bridge.executeStream(
                 PluginHttpRequest(
-                    url = serverA.url("/start").toString(),
+                    url = "http://127.0.0.1:${serverA.port}/start",
                     method = "POST",
                     headers = mapOf("Authorization" to "Bearer secret"),
                     body = "payload",
@@ -100,14 +101,14 @@ class PluginHttpRedirectSecurityTest {
         serverA.enqueue(
             MockResponse()
                 .setResponseCode(302)
-                .setHeader("Location", serverA.url("/next").toString()),
+                .setHeader("Location", "http://127.0.0.1:${serverA.port}/next"),
         )
         serverA.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
 
         val response =
             bridge.execute(
                 PluginHttpRequest(
-                    url = serverA.url("/start").toString(),
+                    url = "http://127.0.0.1:${serverA.port}/start",
                     headers = mapOf("Authorization" to "Bearer secret", "x-api-key" to "key1"),
                 ),
                 allowHosts = allowHosts,
@@ -127,14 +128,14 @@ class PluginHttpRedirectSecurityTest {
         serverA.enqueue(
             MockResponse()
                 .setResponseCode(307)
-                .setHeader("Location", serverA.url("/retry").toString()),
+                .setHeader("Location", "http://127.0.0.1:${serverA.port}/retry"),
         )
         serverA.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
 
         val response =
             bridge.execute(
                 PluginHttpRequest(
-                    url = serverA.url("/submit").toString(),
+                    url = "http://127.0.0.1:${serverA.port}/submit",
                     method = "POST",
                     headers = mapOf("Authorization" to "Bearer secret", "Content-Type" to "text/plain"),
                     body = "payload",

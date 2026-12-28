@@ -1,7 +1,9 @@
 package com.dhhxfggg.pjm.domain.ai
 
 import com.dhhxfggg.pjm.data.db.ChatDao
+import com.dhhxfggg.pjm.data.db.ChatRequestSnapshot
 import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
+import com.dhhxfggg.pjm.domain.ai.digest.SessionDigest
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestStore
 import com.dhhxfggg.pjm.domain.ai.mood.MoodPrompt
 import com.dhhxfggg.pjm.domain.ai.mood.MoodState
@@ -11,14 +13,33 @@ import com.dhhxfggg.pjm.domain.ai.mood.MoodState
  *
  * 从 ChatService 抽出的第一层：历史取多少、摘要怎么插、记忆/知识块放哪、
  * token 预算怎么裁，都在这里；ChatService 只决定「这一轮问什么」。
+ *
+ * 持久化依赖（DAO / DataStore 存储）通过协作者函数注入：生产构造仍接收原对象，
+ * 纯 JVM 测试可用 lambda 提供快照、摘要、人格与上下文块，不需要 Android/DataStore。
  */
 internal class ChatRequestAssembler(
-    private val chatDao: ChatDao,
-    private val digestStore: SessionDigestStore,
-    private val personaStore: AiPersonaStore,
-    private val contextProvider: ChatContextProvider,
+    private val loadSnapshot: suspend (String, Int) -> ChatRequestSnapshot,
+    private val loadDigest: suspend (String) -> SessionDigest?,
+    private val resolvePersona: suspend (String?) -> AiPersona,
+    private val loadContextBlocks: suspend (String?) -> List<String>,
+    private val injectContext: (List<AiMessage>, List<String>) -> List<AiMessage>,
     private val attachmentNotes: (List<ChatAttachmentEntity>) -> String?,
 ) {
+    constructor(
+        chatDao: ChatDao,
+        digestStore: SessionDigestStore,
+        personaStore: AiPersonaStore,
+        contextProvider: ChatContextProvider,
+        attachmentNotes: (List<ChatAttachmentEntity>) -> String?,
+    ) : this(
+        loadSnapshot = { sessionId, limit -> chatDao.requestSnapshot(sessionId, limit) },
+        loadDigest = { sessionId -> digestStore.load(sessionId) },
+        resolvePersona = { personaId -> personaStore.resolve(personaId) },
+        loadContextBlocks = { cue -> contextProvider.blocks(cue) },
+        injectContext = { messages, blocks -> contextProvider.inject(messages, blocks) },
+        attachmentNotes = attachmentNotes,
+    )
+
     suspend fun build(
         sessionId: String,
         streak: RepeatStreak? = null,
@@ -32,14 +53,14 @@ internal class ChatRequestAssembler(
         mood: MoodState? = null,
     ): AiRequest {
         // 一次事务读出消息、附件、会话人格：避免每轮三次独立查询，也避免快照撕裂
-        val snapshot = chatDao.requestSnapshot(sessionId, HISTORY_FETCH_LIMIT)
+        val snapshot = loadSnapshot(sessionId, HISTORY_FETCH_LIMIT)
         val rows =
             snapshot.messages
                 .asReversed()
                 .filter { beforeId <= 0L || it.id < beforeId }
                 .filter { it.id !in excludeIds }
 
-        val storedDigest = digestStore.load(sessionId)
+        val storedDigest = loadDigest(sessionId)
         val digest = storedDigest?.takeIf { beforeId <= 0L || it.coveredThroughId < beforeId }
         val rowsToPack =
             if (digest == null) {
@@ -101,7 +122,7 @@ internal class ChatRequestAssembler(
                 append("\n\n")
                 append(ToolEnvelope.instruction())
             }
-        val persona = personaStore.resolve(snapshot.session?.personaId)
+        val persona = resolvePersona(snapshot.session?.personaId)
         val promptText = PersonaComposer.compose(base, persona)
         val inputText = currentText?.takeIf { inputImages.isNotEmpty() }
         val cue = currentText ?: rows.lastOrNull { it.role == ChatService.ROLE_USER }?.content
@@ -111,10 +132,10 @@ internal class ChatRequestAssembler(
         val dynamicBlocks =
             buildList {
                 moodBlock?.let(::add)
-                addAll(contextProvider.blocks(cue))
+                addAll(loadContextBlocks(cue))
                 if (streak != null && streak.shouldWarn()) add(streak.warningText())
             }
-        val historyWithExtras = contextProvider.inject(messages, dynamicBlocks)
+        val historyWithExtras = injectContext(messages, dynamicBlocks)
         // 有图时本轮提问走 inputText（随图合并发出）：它要与 history 里那条副本拼上同一段后缀，
         // 否则 RemoteAiProvider 认不出「同一句话」而把问题发两遍（见 ChatAttachmentPreparer.userContentWithAttachments）。
         val inputTextWithExtras =

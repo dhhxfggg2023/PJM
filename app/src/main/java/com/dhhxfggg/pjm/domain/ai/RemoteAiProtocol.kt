@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.domain.ai
 
-import android.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
@@ -11,6 +10,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.Response
+import okio.ByteString.Companion.toByteString
 
 /**
  * 清洗流式 delta 的正文增量。
@@ -437,7 +437,9 @@ private fun addUserContentParts(
                         )
                     }
                     images.forEach { image ->
-                        val dataUrl = "data:${image.mimeType};base64," + Base64.encodeToString(image.bytes, Base64.NO_WRAP)
+                        // 用 okio 的 Base64（纯 JVM 可执行）：与 android.util.Base64.NO_WRAP 等价，不引入换行，
+                        // 且让多模态消息装配能脱离 Robolectric 做纯 JVM 协议回归。
+                        val dataUrl = "data:${image.mimeType};base64," + image.bytes.toByteString().base64()
                         add(
                             buildJsonObject {
                                 put("type", JsonPrimitive("image_url"))
