@@ -994,6 +994,9 @@
     <string name="transfer_folder_meta_short">%1$d files · %2$s</string>
     <string name="transfer_import_stopped">Stopped · %1$d imported in this batch</string>
     <string name="transfer_selected_folders">%1$d folders selected</string>
+    <string name="transfer_pull_confirm_title">Pull from computer?</string>
+    <string name="transfer_pull_confirm_msg">Import %2$d files from %1$d folders (about %3$s) into the phone cabinet. Starting after confirmation.</string>
+    <string name="transfer_pull_confirm_action">Start pulling</string>
     <string name="cat_short_images">Images</string>
     <string name="cat_short_videos">Videos</string>
     <string name="cat_short_bili_videos">Bilibili videos</string>

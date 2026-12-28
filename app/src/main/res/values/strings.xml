@@ -998,6 +998,9 @@
     <string name="transfer_folder_meta_short">%1$d 个 · %2$s</string>
     <string name="transfer_import_stopped">已停止 · 本批已导入 %1$d 个</string>
     <string name="transfer_selected_folders">已选 %1$d 个文件夹</string>
+    <string name="transfer_pull_confirm_title">从电脑取回？</string>
+    <string name="transfer_pull_confirm_msg">将导入 %1$d 个文件夹中的 %2$d 个文件（约 %3$s）到手机资源柜，确认后开始。</string>
+    <string name="transfer_pull_confirm_action">开始取回</string>
 
     <!-- 分类短名（传输列表、热力图大小分布共用） -->
     <string name="cat_short_images">图片</string>

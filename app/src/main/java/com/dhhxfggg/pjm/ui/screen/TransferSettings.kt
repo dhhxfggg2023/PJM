@@ -56,6 +56,8 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
     var mode by remember { mutableIntStateOf(0) } // 0 = 发到电脑，1 = 从电脑取回
     // Android 10 及以下开启传输服务前的风险确认（令牌文件在共享存储里，见 #153）
     var showLegacyTokenWarning by remember { mutableStateOf(false) }
+    // 取回前的二次确认：旧行为点一下「导入到手机」就直接拉取写入资源柜，看不到选中规模也容易误触
+    var showPullConfirm by remember { mutableStateOf(false) }
     Column(
         modifier =
             Modifier
@@ -86,9 +88,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 弱化档：右侧那行状态文字本身就在说「点这里能重新探测」，
-                // 再套一圈描边等于把同一句话用两种形式说两遍，
-                // 一行里三个元素（文字/胶囊/文字）挤在一起也是这页最扎眼的地方。
+                // 弱化档：右侧文字已在说「点这里重新探测」，再加描边/胶囊重复且扎眼
                 TextActionButton(
                     text = stringResource(if (state.checking) R.string.transfer_testing else R.string.transfer_test_connection),
                     enabled = !state.checking,
@@ -109,11 +109,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                 description = stringResource(R.string.transfer_start_service_desc),
                 checked = state.serverRunning,
                 onCheckedChange = { enabled ->
-                    // Android 10 及以下：令牌文件写在共享存储里，同机任何持有存储权限的应用
-                    // 都能读到并连上回环服务把整个资源柜拖走（#153）。
-                    // 这个版本上没有既能让 PC 读到令牌、又不暴露给其它应用的通道
-                    // （adb shell 读不了 release 包的私有目录），因此改为**显式告知**：
-                    // 用户确认后才允许开启服务。
+                    // Android 10 及以下令牌写共享存储，其它应用也能读取并连回环服务拖走资源柜（#153），因此先显式告知再开
                     if (enabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                         showLegacyTokenWarning = true
                     } else {
@@ -151,7 +147,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                     state = state,
                     onToggle = transferViewModel::toggleFolder,
                     onToggleMany = transferViewModel::toggleFolders,
-                    onImport = transferViewModel::importSelected,
+                    onImport = { showPullConfirm = true },
                     onStop = transferViewModel::stopImport,
                 )
             }
@@ -176,8 +172,7 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
             title = stringResource(R.string.transfer_legacy_token_title),
             icon = { Icon(Lucide.ShieldAlert, null, tint = MaterialTheme.colorScheme.error) },
             confirmButton = {
-                // 走统一五级里的「危险确认」档（实心红），
-                // 删掉这里的私有 Button 包裹：那等于在本文件里又造了一套按钮层级。
+                // 走统一五级「危险确认」档（实心红），不另造按钮层级
                 DangerConfirmButton(
                     text = stringResource(R.string.action_continue_anyway),
                     onClick = {
@@ -190,6 +185,17 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
         ) {
             Text(stringResource(R.string.transfer_legacy_token_msg), style = MaterialTheme.typography.bodyMedium)
         }
+    }
+    if (showPullConfirm) {
+        TransferPullConfirmDialog(
+            folders = state.folders,
+            selectedKeys = state.selected,
+            onDismiss = { showPullConfirm = false },
+            onConfirm = {
+                showPullConfirm = false
+                transferViewModel.importSelected()
+            },
+        )
     }
 }
 
@@ -276,8 +282,7 @@ private fun ExportSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            // 这两个是区块头部的辅助工具动作（刷新/清空选择），
-            // 不是这一页要做的事 —— 走弱化档，别再往标题行上贴胶囊。
+            // 辅助工具动作（刷新/清空选择）走弱化档，不在标题行贴胶囊
             TextActionButton(
                 text = stringResource(R.string.transfer_refresh_dates),
                 onClick = { viewModel.refreshDates() },
@@ -444,8 +449,7 @@ private fun ExportSection(
                 onClick = { onStart(state.selectedDates.toList()) },
             )
             if (task?.active == true) {
-                // 「停止」与主按钮并排：走次要档（淡主色底），
-                // 既区别于主操作、又比纯文字更明确是一个可点的按钮
+                // 「停止」与主按钮并排走次要档（淡主色底）：区别于主操作又比纯文字更明确可点
                 TonalActionButton(
                     text = stringResource(R.string.transfer_stop),
                     onClick = { viewModel.stopPush() },
@@ -454,9 +458,7 @@ private fun ExportSection(
         }
     }
 
-    // 失败文件列表弹窗：列出本批所有失败文件及其原因，只读、不提供操作。
-    // 图片与视频带缩略图 —— 只给文件名无法判断失败的是哪一张；文本类出不了缩略图，
-    // 保留文件名与失败原因。
+    // 失败文件列表弹窗（只读）：列出全部失败文件及原因，图片/视频带缩略图便于辨认是哪一张
     if (showFailedDialog) {
         PjmAeroDialog(
             onDismissRequest = { showFailedDialog = false },
@@ -563,9 +565,7 @@ private fun ImportSection(
                 ),
             )
         } else {
-            // 电脑端按「分类 × 日期」建目录，全部平铺时日期一多就是上百行。
-            // 这里先选分类，再按月份翻页：一屏只显示「当前分类 + 当前月份」的日期。
-            // 勾选状态跨分类/月份保留（state.selected 是全集），翻页不会丢选择。
+            // 电脑端按「分类×日期」建目录，先选分类再按月翻页；勾选状态跨页保留（state.selected 是全集）
             val categories =
                 remember(state.folders) {
                     state.folders
@@ -595,8 +595,7 @@ private fun ImportSection(
                 }
             val monthSelected = monthFolders.isNotEmpty() && monthFolders.all { it.key in state.selected }
 
-            // 7 个分类横着排会挤成一团。改用 FlowRow 自动换行（一行最多 4 个），
-            // 每个 chip 等宽铺满，两行就能放下全部分类，不再需要横向滚动。
+            // 7 个分类横排会挤成一团：FlowRow 每行最多 4 个、chip 等宽铺满，两行放下且无需横向滚动
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
                 horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
