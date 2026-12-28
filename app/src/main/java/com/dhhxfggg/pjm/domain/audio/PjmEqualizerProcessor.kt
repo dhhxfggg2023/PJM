@@ -71,6 +71,7 @@ internal class PjmEqualizerProcessor : BaseAudioProcessor() {
         return inputAudioFormat
     }
 
+    @Suppress("DEPRECATION")
     override fun onFlush() {
         // 切歌、seek、循环回绕都会 flush：清掉滤波器历史与限幅包络，避免上一段的余振带进新音频
         resetState()

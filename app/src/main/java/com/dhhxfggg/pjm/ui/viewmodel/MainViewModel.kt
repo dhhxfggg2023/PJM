@@ -115,6 +115,7 @@ class MainViewModel
                 CabinetManager.activeTasks,
                 settingsManager.settings,
             ) { args: Array<Any> ->
+                @Suppress("UNCHECKED_CAST")
                 MainUiState(
                     categoryCounts = args[0] as Map<String, Int>,
                     categorySizes = args[1] as Map<String, Long>,

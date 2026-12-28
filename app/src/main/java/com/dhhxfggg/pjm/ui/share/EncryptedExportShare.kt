@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.dhhxfggg.pjm.ui.share
 
 import android.content.Context

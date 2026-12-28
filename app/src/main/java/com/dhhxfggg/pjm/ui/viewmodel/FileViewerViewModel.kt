@@ -18,6 +18,7 @@ import com.dhhxfggg.pjm.domain.util.ThumbnailCache
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -85,6 +86,7 @@ data class FileViewerUiState(
 /**
  * 单个分类下文件列表的状态：浏览、搜索、重命名、删除与解包。
  */
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class FileViewerViewModel
     @Inject
@@ -193,7 +195,6 @@ class FileViewerViewModel
                     emitAll(liveFlow)
                 }
             // initialValue = null 表示「还没查到」，界面据此显示加载态而不是「暂无资源」。
-            //
             // 订阅窗口从 5 秒缩到 1 秒（#145）：
             // 上游 debounce(200) + WhileSubscribed(5_000) 叠加时，离开页面超过 5 秒再回来，
             // 整条流重启，列表先回落到 null（加载态）再等 200ms 才有数据 ——

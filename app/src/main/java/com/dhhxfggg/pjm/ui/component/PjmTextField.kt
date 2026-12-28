@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.foundation.text.KeyboardActions

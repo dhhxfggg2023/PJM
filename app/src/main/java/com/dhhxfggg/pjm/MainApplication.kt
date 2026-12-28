@@ -2,8 +2,6 @@ package com.dhhxfggg.pjm
 
 import android.app.Activity
 import android.app.Application
-import android.content.ComponentCallbacks2
-import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import coil3.ImageLoader
@@ -38,7 +36,6 @@ import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.AudioSettings
 import com.dhhxfggg.pjm.domain.util.CabinetManager
-import com.dhhxfggg.pjm.domain.util.DiscoveryPlayerPool
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.FingerprintBackfill
 import com.dhhxfggg.pjm.domain.util.FrameMonitor
@@ -477,24 +474,4 @@ class MainApplication :
      * 持有 Application 引用是为了清 Coil 内存缓存（取单例需要一个 Context）。
      * Application 的生命周期与进程一致，不构成泄漏。
      */
-    private class PjmMemoryCallbacks(
-        private val app: Application,
-    ) : ComponentCallbacks2 {
-        override fun onTrimMemory(level: Int) {
-            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-                DiscoveryPlayerPool.trimMemory()
-                clearImageMemoryCache(app)
-            }
-        }
-
-        override fun onLowMemory() {
-            // onLowMemory 在前台也会回调，而 trimMemory() 会 stop 正在播放的实例。
-            // 前台可见时调用等于「看视频看到一半被系统内存回调打断」，
-            // 因此这里只回收空闲池，不动在用实例。
-            DiscoveryPlayerPool.releaseIdle()
-            clearImageMemoryCache(app)
-        }
-
-        override fun onConfigurationChanged(newConfig: Configuration) = Unit
-    }
 }

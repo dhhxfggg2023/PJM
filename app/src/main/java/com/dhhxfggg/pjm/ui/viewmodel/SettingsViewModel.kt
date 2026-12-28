@@ -155,6 +155,7 @@ class SettingsViewModel
                 ShizukuBridge.authState,
                 ShizukuBridge.serviceReady,
             ) { values: Array<Any?> ->
+                @Suppress("UNCHECKED_CAST")
                 SettingsUiState(
                     settings = values[0] as Settings.AppSettings,
                     isInitialized = values[1] as Boolean,

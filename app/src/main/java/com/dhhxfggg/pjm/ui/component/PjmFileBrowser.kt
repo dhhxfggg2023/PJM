@@ -292,6 +292,7 @@ fun PjmFolderPickerDialog(
                             // 特权模式可用 → 已就绪；否则提示授权（SAF 单目录 或 所有文件访问）
                             val dataAccessReady = privilegedAvailable || hasRootAuth
                             item {
+                                @Suppress("DEPRECATION")
                                 ListItem(
                                     headlineContent = {
                                         Text(

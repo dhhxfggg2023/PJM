@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.dhhxfggg.pjm.domain.util
 
 import com.dhhxfggg.pjm.R

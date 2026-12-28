@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.dhhxfggg.pjm.ui.component
 
 import org.commonmark.ext.gfm.tables.TableBlock

@@ -166,6 +166,7 @@ class PluginCallRunner(
 
     private suspend fun awaitOnTask(task: TrackedTask): String =
         suspendCancellableCoroutine { cont ->
+            @Suppress("UNCHECKED_CAST")
             task.continuation.set(cont as CancellableContinuation<Any?>)
             cont.invokeOnCancellation {
                 activeTasks.remove(task)

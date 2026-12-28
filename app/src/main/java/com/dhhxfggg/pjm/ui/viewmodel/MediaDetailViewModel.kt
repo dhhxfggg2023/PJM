@@ -86,7 +86,7 @@ class MediaDetailViewModel
                                         FileUtils.isAudioFile(entity.name)
                                 )
                         val siblings =
-                            if (wantsSiblings && entity != null) {
+                            if (wantsSiblings) {
                                 // 优先用分类缓存：否则每打开一张图都要重新查一遍整张表。
                                 // 缓存里可能含已被删除的兄弟条目 —— 左右滑会打开不存在的文件，
                                 // 因此只保留磁盘上确实还在的条目（#152）。

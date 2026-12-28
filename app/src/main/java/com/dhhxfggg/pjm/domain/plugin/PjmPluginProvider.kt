@@ -272,7 +272,7 @@ class PjmPluginProvider(
                 val error = (obj?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 return@withContext null to (error?.let(AiFailureMessages::raw) ?: AiFailureMessages.str(R.string.plugin_ui_credits_unsupported))
             }
-            val points = (obj?.get("points") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            val points = (obj.get("points") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
             if (points == null) null to AiFailureMessages.str(R.string.plugin_ui_credits_invalid_format) else points to null
         }
 

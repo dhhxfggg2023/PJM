@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.dhhxfggg.pjm.ui.screen.viewer
 
 import androidx.activity.compose.BackHandler

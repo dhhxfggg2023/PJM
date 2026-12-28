@@ -131,6 +131,7 @@ class AudioPlaybackService : MediaSessionService() {
      * 不调用 super 就不会创建通知，也不会 startForeground —— 这正是「通知永不出现」的实现点。
      * 播放、音频焦点、睡眠定时器全部由本服务的其他部分负责，不依赖通知。
      */
+    @Suppress("DEPRECATION")
     override fun onUpdateNotification(session: MediaSession) {
         // 故意留空：见 onCreate 末尾的说明
     }

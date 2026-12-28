@@ -263,7 +263,7 @@ class SettingsManager
                 }
                 is SettingKey.StrKey -> {
                     if (value == null || value is String) {
-                        updateStringSetting(typed, value as? String)
+                        updateStringSetting(typed, value as String?)
                         true
                     } else {
                         false

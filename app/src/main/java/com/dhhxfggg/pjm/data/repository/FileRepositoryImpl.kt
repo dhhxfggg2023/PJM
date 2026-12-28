@@ -64,7 +64,6 @@ class FileRepositoryImpl
         override val categorySizes: Flow<Map<String, Long>> =
             fileDao
                 .getCategorySizesFlow()
-                .map { it ?: emptyMap() }
                 .buffer(8)
 
         override val totalSize: Flow<Long> =
