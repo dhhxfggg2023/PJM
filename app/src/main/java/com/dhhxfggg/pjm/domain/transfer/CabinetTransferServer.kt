@@ -219,9 +219,14 @@ class CabinetTransferServer(
             Thread({
                 while (isRunning) {
                     val client = runCatching { socket.accept() }.getOrNull() ?: break
+                    // 入队前登记：排队等待 worker 的连接在 stop() 时同样要关闭，旧实现只登记已进入 handle 的连接
+                    activeSockets.add(client)
                     val executor = pool
-                    if (executor.isShutdown) break
-                    // soTimeout 必须在入队前设置：排队中的 socket 不会进入 handle，也就设不到超时
+                    if (!isRunning || executor.isShutdown) {
+                        runCatching { client.close() }
+                        activeSockets.remove(client)
+                        break
+                    }
                     runCatching { client.soTimeout = 15000 }
                     val queued =
                         runCatching {
@@ -230,8 +235,7 @@ class CabinetTransferServer(
                             }
                         }
                     if (queued.isFailure) {
-                        // 队列饱和时连接必须关闭，否则 fd 会一直挂着；日志与状态同时留痕，
-                        // UI 才能告诉用户「传输服务忙」而不是一直显示假的运行中。
+                        // 队列饱和时连接必须关闭（否则 fd 一直挂着），日志与状态同时留痕供 UI 提示「传输服务忙」
                         val reason =
                             (queued.exceptionOrNull() as? RejectedExecutionException)?.message
                                 ?: queued.exceptionOrNull()?.message
@@ -242,20 +246,14 @@ class CabinetTransferServer(
                     }
                 }
             }, "pjm-transfer-accept")
-        // 必须是守护线程：stop() 之后 accept 可能还没从 accept() 里醒过来，
-        // 非守护线程会一直挂在 JVM 上，进程迟迟退不出（单测里更明显：整个 Gradle 任务不结束）。
+        // 必须是守护线程：stop() 后 accept 可能还没醒，非守护线程会让 JVM/单测迟迟退不出
         accept.isDaemon = true
         acceptThread = accept
         accept.start()
         return true
     }
 
-    /**
-     * 把绑定异常翻译成一句用户能看懂的话。
-     *
-     * 端口被占用是最常见的原因，但绑定失败还可能是权限不足、回环地址不可用等等；
-     * 一律说成「端口被占用」会让用户照着错误的方向排查，永远找不到症结。
-     */
+    /** 把绑定异常翻译成一句用户能看懂的话（端口占用最常见，但也可能是权限不足/回环不可用等，不能一律说成占用） */
     private fun describeBindFailure(
         cause: Throwable?,
         reason: String,
@@ -275,12 +273,13 @@ class CabinetTransferServer(
         isRunning = false
         runCatching { serverSocket?.close() }
         serverSocket = null
-        for (s in activeSockets) runCatching { s.close() }
+        // 加锁快照再关：worker 同时在增删 activeSockets，直接遍历同步集合会抛 ConcurrentModificationException
+        val open = synchronized(activeSockets) { activeSockets.toList() }
         activeSockets.clear()
+        for (s in open) runCatching { s.close() }
         // 不关池会一直挂着 8 个线程：反复开关服务会把线程越堆越多
         runCatching { pool.shutdownNow() }
-        // accept 线程也要 join：它阻塞在 accept() 上，只有关掉 socket 才会醒。
-        // 不 join 的话 stop() 返回时它还活着，反复开关服务同样会越堆越多。
+        // accept 线程也要 join：它阻塞在 accept() 上，只有关掉 socket 才会醒，不 join 会越堆越多
         val accept = acceptThread
         acceptThread = null
         runCatching { accept?.join(500L) }
