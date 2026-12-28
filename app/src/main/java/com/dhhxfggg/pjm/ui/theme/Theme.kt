@@ -191,7 +191,7 @@ fun PJMTheme(
             // 硬转 Activity 会直接 ClassCastException（#129）。取不到就跳过。
             val activity = view.context as? Activity ?: return@SideEffect
             val window = activity.window
-            // 不再设 statusBarColor（#130）：targetSdk 35 强制 edge-to-edge，
+            // 不再设 statusBarColor（#130）：Android 15（targetSdk 35）起强制 edge-to-edge，
             // 这一行早已无效，留着会误导后来人以为状态栏靠它透明。
             val controller = WindowCompat.getInsetsController(window, view)
             controller.isAppearanceLightStatusBars = !darkTheme

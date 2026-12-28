@@ -266,52 +266,13 @@ internal fun VideoPage(
         player.setPlaybackSpeed(turboSpeed)
     }
 
-    // 全屏 / 竖屏由用户自己选：全屏 = 横屏 + 收起系统栏；竖屏 = 保持正常方向和系统栏。
+    // 全屏 / 竖屏由用户自己选：全屏 = 收起系统栏，紧凑屏同时横屏；竖屏 = 保持正常方向和系统栏。
     // 默认竖屏，想全屏再点一下，不再一进播放页就强行全屏。
-    //
-    // 拆成两个 effect：恢复动作只挂在「离开本页」上（DisposableEffect(Unit)），
-    // 切换全屏只走 LaunchedEffect(fullscreen)。共用一个 DisposableEffect(fullscreen) 时，
-    // 每次切换都会先拆（恢复方向、弹出系统栏）再装（设回全屏），屏幕会闪一下。
+    // 方向与系统栏统一交给 MediaFullscreenEffect：targetSdk 36 起 sw≥600dp 大屏忽略方向限制，
+    // 那里进入全屏只隐藏系统栏保持自适应；紧凑屏仍用 SENSOR_LANDSCAPE。恢复动作只挂在「离开本页」，
+    // 切换全屏只由 active 变化触发，不会在切换时先恢复再设回而闪屏。
     var fullscreen by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) {
-        onDispose {
-            val activity = context as? android.app.Activity
-            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            val window = activity?.window
-            window
-                ?.let {
-                    androidx.core.view.WindowCompat
-                        .getInsetsController(it, it.decorView)
-                }?.show(
-                    androidx.core.view.WindowInsetsCompat.Type
-                        .systemBars(),
-                )
-        }
-    }
-    LaunchedEffect(fullscreen) {
-        val activity = context as? android.app.Activity
-        val window = activity?.window
-        val controller =
-            window?.let {
-                androidx.core.view.WindowCompat
-                    .getInsetsController(it, it.decorView)
-            }
-        controller?.systemBarsBehavior =
-            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (fullscreen) {
-            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            controller?.hide(
-                androidx.core.view.WindowInsetsCompat.Type
-                    .systemBars(),
-            )
-        } else {
-            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            controller?.show(
-                androidx.core.view.WindowInsetsCompat.Type
-                    .systemBars(),
-            )
-        }
-    }
+    MediaFullscreenEffect(active = fullscreen, sensorLandscape = true)
 
     LaunchedEffect(showControls, progress.isPlaying) {
         if (showControls && progress.isPlaying) {

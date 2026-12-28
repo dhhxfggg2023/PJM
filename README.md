@@ -65,6 +65,7 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 - `allowBackup` 已关闭，且备份规则排除了资源柜目录，避免系统云备份把明文带走。
 - 仓库不包含任何密钥、签名文件或令牌（`local.properties`、`*.keystore`、`*.jks` 已被 `.gitignore` 排除）。
 - 「传输到电脑」的回环服务（`127.0.0.1:8787`）每次开启都会生成一个随机令牌，写在 `/sdcard/Android/data/com.dhhxfggg.pjm/files/pjm_transfer_token`；数据接口必须带 `X-PJM-Token`，否则返回 401。所以**用浏览器直接访问要手动带上 `?token=<该文件内容>`**，电脑端脚本会自动读取。该令牌只防同机其他应用误连，不是加密：能读应用外部私有目录的进程同样能拿到它。
+- **本地网络权限**：应用 targetSdk 36（Android 16），不访问真实局域网：传输服务只绑 `127.0.0.1` 经 adb forward 接入，其余联网请求均为公网 HTTPS。按 Google 官方指引，targetSdk < 37 的应用由系统通过 `INTERNET` 隐式获得本地网络访问，因此清单**不声明也不在运行时申请** `ACCESS_LOCAL_NETWORK` / `NEARBY_WIFI_DEVICES`，避免提前触发「附近的设备」权限分组；未来升到 targetSdk 37 时需同步声明并申请 `ACCESS_LOCAL_NETWORK`（或改用系统设备选择器）。
 - 更新检查会校验下载地址的域名白名单，并比对 APK 签名与已安装版本一致，防止中间人替换安装包。debug 与 release 使用**两套独立证书**：debug 用工具链自动生成的调试证书，release 用 `keystore.properties` 指向的正式证书；release 缺配置时构建直接失败，不会回退 debug 签名。
 
 ---
@@ -224,7 +225,7 @@ PJM 是一个 Android 本地文件资源柜应用。它把图片、视频、音�
 
 **协作入口**：仓库根的 [AGENTS.md](AGENTS.md) 给 AI 与贡献者提供了模块地图、关键入口、硬约束和验证节奏。日常改动用 `tools\verify.bat compile` / `guards` / `test --tests "完整类名"` 做定向验证；发版前仍跑完整串行门禁 `app\build\gate4.bat`。其中 `:app:checkClassSizes` 是类大小棘轮：新文件不得超过 500 行，`app/class-sizes-baseline.txt` 内的大文件只许缩小。
 
-**运行要求**：Android 7.0+（minSdk 24），targetSdk 35。**首次启动零权限直接进入资源柜**，日常导入、阅读、播放、聊天与备份均通过系统文件/照片选择器完成，不需要存储权限；仅在主动开启「应用接管」或扫描公共目录时按场景申请对应权限（可只授媒体读取，也可开启「所有文件访问」或用特权服务），拒绝后不影响本地柜内功能。
+**运行要求**：Android 7.0+（minSdk 24），targetSdk 36。**首次启动零权限直接进入资源柜**，日常导入、阅读、播放、聊天与备份均通过系统文件/照片选择器完成，不需要存储权限；仅在主动开启「应用接管」或扫描公共目录时按场景申请对应权限（可只授媒体读取，也可开启「所有文件访问」或用特权服务），拒绝后不影响本地柜内功能。
 
 ---
 

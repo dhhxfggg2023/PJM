@@ -63,7 +63,11 @@ android {
     defaultConfig {
         applicationId = "com.dhhxfggg.pjm"
         minSdk = 24
-        targetSdk = 35
+        // Android 16（API 36）：大屏不再允许锁定方向，全屏入口统一走 MediaFullscreenEffect 自适应；
+        // 本地网络权限在 targetSdk 37 之前由系统通过 INTERNET 隐式授予，本阶段不声明 ACCESS_LOCAL_NETWORK。
+        // 暂不跟进 API 37：本地网络权限强制、外部键盘口令隐藏等行为需真机验证，且现有功能未访问局域网。
+        // 因此 lint-baseline.xml 保留一条有意为之的 OldTargetApi（targetSdk = 36）warning，属已接受决策。
+        targetSdk = 36
         versionCode = 82
         versionName = "2.3.6"
 

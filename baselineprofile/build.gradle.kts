@@ -35,7 +35,7 @@ android {
     defaultConfig {
         // Macrobenchmark 的帧时序读取要 API 23+，profileinstaller 的 shell 接口更稳的是 28+
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

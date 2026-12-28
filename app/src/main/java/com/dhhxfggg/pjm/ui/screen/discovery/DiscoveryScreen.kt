@@ -1,7 +1,5 @@
 package com.dhhxfggg.pjm.ui.screen.discovery
 
-import android.app.Activity
-import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.BorderStroke
@@ -23,8 +21,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -36,6 +32,7 @@ import com.dhhxfggg.pjm.ui.component.PjmDeleteConfirmDialog
 import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.screen.MediaFullscreenEffect
 import com.dhhxfggg.pjm.ui.share.EncryptedExportDialogs
 import com.dhhxfggg.pjm.ui.share.encryptedEntriesForDiscovery
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -76,7 +73,6 @@ internal fun DiscoveryScreen(
 
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
-    val activity = context as? Activity
 
     val iconPack = rememberIconPack()
 
@@ -125,31 +121,10 @@ internal fun DiscoveryScreen(
         }
     }
 
-    LaunchedEffect(isFullScreen) {
-        activity?.let {
-            val window = it.window
-            val controller = WindowInsetsControllerCompat(window, window.decorView)
-            if (isFullScreen) {
-                it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            } else {
-                it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
-    // 全屏状态被提升到导航层、跨路由存活。若在全屏时从外部跳走而没有这段清理，
-    // 界面会被永久锁在横屏加隐藏系统栏的状态，用户只能杀进程。
-    DisposableEffect(Unit) {
-        onDispose {
-            activity?.let { act ->
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                WindowInsetsControllerCompat(act.window, act.window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
+    // 全屏状态被提升到导航层、跨路由存活：方向与系统栏统一交给 MediaFullscreenEffect。
+    // targetSdk 36 起 sw≥600dp 大屏忽略横屏锁定，那里只收起系统栏保持自适应；
+    // 紧凑屏仍在全屏时请求横屏。离开组合时的恢复也由它负责，外部跳走不会把界面卡在横屏。
+    MediaFullscreenEffect(active = isFullScreen)
 
     // 副作用与播放器激活态都基于「已停稳的页」，而不是「当前页」。
     //
