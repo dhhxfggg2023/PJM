@@ -30,8 +30,16 @@ if errorlevel 1 set RC=%ERRORLEVEL%
 goto :done
 
 :test
+rem Rebuild args token by token: cmd %* ignores SHIFT and would also pass literal "test" as a Gradle task.
 shift
-call "%G%" :app:testDebugUnitTest %*
+set "TEST_ARGS="
+:test_args_loop
+if "%~1"=="" goto :test_run
+set "TEST_ARGS=%TEST_ARGS% %1"
+shift
+goto :test_args_loop
+:test_run
+call "%G%" :app:testDebugUnitTest %TEST_ARGS%
 if errorlevel 1 set RC=%ERRORLEVEL%
 goto :done
 
