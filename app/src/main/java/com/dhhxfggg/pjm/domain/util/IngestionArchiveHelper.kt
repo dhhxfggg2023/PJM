@@ -23,7 +23,9 @@ internal object IngestionArchiveHelper {
         /** 需要继续走提交阶段（uriEntities 已有条目，或尚未处理的普通文件） */
         data object Continue : Outcome
 
-        data object NeedPassword : Outcome
+        data class NeedPassword(
+            val isWrongPassword: Boolean = false,
+        ) : Outcome
 
         data object Failed : Outcome
 
@@ -132,7 +134,7 @@ internal object IngestionArchiveHelper {
                     uriEntities.clear()
                     uriFailedCount.set(0)
                     reportStatus(context.getString(R.string.status_archive_password_required, name))
-                    return Outcome.NeedPassword
+                    return Outcome.NeedPassword(isWrongPassword = passwordChars != null)
                 }
 
             return when (outcome) {

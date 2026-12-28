@@ -72,6 +72,7 @@ internal fun GatewaysOverlay(
     onDismissShare: () -> Unit,
     passwordFileName: String?,
     onDismissPassword: () -> Unit,
+    passwordIsWrongPassword: Boolean = false,
 ) {
     // 应用内提示条放在最上层：它是一个覆盖层，不参与布局、不挤压底栏。
     // 放在这里而不是各个页面里，是为了让后台服务发来的提示在任何页面都能显示。
@@ -106,6 +107,7 @@ internal fun GatewaysOverlay(
                 onDismissPassword()
                 cryptoViewModel.dismissPasswordPrompt()
             },
+            isWrongPassword = passwordIsWrongPassword,
         )
     }
 }
@@ -147,6 +149,7 @@ internal fun PasswordInputDialog(
     fileName: String,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    isWrongPassword: Boolean = false,
 ) {
     var password by remember { mutableStateOf("") }
     PjmAeroDialog(
@@ -166,6 +169,14 @@ internal fun PasswordInputDialog(
     ) {
         Column {
             Text(stringResource(R.string.dialog_msg_password_required, fileName), style = MaterialTheme.typography.bodyMedium)
+            if (isWrongPassword) {
+                Spacer(Modifier.height(PjmSpacing.Tight))
+                Text(
+                    text = stringResource(R.string.password_wrong_retry),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             Spacer(Modifier.height(PjmSpacing.ScreenGutter))
             EnhancedPasswordInput(password = password, onPasswordChange = { password = it })
         }

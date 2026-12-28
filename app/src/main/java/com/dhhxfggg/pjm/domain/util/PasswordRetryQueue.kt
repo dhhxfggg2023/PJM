@@ -18,6 +18,7 @@ internal class PasswordRetryQueue {
     data class Entry(
         val uri: Uri,
         val fileName: String,
+        val isWrongPassword: Boolean = false,
     )
 
     private val queue = ArrayDeque<Entry>()
@@ -37,14 +38,23 @@ internal class PasswordRetryQueue {
     /**
      * 登记一个需要密码的文件。
      *
+     * 若同一 URI 已在队列中且本次 [isWrongPassword] 为 true，就地更新该条目的错误标志，
+     * 让已经弹出的或稍后弹出的密码框都能识别出这是「密码错误重试」而非首次索要。
+     *
      * @return true 表示现在应当弹出密码框（此前没有待办、也没有未关闭的密码框）
      */
     fun enqueue(
         uri: Uri,
         fileName: String,
+        isWrongPassword: Boolean = false,
     ): Boolean {
         // 同一个 URI 只排一次：重试失败会再次走到这里，重复入队会让用户反复输入同一文件
-        if (queue.none { it.uri == uri }) queue.addLast(Entry(uri, fileName))
+        val existingIndex = queue.indexOfFirst { it.uri == uri }
+        if (existingIndex < 0) {
+            queue.addLast(Entry(uri, fileName, isWrongPassword))
+        } else if (isWrongPassword) {
+            queue[existingIndex] = queue[existingIndex].copy(isWrongPassword = true)
+        }
         if (dialogOutstanding) return false
         dialogOutstanding = true
         return true

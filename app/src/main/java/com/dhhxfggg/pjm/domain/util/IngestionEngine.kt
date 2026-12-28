@@ -243,7 +243,7 @@ object IngestionEngine {
                                             )
                                         }
                                     } else {
-                                        when (
+                                        val archiveOutcome =
                                             IngestionArchiveHelper.processNonPjmUri(
                                                 context = context,
                                                 uri = uri,
@@ -257,12 +257,12 @@ object IngestionEngine {
                                                 reportProgress = ::reportProgress,
                                                 reportPrepareProgress = publisher::prepareBytes,
                                             )
-                                        ) {
+                                        when (archiveOutcome) {
                                             IngestionArchiveHelper.Outcome.Continue -> Unit
-                                            IngestionArchiveHelper.Outcome.NeedPassword -> {
+                                            is IngestionArchiveHelper.Outcome.NeedPassword -> {
                                                 passwordRequiredCount.incrementAndGet()
                                                 if (dao != null && jobKey != null) dao.deleteByUri(jobKey)
-                                                CabinetManager.notifyResult(OperationResult.PasswordRequired(name, listOf(uri)))
+                                                CabinetManager.notifyResult(OperationResult.PasswordRequired(name, listOf(uri), archiveOutcome.isWrongPassword))
                                                 publisher.unitFinished()
                                                 return@withPermit
                                             }

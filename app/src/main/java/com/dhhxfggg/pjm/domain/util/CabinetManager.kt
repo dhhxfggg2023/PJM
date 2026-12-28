@@ -36,6 +36,7 @@ sealed class OperationResult {
     data class PasswordRequired(
         val fileName: String,
         val uris: List<Uri>,
+        val isWrongPassword: Boolean = false,
     ) : OperationResult()
 
     /**
@@ -68,7 +69,6 @@ data class IngestionSummary(
  *
  * 磁盘搬运与索引写入集中在这里，调用方只依赖本对象的公开方法。
  */
-
 object CabinetManager {
     private const val TAG = "CabinetManager"
     private const val CABINET_ROOT = CabinetPaths.CABINET_ROOT

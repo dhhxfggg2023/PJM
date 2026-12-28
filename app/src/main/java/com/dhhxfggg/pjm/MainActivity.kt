@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     private var shareGatewayUris by mutableStateOf<List<Uri>?>(null)
     private var passwordRequestInfo by mutableStateOf<String?>(null)
+    private var passwordRequestWrongPw by mutableStateOf(false)
 
     /** 应用内提示条（自绘，不用系统通知/Toast）：当前显示的一条 */
     private var activeNotice by mutableStateOf<PjmNotice?>(null)
@@ -199,17 +200,24 @@ class MainActivity : ComponentActivity() {
                 notice = activeNotice,
                 shareUris = shareGatewayUris,
                 passwordFileName = passwordRequestInfo,
+                passwordIsWrongPassword = passwordRequestWrongPw,
                 deletePendingUris = deletePendingUris,
                 onShowNotice = { activeNotice = it },
                 onDismissNotice = { activeNotice = null },
                 onDismissShare = { shareGatewayUris = null },
-                onDismissPassword = { passwordRequestInfo = null },
+                onDismissPassword = {
+                    passwordRequestInfo = null
+                    passwordRequestWrongPw = false
+                },
                 onDismissDeleteDialog = { deletePendingUris = null },
                 onConfirmDelete = { toDelete ->
                     deletePendingUris = null
                     performFinalDelete(toDelete)
                 },
-                onRequestPassword = { passwordRequestInfo = it },
+                onRequestPassword = { fileName, isWrong ->
+                    passwordRequestInfo = fileName
+                    passwordRequestWrongPw = isWrong
+                },
                 onDeleteUris = { triggerSystemDelete(it) },
                 onKeepScreenOn = { keep ->
                     if (keep) {

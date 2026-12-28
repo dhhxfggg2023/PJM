@@ -75,6 +75,7 @@ class CryptoViewModel
              */
             data class RequestPassword(
                 val fileName: String,
+                val isWrongPassword: Boolean = false,
             ) : CryptoEvent()
 
             /**
@@ -176,11 +177,11 @@ class CryptoViewModel
                             // 只有队列空闲时才弹框；后续文件在用户逐个确认后依次提示。
                             var shouldPrompt = false
                             result.uris.forEach { uri ->
-                                if (passwordQueue.enqueue(uri, result.fileName)) shouldPrompt = true
+                                if (passwordQueue.enqueue(uri, result.fileName, result.isWrongPassword)) shouldPrompt = true
                             }
                             if (shouldPrompt) {
                                 val head = passwordQueue.peek()
-                                if (head != null) _events.send(CryptoEvent.RequestPassword(head.fileName))
+                                if (head != null) _events.send(CryptoEvent.RequestPassword(head.fileName, head.isWrongPassword))
                             }
                         }
                     }
@@ -227,7 +228,7 @@ class CryptoViewModel
             // 还有别的文件在等密码：接着提示下一个，用户不必再手动分享一次
             val next = passwordQueue.peek()
             if (next != null) {
-                _events.trySend(CryptoEvent.RequestPassword(next.fileName))
+                _events.trySend(CryptoEvent.RequestPassword(next.fileName, next.isWrongPassword))
             } else {
                 notifySkippedPasswordsIfAny()
             }
@@ -239,7 +240,7 @@ class CryptoViewModel
         fun dismissPasswordPrompt() {
             if (passwordQueue.cancelCurrent()) {
                 val next = passwordQueue.peek()
-                if (next != null) _events.trySend(CryptoEvent.RequestPassword(next.fileName))
+                if (next != null) _events.trySend(CryptoEvent.RequestPassword(next.fileName, next.isWrongPassword))
             } else {
                 // 整批密码框到此结束：清掉「等待输入密码」残留横幅，并一次性告知累计放弃了多少个文件
                 if (!CabinetTasks.isTaskRunning(CabinetTasks.TASK_STORE)) {

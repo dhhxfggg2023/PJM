@@ -122,6 +122,7 @@
     <string name="media_open_failed">Can\'t open this file</string>
     <string name="toast_no_app_for_file">No app can open this file</string>
     <string name="dialog_msg_password_required">File %1$s is password-protected, please enter password:</string>
+    <string name="password_wrong_retry">Wrong password. Please enter it again.</string>
     <string name="dialog_msg_new_file_found">New files found, how to store them?</string>
     <string name="toast_pjm_archive_detected">PJM obfuscated package detected, auto-storing…</string>
     <string name="dialog_delete_msg_discovery">Are you sure you want to permanently remove this item?</string>

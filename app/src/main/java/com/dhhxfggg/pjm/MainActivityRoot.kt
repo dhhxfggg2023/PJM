@@ -70,9 +70,10 @@ internal fun MainActivityRoot(
     onDismissPassword: () -> Unit,
     onDismissDeleteDialog: () -> Unit,
     onConfirmDelete: (List<Uri>) -> Unit,
-    onRequestPassword: (String) -> Unit,
+    onRequestPassword: (String, Boolean) -> Unit,
     onDeleteUris: (List<Uri>) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
+    passwordIsWrongPassword: Boolean = false,
 ) {
     val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
@@ -142,7 +143,7 @@ internal fun MainActivityRoot(
         // 而该块内含 IO 计算删除候选，连续两次结果会丢前一次。改用 collect 保证逐个处理完。
         cryptoViewModel.events.collect { event ->
             when (event) {
-                is CryptoViewModel.CryptoEvent.RequestPassword -> requestPassword(event.fileName)
+                is CryptoViewModel.CryptoEvent.RequestPassword -> requestPassword(event.fileName, event.isWrongPassword)
                 is CryptoViewModel.CryptoEvent.SavedPasswordUsed -> {
                     // 明确告知「这次没让你输密码，是软件用记住的密码解开的」。
                     // 不提示的话，加密包自己解开会让用户误判文件本来的保护状态。
@@ -234,6 +235,7 @@ internal fun MainActivityRoot(
                     onDismissShare = onDismissShare,
                     passwordFileName = passwordFileName,
                     onDismissPassword = onDismissPassword,
+                    passwordIsWrongPassword = passwordIsWrongPassword,
                 )
 
                 // 自定义删除原件确认弹窗 (当系统弹窗无法弹出时)
