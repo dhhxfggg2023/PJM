@@ -10,7 +10,7 @@ package com.dhhxfggg.pjm.domain.ai
  *
  * ### 为什么单独成类
  * 它是授权边界的**唯一所有者**：ChatService 只调 [isGranted] / [grant]。
- * 授权键由 [sessionGrantKey] 生成：只读正文按具体文件分开，其余按工具名。
+ * 授权键由 [sessionGrantKey] 生成：声明按文件绑定的工具按实体 relativePath 分开，其余按工具名。
  * 会话删除时调 [forget]。把这份记账拆回 ChatService 里就没法在 JVM 单测里
  * 直接钉住「A 会话授权不影响 B 会话」这条不变量。
  *

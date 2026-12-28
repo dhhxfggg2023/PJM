@@ -48,6 +48,8 @@ class CabinetReadFileTool
 
         override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
 
+        override val sessionGrantScope: SessionGrantScope = SessionGrantScope.PER_CABINET_FILE
+
         override val parameters: String =
             ToolParameters.objectSchema(
                 mapOf(
@@ -58,17 +60,18 @@ class CabinetReadFileTool
                 required = listOf("path"),
             )
 
+        override suspend fun sessionGrantFileKey(args: Map<String, JsonElement>): String? {
+            val path = resolveCabinetPathArg(args) ?: return null
+            return repository.getFileByPath(path)?.relativePath
+        }
+
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
-            val pathArgs =
-                listOf("path", "relativePath", "name").mapNotNull { key ->
-                    (args[key] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
-                }
-            if (pathArgs.distinct().size > 1) {
-                return ToolEnvelope.Error(toolName = name, message = "path 参数存在冲突（path / relativePath / name 指向不同目标），请只保留 path。")
-            }
             val path =
-                pathArgs.firstOrNull()
-                    ?: return ToolEnvelope.Error(toolName = name, message = "缺少 path")
+                resolveCabinetPathArg(args)
+                    ?: return ToolEnvelope.Error(
+                        toolName = name,
+                        message = "缺少有效的 path 或路径参数冲突：请只传 list_cabinet 返回的 path 相对路径，不要混用冲突的 relativePath/name。",
+                    )
             val maxChars =
                 args["maxChars"]
                     ?.let { (it as? JsonPrimitive)?.content?.toIntOrNull() }
@@ -80,10 +83,7 @@ class CabinetReadFileTool
                     ?.coerceAtLeast(0)
                     ?: 0
 
-            // 只按 relativePath 精确查找，不再回退 getFileByName：
-            // 审批键只绑定 relativePath，回退按名字命中同名/同名不同目录文件会绕过按路径授权。
-            // 只按 relativePath 精确查找，不再回退 getFileByName：
-            // 审批键只绑定 relativePath，回退按名字命中同名不同目录文件会绕过按路径授权。
+            // 只按 relativePath 精确查找，与免审键绑定同一个库内实体。
             val entity =
                 repository.getFileByPath(path)
                     ?: return ToolEnvelope.Error(

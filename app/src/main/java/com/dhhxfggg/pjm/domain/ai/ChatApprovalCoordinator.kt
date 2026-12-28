@@ -55,6 +55,7 @@ internal class ChatApprovalCoordinator(
     ): Boolean =
         mutex.withLock {
             val deferred = CompletableDeferred<Boolean>(currentCoroutineContext()[Job])
+            val grantKey = sessionGrantKey(tool, call)
             _pendingApproval.value =
                 ChatService.ApprovalRequest(
                     id = UUID.randomUUID().toString(),
@@ -62,8 +63,8 @@ internal class ChatApprovalCoordinator(
                     description = describe(tool, call),
                     impact = impact(tool),
                     sessionId = sessionId,
-                    canRemember = tool.actionClass.isSessionGrantable,
-                    grantKey = sessionGrantKey(tool, call),
+                    canRemember = tool.actionClass.isSessionGrantable && grantKey != null,
+                    grantKey = grantKey.orEmpty(),
                     highlights = highlights(tool, call),
                 )
             responder = deferred

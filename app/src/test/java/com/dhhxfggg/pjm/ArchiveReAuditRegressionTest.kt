@@ -175,28 +175,19 @@ class ArchiveReAuditRegressionTest {
                     }
                 z.addStream(ByteArrayInputStream("data".toByteArray()), p)
             }
-            // 放入一个已真实落盘的前序实体
-            val oldDir = File(context.filesDir, "vault_prev_${System.nanoTime()}").apply { mkdirs() }
-            val oldFile = File(oldDir, "prev.txt").apply { writeText("KEEP ME") }
-            val oldEntity =
+            // 放入一个已真实落盘在 pjm_vault 下的前序实体（relativePath 必须是库内相对路径）
+            val prevFile = File(CabinetPaths.cabinetRoot(context), "prev_test_${System.nanoTime()}.txt").apply { writeText("KEEP ME") }
+            val tracked =
                 FileEntity(
-                    relativePath = "../" + oldFile.absolutePath,
-                    name = "prev.txt",
-                    size = oldFile.length(),
+                    relativePath = prevFile.name,
+                    name = prevFile.name,
+                    size = prevFile.length(),
                     category = "others",
                     lastModified = 0L,
                     isImage = false,
                     extension = "txt",
                     contentHash = null,
                 )
-            // getFileFromEntity 拼接 cabinetRoot + relativePath，这里用 filesDir 下正确的相对路径：
-            val entity =
-                oldEntity.copy(relativePath = oldFile.absolutePath.removePrefix(CabinetPaths.cabinetRoot(context).absolutePath + "/"))
-            // 放到 cabinetRoot 下确保 getFileFromEntity 能找到它
-            val realEntityFile = CabinetPaths.getFileFromEntity(context, entity).let { if (it.exists()) it else null }
-            val prevFile = File(CabinetPaths.cabinetRoot(context), "prev_test_${System.nanoTime()}.txt").apply { writeText("KEEP ME") }
-            val tracked =
-                entity.copy(relativePath = prevFile.absolutePath.removePrefix(CabinetPaths.cabinetRoot(context).absolutePath + "/"))
             val entities = mutableListOf(tracked)
             val failedCounter = AtomicInteger(3)
             try {

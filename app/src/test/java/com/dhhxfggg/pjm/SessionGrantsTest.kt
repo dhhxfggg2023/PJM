@@ -2,6 +2,8 @@ package com.dhhxfggg.pjm
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.ai.AiToolCall
 import com.dhhxfggg.pjm.domain.ai.ChatApprovalCoordinator
 import com.dhhxfggg.pjm.domain.ai.SessionGrants
@@ -9,6 +11,7 @@ import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
+import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadFileTool
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -21,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.lang.reflect.Proxy
 
 /**
  * 「本次会话内不再询问」的授权边界。
@@ -102,12 +106,39 @@ class SessionGrantsTest {
             assertFalse("写入类的「不再询问」不能落进授权表", grants.isGranted("s1", tool.name))
         }
 
+    private fun fileEntity(relativePath: String): FileEntity =
+        FileEntity(
+            relativePath = relativePath,
+            name = relativePath.substringAfterLast('/'),
+            size = 8L,
+            category = "texts",
+            lastModified = 1_700_000_000_000L,
+            isImage = false,
+            extension = "txt",
+            contentHash = null,
+        )
+
+    private fun repoWith(vararg entities: FileEntity): FileRepository {
+        val files = entities.toList()
+        return Proxy.newProxyInstance(
+            FileRepository::class.java.classLoader,
+            arrayOf(FileRepository::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getFileByPath" -> files.firstOrNull { it.relativePath == args?.get(0) }
+                "getFileByName" -> files.firstOrNull { it.name == args?.get(0) }
+                else -> throw UnsupportedOperationException(method.name)
+            }
+        } as FileRepository
+    }
+
     @Test
     fun readApprovalCanBeRemembered() =
         runBlocking {
             val grants = SessionGrants()
             val coordinator = ChatApprovalCoordinator(grants)
-            val tool = FakeTool("read_cabinet_file", AiActionClass.READ_CONTENT)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val tool = CabinetReadFileTool(context, repoWith(fileEntity("a.txt")))
             val call = AiToolCall("c1", tool.name, """{"path":"a.txt"}""")
             val job = async { coordinator.await("s1", tool, call) }
 
@@ -116,12 +147,37 @@ class SessionGrantsTest {
                 delay(1)
                 waited++
             }
-            assertTrue("只读类可以记住", coordinator.pendingApproval.value!!.canRemember)
+            assertTrue("按文件绑定的只读类在解析成功时可以记住", coordinator.pendingApproval.value!!.canRemember)
 
             coordinator.respond(approved = true, rememberForSession = true, sessionId = "s1")
             assertTrue(job.await())
             assertTrue("同一文件的重复读取可以记住", grants.isGranted("s1", "read_cabinet_file|a.txt"))
             assertFalse("批准读 a.txt 不该顺带允许静默读 b.txt", grants.isGranted("s1", "read_cabinet_file|b.txt"))
+            assertFalse("免审键不能放宽成整个工具名", grants.isGranted("s1", "read_cabinet_file"))
+        }
+
+    @Test
+    fun unresolvableFilePathCannotBeRemembered() =
+        runBlocking {
+            val grants = SessionGrants()
+            val coordinator = ChatApprovalCoordinator(grants)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val tool = CabinetReadFileTool(context, repoWith(fileEntity("a.txt")))
+            val job = async { coordinator.await("s1", tool, AiToolCall("c9", tool.name, """{"path":"missing.txt"}""")) }
+
+            var waited = 0
+            while (coordinator.pendingApproval.value == null && waited < 200) {
+                delay(1)
+                waited++
+            }
+            val request = coordinator.pendingApproval.value!!
+            assertFalse("无法解析出库内实体时审批卡不能提供本会话免审", request.canRemember)
+            assertEquals("", request.grantKey)
+
+            coordinator.respond(approved = true, rememberForSession = true, sessionId = "s1")
+            assertTrue(job.await())
+            assertFalse("不可免审的批准即使点了 remember 也不能写入空键或工具名", grants.isGranted("s1", ""))
+            assertFalse(grants.isGranted("s1", tool.name))
         }
 
     /**

@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.CabinetCategories
 import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,36 @@ class CabinetPathsTest {
     fun normalPathInsideCabinetIsAccepted() {
         val file = CabinetPaths.getFileByRelativePath(context, "texts/a.txt")
         assertTrue("资源柜内的正常路径必须能拿到", file.absolutePath.contains("pjm_vault"))
+    }
+
+    /** 实体入口 getFileFromEntity 同样必须拒绝越界 relativePath，不能只做裸拼接。 */
+    @Test
+    fun getFileFromEntityRejectsEscapingPathAndResolvesNestedPath() {
+        val escapingEntity =
+            FileEntity(
+                relativePath = "sub/../../outside_vault.txt",
+                name = "outside_vault.txt",
+                size = 16L,
+                category = "texts",
+                lastModified = 1_700_000_000_000L,
+                isImage = false,
+                extension = "txt",
+                contentHash = null,
+            )
+        val outsideError =
+            runCatching { CabinetPaths.getFileFromEntity(context, escapingEntity) }.exceptionOrNull()
+        assertTrue(
+            "getFileFromEntity 必须拒绝越出 pjm_vault 的 relativePath，实际异常：$outsideError",
+            outsideError is java.io.IOException,
+        )
+
+        val nestedEntity = escapingEntity.copy(relativePath = "texts/nested/note.txt")
+        val resolved = CabinetPaths.getFileFromEntity(context, nestedEntity).canonicalFile
+        val root = CabinetPaths.cabinetRoot(context).canonicalFile
+        assertTrue(
+            "库内嵌套相对路径必须定位到 pjm_vault 内对应文件",
+            resolved.path.startsWith(root.path + File.separator) && resolved.name == "note.txt",
+        )
     }
 
     /**

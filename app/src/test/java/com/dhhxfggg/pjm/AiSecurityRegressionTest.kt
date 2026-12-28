@@ -12,7 +12,9 @@ import com.dhhxfggg.pjm.domain.ai.sessionGrantKey
 import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
+import com.dhhxfggg.pjm.domain.ai.tool.SessionGrantScope
 import com.dhhxfggg.pjm.domain.ai.tool.ToolParameters
+import com.dhhxfggg.pjm.domain.ai.tool.resolveCabinetPathArg
 import com.dhhxfggg.pjm.domain.sandbox.HostHttpBridge
 import com.dhhxfggg.pjm.domain.sandbox.HttpFetcher
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpFetcher
@@ -38,7 +40,7 @@ import java.io.File
  * 审计确认的 AI 安全缺陷回归测试（纯 JVM，计入 JaCoCo）。
  */
 class AiSecurityRegressionTest {
-    private class FakeTool(
+    private open class FakeTool(
         override val name: String,
         override val actionClass: AiActionClass,
         override val parameters: String = ToolParameters.empty(),
@@ -63,27 +65,48 @@ class AiSecurityRegressionTest {
         }
     }
 
-    /** 1. 会话授权键必须从「解析后的唯一目标」派生，模型不能夹带 name 偷换目标。 */
+    /** 1. 会话授权键必须从「解析后的唯一实体 relativePath」派生，模型不能夹带 name 或未知路径偷换目标。 */
     @Test
-    fun sessionGrantKeyBlocksNameSmuggling() {
-        val tool = FakeTool("read_cabinet_file", AiActionClass.READ_CONTENT)
-        val source = File("src/main/java/com/dhhxfggg/pjm/domain/ai/tool/CabinetReadFileTool.kt").readText(Charsets.UTF_8)
-        val body = source.substringAfter("override suspend fun execute(").substringBefore("if (!FileUtils.isTextFile")
-        assertTrue(
-            "CabinetReadFileTool 不得再回退 getFileByName，否则 path 与 name 可以指向不同实体",
-            !body.lineSequence().any { it.trimStart().startsWith("?: repository.getFileByName") },
-        )
-        val grants = SessionGrants()
-        grants.grant("s1", sessionGrantKey(tool, AiToolCall("c1", tool.name, """{"path":"a.txt"}""")))
-        assertFalse(
-            "夹带 name 的调用不能复用 a.txt 的授权",
-            grants.isGranted("s1", sessionGrantKey(tool, AiToolCall("c2", tool.name, """{"path":"a.txt","name":"secret.txt"}"""))),
-        )
-        assertFalse(
-            "多路径参数必须被拒绝，不能悄悄选一个生成授权键",
-            grants.isGranted("s1", sessionGrantKey(tool, AiToolCall("c3", tool.name, """{"path":"a.txt","relativePath":"secret.txt"}"""))),
-        )
-    }
+    fun sessionGrantKeyBlocksNameSmuggling() =
+        runBlocking {
+            val knownEntities = mapOf("a.txt" to "books/a.txt", "b.txt" to "books/b.txt")
+            val tool =
+                object : FakeTool("scoped_reader", AiActionClass.READ_CONTENT) {
+                    override val sessionGrantScope: SessionGrantScope = SessionGrantScope.PER_CABINET_FILE
+
+                    override suspend fun sessionGrantFileKey(args: Map<String, JsonElement>): String? = resolveCabinetPathArg(args)?.let { path -> knownEntities[path] }
+                }
+            val grants = SessionGrants()
+            val keyA = sessionGrantKey(tool, AiToolCall("c1", tool.name, """{"path":"a.txt"}"""))
+            assertEquals("scoped_reader|books/a.txt", keyA)
+            grants.grant("s1", keyA!!)
+            assertTrue(
+                "同一实体再次调用必须复用同一免审键",
+                grants.isGranted("s1", sessionGrantKey(tool, AiToolCall("c1b", tool.name, """{"path":"a.txt"}"""))!!),
+            )
+            val keyB = sessionGrantKey(tool, AiToolCall("c4", tool.name, """{"path":"b.txt"}"""))
+            assertEquals("scoped_reader|books/b.txt", keyB)
+            assertFalse("批准 a.txt 不能复用到 b.txt", grants.isGranted("s1", keyB!!))
+            assertNull(
+                "夹带冲突 name 的调用必须生成 null 免审键而不是退回工具名",
+                sessionGrantKey(tool, AiToolCall("c2", tool.name, """{"path":"a.txt","name":"secret.txt"}""")),
+            )
+            assertNull(
+                "夹带冲突 relativePath 的调用必须生成 null 免审键",
+                sessionGrantKey(tool, AiToolCall("c3", tool.name, """{"path":"a.txt","relativePath":"secret.txt"}""")),
+            )
+            assertNull(
+                "path 无法解析为库内实体时必须返回 null 而不是退回工具名",
+                sessionGrantKey(tool, AiToolCall("c5", tool.name, """{"path":"missing.txt"}""")),
+            )
+            assertNull("参数不是合法 JSON 时必须返回 null", sessionGrantKey(tool, AiToolCall("c6", tool.name, "{bad")))
+            assertFalse("按工具名的宽泛免审不得存在", grants.isGranted("s1", tool.name))
+            assertEquals(
+                "PER_TOOL 工具仍按工具名记免审",
+                tool.name,
+                sessionGrantKey(FakeTool(tool.name, AiActionClass.READ_CONTENT), AiToolCall("c7", tool.name, "{}")),
+            )
+        }
 
     /** 2. 等待审批的协程被取消后，单槽必须释放，后续审批能正常完成。 */
     @Test

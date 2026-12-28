@@ -121,6 +121,20 @@ interface AiTool {
     val parameters: String
 
     /**
+     * 「本会话内不再询问」的绑定范围；默认 [SessionGrantScope.PER_TOOL] 按工具名记账。
+     * 按单一文件读取的工具应声明 [SessionGrantScope.PER_CABINET_FILE] 并覆写 [sessionGrantFileKey]。
+     */
+    val sessionGrantScope: SessionGrantScope get() = SessionGrantScope.PER_TOOL
+
+    /**
+     * 把本次调用参数解析成库内实体的权威 `relativePath`，供会话免审键使用。
+     *
+     * 必须与 [execute] 解析目标文件的路径规则一致（共用同一提取函数）；
+     * 参数缺失、冲突或查不到库内实体时返回 null，表示本次调用不可被会话免审记住。
+     */
+    suspend fun sessionGrantFileKey(args: Map<String, JsonElement>): String? = null
+
+    /**
      * 执行。
      *
      * 返回**类型化信封**（[ToolEnvelope]）而不是裸字符串 ——

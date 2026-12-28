@@ -32,21 +32,26 @@ class BookSummaryTool
 
         override val actionClass: AiActionClass = AiActionClass.READ_CONTENT
 
+        override val sessionGrantScope: SessionGrantScope = SessionGrantScope.PER_CABINET_FILE
+
         override val parameters: String =
             ToolParameters.objectSchema(
                 mapOf(
-                    "path" to prop(ToolParameters.Type.STRING, "图书文件的相对路径或显示名（如 books/sample.epub 或 docs/a.txt）"),
+                    "path" to prop(ToolParameters.Type.STRING, "图书文件的库内相对路径（与 list_cabinet 返回的 path 字段一致）"),
                     "maxChapters" to prop(ToolParameters.Type.INTEGER, "最多包含多少个章节信息（默认 15）"),
                 ),
                 required = listOf("path"),
             )
 
+        override suspend fun sessionGrantFileKey(args: Map<String, JsonElement>): String? {
+            val path = resolveCabinetPathArg(args) ?: return null
+            return repository.getFileByPath(path)?.relativePath
+        }
+
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val path =
-                args["path"]
-                    ?.let { (it as? JsonPrimitive)?.content }
-                    ?.takeIf { it.isNotBlank() }
-                    ?: return ToolEnvelope.Error(toolName = name, message = "必须提供 path 参数")
+                resolveCabinetPathArg(args)
+                    ?: return ToolEnvelope.Error(toolName = name, message = "必须提供有效的 path 参数（list_cabinet 返回的库内相对路径，且不与 relativePath/name 冲突）")
 
             val maxChapters =
                 args["maxChapters"]
@@ -56,8 +61,7 @@ class BookSummaryTool
 
             val entity =
                 repository.getFileByPath(path)
-                    ?: repository.getFileByName(path)
-                    ?: return ToolEnvelope.Error(toolName = name, message = "资源柜中没有找到该文件：$path")
+                    ?: return ToolEnvelope.Error(toolName = name, message = "资源柜中没有找到该相对路径的文件：$path（path 需与 list_cabinet 返回的 path 字段一致）")
 
             val file = CabinetManager.getFileFromEntity(context, entity)
             if (!file.exists()) {

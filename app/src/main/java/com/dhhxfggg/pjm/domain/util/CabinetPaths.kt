@@ -54,11 +54,11 @@ object CabinetPaths {
         category: String,
     ): File = ensureDir(File(context.filesDir, "$CABINET_ROOT/$category"))
 
-    /** 由实体定位磁盘文件（相对 pjm_vault 拼接） */
+    /** 由实体定位磁盘文件（相对 pjm_vault 解析，越界抛 [java.io.IOException]） */
     fun getFileFromEntity(
         context: Context,
         entity: FileEntity,
-    ): File = File(cabinetRoot(context), entity.relativePath)
+    ): File = getFileByRelativePath(context, entity.relativePath)
 
     /**
      * 由相对路径定位磁盘文件。

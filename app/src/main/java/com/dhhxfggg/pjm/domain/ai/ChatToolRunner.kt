@@ -69,7 +69,8 @@ internal class ChatToolRunner(
                 // 本会话内已授权过同类操作就直接做，不再问。
                 // 只有 [AiActionClass.isSessionGrantable] 的类别参与这一档：
                 // 删除/系统操作不可逆，写入/设置/下载也会改数据，必须逐次确认。
-                if (tool.actionClass.isSessionGrantable && sessionGrants.isGranted(sessionId, sessionGrantKey(tool, call))) {
+                val grantKey = if (tool.actionClass.isSessionGrantable) sessionGrantKey(tool, call) else null
+                if (grantKey != null && sessionGrants.isGranted(sessionId, grantKey)) {
                     executeAndCollect()
                 } else {
                     val approved = approvals.await(sessionId, tool, call)
