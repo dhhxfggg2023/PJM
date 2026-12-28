@@ -2,9 +2,9 @@ package com.dhhxfggg.pjm.buildlogic;
 
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
-import org.gradle.api.file.DirectoryProperty;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
-import org.gradle.api.tasks.InputDirectory;
+import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.TaskAction;
 
@@ -22,12 +22,13 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * 源文件编码守卫：源文件必须是合法 UTF-8，且不得含编码损坏残留字符（U+FFFD、私用区、欧元符号），
+ * 源文件编码守卫：扫描 app 主源/单测/androidTest、:core:domain 与 build-logic 的全部文本源码，
+ * 源文件必须是合法 UTF-8，不得含编码损坏残留字符（U+FFFD、私用区、欧元符号），
  * 且同一文件不得混用 CRLF/LF 行尾。
  */
 public abstract class SourceEncodingGuard extends DefaultTask {
-    @InputDirectory
-    public abstract DirectoryProperty getSourceRoot();
+    @InputFiles
+    public abstract ConfigurableFileCollection getSourceRoots();
 
     @OutputFile
     public abstract RegularFileProperty getReportFile();
@@ -35,64 +36,67 @@ public abstract class SourceEncodingGuard extends DefaultTask {
     @TaskAction
     public void check() throws IOException {
         List<String> violations = new ArrayList<>();
-        File root = getSourceRoot().get().getAsFile();
-        Path rootPath = root.toPath();
-        Set<String> extensions = Set.of("kt", "kts", "xml");
-        List<Path> files = new ArrayList<>();
-        try (Stream<Path> stream = Files.walk(rootPath)) {
-            stream
-                .filter(Files::isRegularFile)
-                .filter(
-                    p -> {
-                        String name = p.getFileName().toString();
-                        int dot = name.lastIndexOf('.');
-                        return dot > 0 && extensions.contains(name.substring(dot + 1));
-                    })
-                .forEach(files::add);
-        }
-        CharsetDecoder strictDecoder =
-            StandardCharsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        for (Path path : files) {
-            String rel = rootPath.relativize(path).toString();
-            String text;
-            try {
-                text = strictDecoder.decode(ByteBuffer.wrap(Files.readAllBytes(path))).toString();
-            } catch (Exception e) {
-                violations.add(rel + " 不是合法的 UTF-8（" + e.getClass().getSimpleName() + "）—— 文件编码已被破坏");
-                continue;
+        Set<String> extensions = Set.of("kt", "kts", "xml", "java");
+        for (File root : getSourceRoots().getFiles()) {
+            if (!root.isDirectory()) continue;
+            Path rootPath = root.toPath();
+            List<Path> files = new ArrayList<>();
+            try (Stream<Path> stream = Files.walk(rootPath)) {
+                stream
+                    .filter(Files::isRegularFile)
+                    .filter(
+                        p -> {
+                            String name = p.getFileName().toString();
+                            int dot = name.lastIndexOf('.');
+                            return dot > 0 && extensions.contains(name.substring(dot + 1));
+                        })
+                    .forEach(files::add);
             }
-            String body = text.startsWith("\uFEFF") ? text.substring(1) : text;
-            int crlfCount = 0;
-            for (int i = 0; i < body.length(); i++) {
-                if (body.charAt(i) == '\r') crlfCount++;
-            }
-            int lfCount = 0;
-            for (int i = 0; i < body.length(); i++) {
-                if (body.charAt(i) == '\n') lfCount++;
-            }
-            lfCount -= crlfCount;
-            if (crlfCount > 0 && lfCount > 0) {
-                violations.add(rel + " 行尾混用（CRLF " + crlfCount + " 行 / LF " + lfCount + " 行）—— 一个文件只能有一种行尾");
-            }
-            String[] lines = body.split("\n", -1);
-            for (int index = 0; index < lines.length; index++) {
-                int lineNo = index + 1;
-                String line = lines[index].endsWith("\r") ? lines[index].substring(0, lines[index].length() - 1) : lines[index];
-                for (int col = 0; col < line.length(); col++) {
-                    int code = line.charAt(col);
-                    String reason = null;
-                    if (code == 0xFFFD) {
-                        reason = "替换字符 U+FFFD";
-                    } else if (code >= 0xE000 && code <= 0xF8FF) {
-                        reason = String.format("私用区字符 U+%04X", code);
-                    } else if (code == 0x20AC) {
-                        reason = "欧元符号 U+20AC";
-                    }
-                    if (reason != null) {
-                        violations.add(rel + ":" + lineNo + ":" + col + " 出现" + reason + " —— 该文件的中文曾被按错编码处理，需按正常 UTF-8 重新写");
+            for (Path path : files) {
+                String rel = rootPath.relativize(path).toString();
+                String text;
+                try {
+                    CharsetDecoder strictDecoder =
+                        StandardCharsets.UTF_8
+                            .newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT);
+                    text = strictDecoder.decode(ByteBuffer.wrap(Files.readAllBytes(path))).toString();
+                } catch (Exception e) {
+                    violations.add(root.getName() + "/" + rel + " 不是合法的 UTF-8（" + e.getClass().getSimpleName() + "）—— 文件编码已被破坏");
+                    continue;
+                }
+                String where = root.getName() + "/" + rel;
+                String body = text.startsWith("\uFEFF") ? text.substring(1) : text;
+                int crlfCount = 0;
+                for (int i = 0; i < body.length(); i++) {
+                    if (body.charAt(i) == '\r') crlfCount++;
+                }
+                int lfCount = 0;
+                for (int i = 0; i < body.length(); i++) {
+                    if (body.charAt(i) == '\n') lfCount++;
+                }
+                lfCount -= crlfCount;
+                if (crlfCount > 0 && lfCount > 0) {
+                    violations.add(where + " 行尾混用（CRLF " + crlfCount + " 行 / LF " + lfCount + " 行）—— 一个文件只能有一种行尾");
+                }
+                String[] lines = body.split("\n", -1);
+                for (int index = 0; index < lines.length; index++) {
+                    int lineNo = index + 1;
+                    String line = lines[index].endsWith("\r") ? lines[index].substring(0, lines[index].length() - 1) : lines[index];
+                    for (int col = 0; col < line.length(); col++) {
+                        int code = line.charAt(col);
+                        String reason = null;
+                        if (code == 0xFFFD) {
+                            reason = "替换字符 U+FFFD";
+                        } else if (code >= 0xE000 && code <= 0xF8FF) {
+                            reason = String.format("私用区字符 U+%04X", code);
+                        } else if (code == 0x20AC) {
+                            reason = "欧元符号 U+20AC";
+                        }
+                        if (reason != null) {
+                            violations.add(where + ":" + lineNo + ":" + col + " 出现" + reason + " —— 该文件的中文曾被按错编码处理，需按正常 UTF-8 重新写");
+                        }
                     }
                 }
             }

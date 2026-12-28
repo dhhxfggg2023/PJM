@@ -56,6 +56,10 @@ public abstract class DesignTokenGuard extends DefaultTask {
     private static final Pattern CONTENT_CONSTRAINT =
         Pattern.compile("(widthIn|heightIn|requiredWidth|requiredHeight|defaultMinSize)\\s*\\(");
 
+    /** 令牌定义文件自身：相对 UI 根路径，定义裸 dp 是它们的职责，不计入裸 dp 账单。 */
+    private static final java.util.Set<String> TOKEN_DEFINITION_FILES =
+        java.util.Set.of("theme/PjmSpacing.kt", "theme/PjmMotion.kt");
+
     private static final class Row {
         final String file;
         final int dp;
@@ -79,6 +83,7 @@ public abstract class DesignTokenGuard extends DefaultTask {
             stream
                 .filter(Files::isRegularFile)
                 .filter(p -> p.getFileName().toString().endsWith(".kt"))
+                .filter(p -> !TOKEN_DEFINITION_FILES.contains(rootPath.relativize(p).toString().replace(File.separatorChar, '/')))
                 .forEach(files::add);
         }
         List<Row> rows = new ArrayList<>();

@@ -20,7 +20,7 @@ if errorlevel 1 set RC=%ERRORLEVEL%
 goto :done
 
 :compile
-call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck
+call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck :core:domain:ktlintCheck
 if errorlevel 1 set RC=%ERRORLEVEL%
 goto :done
 
@@ -44,7 +44,7 @@ if errorlevel 1 set RC=%ERRORLEVEL%
 goto :done
 
 :all
-call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck
+call "%G%" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:ktlintCheck :core:domain:ktlintCheck
 if errorlevel 1 set RC=%ERRORLEVEL%
 if not "%RC%"=="0" goto :done
 call "%G%" :app:checkArchitecture :app:checkClassSizes :app:checkUnifiedComponents :app:checkSourceEncoding :app:checkDesignTokens

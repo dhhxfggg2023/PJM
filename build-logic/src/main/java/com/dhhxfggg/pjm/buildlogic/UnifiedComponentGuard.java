@@ -24,7 +24,8 @@ import java.util.stream.Stream;
 /**
  * 统一组件守卫（E5）：UI 代码不得直接引用 Material 的原生控件。
  *
- * <p>白名单：统一组件自身与设计对照页 ThemeShowcase 豁免。
+ * <p>白名单按相对 uiSourceDir 根的路径匹配（防任意目录下同名文件绕过），
+ * 并同时拦截 import 别名与全限定名调用两种绕过方式。
  */
 public abstract class UnifiedComponentGuard extends DefaultTask {
     @InputDirectory
@@ -33,19 +34,19 @@ public abstract class UnifiedComponentGuard extends DefaultTask {
     @OutputFile
     public abstract RegularFileProperty getReportFile();
 
-    /** 允许直接引用原生控件的文件（统一组件自身 + 设计对照页）。 */
-    private static final Set<String> ALLOWED_FILES =
+    /** 允许直接引用原生控件的文件（相对包根 src/main/java/com/dhhxfggg/pjm 的路径）。 */
+    private static final Set<String> ALLOWED_RELATIVE_PATHS =
         Set.of(
-            "PjmButtons.kt",
-            "PjmChip.kt",
-            "PjmCheckbox.kt",
-            "PjmDivider.kt",
-            "PjmProgress.kt",
-            "PagerArrowButton.kt",
-            "PjmTextField.kt",
-            "PjmSwitch.kt",
-            "SettingsComponents.kt",
-            "ThemeShowcase.kt");
+            "ui/component/PjmButtons.kt",
+            "ui/component/PjmChip.kt",
+            "ui/component/PjmCheckbox.kt",
+            "ui/component/PjmDivider.kt",
+            "ui/component/PjmProgress.kt",
+            "ui/component/PagerArrowButton.kt",
+            "ui/component/PjmTextField.kt",
+            "ui/component/PjmSwitch.kt",
+            "ui/screen/SettingsComponents.kt",
+            "ui/theme/ThemeShowcase.kt");
 
     /** 被守卫的组件 -> 应该改用什么。 */
     private static final Map<String, String> GUARDED = buildGuarded();
@@ -67,6 +68,11 @@ public abstract class UnifiedComponentGuard extends DefaultTask {
         return m;
     }
 
+    private static String stripLineComment(String trimmed) {
+        int idx = trimmed.indexOf("//");
+        return (idx >= 0 ? trimmed.substring(0, idx) : trimmed).trim();
+    }
+
     @TaskAction
     public void check() throws IOException {
         List<String> violations = new ArrayList<>();
@@ -77,46 +83,51 @@ public abstract class UnifiedComponentGuard extends DefaultTask {
             stream
                 .filter(Files::isRegularFile)
                 .filter(p -> p.getFileName().toString().endsWith(".kt"))
-                .filter(p -> !ALLOWED_FILES.contains(p.getFileName().toString()))
+                .filter(p -> !ALLOWED_RELATIVE_PATHS.contains(rootPath.relativize(p).toString().replace(File.separatorChar, '/')))
                 .forEach(files::add);
         }
         for (Path path : files) {
+            Path rel = rootPath.relativize(path);
             List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
             boolean wildcard = false;
             for (int index = 0; index < lines.size(); index++) {
-                String trimmed = lines.get(index).trim();
+                String trimmed = stripLineComment(lines.get(index).trim());
                 if (!trimmed.startsWith("import ")) {
                     continue;
                 }
-                if (trimmed.equals("import androidx.compose.material3.*")) {
+                if (trimmed.startsWith("import androidx.compose.material3.*")) {
                     wildcard = true;
                     continue;
                 }
                 for (Map.Entry<String, String> e : GUARDED.entrySet()) {
                     String component = e.getKey();
                     String replacement = e.getValue();
-                    if (trimmed.equals("import androidx.compose.material3." + component)) {
-                        Path rel = rootPath.relativize(path);
+                    String base = "import androidx.compose.material3." + component;
+                    if (trimmed.equals(base) || trimmed.startsWith(base + " as ")) {
                         violations.add(rel + ":" + (index + 1) + " 直接引用了 " + component + " —— 改用 " + replacement);
                     }
                 }
             }
-            if (!wildcard) {
-                continue;
-            }
-            Path rel = rootPath.relativize(path);
             for (int index = 0; index < lines.size(); index++) {
                 String trimmed = lines.get(index).trim();
-                if (trimmed.startsWith("import ") || trimmed.startsWith("*") || trimmed.startsWith("//")) {
+                if (trimmed.startsWith("import ") || trimmed.startsWith("*") || trimmed.startsWith("//") || trimmed.startsWith("/*")) {
                     continue;
                 }
-                String code = trimmed.contains("//") ? trimmed.substring(0, trimmed.indexOf("//")) : trimmed;
+                String code = stripLineComment(trimmed);
                 for (Map.Entry<String, String> e : GUARDED.entrySet()) {
                     String component = e.getKey();
                     String replacement = e.getValue();
-                    Pattern pattern =
+                    Pattern qualified =
+                        Pattern.compile("androidx\\.compose\\.material3\\." + Pattern.quote(component) + "\\s*\\(");
+                    if (qualified.matcher(code).find()) {
+                        violations.add(rel + ":" + (index + 1) + " 直接使用了全限定名 " + component + " —— 改用 " + replacement);
+                    }
+                    if (!wildcard) {
+                        continue;
+                    }
+                    Pattern simple =
                         Pattern.compile("(?<![\\w.])" + Pattern.quote(component) + "\\s*\\(");
-                    if (pattern.matcher(code).find()) {
+                    if (simple.matcher(code).find()) {
                         violations.add(rel + ":" + (index + 1) + " 直接调用了 " + component + " —— 改用 " + replacement);
                     }
                 }

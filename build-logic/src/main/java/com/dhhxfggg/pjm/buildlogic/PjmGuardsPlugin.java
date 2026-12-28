@@ -19,9 +19,10 @@ public class PjmGuardsPlugin implements Plugin<Project> {
             .getTasks()
             .register("checkArchitecture", ArchitectureGuard.class, task -> {
                 task.setGroup("verification");
-                task.setDescription("守卫：domain/data 不得反向依赖 UI 或 Application 入口");
-                task.getSourceRoot().set(project.getLayout().getProjectDirectory().dir("src/main/java"));
-                task.getInputs().dir(project.getLayout().getProjectDirectory().dir("src/main/java/com/dhhxfggg/pjm"));
+                task.setDescription("守卫：domain/data 不得反向依赖 UI 或 Application 入口（含 :core:domain）");
+                task.getSourceRoots().from(
+                    project.file("src/main/java"),
+                    project.getRootProject().file("core/domain/src/main/kotlin"));
             });
 
         project
@@ -38,8 +39,13 @@ public class PjmGuardsPlugin implements Plugin<Project> {
             .getTasks()
             .register("checkSourceEncoding", SourceEncodingGuard.class, task -> {
                 task.setGroup("verification");
-                task.setDescription("守卫：源文件必须是合法 UTF-8，且不得含编码损坏残留字符");
-                task.getSourceRoot().set(project.getLayout().getProjectDirectory().dir("src/main"));
+                task.setDescription("守卫：app 主源/单测/androidTest、:core:domain 与 build-logic 源文件必须是合法 UTF-8，且不得含编码损坏残留字符");
+                task.getSourceRoots().from(
+                    project.file("src/main"),
+                    project.file("src/test"),
+                    project.file("src/androidTest"),
+                    project.getRootProject().file("core/domain/src"),
+                    project.getRootProject().file("build-logic/src"));
                 task.getReportFile().set(project.getLayout().getBuildDirectory().file("reports/source-encoding.txt"));
             });
 
