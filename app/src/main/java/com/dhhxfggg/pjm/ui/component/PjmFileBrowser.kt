@@ -289,7 +289,6 @@ fun PjmFolderPickerDialog(
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         // Android/data 尚未就绪时，在列表顶部给出授权入口
                         if (currentRawDir.absolutePath.endsWith("Android/data") && currentDocDir == null) {
-                            // 特权模式可用 → 已就绪；否则提示授权（SAF 单目录 或 所有文件访问）
                             val dataAccessReady = privilegedAvailable || hasRootAuth
                             item {
                                 @Suppress("DEPRECATION")

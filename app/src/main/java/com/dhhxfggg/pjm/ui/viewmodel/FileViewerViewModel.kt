@@ -83,9 +83,7 @@ data class FileViewerUiState(
     val isBatchMode: Boolean = false,
 )
 
-/**
- * 单个分类下文件列表的状态：浏览、搜索、重命名、删除与解包。
- */
+/** 单个分类下文件列表的状态：浏览、搜索、重命名、删除与解包。 */
 @OptIn(FlowPreview::class)
 @HiltViewModel
 class FileViewerViewModel
