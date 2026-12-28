@@ -28,7 +28,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
         // 必须跟随符号链接再判一次（与 deletePath / copyFile 同一不变量）：
         // 共享存储里指向 /data 的链接不能被当成普通目录枚举。
         if (!PrivilegedPaths.isSharedStorageFollowingLinks(path)) {
-            Log.e(TAG, "listFiles 拒绝非共享存储路径: $path")
+            Log.e(TAG, "listFiles 拒绝非共享存储路径")
             return emptyArray()
         }
         return try {
@@ -39,7 +39,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
             // 超限时明确返回空数组并由调用方改走 walk（walk 有 20000 条上限且带截断标志）。
             val all = dir.listFiles()
             if (all != null && all.size > PrivilegedProtocol.LIST_MAX_ENTRIES) {
-                Log.w(TAG, "listFiles 条目过多(${all.size} > ${PrivilegedProtocol.LIST_MAX_ENTRIES})，请改用 walk: $path")
+                Log.w(TAG, "listFiles 条目过多(${all.size} > ${PrivilegedProtocol.LIST_MAX_ENTRIES})，请改用 walk")
                 return emptyArray()
             }
             all
@@ -51,7 +51,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
                     }
                 }?.toTypedArray() ?: emptyArray()
         } catch (e: Exception) {
-            Log.e(TAG, "listFiles failed: $path", e)
+            Log.e(TAG, "listFiles failed: " + e.javaClass.simpleName)
             emptyArray()
         }
     }
@@ -68,20 +68,20 @@ class FileBridgeService : IFileBridgeService.Stub() {
             !PrivilegedPaths.isSharedStorageFollowingLinks(srcPath) ||
             !PrivilegedPaths.isAllowedCopyDestination(destPath, File(allowedRoot))
         ) {
-            Log.e(TAG, "copyFile 拒绝非法根/路径: $allowedRoot / $srcPath -> $destPath")
+            Log.e(TAG, "copyFile 拒绝非法根/路径")
             return -1
         }
         // 字符串白名单挡不住 symlink；服务端以 shell 身份打开前再用 canonicalPath 校验一次。
         val rootCanonical = runCatching { File(allowedRoot).canonicalPath }.getOrNull() ?: return -1
         val destCanonical = runCatching { File(destPath).canonicalPath }.getOrNull() ?: return -1
         if (!destCanonical.startsWith(rootCanonical + File.separator)) {
-            Log.e(TAG, "copyFile 拒绝越界落点: $destPath")
+            Log.e(TAG, "copyFile 拒绝越界落点")
             return -1
         }
         // 源路径也按解析后的真实位置再判一次：字符串检查已在上方做过，这里防符号链接。
         val srcCanonical = runCatching { File(srcPath).canonicalPath }.getOrNull() ?: return -1
         if (!PrivilegedPaths.isSharedStorage(srcCanonical)) {
-            Log.e(TAG, "copyFile 拒绝越界源: $srcPath -> $srcCanonical")
+            Log.e(TAG, "copyFile 拒绝越界源")
             return -1
         }
         var copied = 0L
@@ -103,7 +103,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
             }
             return copied
         } catch (e: Exception) {
-            Log.e(TAG, "copyFile failed: $srcPath -> $destPath", e)
+            Log.e(TAG, "copyFile failed: " + e.javaClass.simpleName)
             try {
                 File(destPath).delete()
             } catch (_: Exception) {
@@ -116,7 +116,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
         // 拒绝共享存储根与其一级子目录（DCIM / Download / Pictures ...）：
         // 仅凭「两级路径」判断不够，/storage/emulated/0/DCIM 会被整体 deleteRecursively()。
         if (!PrivilegedPaths.isSafeDeleteTarget(path)) {
-            Log.e(TAG, "deletePath 拒绝可疑路径: $path")
+            Log.e(TAG, "deletePath 拒绝可疑路径")
             return false
         }
         // 字符串白名单挡不住 symlink：/storage/emulated/0/DCIM/link 指向 /data 时，
@@ -124,7 +124,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
         // 与 copyFile 对称，打开前用 canonicalPath 再校验一次解析后的真实落点。
         val canonical = runCatching { File(path).canonicalPath }.getOrNull() ?: return false
         if (!PrivilegedPaths.isSafeDeleteTarget(canonical)) {
-            Log.e(TAG, "deletePath 拒绝 symlink 越界: $path -> $canonical")
+            Log.e(TAG, "deletePath 拒绝 symlink 越界")
             return false
         }
         return try {
@@ -132,7 +132,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
             if (!f.exists()) return true
             if (f.isDirectory) f.deleteRecursively() else f.delete()
         } catch (e: Exception) {
-            Log.e(TAG, "deletePath failed: $path", e)
+            Log.e(TAG, "deletePath failed: " + e.javaClass.simpleName)
             false
         }
     }
@@ -150,7 +150,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
 
     override fun readTextFile(path: String): String? {
         if (!PrivilegedPaths.isSharedStorageFollowingLinks(path)) {
-            Log.e(TAG, "readTextFile 拒绝非共享存储路径: $path")
+            Log.e(TAG, "readTextFile 拒绝非共享存储路径")
             return null
         }
         return try {
@@ -159,7 +159,7 @@ class FileBridgeService : IFileBridgeService.Stub() {
             if (f.length() > 4 * 1024 * 1024) return null
             f.readText(Charsets.UTF_8)
         } catch (e: Exception) {
-            Log.e(TAG, "readTextFile failed: $path", e)
+            Log.e(TAG, "readTextFile failed: " + e.javaClass.simpleName)
             null
         }
     }

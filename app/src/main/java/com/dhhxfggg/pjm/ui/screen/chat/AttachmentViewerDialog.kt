@@ -12,13 +12,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.media3.common.util.UnstableApi
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
+import com.dhhxfggg.pjm.ui.component.DialogWindowSecurityEffect
 import com.dhhxfggg.pjm.ui.screen.AudioViewer
 import com.dhhxfggg.pjm.ui.screen.VideoPage
 import com.dhhxfggg.pjm.ui.screen.ViewerTopBar
@@ -66,6 +69,7 @@ internal fun AttachmentViewerDialog(
         // 全屏：默认宽度是「卡片式弹窗」，看图会被裁成一小块
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        DialogWindowSecurityEffect(window = (LocalView.current.parent as? DialogWindowProvider)?.window, enableBlur = false)
         // 与库内查看器同一套深色底：图片、视频、PDF 都需要中性背景，
         // 而深色配色能让按钮/文字压在黑上没有对比度问题。
         MaterialTheme(colorScheme = DarkColorScheme) {

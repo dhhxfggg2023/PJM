@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.ai
 
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.domain.ai.tool.SessionGrantScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 
@@ -21,7 +22,15 @@ internal suspend fun sessionGrantKey(
     when (tool.sessionGrantScope) {
         SessionGrantScope.PER_CABINET_FILE -> {
             val args = runCatching { Json.parseToJsonElement(call.arguments).jsonObject.toMap() }.getOrNull() ?: return null
-            val canonicalRelativePath = tool.sessionGrantFileKey(args)?.takeIf { it.isNotBlank() } ?: return null
+            val resolved =
+                try {
+                    tool.sessionGrantFileKey(args)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Exception) {
+                    null
+                }
+            val canonicalRelativePath = resolved?.takeIf { it.isNotBlank() } ?: return null
             "${tool.name}|$canonicalRelativePath"
         }
         SessionGrantScope.PER_TOOL -> tool.name

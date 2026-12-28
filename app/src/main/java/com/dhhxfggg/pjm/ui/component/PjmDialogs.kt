@@ -1,12 +1,9 @@
 package com.dhhxfggg.pjm.ui.component
 
-import android.os.Build
-import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,29 +53,10 @@ fun PjmAeroDialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        // 磨砂设在弹窗自己的 Window 上：作用范围仅随弹窗出现与消失，
-        // 不需要 Activity 级别的开关，也不影响弹窗之外的界面。
-        //
-        // 用 DisposableEffect(window) 而不是 SideEffect：设置窗口属性是一次跨进程的
-        // WindowManager 调用，SideEffect 每次成功重组都会重跑一遍；
-        // 以 window 为 key 后只在窗口实例变化时执行，离开组合时还要把标志清掉，
-        // 否则窗口实例被复用时后续对话框会残留背景模糊。
-        //
-        // 注：FLAG_SECURE 只在后台加、前台会清掉（见 MainActivity），
-        // 所以前台弹窗的磨砂与背景都能正常显示，不会再出现「弹窗外全黑」。
+        // 磨砂设在弹窗自己的 Window 上，离开组合时清理；前台清 FLAG_SECURE 保留磨砂与截图，
+        // 后台同时加 FLAG_SECURE 并临时撤掉磨砂，避免后台快照泄露或模糊异常（不随 MainActivity window 继承）。
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            DisposableEffect(window) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.attributes.blurBehindRadius = 80
-                window.setAttributes(window.attributes)
-                onDispose {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    window.attributes.blurBehindRadius = 0
-                    window.setAttributes(window.attributes)
-                }
-            }
-        }
+        DialogWindowSecurityEffect(window = window, enableBlur = true)
 
         Box(
             modifier =

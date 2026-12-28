@@ -75,11 +75,11 @@ object FileServerMain {
         // 的实际用法（以及 start.sh 传参）完全一致，不影响正常启动。
         val normalized = ioDir.absolutePath.replace('\\', '/').trimEnd('/')
         if (!normalized.endsWith("/files/$IO_DIR_NAME")) {
-            println("PJM privileged server: 拒绝启动 —— ioDir 必须是 <外部私有目录>/files/$IO_DIR_NAME，实际为: $normalized")
+            println("PJM privileged server: 拒绝启动 —— ioDir 必须是 <外部私有目录>/files/$IO_DIR_NAME")
             System.out.flush()
             return
         }
-        println("PJM privileged server starting (uid=${android.os.Process.myUid()}, ioDir=$ioDir)")
+        println("PJM privileged server starting (uid=${android.os.Process.myUid()})")
         System.out.flush()
         if (!ioDir.exists()) ioDir.mkdirs()
 
@@ -121,7 +121,7 @@ object FileServerMain {
                         try {
                             handleRequest(reqFile, ioDir)
                         } catch (e: Exception) {
-                            println("PJM privileged server: handle error: ${e.message}")
+                            println("PJM privileged server: handle error: ${e.javaClass.simpleName}")
                             System.out.flush()
                         } finally {
                             // 顺序要紧：先删请求文件，再释放认领。
@@ -132,7 +132,7 @@ object FileServerMain {
                     }
                 }
             } catch (e: Exception) {
-                println("PJM privileged server: poll error: ${e.message}")
+                println("PJM privileged server: poll error: ${e.javaClass.simpleName}")
             }
             try {
                 Thread.sleep(POLL_INTERVAL)
@@ -246,28 +246,30 @@ object FileServerMain {
         ioDir: File,
     ) {
         val lines = reqFile.readLines()
-        println("PJM server got req: ${reqFile.name}, lines=${lines.size}, first=${lines.firstOrNull()}")
+        val seq = reqFile.name.removePrefix(REQ_PREFIX).removeSuffix(".txt")
+        println("PJM server got req: ${reqFile.name}, lines=${lines.size}")
         System.out.flush()
-        if (lines.isEmpty()) return
         // 第一行鉴权。
         // 失败时必须写回响应文件：客户端在等 resp_<seq>.txt，服务端直接 return 的话
         // 它要白等满一次超时（15s/60s），表现为「文件操作莫名卡住然后失败」，日志里还看不到原因。
         // 同时不要把 token 原文打进日志：它存放在应用外部目录，日志又常被导出分享。
-        if (lines[0] != AUTH_TOKEN) {
+        if (lines.firstOrNull() != AUTH_TOKEN) {
             println("PJM server: auth failed (token mismatch) for ${reqFile.name}")
             System.out.flush()
-            val seq = reqFile.name.removePrefix(REQ_PREFIX).removeSuffix(".txt")
-            val respFile = File(ioDir, "${RESP_PREFIX}$seq.txt")
-            val tmpFile = File(ioDir, "${RESP_PREFIX}$seq.tmp")
-            tmpFile.writeText("ERR\tunauthorized\n")
-            if (!tmpFile.renameTo(respFile)) respFile.writeText("ERR\tunauthorized\n")
+            writeResponse(ioDir, seq, "ERR\tunauthorized")
             return
         }
-        // 第二行命令
-        if (lines.size < 2) return
-        val parts = lines[1].split("\t")
-        val cmd = parts.getOrNull(0) ?: return
-        val seq = reqFile.name.removePrefix(REQ_PREFIX).removeSuffix(".txt")
+        // 协议固定两行：第 0 行 token、第 1 行命令。多出行（如路径夹带换行）直接拒绝。
+        if (lines.size != 2) {
+            writeResponse(ioDir, seq, "ERR\tinvalid request")
+            return
+        }
+        val parts = PrivilegedProtocol.decodeCommandLine(lines[1])
+        if (parts == null) {
+            writeResponse(ioDir, seq, "ERR\tinvalid arguments")
+            return
+        }
+        val cmd = parts[0]
         // 核心加固（特权边界）：服务以 shell 身份运行，命令里的绝对路径必须限制在
         // 共享存储内；copy 的落地目录只允许应用自己的 external-files 目录。
         // 这样即使旧系统（API 24–29）有应用能往请求目录写文件，也无法借 shell 读写
@@ -365,7 +367,7 @@ object FileServerMain {
                         }
                     }
                     "walk" -> {
-                        val rootPath = parts.getOrNull(1) ?: ""
+                        val rootPath = parts[1]
                         val maxDepth = parts.getOrNull(2)?.toIntOrNull() ?: 8
                         val root = File(rootPath)
                         if (!isSharedStoragePath(rootPath)) {
@@ -385,9 +387,17 @@ object FileServerMain {
                     else -> "ERR\tunknown cmd: $cmd"
                 }
             } catch (e: Exception) {
-                "ERR\t${e.message}"
+                "ERR\toperation failed"
             }
 
+        writeResponse(ioDir, seq, resp)
+    }
+
+    private fun writeResponse(
+        ioDir: File,
+        seq: String,
+        resp: String,
+    ) {
         // 写响应文件（原子：先 .tmp 再 rename）
         val respFile = File(ioDir, "${RESP_PREFIX}$seq.txt")
         val tmpFile = File(ioDir, "${RESP_PREFIX}$seq.tmp")

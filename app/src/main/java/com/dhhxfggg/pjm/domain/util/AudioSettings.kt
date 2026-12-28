@@ -1,5 +1,7 @@
 package com.dhhxfggg.pjm.domain.util
 
+import android.annotation.SuppressLint
+import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import com.dhhxfggg.pjm.domain.audio.AudioEffectScope
@@ -38,6 +40,8 @@ import java.util.UUID
  * 低音调谐、限幅器、声道平衡与均衡共用同一份快照与持久化文件（v3 新增键，缺省值即不处理），
  * 旧版升级不丢配置、不需要迁移就得到安全默认值。
  */
+internal fun cacheableApplicationContext(context: Context): Context? = context.applicationContext
+
 object AudioSettings {
     private const val TAG = "AudioSettings"
 
@@ -92,9 +96,9 @@ object AudioSettings {
     private var bypassed: Boolean = false
 
     private fun prefs(context: Context): SharedPreferences {
-        val app = context.applicationContext ?: context
-        lastContext = app
-        return AudioSettingsStore.prefs(app)
+        val app = cacheableApplicationContext(context)
+        lastContext = app as? Application
+        return AudioSettingsStore.prefs(app ?: context)
     }
 
     /**
@@ -347,7 +351,8 @@ object AudioSettings {
 
     /** 最近一次绑定到的 Application Context：供旁路恢复时重新挂载系统链（不持有 Activity） */
     @Volatile
-    private var lastContext: Context? = null
+    @SuppressLint("StaticFieldLeak") // 只赋 cacheableApplicationContext 的 Application，绝不存 Activity
+    private var lastContext: Application? = null
 
     /** 导出当前声音形态为可交换包（不含应用内音量）。 */
     fun exportPackage(): AudioEqExport = AudioPackageTransfer.exportFrom(_state.value)

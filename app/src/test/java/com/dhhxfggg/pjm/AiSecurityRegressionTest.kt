@@ -18,6 +18,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.resolveCabinetPathArg
 import com.dhhxfggg.pjm.domain.sandbox.HostHttpBridge
 import com.dhhxfggg.pjm.domain.sandbox.HttpFetcher
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpFetcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -33,6 +34,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 
@@ -106,6 +108,35 @@ class AiSecurityRegressionTest {
                 tool.name,
                 sessionGrantKey(FakeTool(tool.name, AiActionClass.READ_CONTENT), AiToolCall("c7", tool.name, "{}")),
             )
+        }
+
+    @Test
+    fun sessionGrantFileKeyExceptionReturnsNull() =
+        runBlocking {
+            val tool =
+                object : FakeTool("scoped_reader", AiActionClass.READ_CONTENT) {
+                    override val sessionGrantScope: SessionGrantScope = SessionGrantScope.PER_CABINET_FILE
+
+                    override suspend fun sessionGrantFileKey(args: Map<String, JsonElement>): String? = throw IllegalStateException("db down")
+                }
+            assertNull("sessionGrantFileKey 抛异常时必须返回 null 而不是崩溃", sessionGrantKey(tool, AiToolCall("c8", tool.name, """{"path":"a.txt"}""")))
+        }
+
+    @Test
+    fun sessionGrantFileKeyCancellationExceptionIsRethrown() =
+        runBlocking {
+            val tool =
+                object : FakeTool("scoped_reader", AiActionClass.READ_CONTENT) {
+                    override val sessionGrantScope: SessionGrantScope = SessionGrantScope.PER_CABINET_FILE
+
+                    override suspend fun sessionGrantFileKey(args: Map<String, JsonElement>): String? = throw CancellationException("cancelled")
+                }
+            try {
+                sessionGrantKey(tool, AiToolCall("c9", tool.name, """{"path":"a.txt"}"""))
+                fail("CancellationException 必须原样抛出，不能被吞掉")
+            } catch (e: CancellationException) {
+                assertEquals("cancelled", e.message)
+            }
         }
 
     /** 2. 等待审批的协程被取消后，单槽必须释放，后续审批能正常完成。 */

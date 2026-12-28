@@ -17,12 +17,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.documentfile.provider.DocumentFile
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -94,8 +96,7 @@ fun PjmFolderPickerDialog(
     }
     // 所有文件访问权限（MANAGE_EXTERNAL_STORAGE）可浏览公共目录的全部文件。
     // 检测以「App 回到前台」为刷新时机：用户去系统设置授权后返回即可重读一次。
-    // Environment.isExternalStorageManager() 是跨进程 IPC，不能每次重组都调 ——
-    // 否则搜索框每敲一个字符都会触发一次 binder 调用。
+    // Environment.isExternalStorageManager() 是跨进程 IPC，不能每次重组都调（防搜索输入频繁触发 binder）。
     val isAppVisible = rememberIsAppVisible()
     val hasAllFilesAccess =
         remember(isAppVisible) {
@@ -111,8 +112,7 @@ fun PjmFolderPickerDialog(
         }
 
     // 特权模式下用 shell 身份枚举目录：File API 读 Android/data/<pkg> 返回空，
-    // 看不到应用内部的 download 等子目录。
-    // 值为 null 表示未枚举或不可用，此时回退 File API。
+    // 看不到应用内部的 download 等子目录；值为 null 表示未枚举或不可用，回退 File API。
     var privilegedEntries by remember { mutableStateOf<List<Pair<File, Boolean>>?>(null) }
     LaunchedEffect(currentRawDir, currentDocDir, privilegedAvailable) {
         if (privilegedAvailable && currentDocDir == null && !currentRawDir.absolutePath.endsWith("Android/data")) {
@@ -197,6 +197,7 @@ fun PjmFolderPickerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        DialogWindowSecurityEffect(window = (LocalView.current.parent as? DialogWindowProvider)?.window, enableBlur = false)
         Box(
             modifier =
                 Modifier
@@ -204,8 +205,7 @@ fun PjmFolderPickerDialog(
                     .fillMaxHeight(0.95f)
                     .clip(MaterialTheme.shapes.extraLarge),
         ) {
-            // 用静态半透明渐变而不是 blur(20.dp)：常驻离屏模糊要让整块背景每帧离屏渲染，
-            // 观感差别很小，开销却差一个量级。
+            // 用静态半透明渐变而不是 blur(20.dp)：避免常驻离屏模糊每帧离屏渲染的高开销。
             Box(
                 modifier =
                     Modifier

@@ -155,12 +155,10 @@ object EmbeddedPrivilegedIo {
             val respFile = File(dir, "${RESP_PREFIX}$seq.txt")
 
             try {
-                // 写请求（原子）
-                // 临时文件名**刻意不以 `req_` 开头**：服务端按 `req_*.txt` 判定请求，
-                // 若临时文件也叫 `req_xxx.tmp`，服务端会把半成品当请求处理并把它删掉，
-                // 导致随后的 renameTo 失败、客户端空等 15 秒超时。（服务端也已收紧判定）
+                // 写请求（原子）。临时文件名刻意不以 `req_` 开头，避免被服务端当成请求处理半成品。
+                val commandLine = PrivilegedProtocol.encodeCommandLine(args.toList()) ?: return@withContext null
                 val tmpReq = File(dir, "$TMP_PREFIX$seq")
-                val body = AUTH_TOKEN + "\n" + args.joinToString("\t") + "\n"
+                val body = AUTH_TOKEN + "\n" + commandLine + "\n"
                 tmpReq.writeText(body)
                 // 服务端按 req_*.txt 认领请求，直写目标文件会让它读到半截参数；
                 // 只能用原子 rename 发布。连续失败就放弃，避免半成品操作。
@@ -179,8 +177,7 @@ object EmbeddedPrivilegedIo {
                     }
                     delay(POLL_INTERVAL)
                 }
-                // 超时后请求可能仍被服务端拾取，必须清掉请求与响应文件；
-                // 否则队列里堆积无人读取的响应，后续请求也会被拖慢。
+                // 超时后请求可能仍被服务端拾取，必须清掉请求与响应文件，避免堆积无人读取的响应拖慢后续请求。
                 deleteQuietly(reqFile)
                 deleteQuietly(respFile)
                 // ### 为什么探测超时要降级成 D 级日志

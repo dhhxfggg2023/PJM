@@ -122,10 +122,10 @@ internal class SandboxHttpFetcher(
                     val startOrigin = initialOrigin ?: targetOrigin.also { initialOrigin = it }
                     val wantsCredential = headers.values.any { it == CREDENTIAL_PLACEHOLDER }
                     if (wantsCredential && target.host.lowercase() in credentialScope && !credentialTransportGuard(target)) {
-                        return@withContext Outcome.Failed("凭据只能通过 HTTPS 发送，已拒绝明文请求或协议降级重定向")
+                        return@withContext Outcome.Failed("凭据只能通过 HTTPS 443 端口发送，已拒绝非 443 端口、明文请求或协议降级重定向")
                     }
                     if (wantsCredential && targetOrigin != startOrigin) {
-                        return@withContext Outcome.Failed("凭据请求不允许跨源重定向携带凭据（重定向目标仍受白名单约束）")
+                        return@withContext Outcome.Failed("凭据请求不允许跨源重定向携带凭据（即使重定向目标仍在白名单内）")
                     }
 
                     val request =

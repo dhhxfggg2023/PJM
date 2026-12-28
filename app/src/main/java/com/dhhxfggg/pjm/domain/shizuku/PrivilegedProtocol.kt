@@ -25,6 +25,26 @@ internal object PrivilegedProtocol {
     /** walk 单次响应允许返回的最大文件数：超过就返回 ERR，不静默截断。 */
     const val WALK_MAX_ENTRIES = 20000
 
+    /** 编码客户端命令行参数：含分隔符/控制字符、命令未知或参数个数不符时返回 null，绝不截断拼接。 */
+    fun encodeCommandLine(args: List<String>): String? = if (isValidCommandParts(args)) args.joinToString("\t") else null
+
+    /** 解析服务端命令行：严格按 tab 切分并要求参数个数与取值合法，非法返回 null。 */
+    fun decodeCommandLine(line: String): List<String>? = line.split('\t').takeIf { isValidCommandParts(it) }
+
+    private fun isValidCommandParts(parts: List<String>): Boolean {
+        if (parts.isEmpty() || parts.any { seg -> seg.any { it == '\t' || it == '\n' || it == '\r' || it == '\u0000' } }) return false
+        return when (parts[0]) {
+            "ping" -> parts.size == 1
+            "list", "delete", "exists", "read" -> parts.size == 2 && parts[1].isNotEmpty()
+            "copy" -> parts.size == 3 && parts[1].isNotEmpty() && parts[2].isNotEmpty()
+            "walk" -> {
+                val depth = parts.getOrNull(2)?.toIntOrNull()
+                parts.size in 2..3 && parts[1].isNotEmpty() && (parts.size == 2 || (depth != null && depth in 1..64))
+            }
+            else -> false
+        }
+    }
+
     fun encodeListEntry(
         isDirectory: Boolean,
         name: String,

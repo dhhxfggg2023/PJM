@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.ui.screen.chat
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
@@ -53,6 +52,7 @@ import com.dhhxfggg.pjm.ui.component.PjmDivider
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.buildSensitiveClipData
 import com.dhhxfggg.pjm.ui.screen.rememberMarkdownBlocks
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.IconPack
@@ -615,7 +615,7 @@ internal fun rememberCopyAction(): (String) -> Unit {
     return remember(copiedMsg) {
         { content: String ->
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("pjm_ai", content))
+            clipboard.setPrimaryClip(buildSensitiveClipData("pjm_ai", content))
             AppNoticeBus.info(title = copiedMsg)
         }
     }
