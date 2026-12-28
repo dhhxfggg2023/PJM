@@ -26,6 +26,7 @@ class CabinetTaskSchedulerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private val activeSlots = mutableSetOf<String>()
         val stoppedIds = mutableListOf<Int>()
+        val endedTaskIds = mutableListOf<String>()
         var completedAtIdle = -1
         var completedCount = 0
             @Synchronized get
@@ -36,7 +37,10 @@ class CabinetTaskSchedulerTest {
             CabinetTaskScheduler(
                 scope = scope,
                 tryBeginOperation = { id -> synchronized(activeSlots) { activeSlots.add(id) } },
-                endOperation = { id -> synchronized(activeSlots) { activeSlots.remove(id) } },
+                endOperation = { id ->
+                    synchronized(activeSlots) { activeSlots.remove(id) }
+                    endedTaskIds += id
+                },
                 clearProgress = { id -> synchronized(activeSlots) { activeSlots.remove(id) } },
                 onIdle = { lastId ->
                     completedAtIdle = completedCount
@@ -155,8 +159,7 @@ class CabinetTaskSchedulerTest {
                 }
 
                 releaseStore.complete(Unit)
-                rig.pumpUntil("store 完成收尾已投递") { rig.completedCount == 1 }
-                rig.pump()
+                rig.pumpUntil("store 完成收尾已执行") { rig.endedTaskIds.contains("store") }
                 assertEquals("入库完成但加密还在跑，不得停服", 0, rig.stoppedIds.size)
 
                 releaseEncrypt.complete(Unit)
@@ -187,6 +190,38 @@ class CabinetTaskSchedulerTest {
                 rig.releaseExternalSlot("encrypt")
                 rig.pumpUntil("外部释放占位后自动重试并启动") { rig.stoppedIds.isNotEmpty() }
                 assertEquals(1, startedCount)
+                assertEquals(listOf(5), rig.stoppedIds)
+            } finally {
+                rig.close()
+            }
+        }
+
+    @Test
+    fun queuedTaskWaitingOnExternalSlotPreventsIdleStopWhenOtherTaskFinishes() =
+        runBlocking {
+            val rig = TestRig(slotRetryMs = 30L)
+            val releaseStore = CompletableDeferred<Unit>()
+            val storeStarted = CompletableDeferred<Unit>()
+            var encryptExecuted = 0
+            assertTrue(rig.occupyExternalSlot("encrypt"))
+
+            try {
+                rig.scheduler.submit("store", 4) {
+                    storeStarted.complete(Unit)
+                    releaseStore.await()
+                }
+                withTimeout(2000) { storeStarted.await() }
+
+                rig.scheduler.submit("encrypt", 5) { encryptExecuted++ }
+                releaseStore.complete(Unit)
+                rig.pumpUntil("store 完成收尾已执行") { rig.endedTaskIds.contains("store") }
+
+                assertEquals("encrypt 队列仍在外部占位等待时不得因 store 完成而停服", 0, rig.stoppedIds.size)
+                assertEquals(0, encryptExecuted)
+
+                rig.releaseExternalSlot("encrypt")
+                rig.pumpUntil("排队加密批自动执行并在结束后停服") { rig.stoppedIds.isNotEmpty() }
+                assertEquals(1, encryptExecuted)
                 assertEquals(listOf(5), rig.stoppedIds)
             } finally {
                 rig.close()
