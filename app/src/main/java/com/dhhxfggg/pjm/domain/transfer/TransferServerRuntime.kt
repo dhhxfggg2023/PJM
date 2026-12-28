@@ -161,6 +161,8 @@ class TransferServerRuntime
                     if (activityActive) return@withLock context.getString(R.string.transfer_stop_before_close)
                     pollJob?.cancel()
                     pollJob = null
+                    // 停服时一并释放客户端持有的快速通道长连接/空闲连接（进行中的传输由 markActivity 拦住到结束）
+                    withContext(Dispatchers.IO) { runCatching { pcClient.close() } }
                     withContext(Dispatchers.IO) { server.stop() }
                     token = null
                     deleteToken()

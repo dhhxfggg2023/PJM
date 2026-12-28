@@ -404,12 +404,25 @@ class TransferViewModel
         }
 
         fun stopPush() {
-            if (_state.value.push?.active == true) pushCancel = true
+            if (_state.value.push?.active == true) {
+                pushCancel = true
+                // 停止即断：只置标志要等当前块写完/30s 读超时才退出，abortActive 立即关掉阻塞中的连接
+                runtime.pcClient.abortActive()
+            }
         }
 
         /** 停止「从电脑取回」：当前文件写到一半就中断，已入库的文件保留 */
         fun stopImport() {
-            if (_state.value.importing) importCancel = true
+            if (_state.value.importing) {
+                importCancel = true
+                runtime.pcClient.abortActive()
+            }
+        }
+
+        override fun onCleared() {
+            // 离开页面也不能让阻塞中的传输连接挂着；abortActive 会关闭快速通道长连接与在途 HTTP 连接
+            runtime.pcClient.abortActive()
+            super.onCleared()
         }
 
         fun toggleFolder(key: String) {
@@ -439,9 +452,7 @@ class TransferViewModel
                 .launch {
                     var done = 0
                     var failed = 0
-                    // 分母固定：开始导入时算一次，之后不再变（#159）。
-                    // 动态抬高会让百分比中途回退；用 PC 端报的总数字段，
-                    // 缺失时才退回目录 count 之和。
+                    // 分母固定：开始时算一次（PC 报的总数，缺省退回目录 count 之和）；动态抬高会让百分比回退（#159）
                     var totalFiles = chosen.sumOf { it.count }
                     var bytes = 0L
                     var speedWindowAt = System.currentTimeMillis()
@@ -450,28 +461,15 @@ class TransferViewModel
                     // 平均速度只在真正开始接收字节后起算，不含遍历文件夹/查询清单的准备时间
                     var importAvgStartedAt = 0L
                     var importAvg = 0L
-                    // 状态回写用 copy 而不是整份替换（#158）：
-                    // 协程启动前抓的 cs 快照是旧的，轮询线程在这 1.2s 里刚更新的
-                    // folders / pcOnline / task 会被旧值覆盖一帧。
+                    // 用 copy 而非整份替换（#158）：cs 快照是旧的，否则会覆盖轮询刚更新的 folders/pcOnline/task
                     _state.value =
                         _state.value.copy(importing = true, importCancelled = false, importDone = 0, importTotal = totalFiles, importBytes = 0, importSpeed = 0, importAvgSpeed = 0, importError = null, message = null)
                     for (folder in chosen) {
                         if (importCancel) break
                         val list = withContext(Dispatchers.IO) { runtime.pcClient.files(folder.category, folder.date) }
                         if (list.isEmpty()) continue
-                        // 分母**不**在这里动态抬高（#159）：
-                        // coerceAtLeast(done + list.size) 会让进度分母在导入过程中变大，
-                        // 百分比中途回退（用户看到进度条倒退）；
-                        // 而空目录 continue 后它的 count 仍留在初始分母里，分母又会偏大。
-                        // 所以「开始时算一次、只增不减」：见下面的 totalFiles 声明。
-                        // 判断「这个文件已经在库里」以数据库为准：同一分类 + 同名 + 同大小。
-                        // 用一份只增不减的 SharedPreferences 账本（且 key 里带电脑端日期目录）时，
-                        // 删除文件不会清理、也认不出同一天换过的目录，从电脑取回、手机上删掉后再取回
-                        // 就会被静默跳过；数据库行跟着文件一起删，天然没有这个问题。
-                        //
-                        // 每个分类只查一次库并建成本地集合：图片分类有数万条，若每个文件都单独查一次
-                        // 「库里有没有」，整体是 O(文件数 × 库内条数)，取回会卡死。
-                        // 集合在导入过程中同步 add，同一次取回里重复出现的文件也不会下两次。
+                        // 分母不动态抬高（#159）：空目录的 count 仍留在初始分母，单调不变才不倒退；已在库判定以数据库为准（同分类+同名+同大小）
+                        // 账本会漏清已删文件与同日换目录；每分类只查一次库建集合避免 O(文件数×库内条数)，同步 add 让同批重复项不下载两次
                         val knownInCabinet =
                             withContext(Dispatchers.IO) {
                                 runCatching {

@@ -45,18 +45,9 @@ data class PcFile(
     val date: String,
 )
 
-/**
- * 快速通道（8789 裸 TCP）的字节级读取器。
- *
- * 抽成独立类是为了能单测（#260）：这段逻辑最容易出错。
- *
- * 两条硬性约定：
- *  1. 响应头按**字节**读，不能用 `BufferedReader.readLine()`：
- *     响应体是按字节声明长度的，中文文件名的 UTF-8 字节数大于字符数，
- *     按字符读会一直等不够而卡到套接字超时。
- *  2. body 必须按字节**读满** Content-Length：少读一个字节，
- *     下个请求就会把残留字节当成自己的响应头，协议立刻错位。
- */
+/** 快速通道（8789 裸 TCP）的字节级读取器；抽成独立类便于单测（#260）。两条硬性约定：
+ * 1. 响应头按字节读（中文 UTF-8 字节数>字符数，按字符读会卡到超时）；
+ * 2. body 必须按字节读满 Content-Length（少读一字节下个请求就当残留字节是响应头，协议错位）。 */
 internal class FastChannelReader(
     private val input: java.io.InputStream,
 ) {
@@ -219,16 +210,16 @@ class PcLinkClient(
     @Volatile
     private var fastConn: FastConn? = null
 
-    /**
-     * 快速通道长连接的互斥锁。
-     *
-     * `fastConn ?: openFastConn().also { fastConn = it }` 是无锁的 read-modify-write：
-     * 两个上传并发时会交错写同一个 socket，协议立刻错位
-     * （一个文件的内容插进另一个的响应里），PC 端解析必然失败（#114）。
-     *
-     * 连接**本身**仍然由调用方串行使用（一次 upload 独占一条连接），
-     * 这里只保证「取出/建立/关闭」这三步不会并发改坏引用。
-     */
+    /** 正在阻塞读写的大文件连接（HTTP 上传/取回）；关闭时一并中止，阻塞调用立刻抛异常 */
+    private val activeConnections = ActiveConnectionRegistry()
+
+    /** 立刻打断当前所有传输：关快速通道长连接 + 关阻塞中的 HTTP 连接（停止/离开页面时用） */
+    fun abortActive() {
+        closeFastConn()
+        activeConnections.abortAll()
+    }
+
+    /** 快速通道长连接的互斥锁：保护取出/建立/关闭（无锁 read-modify-write 会让并发上传交错写同一 socket，#114）。 */
     private val fastConnLock = Any()
 
     /** 取当前连接；没有则建一条并记下（整个过程在锁内） */
@@ -383,6 +374,8 @@ class PcLinkClient(
                         "&date=" + enc(date) + "&name=" + enc(name) + "&uuid=" + enc(uuid),
                 ).openConnection() as HttpURLConnection
             )
+        // 登记到可打断集合：停止时断开底层 socket，阻塞在 write 上的上传立即醒来
+        val guard = activeConnections.track(DisconnectableHttpConnection(conn))
         conn.connectTimeout = 8000
         conn.readTimeout = 60000
         conn.requestMethod = "POST"
@@ -417,6 +410,7 @@ class PcLinkClient(
             if (code != 200) error("HTTP " + code + " " + text)
             return text.contains("\"skipped\":true")
         } finally {
+            activeConnections.untrack(guard)
             conn.disconnect()
         }
     }
@@ -436,7 +430,7 @@ class PcLinkClient(
      * 避免「用户已经离开传输页，连接还挂着」。
      */
     fun close() {
-        closeFastConn()
+        abortActive()
     }
 
     /**
@@ -462,6 +456,7 @@ class PcLinkClient(
                 URL(base + "/api/pc/file?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name))
                     .openConnection() as HttpURLConnection
             )
+        val guard = activeConnections.track(DisconnectableHttpConnection(conn))
         conn.connectTimeout = 8000
         conn.readTimeout = 30000
         conn.requestMethod = "GET"
@@ -508,6 +503,7 @@ class PcLinkClient(
             if (expected == null) error("电脑端没有报告文件长度，无法确认文件是否完整，已放弃保存")
             if (read != expected) error("文件大小不一致：期望 " + expected + "，实际 " + read)
         } finally {
+            activeConnections.untrack(guard)
             conn.disconnect()
         }
     }
