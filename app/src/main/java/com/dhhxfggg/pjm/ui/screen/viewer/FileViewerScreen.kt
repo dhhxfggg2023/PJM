@@ -36,7 +36,6 @@ import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetTasks
-import com.dhhxfggg.pjm.domain.util.EncryptedExport
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
 import com.dhhxfggg.pjm.ui.component.PjmCircularProgress
@@ -45,8 +44,6 @@ import com.dhhxfggg.pjm.ui.component.PjmEmptyState
 import com.dhhxfggg.pjm.ui.component.PjmRenameDialog
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
-import com.dhhxfggg.pjm.ui.share.EncryptedExportDialogs
-import com.dhhxfggg.pjm.ui.share.encryptedEntriesForEntities
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PjmStroke
@@ -55,12 +52,10 @@ import com.dhhxfggg.pjm.ui.viewmodel.CryptoViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.FileListItem
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
 import com.dhhxfggg.pjm.ui.viewmodel.SettingsViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** 「索引与磁盘不一致」复核间隔：给落库与列表刷新留出收尾时间 */
 private const val IS_INDEX_CHECK_RETRY_MS = 1200L
@@ -207,10 +202,6 @@ internal fun FileViewerScreen(
     var fileForDetails by remember { mutableStateOf<FileEntity?>(null) }
     var showBatchDeleteConfirmDialog by remember { mutableStateOf(value = false) }
     // 分享方式选择：并排提供「直接分享」与「导出带密码加密包」
-    var shareChoiceVisible by remember { mutableStateOf(false) }
-    var encryptedExportEntries by remember { mutableStateOf<List<EncryptedExport.Entry>?>(null) }
-    // 后台协程里取提示文案要按应用当前语言解析，而不是依赖 LocalContext 的瞬时配置
-    val encryptedExportContext = context.applicationContext ?: context
 
     // 相册式「长按后滑动连续多选」：用最新列表做命中测试（列表变化时不重启手势）
     val itemsState = rememberUpdatedState(flattenedItems)
@@ -349,7 +340,9 @@ internal fun FileViewerScreen(
                 },
                 onSelectAll = { files -> selected = files.mapTo(HashSet()) { it.relativePath } },
                 onRename = { renameTarget = it },
-                onShare = { shareChoiceVisible = true },
+                onShare = {
+                    scope.launch { shareNamedFiles(context, selectedFiles, shareFilesMsg) }
+                },
                 onExport = {
                     scope.launch {
                         val count = exportNamedFilesToPublic(context, selectedFiles)
@@ -762,26 +755,6 @@ internal fun FileViewerScreen(
             }
         }
     }
-
-    EncryptedExportDialogs(
-        appContext = encryptedExportContext,
-        choiceVisible = shareChoiceVisible,
-        entries = encryptedExportEntries,
-        onSharePlain = {
-            shareChoiceVisible = false
-            // 分享到外部：用规范化显示名（PJM_入库时间.ext）生成可分享文件，磁盘原件不动
-            scope.launch { shareNamedFiles(context, selectedFiles, shareFilesMsg) }
-        },
-        onExportEncrypted = {
-            shareChoiceVisible = false
-            scope.launch {
-                // 生成加密条目要读盘/建副本，放 IO；完成后再弹口令框
-                encryptedExportEntries = withContext(Dispatchers.IO) { encryptedEntriesForEntities(context, selectedFiles) }
-            }
-        },
-        onDismissChoice = { shareChoiceVisible = false },
-        onDismissPassword = { encryptedExportEntries = null },
-    )
 
     renameTarget?.let { entity ->
         PjmRenameDialog(
