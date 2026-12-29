@@ -250,9 +250,14 @@ tasks.withType<Test>().configureEach {
 gradle.taskGraph.whenReady {
     val packagingRelease =
         allTasks.any { task ->
-            task.path.startsWith(":app:") &&
-                task.name.contains("Release", ignoreCase = true) &&
-                (task.name.startsWith("package") || task.name.startsWith("bundle") || task.name.startsWith("assemble"))
+            val simpleName = task.name
+            val isPackageArtifact =
+                simpleName == "packageRelease" ||
+                    simpleName == "bundleRelease" ||
+                    simpleName == "assembleRelease" ||
+                    simpleName.startsWith("assembleRelease", ignoreCase = false) ||
+                    simpleName.startsWith("bundleReleaseApk")
+            task.path.startsWith(":app:") && isPackageArtifact
         }
     if (packagingRelease && releaseKeystoreFile == null) {
         throw GradleException(
