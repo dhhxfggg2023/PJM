@@ -17,6 +17,10 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 传输服务 HMAC 双向挑战回归测试（S21）。
@@ -178,6 +182,76 @@ class TransferServerAuthTest {
     @Test
     fun indexPageWithoutAuthIs401() {
         assertEquals(401, send("/", signingToken = null).code)
+    }
+
+    @Test
+    fun concurrentConnectionsEachReceiveTheirOwnServerProof() {
+        // 两个连接并发进入且各自签名不同路径：回证必须绑定各自请求，不能被另一连接覆盖
+        val slowEntered = CountDownLatch(1)
+        val releaseSlow = CountDownLatch(1)
+        val slow = AtomicReference<Reply>()
+        val slowThread =
+            Thread {
+                val conn = URL("http://127.0.0.1:${server.port}/file?path=images/20260101_0000.jpg").openConnection() as HttpURLConnection
+                val nonce = TransferHmac.newNonce()
+                val ts = System.currentTimeMillis().toString()
+                val path = "/file?path=images/20260101_0000.jpg"
+                conn.setRequestProperty(TransferHmac.HEADER_NONCE, nonce)
+                conn.setRequestProperty(TransferHmac.HEADER_TIMESTAMP, ts)
+                conn.setRequestProperty(TransferHmac.HEADER_AUTH, TransferHmac.clientProof(token, "GET", path, ts, nonce))
+                slowEntered.countDown()
+                assertTrue("慢连接未及时放行", releaseSlow.await(5, TimeUnit.SECONDS))
+                assertEquals(200, conn.responseCode)
+                val proof = conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH)
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                slow.set(Reply(200, bytes.decodeToString(), proof, nonce, ts))
+            }
+        slowThread.start()
+        assertTrue("慢连接未进入处理", slowEntered.await(5, TimeUnit.SECONDS))
+        // 让慢连接先完成鉴权并拿到回证，再让快连接覆盖共享状态，最后才写慢连接响应
+        Thread.sleep(100)
+        val fast = send("/api/files")
+        assertEquals(200, fast.code)
+        assertEquals(
+            "并发请求的服务端回证必须绑定自身请求",
+            TransferHmac.serverProof(token, "GET", "/api/files", fast.timestamp, fast.nonce),
+            fast.serverAuth,
+        )
+        releaseSlow.countDown()
+        slowThread.join(5000)
+        val s = slow.get()
+        assertEquals(
+            "另一并发请求不得覆盖本连接回证",
+            TransferHmac.serverProof(token, "GET", "/file?path=images/20260101_0000.jpg", s.timestamp, s.nonce),
+            s.serverAuth,
+        )
+        stressConcurrentProofs()
+    }
+
+    private fun stressConcurrentProofs() {
+        val pool = Executors.newFixedThreadPool(8)
+        val start = CountDownLatch(1)
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        try {
+            val futures =
+                (0 until 24).map { i ->
+                    pool.submit {
+                        val path = if (i % 2 == 0) "/api/files" else "/"
+                        start.await()
+                        val reply = send(path)
+                        val expected = TransferHmac.serverProof(token, "GET", path, reply.timestamp, reply.nonce)
+                        if (reply.code != 200 || expected != reply.serverAuth) {
+                            errors += "#$i path=$path code=${reply.code} proof=${reply.serverAuth}"
+                        }
+                    }
+                }
+            start.countDown()
+            futures.forEach { it.get(10, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue("并发连接的回证必须逐请求绑定：${errors.joinToString("; ")}", errors.isEmpty())
     }
 
     @Test

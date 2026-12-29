@@ -320,15 +320,15 @@ class CabinetTransferServer(
                 } else {
                     authGuard.clearResponseProof()
                 }
-                // 回证：本连接刚认证通过时在最终响应头里带上 X-PJM-Server-Auth
-                serverAuthHeader = authGuard.responseHeaderLine()
+                // 回证：本连接刚认证通过时在最终响应头里带上 X-PJM-Server-Auth（连接局部，绝不跨连接共享）
+                val proofHeader = authGuard.responseHeaderLine()
 
                 when {
-                    path == "/" || path == "/index.html" -> writeIndex(out, query)
-                    path == "/file" || path == "/api/file" -> writeFile(out, method, query["path"].orEmpty(), headers["range"])
-                    path == "/api/hello" -> writeHello(out)
-                    path == "/api/files" -> writeFilesJson(out, query)
-                    else -> writeText(out, 404, "text/plain; charset=utf-8", "404")
+                    path == "/" || path == "/index.html" -> writeIndex(out, query, proofHeader)
+                    path == "/file" || path == "/api/file" -> writeFile(out, method, query["path"].orEmpty(), headers["range"], proofHeader)
+                    path == "/api/hello" -> writeHello(out, proofHeader)
+                    path == "/api/files" -> writeFilesJson(out, query, proofHeader)
+                    else -> writeText(out, 404, "text/plain; charset=utf-8", "404", proofHeader = proofHeader)
                 }
                 out.flush()
             }
@@ -338,7 +338,10 @@ class CabinetTransferServer(
     }
 
     /** PC 工具握手：确认对面是 PJM 手机端，并拿到文件总数与实际监听端口 */
-    private fun writeHello(out: OutputStream) {
+    private fun writeHello(
+        out: OutputStream,
+        proofHeader: String,
+    ) {
         // port 是新增字段（只加不改）：老客户端忽略未知字段，新客户端可用它校验
         // adb forward 的目标端口是否真的是本服务，避免"页面运行中但连不上"的静默错配。
         // auth=1 告诉新客户端「必须带令牌」；老客户端忽略该字段（随后会收到 401）。
@@ -346,13 +349,14 @@ class CabinetTransferServer(
         val json =
             "{\"app\":\"pjm\",\"files\":" + currentSnapshot().list.size +
                 ",\"port\":" + port + ",\"auth\":" + (if (authRequired) 1 else 0) + "}"
-        writeText(out, 200, "application/json; charset=utf-8", json)
+        writeText(out, 200, "application/json; charset=utf-8", json, proofHeader = proofHeader)
     }
 
     /** 文件清单（PC 工具据此决定拉哪些、跳过哪些）；筛选按入库时间 */
     private fun writeFilesJson(
         out: OutputStream,
         query: Map<String, String>,
+        proofHeader: String,
     ) {
         val category = query["category"].orEmpty()
         val fromMs = query["from"]?.toLongOrNull() ?: 0L
@@ -394,7 +398,7 @@ class CabinetTransferServer(
             }
         }
         json.append(']')
-        writeText(out, 200, "application/json; charset=utf-8", json.toString())
+        writeText(out, 200, "application/json; charset=utf-8", json.toString(), proofHeader = proofHeader)
     }
 
     private fun jsonEscape(value: String): String {
@@ -415,6 +419,7 @@ class CabinetTransferServer(
     private fun writeIndex(
         out: OutputStream,
         query: Map<String, String>,
+        proofHeader: String,
     ) {
         // HMAC 协议不再把令牌/挑战放进链接或隐藏域：每次请求都必须重新签名，链接只保留路径与筛选参数
         val category = query["category"].orEmpty()
@@ -504,7 +509,7 @@ class CabinetTransferServer(
                 .append("'>下一页</a>")
         }
         body.append("</p></body></html>")
-        writeText(out, 200, "text/html; charset=utf-8", body.toString())
+        writeText(out, 200, "text/html; charset=utf-8", body.toString(), proofHeader = proofHeader)
     }
 
     private fun writeFile(
@@ -512,14 +517,15 @@ class CabinetTransferServer(
         method: String,
         relativePath: String,
         range: String?,
+        proofHeader: String,
     ) {
         if (relativePath.isEmpty() || relativePath.contains("..") || relativePath.startsWith("/")) {
-            writeText(out, 400, "text/plain; charset=utf-8", "bad path")
+            writeText(out, 400, "text/plain; charset=utf-8", "bad path", proofHeader = proofHeader)
             return
         }
         val entity = currentSnapshot().byPath[relativePath]
         if (entity == null) {
-            writeText(out, 404, "text/plain; charset=utf-8", "not found")
+            writeText(out, 404, "text/plain; charset=utf-8", "not found", proofHeader = proofHeader)
             return
         }
         val file = File(cabinetRoot, entity.relativePath)
@@ -530,17 +536,17 @@ class CabinetTransferServer(
             !fileCanonical.startsWith(rootCanonical + File.separator) &&
             fileCanonical != rootCanonical
         ) {
-            writeText(out, 400, "text/plain; charset=utf-8", "bad path")
+            writeText(out, 400, "text/plain; charset=utf-8", "bad path", proofHeader = proofHeader)
             return
         }
         if (!file.exists() || !file.isFile) {
-            writeText(out, 404, "text/plain; charset=utf-8", "missing on disk")
+            writeText(out, 404, "text/plain; charset=utf-8", "missing on disk", proofHeader = proofHeader)
             return
         }
         val length = file.length()
         if (length == 0L) {
             // 0 字节文件也是有效资产，Range 请求不能把它一律当成越界。
-            writeText(out, 200, "application/octet-stream", "")
+            writeText(out, 200, "application/octet-stream", "", proofHeader = proofHeader)
             return
         }
         var start = 0L
@@ -577,6 +583,7 @@ class CabinetTransferServer(
                 contentType = "text/plain; charset=utf-8",
                 body = "range not satisfiable",
                 extraHeaders = "Content-Range: bytes */" + length + "\r\n",
+                proofHeader = proofHeader,
             )
             return
         }
@@ -597,7 +604,7 @@ class CabinetTransferServer(
                 .append("\r\n")
         }
         header.append("Content-Disposition: attachment; filename*=UTF-8''").append(urlEncode(displayName(entity))).append("\r\n")
-        header.append(serverAuthHeader)
+        header.append(proofHeader)
         header.append("Connection: close\r\n\r\n")
         out.write(header.toString().toByteArray(Charsets.UTF_8))
         if (method == "HEAD") return
@@ -637,11 +644,7 @@ class CabinetTransferServer(
             path == "/api/file" ||
             path == "/api/files"
 
-    /** 本连接刚通过 HMAC 认证时的回证头行；由 handle 在校验后写入，每个请求覆盖 */
-    private var serverAuthHeader: String = ""
-
     private fun writeUnauthorized(out: OutputStream) {
-        serverAuthHeader = ""
         writeText(
             out = out,
             code = 401,
@@ -657,11 +660,12 @@ class CabinetTransferServer(
         contentType: String,
         body: String,
         extraHeaders: String = "",
+        proofHeader: String = "",
     ) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val head =
             "HTTP/1.1 " + statusText(code) + "\r\nContent-Type: " + contentType +
-                "\r\nContent-Length: " + bytes.size + "\r\n" + extraHeaders + serverAuthHeader +
+                "\r\nContent-Length: " + bytes.size + "\r\n" + extraHeaders + proofHeader +
                 "Connection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.UTF_8))
         out.write(bytes)
