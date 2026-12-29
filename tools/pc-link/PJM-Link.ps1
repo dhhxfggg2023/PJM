@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 $script:Path = $PSCommandPath
 if ([string]::IsNullOrEmpty($script:Path)) { $script:Path = $MyInvocation.MyCommand.Path }
@@ -14,6 +14,11 @@ $script:Serial = $null
 # 传输服务令牌：手机每次开启服务随机生成并写入外部私有目录，这里通过 adb 读取后随请求带上
 $script:AndroidPackage = 'com.dhhxfggg.pjm'
 $script:TokenPath = '/sdcard/Android/data/' + $script:AndroidPackage + '/files/pjm_transfer_token'
+# 电脑本地端口与手机端口解耦：避开 MuMu / 挂机脚本占用的 8787 以及系统保留端口 8788。
+# 手机端仍连 8788 / 8789，经 adb reverse 转到电脑的 18788 / 18789。
+$script:LocalForwardPort = 18787
+$script:LocalPullPort = 18788
+$script:LocalFastPort = 18789
 
 function Write-Log {
     param([string]$Message, [string]$Level = '信息')
@@ -21,7 +26,12 @@ function Write-Log {
     [System.Threading.Monitor]::Enter($script:LogLock)
     try {
         $info = [IO.FileInfo]::new($script:LogPath)
-        if ($info.Exists -and $info.Length -gt 5MB) { [IO.File]::Delete($script:LogPath) }
+        # 日志满 5 MB 时轮转为 .prev.log（只保留一份上一段），不再直接删除丢掉全部历史
+        if ($info.Exists -and $info.Length -gt 5MB) {
+            $prev = [IO.Path]::ChangeExtension($script:LogPath, '.prev.log')
+            try { if (Test-Path -LiteralPath $prev) { Remove-Item -LiteralPath $prev -Force } } catch { }
+            try { Move-Item -LiteralPath $script:LogPath -Destination $prev -Force } catch { }
+        }
         [IO.File]::AppendAllText($script:LogPath, $line + [Environment]::NewLine, $script:Utf8Bom)
     } catch { }
     finally { [System.Threading.Monitor]::Exit($script:LogLock) }
@@ -110,8 +120,8 @@ function Get-PjmToken {
 function Remove-Tunnels {
     param([string]$AdbPath, $Runtime = $null)
     if ([string]::IsNullOrEmpty($AdbPath)) { return }
-    $r = Invoke-Adb -AdbPath $AdbPath -Arguments 'forward --remove tcp:8787' -TimeoutMs 4000 -Runtime $Runtime
-    if ($r.ExitCode -eq 0) { Write-Log '已移除 adb forward 127.0.0.1:8787' } else { Write-Log ('移除 adb forward 返回：' + ($r.Out + $r.Err).Trim()) '警告' }
+    $r = Invoke-Adb -AdbPath $AdbPath -Arguments ('forward --remove tcp:' + $script:LocalForwardPort) -TimeoutMs 4000 -Runtime $Runtime
+    if ($r.ExitCode -eq 0) { Write-Log ('已移除 adb forward 127.0.0.1:' + $script:LocalForwardPort) } else { Write-Log ('移除 adb forward 返回：' + ($r.Out + $r.Err).Trim()) '警告' }
     $r = Invoke-Adb -AdbPath $AdbPath -Arguments 'reverse --remove tcp:8788' -TimeoutMs 4000 -Runtime $Runtime
     $rFast = Invoke-Adb -AdbPath $AdbPath -Arguments 'reverse --remove tcp:8789' -TimeoutMs 4000 -Runtime $Runtime
     Write-Log ('fast reverse remove exit=' + $rFast.ExitCode)
@@ -201,15 +211,17 @@ function Get-SafeName {
     param([string]$Name)
     if ([string]::IsNullOrWhiteSpace($Name)) { return '未命名文件' }
     $safe = [regex]::Replace($Name, '[\\/:*?"<>|\x00-\x1F]', '_')
-    $safe = $safe.Trim()
-    $safe = $safe.TrimEnd([char[]]@('.', ' '))
-    if ($safe.Length -gt 120) {
-        $safe = $safe.Substring(0, 120).TrimEnd([char[]]@('.', ' '))
-    }
+    $safe = $safe.Trim().TrimEnd([char[]]@('.', ' '))
     if ([string]::IsNullOrWhiteSpace($safe)) { return '未命名文件' }
-    $base = [IO.Path]::GetFileNameWithoutExtension($safe).ToUpperInvariant()
-    if ($base -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') { $safe = '_' + $safe }
-    return $safe
+    # 截断时保留扩展名：超长中文名直接 Substring(0,120) 会把 .txt/.jpg 切没
+    $ext = [IO.Path]::GetExtension($safe)
+    if ($ext.Length -gt 16) { $ext = '' }
+    $base = if ($ext.Length -gt 0) { $safe.Substring(0, $safe.Length - [IO.Path]::GetExtension($safe).Length) } else { $safe }
+    if ($base.Length -gt (120 - $ext.Length)) { $base = $base.Substring(0, (120 - $ext.Length)).TrimEnd([char[]]@('.', ' ')) }
+    if ([string]::IsNullOrWhiteSpace($base)) { $base = '未命名文件' }
+    $upperBase = $base.ToUpperInvariant()
+    if ($upperBase -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') { $base = '_' + $base }
+    return ($base + $ext)
 }
 
 # P1-2：.part 命名与清理。
@@ -408,7 +420,7 @@ function Invoke-PullJob {
         $tmpDir = Join-Path $script:Data '.tmp'
         if (-not (Test-Path -LiteralPath $tmpDir)) { New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null }
         $ledger = Read-Ledger
-        $url = 'http://127.0.0.1:8787/api/files?category=&from=0&to=0'
+        $url = 'http://127.0.0.1:' + $script:LocalForwardPort + '/api/files?category=&from=0&to=0'
         Write-Log '正在获取手机文件清单…'
         $script:PjmToken = Get-PjmToken -AdbPath ([string]$Runtime.State.Adb)
         $pjmToken = $script:PjmToken
@@ -496,7 +508,7 @@ function Invoke-PullJob {
                     continue
                 }
                 if ($s -gt 0 -and $partLen -gt $s) { Remove-Item -LiteralPath $part -Force; $partLen = 0 }
-                $downloadUrl = 'http://127.0.0.1:8787/api/file?path=' + [Uri]::EscapeDataString($p)
+                $downloadUrl = 'http://127.0.0.1:' + $script:LocalForwardPort + '/api/file?path=' + [Uri]::EscapeDataString($p)
                 $web = [System.Net.HttpWebRequest]::Create($downloadUrl)
                 $web.Timeout = 20000
                 $web.ReadWriteTimeout = 30000
@@ -757,6 +769,21 @@ function ConvertFrom-JsonFast {
     } catch {
         return (ConvertFrom-JsonList $Json)
     }
+}
+
+# 手动拼 JSON 字符串数组：避免 PowerShell 5.1 ConvertTo-Json 把单元素数组解包成字符串，
+# 或在空数组时产生歧义输出。元素一律经 ConvertTo-Json 转义。
+function ConvertTo-JsonArray {
+    param([string[]]$Items)
+    if ($null -eq $Items -or $Items.Count -eq 0) { return '[]' }
+    $sb = [Text.StringBuilder]::new()
+    [void]$sb.Append('[')
+    for ($i = 0; $i -lt $Items.Count; $i++) {
+        if ($i -gt 0) { [void]$sb.Append(',') }
+        [void]$sb.Append((ConvertTo-Json -InputObject ([string]$Items[$i]) -Compress))
+    }
+    [void]$sb.Append(']')
+    return $sb.ToString()
 }
 
 function Get-RequestJson {
@@ -1037,13 +1064,17 @@ function Receive-FastUpload {
     Initialize-PushLedger -Runtime $Runtime
     $known = ''
     if ($Runtime.Ledger.map.ContainsKey($ledgerKey)) { $known = [string]$Runtime.Ledger.map[$ledgerKey] }
-    if (-not [string]::IsNullOrEmpty($known) -and (Test-Path -LiteralPath (Join-Path $script:Data $known) -PathType Leaf)) {
-        [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
-        $push.skipped = [int]$push.skipped + 1
-        $push.done = $index
-        Write-Log ('已在电脑上，跳过：' + $cat + '/' + $date + '/' + $safe)
-        [PjmFastUpload]::WriteOk($Stream, $true, '{"ok":true,"skipped":true}', $fastProof)
-        return
+    $knownFull = if (-not [string]::IsNullOrEmpty($known)) { Join-Path $script:Data $known } else { $null }
+    if ($null -ne $knownFull -and (Test-Path -LiteralPath $knownFull -PathType Leaf)) {
+        $knownLen = [long](Get-Item -LiteralPath $knownFull).Length
+        if ($knownLen -eq $length) {
+            [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
+            $push.skipped = [int]$push.skipped + 1
+            $push.done = [Math]::Max([int]$push.done, $index)
+            $push.lastAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            [PjmFastUpload]::WriteOk($Stream, $true, '{"ok":true,"skipped":true}', $fastProof)
+            return
+        }
     }
 
     $target = Get-UniqueTarget -Directory $dir -FileName $safe
@@ -1076,10 +1107,11 @@ function Invoke-FastUploadLoop {
     param($Runtime)
     $listener = $null
     try {
-        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8789)
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $script:LocalFastPort)
         $listener.Server.NoDelay = $true
         $listener.Start()
-        Write-Log '快速上传通道已启动：127.0.0.1:8789'
+        $Runtime.FastListener = $listener
+        Write-Log ('快速上传通道已启动：127.0.0.1:' + $script:LocalFastPort)
         while (-not $Runtime.QuitEvent.WaitOne(0)) {
             $client = $null
             try {
@@ -1092,6 +1124,8 @@ function Invoke-FastUploadLoop {
             try {
                 $client.NoDelay = $true
                 $ns = $client.GetStream()
+                $ns.ReadTimeout = 120000
+                $ns.WriteTimeout = 30000
                 $buf = [byte[]]::new(262144)
                 while (-not $Runtime.QuitEvent.WaitOne(0)) {
                     $req = [PjmFastUpload]::ReadRequest($ns, $buf)
@@ -1108,6 +1142,7 @@ function Invoke-FastUploadLoop {
         Write-Log ('快速上传通道启动失败：' + $_.Exception.Message) '错误'
     } finally {
         if ($null -ne $listener) { try { $listener.Stop() } catch { } }
+        $Runtime.FastListener = $null
     }
 }
 
@@ -1156,14 +1191,18 @@ function Receive-UploadFile {
     Initialize-PushLedger -Runtime $Runtime
     $known = ''
     if ($Runtime.Ledger.map.ContainsKey($ledgerKey)) { $known = [string]$Runtime.Ledger.map[$ledgerKey] }
-    if (-not [string]::IsNullOrEmpty($known) -and (Test-Path -LiteralPath (Join-Path $script:Data $known) -PathType Leaf)) {
-        $buffer = [byte[]]::new(262144)
-        try { while ($input.Read($buffer, 0, $buffer.Length) -gt 0) { } } catch { }
-        $push.skipped = [int]$push.skipped + 1
-        $push.done = $index
-        Write-Log ('已在电脑上，跳过：' + $cat + '/' + $date + '/' + $safe)
-        Write-HttpText $Context 200 '{"ok":true,"skipped":true}'
-        return
+    $knownFull = if (-not [string]::IsNullOrEmpty($known)) { Join-Path $script:Data $known } else { $null }
+    if ($null -ne $knownFull -and (Test-Path -LiteralPath $knownFull -PathType Leaf)) {
+        $knownLen = [long](Get-Item -LiteralPath $knownFull).Length
+        if ($knownLen -eq $length) {
+            $buffer = [byte[]]::new(262144)
+            try { while ($input.Read($buffer, 0, $buffer.Length) -gt 0) { } } catch { }
+            $push.skipped = [int]$push.skipped + 1
+            $push.done = [Math]::Max([int]$push.done, $index)
+            $push.lastAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-HttpText $Context 200 '{"ok":true,"skipped":true}'
+            return
+        }
     }
 
     $target = Get-UniqueTarget -Directory $dir -FileName $safe
@@ -1212,10 +1251,10 @@ function Invoke-ServerLoop {
     $listener = $null
     try {
         $listener = [System.Net.HttpListener]::new()
-        $listener.Prefixes.Add('http://127.0.0.1:8788/')
+        $listener.Prefixes.Add('http://127.0.0.1:' + $script:LocalPullPort + '/')
         $listener.Start()
         $Runtime.Listener = $listener
-        Write-Log '电脑端取回服务已启动：127.0.0.1:8788（手机可读 PJM-Transfer）'
+        Write-Log ('电脑端取回服务已启动：电脑 127.0.0.1:' + $script:LocalPullPort + '（手机经 reverse 访问 8788）')
         # P1-4：连续 GetContext 失败计数。listener 可能已被外部 Stop()（如退出流程）
         # 或端口被临时占用，单纯 continue 会变成刷日志死循环，故达到阈值尝试重启。
         $contextFailures = 0
@@ -1235,7 +1274,7 @@ function Invoke-ServerLoop {
                     try { $listener.Stop(); $listener.Close() } catch { }
                     try {
                         $fresh = [System.Net.HttpListener]::new()
-                        $fresh.Prefixes.Add('http://127.0.0.1:8788/')
+                        $fresh.Prefixes.Add('http://127.0.0.1:' + $script:LocalPullPort + '/')
                         $fresh.Start()
                         $listener = $fresh
                         $Runtime.Listener = $fresh
@@ -1288,16 +1327,21 @@ function Invoke-ServerLoop {
                     }
                     '/api/pc/pushed' {
                         # 手机端续传计划：先取已有文件键（cat|uuid），只发未传过的文件；
-                        # 仍逐文件 stat 磁盘确认，避免账本残留导致静默跳过。
+                        # 锁内只复制快照，磁盘 stat 放锁外，避免锁着账本做几万次 IO。
                         Initialize-PushLedger -Runtime $Runtime
-                        $keys = @()
+                        $snapshot = @()
                         [void](Invoke-WithLedgerLock {
-                            foreach ($kv in $Runtime.Ledger.map.GetEnumerator()) {
-                                $full = Join-Path $script:Data ([string]$kv.Value)
-                                if (Test-Path -LiteralPath $full -PathType Leaf) { $keys += [string]$kv.Key }
-                            }
+                            $snapshot = @($Runtime.Ledger.map.GetEnumerator() | ForEach-Object { ([string]$_.Key) + [char]1 + ([string]$_.Value) })
                         })
-                        Write-HttpText $ctx 200 (ConvertTo-Json -InputObject @($keys) -Depth 2 -Compress)
+                        $keys = [System.Collections.Generic.List[string]]::new()
+                        foreach ($entry in $snapshot) {
+                            $sep = $entry.IndexOf([char]1)
+                            if ($sep -le 0) { continue }
+                            $k = $entry.Substring(0, $sep)
+                            $rel = $entry.Substring($sep + 1)
+                            if (Test-Path -LiteralPath (Join-Path $script:Data $rel) -PathType Leaf) { $keys.Add($k) }
+                        }
+                        Write-HttpText $ctx 200 (ConvertTo-JsonArray $keys.ToArray())
                     }
                     '/api/pc/pull' {
                         # 电脑端可选：主动把手机文件拉过来（手机推送不在进行时）
@@ -1361,6 +1405,8 @@ function New-Runtime {
         Total = [long]0
         Writable = $false
         Token = ''
+        Serial = ''
+        PreferredSerial = ''
     })
     $task = [hashtable]::Synchronized(@{
         active = $false
@@ -1395,6 +1441,8 @@ function New-Runtime {
         LogQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
         QuitEvent = [System.Threading.ManualResetEvent]::new($false)
         Listener = $null
+        FastListener = $null
+        ManualStop = $false
         ServerJob = $null
         FastJob = $null
         CurrentWeb = $null
@@ -1405,25 +1453,48 @@ function New-Runtime {
     })
 }
 
-function Select-AdbDevice {
-    param([string]$AdbPath, $Runtime, [int]$TimeoutMs = 8000)
-    # UI 线程的定时健康检查用短超时：正常 adb devices 是毫秒级，
-    # 只在 adb 卡死时才不至于让窗口冻结 8 秒。
+# 模拟器/MuMu 串号特征：emulator-XXXX 或 127.0.0.1:XXXX（MuMu 固定 16416 等）/ localhost:XXXX。
+# 这类设备绝不能在自动模式下被当成 USB 真机连上（此前真机一拔就自动连到了 MuMu）。
+function Test-IsEmulatorSerial {
+    param([string]$Serial)
+    if ([string]::IsNullOrEmpty($Serial)) { return $false }
+    if ($Serial -match '^emulator-') { return $true }
+    if ($Serial -match '^(127\.0\.0\.1|localhost):') { return $true }
+    return $false
+}
+
+function Get-AdbDeviceCandidates {
+    param([string]$AdbPath, $Runtime, [int]$TimeoutMs = 3000, [bool]$IncludeEmulators = $false)
+    $result = [System.Collections.Generic.List[object]]::new()
     $r = Invoke-Adb -AdbPath $AdbPath -Arguments 'devices' -TimeoutMs $TimeoutMs -Runtime $Runtime
-    if ($r.ExitCode -ne 0) { return $null }
-    $usb = $null
-    $any = $null
+    if ($r.ExitCode -ne 0) { return ,$result }
     foreach ($line in $r.Out.Split([char[]]@(13, 10))) {
         $t = $line.Trim()
         if ([string]::IsNullOrEmpty($t) -or $t.StartsWith('List of devices')) { continue }
-        if ($t -notmatch '^(\S+)\s+device$') { continue }
+        if ($t -notmatch '^(\S+)\s+(device|unauthorized|offline)$') { continue }
         $serial = $Matches[1]
-        if ([string]::IsNullOrEmpty($any)) { $any = $serial }
-        # USB 连接的序列号不含冒号；无线调试那种（ip:port）优先级更低
-        if ($serial -notmatch ':') { $usb = $serial; break }
+        $status = $Matches[2]
+        $isEmu = Test-IsEmulatorSerial $serial
+        if ($isEmu -and -not $IncludeEmulators) { continue }
+        $kind = if ($isEmu) { '模拟器' } elseif ($serial -match ':') { '无线' } else { 'USB' }
+        [void]$result.Add([pscustomobject]@{ Serial = $serial; Status = $status; Kind = $kind; Ready = ($status -eq 'device') })
     }
-    if ($null -ne $usb) { return $usb }
-    return $any
+    return ,$result
+}
+
+function Select-AdbDevice {
+    param([string]$AdbPath, $Runtime, [int]$TimeoutMs = 3000, [string]$PreferredSerial = '')
+    $IncludeEmulators = $true
+    $all = Get-AdbDeviceCandidates -AdbPath $AdbPath -Runtime $Runtime -TimeoutMs $TimeoutMs -IncludeEmulators $IncludeEmulators
+    # 用户在下拉框明确选了哪台，就用哪台（必须当前在线且已授权）；没手动选时只自动连 USB 真机
+    if (-not [string]::IsNullOrEmpty($PreferredSerial)) {
+        foreach ($c in $all) { if ($c.Serial -eq $PreferredSerial -and $c.Ready) { return $c.Serial } }
+        return $null
+    }
+    foreach ($c in $all) {
+        if ($c.Ready -and -not (Test-IsEmulatorSerial $c.Serial) -and $c.Serial -notmatch ':') { return $c.Serial }
+    }
+    return $null
 }
 
 # P1-3：设备重连。
@@ -1434,29 +1505,39 @@ function Select-AdbDevice {
 # 注意：不调用 wait-for-device —— 它会阻塞 UI 线程 10 秒；设备列表里出现
 # 已授权 device 即可重建隧道，无需等待。
 function Ensure-Connection {
-    param($Runtime)
+    param($Runtime, [string]$PreferredSerial = '')
     if ($null -eq $Runtime) { return }
     $adb = [string]$Runtime.State.Adb
     if ([string]::IsNullOrEmpty($adb)) { return }
-    $serial = Select-AdbDevice -AdbPath $adb -Runtime $Runtime -TimeoutMs 3000
+    $serial = Select-AdbDevice -AdbPath $adb -Runtime $Runtime -TimeoutMs 3000 -PreferredSerial $PreferredSerial
     if ([string]::IsNullOrEmpty($serial)) {
-        if ($Runtime.State.Device -ne '未找到手机') {
-            Write-Log '设备已断开：等待重新连接 USB 并授权调试' '警告'
-            $Runtime.State.Device = '未找到手机'
+        $hasEmuOnly = $false
+        if ([string]::IsNullOrEmpty($PreferredSerial)) {
+            $cands = Get-AdbDeviceCandidates -AdbPath $adb -Runtime $Runtime -TimeoutMs 2000 -IncludeEmulators $true
+            foreach ($c in $cands) { if ($c.Ready -and (Test-IsEmulatorSerial $c.Serial)) { $hasEmuOnly = $true } }
         }
+        $msg = if ($hasEmuOnly) { '只检测到模拟器（未连接手机）' } elseif (-not [string]::IsNullOrEmpty($PreferredSerial)) { '所选设备未连接' } else { '未找到手机' }
+        if ($Runtime.State.Device -ne $msg) {
+            Write-Log ($msg + '：请连接 USB 真机（模拟器不会被自动连接），或在上方手动选择设备') '警告'
+            $Runtime.State.Device = $msg
+        }
+        $Runtime.State.Serial = ''
         return
     }
     if ($serial -eq $script:Serial -and $Runtime.State.Device -eq '已连接') {
+        $Runtime.State.Serial = $serial
+        $Runtime.CurrentAdb = $null
         # Token file can rotate each time transfer is re-enabled on the phone; refresh without rebuilding tunnels.
         $freshToken = Get-PjmToken -AdbPath $adb
         if (-not [string]::IsNullOrEmpty($freshToken) -and $freshToken -ne [string]$Runtime.State.Token) { $Runtime.State.Token = $freshToken }
         return
     }
+    $Runtime.State.Serial = $serial
     Write-Log ('设备变化：' + ($script:Serial) + ' → ' + $serial + '，重建 USB 隧道')
     $script:Serial = $serial
-    $fwd = Invoke-Adb -AdbPath $adb -Arguments 'forward tcp:8787 tcp:8787' -TimeoutMs 3000 -Runtime $Runtime
-    $rev = Invoke-Adb -AdbPath $adb -Arguments 'reverse tcp:8788 tcp:8788' -TimeoutMs 3000 -Runtime $Runtime
-    $revFast = Invoke-Adb -AdbPath $adb -Arguments 'reverse tcp:8789 tcp:8789' -TimeoutMs 3000 -Runtime $Runtime
+    $fwd = Invoke-Adb -AdbPath $adb -Arguments ('forward tcp:' + $script:LocalForwardPort + ' tcp:8787') -TimeoutMs 3000 -Runtime $Runtime
+    $rev = Invoke-Adb -AdbPath $adb -Arguments ('reverse tcp:8788 tcp:' + $script:LocalPullPort) -TimeoutMs 3000 -Runtime $Runtime
+    $revFast = Invoke-Adb -AdbPath $adb -Arguments ('reverse tcp:8789 tcp:' + $script:LocalFastPort) -TimeoutMs 3000 -Runtime $Runtime
     if ($fwd.ExitCode -eq 0 -and $rev.ExitCode -eq 0 -and $revFast.ExitCode -eq 0) {
         $Runtime.State.Device = '已连接'
         $freshToken = Get-PjmToken -AdbPath $adb
@@ -1475,7 +1556,7 @@ function Ensure-Connection {
     }
 }
 function Initialize-Connection {
-    param($Runtime)
+    param($Runtime, [string]$PreferredSerial = '')
     $adb = Find-Adb
     if ([string]::IsNullOrEmpty($adb)) {
         $Runtime.State.Device = '未找到 adb'
@@ -1487,7 +1568,8 @@ function Initialize-Connection {
     $r = Invoke-Adb -AdbPath $adb -Arguments 'start-server' -TimeoutMs 15000 -Runtime $Runtime
     if ($r.ExitCode -ne 0) { Write-Log ('adb start-server 失败：' + ($r.Err + $r.Out).Trim()) '警告' }
     # 多设备（USB + 无线调试 + 模拟器）时先选定一台，否则后面的 forward/reverse 会直接失败
-    $script:Serial = Select-AdbDevice -AdbPath $adb -Runtime $Runtime
+    $script:Serial = Select-AdbDevice -AdbPath $adb -Runtime $Runtime -PreferredSerial $PreferredSerial
+    $Runtime.State.Serial = [string]$script:Serial
     if ([string]::IsNullOrEmpty($script:Serial)) {
         $Runtime.State.Device = '未找到手机'
         Write-Log '没有检测到已授权的手机：请插好数据线并在手机上允许 USB 调试' '错误'
@@ -1498,23 +1580,23 @@ function Initialize-Connection {
     # Select-AdbDevice 只认「已授权 device」，能选到就说明可以直接建隧道；
     # 后续由 UI 定时器的 Ensure-Connection 负责断线重连。
     $Runtime.State.Device = '正在建立隧道...'
-    $r = Invoke-Adb -AdbPath $adb -Arguments 'forward tcp:8787 tcp:8787' -TimeoutMs 8000 -Runtime $Runtime
+    $r = Invoke-Adb -AdbPath $adb -Arguments ('forward tcp:' + $script:LocalForwardPort + ' tcp:8787') -TimeoutMs 8000 -Runtime $Runtime
     if ($r.ExitCode -ne 0) {
         $Runtime.State.Device = '隧道建立失败'
         Write-Log ('adb forward 失败：' + ($r.Err + $r.Out).Trim()) '错误'
         return
     }
     $Runtime.State.Device = '已连接'
-    Write-Log 'USB 隧道已建立：127.0.0.1:8787 → 手机传输服务'
+    Write-Log ('USB 隧道已建立：电脑 127.0.0.1:' + $script:LocalForwardPort + ' → 手机 8787')
     # 反向隧道：手机访问 127.0.0.1:8788 时走 USB 到电脑的取回服务
-    $r = Invoke-Adb -AdbPath $adb -Arguments 'reverse tcp:8788 tcp:8788' -TimeoutMs 8000 -Runtime $Runtime
+    $r = Invoke-Adb -AdbPath $adb -Arguments ('reverse tcp:8788 tcp:' + $script:LocalPullPort) -TimeoutMs 8000 -Runtime $Runtime
     if ($r.ExitCode -eq 0) {
         Write-Log 'USB 反向隧道已建立：手机 127.0.0.1:8788 → 电脑取回服务'
     } else {
         Write-Log ('adb reverse 失败：' + ($r.Err + $r.Out).Trim()) '错误'
     }
     # 快速上传通道（手机 8789 → 电脑 8789），全程 USB，不走手机流量
-    $rFast = Invoke-Adb -AdbPath $adb -Arguments 'reverse tcp:8789 tcp:8789' -TimeoutMs 8000 -Runtime $Runtime
+    $rFast = Invoke-Adb -AdbPath $adb -Arguments ('reverse tcp:8789 tcp:' + $script:LocalFastPort) -TimeoutMs 8000 -Runtime $Runtime
     if ($rFast.ExitCode -eq 0) {
         Write-Log 'USB 反向隧道已建立：手机 127.0.0.1:8789 → 电脑快速上传'
     } else {
@@ -1542,10 +1624,20 @@ function Start-Pull {
 }
 
 function Stop-Pull {
-    param($Runtime)
+    param($Runtime, [bool]$Quiet = $false)
     try { $Runtime.Task.cancel = $true } catch { }
     try { if ($null -ne $Runtime.CurrentWeb) { $Runtime.CurrentWeb.Abort() } } catch { }
-    Write-Log '正在停止接收...'
+    if (-not $Quiet) { Write-Log '正在停止接收...' }
+}
+
+function Stop-TransferServices {
+    # 先停监听 socket，解除 server/fast runspace 阻塞在 GetContext / AcceptTcpClient 上的等待，
+    # 这样后续 Stop-JobEntry 不会卡满超时甚至挂死窗口。
+    param($Runtime)
+    try { if ($null -ne $Runtime.Listener) { $Runtime.Listener.Stop() } } catch { }
+    try { if ($null -ne $Runtime.FastListener) { $Runtime.FastListener.Stop() } } catch { }
+    $Runtime.Listener = $null
+    $Runtime.FastListener = $null
 }
 
 # P2：统一的后台 runspace 释放（EndInvoke + IAsyncResult + PowerShell + Runspace）。
@@ -1555,11 +1647,9 @@ function Stop-JobEntry {
     if ($null -eq $Entry) { return }
     try {
         if ($null -ne $Entry.Handle -and -not $Entry.Handle.IsCompleted) {
-            [void]$Entry.Handle.AsyncWaitHandle.WaitOne($TimeoutMs)
-        }
-        if ($null -ne $Entry.Handle -and -not $Entry.Handle.IsCompleted) {
-            try { $Entry.Ps.Stop() } catch { }
-            [void]$Entry.Handle.AsyncWaitHandle.WaitOne(1000)
+            # 服务端/fast 循环是常驻 while 监听，不会自己结束；先尝试温和停止，最多等 800ms
+            try { $Entry.Ps.BeginStop($null, $null) } catch { }
+            [void]$Entry.Handle.AsyncWaitHandle.WaitOne([Math]::Min($TimeoutMs, 800))
         }
         if ($null -ne $Entry.Handle) { try { [void]$Entry.Ps.EndInvoke($Entry.Handle) } catch { } }
         try { $Entry.Handle.AsyncWaitHandle.Close() } catch { }
@@ -1586,6 +1676,7 @@ function Start-MainWindow {
     $runtime = New-Runtime
     $script:Runtime = $runtime
     $script:Closing = $false
+    $script:SuppressDeviceEvent = $false
     if (-not (Test-Path -LiteralPath $script:Data)) { New-Item -ItemType Directory -Path $script:Data -Force | Out-Null }
     $disk = Get-DiskInfo
     $runtime.State.Fs = $disk.Fs
@@ -1593,18 +1684,22 @@ function Start-MainWindow {
     $runtime.State.Total = $disk.Total
     $runtime.State.Writable = $disk.Writable
 
-    # ---------- 配色与字号（统一一套，别再一屏三种蓝） ----------
-    $bg = [System.Drawing.Color]::FromArgb(246, 247, 249)
+    # ---------- 配色与字号（柔和浅色卡片 + 蓝色主强调 + 状态色点） ----------
+    $bg = [System.Drawing.Color]::FromArgb(244, 246, 250)
     $card = [System.Drawing.Color]::White
-    $line = [System.Drawing.Color]::FromArgb(226, 230, 237)
-    $text = [System.Drawing.Color]::FromArgb(31, 36, 48)
-    $muted = [System.Drawing.Color]::FromArgb(107, 114, 128)
-    $primary = [System.Drawing.Color]::FromArgb(47, 107, 255)
-    $danger = [System.Drawing.Color]::FromArgb(200, 60, 60)
+    $line = [System.Drawing.Color]::FromArgb(228, 232, 240)
+    $text = [System.Drawing.Color]::FromArgb(24, 32, 48)
+    $muted = [System.Drawing.Color]::FromArgb(110, 119, 135)
+    $primary = [System.Drawing.Color]::FromArgb(37, 99, 235)
+    $primaryHover = [System.Drawing.Color]::FromArgb(29, 78, 216)
+    $danger = [System.Drawing.Color]::FromArgb(220, 38, 38)
+    $okGreen = [System.Drawing.Color]::FromArgb(22, 163, 74)
+    $warnAmber = [System.Drawing.Color]::FromArgb(217, 119, 6)
+    $grayDot = [System.Drawing.Color]::FromArgb(156, 163, 175)
 
     $form = [System.Windows.Forms.Form]::new()
-    $form.Text = 'PJM Link'
-    $form.ClientSize = [System.Drawing.Size]::new(760, 600)
+    $form.Text = 'PJM Link · 手机传输助手'
+    $form.ClientSize = [System.Drawing.Size]::new(860, 680)
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
     $form.MaximizeBox = $false
     $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
@@ -1613,32 +1708,46 @@ function Start-MainWindow {
     $form.Font = [System.Drawing.Font]::new('Microsoft YaHei UI', 9)
 
     $font = [System.Drawing.Font]::new('Microsoft YaHei UI', 9)
+    $smallFont = [System.Drawing.Font]::new('Microsoft YaHei UI', 8.5)
     $bold = [System.Drawing.Font]::new('Microsoft YaHei UI', 10, [System.Drawing.FontStyle]::Bold)
+    $titleFont = [System.Drawing.Font]::new('Microsoft YaHei UI', 18, [System.Drawing.FontStyle]::Bold)
 
+    # 顶部标题 + 副标题
     $title = [System.Windows.Forms.Label]::new()
     $title.Text = 'PJM Link'
-    $title.Font = [System.Drawing.Font]::new('Microsoft YaHei UI', 16, [System.Drawing.FontStyle]::Bold)
+    $title.Font = $titleFont
     $title.ForeColor = $text
-    $title.Location = [System.Drawing.Point]::new(20, 16)
-    $title.Size = [System.Drawing.Size]::new(400, 32)
+    $title.Location = [System.Drawing.Point]::new(24, 18)
+    $title.Size = [System.Drawing.Size]::new(300, 36)
     $form.Controls.Add($title)
 
     $subtitle = [System.Windows.Forms.Label]::new()
-    $subtitle.Text = 'USB 直连 · 只走线缆，不经过网络'
+    $subtitle.Text = 'USB 直连 · 只走数据线，不经网络 · 模拟器不会被自动连接'
     $subtitle.Font = $font
     $subtitle.ForeColor = $muted
-    $subtitle.Location = [System.Drawing.Point]::new(22, 48)
-    $subtitle.Size = [System.Drawing.Size]::new(420, 20)
+    $subtitle.Location = [System.Drawing.Point]::new(26, 56)
+    $subtitle.Size = [System.Drawing.Size]::new(620, 20)
     $form.Controls.Add($subtitle)
 
-    # 状态卡片：白底 + 1px 描边，四行内容左对齐
+    $btnHelp = [System.Windows.Forms.Button]::new()
+    $btnHelp.Text = '使用说明'
+    $btnHelp.Font = $font
+    $btnHelp.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnHelp.FlatAppearance.BorderSize = 1
+    $btnHelp.FlatAppearance.BorderColor = $line
+    $btnHelp.BackColor = $card
+    $btnHelp.ForeColor = $text
+    $btnHelp.Location = [System.Drawing.Point]::new(712, 26)
+    $btnHelp.Size = [System.Drawing.Size]::new(120, 32)
+    $btnHelp.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnHelp.UseVisualStyleBackColor = $false
+    $form.Controls.Add($btnHelp)
+
+    # ---------- 状态卡片 ----------
     $statusCard = [System.Windows.Forms.Panel]::new()
     $statusCard.BackColor = $card
-    $statusCard.Location = [System.Drawing.Point]::new(20, 84)
-    $statusCard.Size = [System.Drawing.Size]::new(720, 118)
-    # PS 5.1 里 WinForms 事件不是属性：$statusCard.Paint 取出来是 $null，
-    # 对它调 .Add() 会抛「不能对 Null 值表达式调用方法」，工具一启动就崩。
-    # 必须用事件访问器 add_Paint 对应的 Add_Paint 方法。
+    $statusCard.Location = [System.Drawing.Point]::new(24, 90)
+    $statusCard.Size = [System.Drawing.Size]::new(812, 136)
     $statusCard.Add_Paint({
         param($sender, $e)
         $pen = [System.Drawing.Pen]::new($line, 1)
@@ -1646,96 +1755,159 @@ function Start-MainWindow {
     })
     $form.Controls.Add($statusCard)
 
+    # 左侧状态色点（自绘圆点，跟随连接状态变色）
+    $dotColor = $grayDot
+    $statusDot = [System.Windows.Forms.Panel]::new()
+    $statusDot.Location = [System.Drawing.Point]::new(20, 22)
+    $statusDot.Size = [System.Drawing.Size]::new(12, 12)
+    $statusDot.BackColor = $card
+    $statusDot.Tag = $grayDot
+    $statusDot.Add_Paint({
+        param($sender, $e)
+        $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $c = if ($null -ne $sender.Tag) { [System.Drawing.Color]$sender.Tag } else { $grayDot }
+        $b = [System.Drawing.SolidBrush]::new($c)
+        try { $e.Graphics.FillEllipse($b, 1, 1, 9, 9) } finally { $b.Dispose() }
+    })
+    $statusCard.Controls.Add($statusDot)
+
     $lblDevice = [System.Windows.Forms.Label]::new()
     $lblDevice.Text = '设备：未连接'
     $lblDevice.Font = $bold
     $lblDevice.ForeColor = $text
-    $lblDevice.AutoEllipsis = $true
-    $lblDevice.Location = [System.Drawing.Point]::new(16, 14)
-    $lblDevice.Size = [System.Drawing.Size]::new(688, 22)
+    $lblDevice.Location = [System.Drawing.Point]::new(42, 16)
+    $lblDevice.Size = [System.Drawing.Size]::new(520, 24)
     $statusCard.Controls.Add($lblDevice)
+
+    $lblSerial = [System.Windows.Forms.Label]::new()
+    $lblSerial.Text = '序列号：—'
+    $lblSerial.Font = $smallFont
+    $lblSerial.ForeColor = $muted
+    $lblSerial.Location = [System.Drawing.Point]::new(42, 42)
+    $lblSerial.Size = [System.Drawing.Size]::new(520, 20)
+    $statusCard.Controls.Add($lblSerial)
 
     $lblDisk = [System.Windows.Forms.Label]::new()
     $lblDisk.Text = '磁盘：'
-    $lblDisk.Font = $font
-    $lblDisk.ForeColor = $text
+    $lblDisk.Font = $smallFont
+    $lblDisk.ForeColor = $muted
+    $lblDisk.Location = [System.Drawing.Point]::new(20, 70)
+    $lblDisk.Size = [System.Drawing.Size]::new(770, 20)
     $lblDisk.AutoEllipsis = $true
-    $lblDisk.Location = [System.Drawing.Point]::new(16, 42)
-    $lblDisk.Size = [System.Drawing.Size]::new(688, 20)
     $statusCard.Controls.Add($lblDisk)
 
     $lblData = [System.Windows.Forms.Label]::new()
     $lblData.Text = '保存位置：'
-    $lblData.Font = $font
+    $lblData.Font = $smallFont
     $lblData.ForeColor = $muted
+    $lblData.Location = [System.Drawing.Point]::new(20, 96)
+    $lblData.Size = [System.Drawing.Size]::new(770, 20)
     $lblData.AutoEllipsis = $true
-    $lblData.Location = [System.Drawing.Point]::new(16, 68)
-    $lblData.Size = [System.Drawing.Size]::new(688, 20)
     $statusCard.Controls.Add($lblData)
 
-    $lblAdb = [System.Windows.Forms.Label]::new()
-    $lblAdb.Text = 'adb：'
-    $lblAdb.Font = $font
-    $lblAdb.ForeColor = $muted
-    $lblAdb.AutoEllipsis = $true
-    $lblAdb.Location = [System.Drawing.Point]::new(16, 92)
-    $lblAdb.Size = [System.Drawing.Size]::new(688, 18)
-    $statusCard.Controls.Add($lblAdb)
+    # 右侧设备下拉选择
+    $lblPick = [System.Windows.Forms.Label]::new()
+    $lblPick.Text = '连接设备'
+    $lblPick.Font = $smallFont
+    $lblPick.ForeColor = $muted
+    $lblPick.Location = [System.Drawing.Point]::new(584, 20)
+    $lblPick.Size = [System.Drawing.Size]::new(210, 20)
+    $statusCard.Controls.Add($lblPick)
 
-    # 主按钮：实心主色；次按钮：白底描边；停止：红字描边
-    function New-FlatButton {
-        param([string]$Text, [System.Drawing.Point]$Location, [System.Drawing.Size]$Size, [System.Drawing.Font]$Font, [System.Drawing.Color]$Back, [System.Drawing.Color]$Fore, [System.Drawing.Color]$Border)
+    $deviceCombo = [System.Windows.Forms.ComboBox]::new()
+    $deviceCombo.DisplayMember = 'Label'
+    $deviceCombo.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $deviceCombo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $deviceCombo.Font = $smallFont
+    $deviceCombo.Location = [System.Drawing.Point]::new(584, 42)
+    $deviceCombo.Size = [System.Drawing.Size]::new(210, 26)
+    $statusCard.Controls.Add($deviceCombo)
+
+    # ---------- 操作按钮行 ----------
+    function New-ActionButton {
+        param([string]$Caption, [int]$X, [int]$Width, [bool]$IsPrimary = $false, [bool]$IsDanger = $false)
         $b = [System.Windows.Forms.Button]::new()
-        $b.Text = $Text
-        $b.Font = $Font
-        $b.Location = $Location
-        $b.Size = $Size
+        $b.Text = $Caption
+        $b.Font = $font
+        $b.Location = [System.Drawing.Point]::new($X, 246)
+        $b.Size = [System.Drawing.Size]::new($Width, 40)
         $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
         $b.FlatAppearance.BorderSize = 1
-        $b.FlatAppearance.BorderColor = $Border
-        $b.BackColor = $Back
-        $b.ForeColor = $Fore
+        if ($IsPrimary) {
+            $b.BackColor = $primary
+            $b.ForeColor = [System.Drawing.Color]::White
+            $b.FlatAppearance.BorderColor = $primary
+        } elseif ($IsDanger) {
+            $b.BackColor = $card
+            $b.ForeColor = $danger
+            $b.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(254, 202, 202)
+        } else {
+            $b.BackColor = $card
+            $b.ForeColor = $text
+            $b.FlatAppearance.BorderColor = $line
+        }
         $b.Cursor = [System.Windows.Forms.Cursors]::Hand
         $b.UseVisualStyleBackColor = $false
+        $form.Controls.Add($b)
         return $b
     }
-
-    $btnOpen = New-FlatButton '打开文件夹' ([System.Drawing.Point]::new(222, 218)) ([System.Drawing.Size]::new(150, 42)) $font $card $text $line
-    $form.Controls.Add($btnOpen)
-
-    $btnStop = New-FlatButton '停止' ([System.Drawing.Point]::new(384, 218)) ([System.Drawing.Size]::new(100, 42)) $font $card $danger $line
+    $btnOpen = New-ActionButton '打开保存文件夹' 24 180 $true $false
+    $btnRefresh = New-ActionButton '重新检测手机' 214 152 $false $false
+    $btnStop = New-ActionButton '停止接收' 628 102 $false $true
     $btnStop.Enabled = $false
-    $form.Controls.Add($btnStop)
+    $btnExit = New-ActionButton '退出' 738 98 $false $false
 
-    $btnHelp = New-FlatButton '使用说明' ([System.Drawing.Point]::new(620, 218)) ([System.Drawing.Size]::new(120, 42)) $font $card $text $line
-    $form.Controls.Add($btnHelp)
+    # ---------- 进度卡片 ----------
+    $progressCard = [System.Windows.Forms.Panel]::new()
+    $progressCard.BackColor = $card
+    $progressCard.Location = [System.Drawing.Point]::new(24, 300)
+    $progressCard.Size = [System.Drawing.Size]::new(812, 98)
+    $progressCard.Add_Paint({
+        param($sender, $e)
+        $pen = [System.Drawing.Pen]::new($line, 1)
+        try { $e.Graphics.DrawRectangle($pen, 0, 0, $sender.Width - 1, $sender.Height - 1) } finally { $pen.Dispose() }
+    })
+    $form.Controls.Add($progressCard)
 
-    $btnExit = New-FlatButton '退出' ([System.Drawing.Point]::new(620, 218)) ([System.Drawing.Size]::new(120, 42)) $font $card $muted $line
-    $btnExit.Location = [System.Drawing.Point]::new(620, 218)
-    $form.Controls.Add($btnExit)
-
-    # 顶部右侧也放一个「使用说明」，避免按钮挤在一起
-    $btnHelp.Location = [System.Drawing.Point]::new(620, 18)
-    $btnHelp.Size = [System.Drawing.Size]::new(120, 30)
-    $btnExit.Location = [System.Drawing.Point]::new(620, 218)
-    $btnExit.Size = [System.Drawing.Size]::new(120, 42)
+    $lblStage = [System.Windows.Forms.Label]::new()
+    $lblStage.Text = '就绪'
+    $lblStage.Font = $bold
+    $lblStage.ForeColor = $text
+    $lblStage.Location = [System.Drawing.Point]::new(18, 14)
+    $lblStage.Size = [System.Drawing.Size]::new(776, 24)
+    $lblStage.AutoEllipsis = $true
+    $progressCard.Controls.Add($lblStage)
 
     $progress = [System.Windows.Forms.ProgressBar]::new()
-    $progress.Location = [System.Drawing.Point]::new(20, 280)
-    $progress.Size = [System.Drawing.Size]::new(720, 12)
+    $progress.Location = [System.Drawing.Point]::new(18, 46)
+    $progress.Size = [System.Drawing.Size]::new(776, 10)
     $progress.Minimum = 0
     $progress.Maximum = 100
     $progress.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
-    $form.Controls.Add($progress)
+    $progressCard.Controls.Add($progress)
 
     $lblSpeed = [System.Windows.Forms.Label]::new()
-    $lblSpeed.Text = '就绪'
-    $lblSpeed.Font = $font
+    $lblSpeed.Text = '等待连接手机开始传输'
+    $lblSpeed.Font = $smallFont
     $lblSpeed.ForeColor = $muted
+    $lblSpeed.Location = [System.Drawing.Point]::new(18, 66)
+    $lblSpeed.Size = [System.Drawing.Size]::new(776, 22)
     $lblSpeed.AutoEllipsis = $true
-    $lblSpeed.Location = [System.Drawing.Point]::new(20, 298)
-    $lblSpeed.Size = [System.Drawing.Size]::new(720, 22)
-    $form.Controls.Add($lblSpeed)
+    $progressCard.Controls.Add($lblSpeed)
+
+    # ---------- 日志区 ----------
+    $lblLog = [System.Windows.Forms.Label]::new()
+    $lblLog.Text = '运行日志'
+    $lblLog.Font = $bold
+    $lblLog.ForeColor = $text
+    $lblLog.Location = [System.Drawing.Point]::new(26, 410)
+    $lblLog.Size = [System.Drawing.Size]::new(300, 22)
+    $form.Controls.Add($lblLog)
+
+    $btnClearLog = New-ActionButton '清空显示' 714 122 $false $false
+    $btnClearLog.Location = [System.Drawing.Point]::new(714, 406)
+    $btnClearLog.Size = [System.Drawing.Size]::new(122, 26)
+    $btnClearLog.Font = $smallFont
 
     $log = [System.Windows.Forms.TextBox]::new()
     $log.Multiline = $true
@@ -1744,23 +1916,23 @@ function Start-MainWindow {
     $log.WordWrap = $false
     $log.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $log.Font = [System.Drawing.Font]::new('Consolas', 9)
-    $log.Location = [System.Drawing.Point]::new(20, 330)
-    $log.Size = [System.Drawing.Size]::new(720, 250)
-    $log.BackColor = [System.Drawing.Color]::White
+    $log.Location = [System.Drawing.Point]::new(24, 438)
+    $log.Size = [System.Drawing.Size]::new(812, 218)
+    $log.BackColor = [System.Drawing.Color]::FromArgb(252, 253, 255)
     $log.ForeColor = $text
     $form.Controls.Add($log)
 
     $tip = [System.Windows.Forms.ToolTip]::new()
-    $tip.SetToolTip($lblAdb, '')
     $tip.SetToolTip($lblData, $script:Data)
+    $tip.SetToolTip($deviceCombo, '默认自动连接 USB 真机；列表含模拟器时不会自动连接，手动选中才会用')
 
     $timer = [System.Windows.Forms.Timer]::new()
-    $timer.Interval = 300
+    $timer.Interval = 350
     $script:Ui = @{
-        Form = $form; Device = $lblDevice; Adb = $lblAdb; Data = $lblData; Disk = $lblDisk
-        Open = $btnOpen; Stop = $btnStop; Help = $btnHelp; Exit = $btnExit
-        Progress = $progress; Speed = $lblSpeed; Log = $log; Timer = $timer; Tip = $tip
-        Subtitle = $subtitle
+        Form = $form; Device = $lblDevice; Serial = $lblSerial; Data = $lblData; Disk = $lblDisk
+        Dot = $statusDot; Open = $btnOpen; Stop = $btnStop; Help = $btnHelp; Exit = $btnExit
+        Progress = $progress; Stage = $lblStage; Speed = $lblSpeed; Log = $log; Timer = $timer
+        Combo = $deviceCombo; Subtitle = $subtitle
     }
 
     $btnOpen.Add_Click({
@@ -1774,25 +1946,44 @@ function Start-MainWindow {
         try { Stop-Pull -Runtime $script:Runtime } catch { Write-Log ('停止失败：' + $_.Exception.Message) '错误' }
     })
 
+    $btnRefresh.Add_Click({
+        try {
+            Write-Log '手动触发重新检测连接…'
+            $script:LastConnectionCheck = [long]0
+            $script:LastDeviceListCheck = [long]0
+            $script:Ui.Timer.Start()
+        } catch { }
+    })
+
+    $btnClearLog.Add_Click({ $script:Ui.Log.Clear() })
+
+    $deviceCombo.Add_SelectedIndexChanged({
+        if ($script:SuppressDeviceEvent) { return }
+        $item = $deviceCombo.SelectedItem
+        $serial = if ($null -ne $item) { [string]$item.Tag } else { '' }
+        $script:Runtime.State.PreferredSerial = $serial
+        if (-not [string]::IsNullOrEmpty($serial)) { Write-Log ('手动指定连接设备：' + $serial) }
+        $script:LastConnectionCheck = [long]0
+    })
+
     $btnHelp.Add_Click({
         try {
             $help = @(
-                '1. 手机用数据线连电脑，打开开发者选项里的 USB 调试，并在手机上点「允许」。',
-                '2. 手机端：设置 → 传输到电脑 → 打开传输服务。',
-                '3. 文件会自动出现在这个文件夹的 PJM-Transfer\分类\日期\ 下，窗口里能看到进度。',
-                '4. 整个 PJM-Link 文件夹可以放到移动硬盘或 U 盘，位置随你。',
-                '5. 关闭窗口即断开隧道，不会关闭 adb 服务、不会开机自启。'
+                '1. 手机用数据线连电脑，打开开发者选项里的 USB 调试，并在手机上点「允许」。'
+                '2. 默认只自动连接 USB 真机；模拟器（含 MuMu）不会自动连，需要的话在右上角手动选。'
+                '3. 电脑往手机发：在手机上打开「传输到电脑」推送，电脑会自动接收。'
+                '4. 手机往电脑拿：在手机上「从电脑取回」，勾选日期目录下载回来。'
+                '5. 文件保存在本工具目录下的 PJM-Transfer\分类\日期\ 中。'
+                '6. 若提示认证失败（401 / HMAC），请更新手机 App 与本工具为同一版本。'
             ) -join [Environment]::NewLine
-            [void][System.Windows.Forms.MessageBox]::Show($script:Ui.Form, $help, '使用说明', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+            [void][System.Windows.Forms.MessageBox]::Show($script:Ui.Form, $help, 'PJM Link 使用说明', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
         } catch { }
     })
 
     $btnExit.Add_Click({ $script:Ui.Form.Close() })
 
-    # P1-3：每 5 秒（定时器 300ms）做一次设备/隧道健康检查，避免每次 Tick 都跑 adb。
-    # P2：磁盘剩余空间也按同一节奏刷新 —— 旧实现只在启动时取一次快照，
-    # 传完几十 GB 之后窗口里的「剩余空间」还是旧数字，会误导用户。
     $script:LastConnectionCheck = [long]0
+    $script:LastDeviceListCheck = [long]0
     $timer.Add_Tick({
         try {
             $rt = $script:Runtime
@@ -1800,68 +1991,112 @@ function Start-MainWindow {
             $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             if (($nowMs - [long]$script:LastConnectionCheck) -gt 5000) {
                 $script:LastConnectionCheck = $nowMs
-                Ensure-Connection -Runtime $rt
+                $pref = [string]$rt.State.PreferredSerial
+                Ensure-Connection -Runtime $rt -PreferredSerial $pref
                 try {
                     $d = Get-DiskInfo
                     $rt.State.Fs = [string]$d.Fs
                     $rt.State.Free = [long]$d.Free
                     $rt.State.Total = [long]$d.Total
                     $rt.State.Writable = [bool]$d.Writable
-                } catch { Write-Log ('磁盘状态刷新失败：' + $_.Exception.Message) '警告' }
+                } catch { }
             }
+            # 每 3 秒刷新一次下拉设备列表，保留用户当前手动选择
+            if (($nowMs - [long]$script:LastDeviceListCheck) -gt 3000 -and -not $deviceCombo.DroppedDown) {
+                $script:LastDeviceListCheck = $nowMs
+                try {
+                    $cands = @(Get-AdbDeviceCandidates -AdbPath ([string]$rt.State.Adb) -Runtime $rt -TimeoutMs 1500 -IncludeEmulators $true)
+                    $oldPref = [string]$rt.State.PreferredSerial
+                    $script:SuppressDeviceEvent = $true
+                    try {
+                        $deviceCombo.Items.Clear()
+                        $autoItem = [pscustomobject]@{ Label = '自动连接（仅 USB 手机）'; Tag = '' }
+                        [void]$deviceCombo.Items.Add($autoItem)
+                        $selectedIdx = 0
+                        foreach ($c in $cands) {
+                            $tagText = ($c.Kind + ' · ' + $c.Serial + $(if (-not $c.Ready) { '（未授权）' } else { '' }))
+                            $it = [pscustomobject]@{ Label = $tagText; Tag = $c.Serial }
+                            $idx = $deviceCombo.Items.Add($it)
+                            if ($c.Serial -eq $oldPref -and $oldPref -ne '') { $selectedIdx = $idx }
+                        }
+                        $deviceCombo.SelectedIndex = $selectedIdx
+                    } finally { $script:SuppressDeviceEvent = $false }
+                } catch { }
+            }
+
             $st = $rt.State
             $task = $rt.Task
-            $deviceText = '设备：' + $st.Device
-            $script:Ui.Device.Text = $deviceText
-            $script:Ui.Adb.Text = 'adb：' + $st.Adb
-            $script:Ui.Data.Text = '数据目录：' + $st.DataRoot
-            $script:Ui.Disk.Text = '磁盘：' + $st.Fs + ' · 剩余 ' + (Format-Bytes $st.Free) + ' / ' + (Format-Bytes $st.Total)
+            $isConnected = ($st.Device -eq '已连接')
+            $script:dotColor = if ($isConnected) { $okGreen } elseif ($st.Device -like '只检测到模拟器*') { $warnAmber } else { $grayDot }
+            $statusDot.Tag = $script:dotColor
+            $statusDot.Invalidate()
+            $serialText = if ([string]::IsNullOrEmpty($script:Serial)) { '—' } else { $script:Serial }
+            $script:Ui.Device.Text = ('设备：' + $st.Device)
+            $script:Ui.Serial.Text = ('序列号：' + $serialText + $(if ($isConnected) { ' · USB 隧道已打通' } else { '' }))
+            $script:Ui.Data.Text = ('保存位置：' + $st.DataRoot)
+            $script:Ui.Disk.Text = ('磁盘：' + $st.Fs + ' · 可用 ' + (Format-Bytes $st.Free) + ' / 共 ' + (Format-Bytes $st.Total))
             $push = $rt.Push
             $pushLive = Test-PushLive $rt
             if ($pushLive) {
-                # 手机正在推送：进度由手机那边驱动，这里只做展示
                 $pTotal = [Math]::Max(1, [int]$push.total)
                 $script:Ui.Progress.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
                 $script:Ui.Progress.Maximum = $pTotal
                 $script:Ui.Progress.Value = [Math]::Min($pTotal, [Math]::Max(0, [int]$push.done))
-            } elseif ($task.total -gt 0) {
-                $script:Ui.Progress.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
-                $script:Ui.Progress.Maximum = [Math]::Max(1, [int]$task.total)
-                $script:Ui.Progress.Value = [Math]::Min([int]$task.total, [int]$task.done)
+                $script:Ui.Stage.Text = ('手机推送中 · ' + $push.done + '/' + $push.total + ' 个')
+                $script:Ui.Speed.Text = ('已收 ' + (Format-Bytes $push.bytes) + ' · 跳过 ' + $push.skipped + ' · 失败 ' + $push.failed + ' · 当前 ' + $push.current)
             } elseif ($task.active) {
-                $script:Ui.Progress.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+                if ($task.total -gt 0) {
+                    $script:Ui.Progress.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
+                    $script:Ui.Progress.Maximum = [Math]::Max(1, [int]$task.total)
+                    $script:Ui.Progress.Value = [Math]::Min([int]$task.total, [int]$task.done)
+                } else {
+                    $script:Ui.Progress.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+                }
+                $script:Ui.Stage.Text = ('正在接收 · ' + $task.done + '/' + $task.total + ' 个')
+                $script:Ui.Speed.Text = ('已收 ' + (Format-Bytes $task.bytes) + ' · ' + (Format-Bytes $task.speedBps) + '/s · 跳过 ' + $task.skipped + ' · 失败 ' + $task.failed)
             } else {
                 $script:Ui.Progress.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
-                $script:Ui.Progress.Value = 0
-            }
-            if ($pushLive) {
-                $script:Ui.Speed.Text = '手机推送中 · ' + $push.done + '/' + $push.total + ' · ' + (Format-Bytes $push.bytes) + ' · 当前 ' + $push.current
-            } elseif ($task.active) {
-                $script:Ui.Speed.Text = '传输中 · ' + $task.done + '/' + $task.total + ' · ' + (Format-Bytes $task.bytes) + ' · ' + (Format-Bytes $task.speedBps) + '/s · 跳过 ' + $task.skipped + ' · 失败 ' + $task.failed
-            } elseif ($task.total -gt 0) {
-                $err = ''
-                if (-not [string]::IsNullOrEmpty($task.error)) { $err = ' · ' + $task.error }
-                $script:Ui.Speed.Text = '上次任务：' + $task.done + '/' + $task.total + ' · ' + (Format-Bytes $task.bytes) + ' · 跳过 ' + $task.skipped + ' · 失败 ' + $task.failed + $err
-            } elseif ([int]$push.total -gt 0) {
-                $script:Ui.Speed.Text = '上次推送：' + $push.done + '/' + $push.total + ' · ' + (Format-Bytes $push.bytes) + ' · 跳过 ' + $push.skipped + ' · 失败 ' + $push.failed
-            } else {
-                $script:Ui.Speed.Text = '就绪'
+                if ([int]$task.total -gt 0) {
+                    $script:Ui.Progress.Maximum = [Math]::Max(1, [int]$task.total)
+                    $script:Ui.Progress.Value = [Math]::Min([int]$task.total, [int]$task.done)
+                    $err = ''; if (-not [string]::IsNullOrEmpty($task.error)) { $err = ' · ' + $task.error }
+                    $script:Ui.Stage.Text = ('上次接收完成 · ' + $task.done + '/' + $task.total + ' 个')
+                    $script:Ui.Speed.Text = ('共 ' + (Format-Bytes $task.bytes) + ' · 跳过 ' + $task.skipped + ' · 失败 ' + $task.failed + $err)
+                } elseif ([int]$push.total -gt 0) {
+                    $script:Ui.Progress.Maximum = [Math]::Max(1, [int]$push.total)
+                    $script:Ui.Progress.Value = [Math]::Min([int]$push.total, [int]$push.done)
+                    $script:Ui.Stage.Text = ('上次推送完成 · ' + $push.done + '/' + $push.total + ' 个')
+                    $script:Ui.Speed.Text = ('共收 ' + (Format-Bytes $push.bytes) + ' · 跳过 ' + $push.skipped + ' · 失败 ' + $push.failed)
+                } else {
+                    $script:Ui.Progress.Value = 0
+                    $script:Ui.Stage.Text = '就绪'
+                    $script:Ui.Speed.Text = if ($isConnected) { '连接正常，等待手机端发起传输' } else { '请用数据线连接手机并在手机上允许 USB 调试' }
+                }
             }
             $script:Ui.Stop.Enabled = [bool]$task.active
             $count = 0
+            $sb = [Text.StringBuilder]::new()
             while ($count -lt 200) {
-                $line = $null
-                if (-not $rt.LogQueue.TryDequeue([ref]$line)) { break }
-                $script:Ui.Log.AppendText($line + [Environment]::NewLine)
+                $lineText = $null
+                if (-not $rt.LogQueue.TryDequeue([ref]$lineText)) { break }
+                [void]$sb.Append($lineText).Append([Environment]::NewLine)
                 $count++
             }
             if ($count -gt 0) {
-                if ($script:Ui.Log.TextLength -gt 500000) { $script:Ui.Log.Text = $script:Ui.Log.Text.Substring($script:Ui.Log.TextLength - 400000) }
+                # 限制 TextBox 最大长度，避免 WinForms 内部文本上限截断或卡顿
+                if ($script:Ui.Log.TextLength -gt 400000) {
+                    $trimStart = [Math]::Max(0, $script:Ui.Log.TextLength - 300000)
+                    $keep = $script:Ui.Log.Text.Substring($trimStart)
+                    $script:Ui.Log.Select(0, $trimStart)
+                    $script:Ui.Log.SelectedText = ''
+                }
+                $script:Ui.Log.SelectionStart = $script:Ui.Log.TextLength
+                $script:Ui.Log.SelectionLength = 0
+                $script:Ui.Log.AppendText($sb.ToString())
                 $script:Ui.Log.SelectionStart = $script:Ui.Log.TextLength
                 $script:Ui.Log.ScrollToCaret()
             }
         } catch {
-            # P1-4：定时器回调里任何异常都不该静默消失（旧实现空 catch，界面会莫名停更）。
             Write-Log ('界面刷新异常：' + $_.Exception.Message) '警告'
         }
     })
@@ -1870,50 +2105,50 @@ function Start-MainWindow {
         param($sender, $e)
         try {
             if ($script:Closing) { return }
-            if ($script:Runtime.Task.active) {
-                $answer = [System.Windows.Forms.MessageBox]::Show($script:Ui.Form, '正在传输，确定停止并退出吗？', 'PJM Link', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+            $pushLive = Test-PushLive $script:Runtime
+            if ($script:Runtime.Task.active -or $pushLive) {
+                $what = if ($pushLive) { '手机正在往电脑推送文件' } else { '正在从手机接收文件' }
+                $answer = ([System.Windows.Forms.MessageBox]::Show($script:Ui.Form, ($what + '，确定停止并退出吗？'), 'PJM Link', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2))
                 if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
             }
             $script:Closing = $true
+            $script:Ui.Stage.Text = '正在安全退出…'
+            [System.Windows.Forms.Application]::DoEvents()
             $script:Ui.Timer.Stop()
             $script:Runtime.QuitEvent.Set()
-            try { if ($null -ne $script:Runtime.Listener) { $script:Runtime.Listener.Stop() } } catch { }
-            # P2：ServerJob 与 pull job 一样要走完整释放（EndInvoke + Ps/Runspace.Dispose）。
-            # 旧实现只 Stop + Dispose Runspace，PowerShell / IAsyncResult 句柄会残留，
-            # 关窗后进程仍可能锁着工具目录。抽成通用函数，两个 job 共用。
-            Stop-JobEntry -Entry $script:Runtime.ServerJob -TimeoutMs 3000
+            Stop-Pull -Runtime $script:Runtime -Quiet $true
+            Stop-TransferServices -Runtime $script:Runtime
+            Stop-JobEntry -Entry $script:Runtime.ServerJob -TimeoutMs 1200
             $script:Runtime.ServerJob = $null
-            Stop-JobEntry -Entry $script:Runtime.FastJob -TimeoutMs 3000
+            Stop-JobEntry -Entry $script:Runtime.FastJob -TimeoutMs 1200
             $script:Runtime.FastJob = $null
-            Stop-Pull -Runtime $script:Runtime
-            Wait-PullJob -Runtime $script:Runtime -TimeoutMs 5000
-            if (-not [string]::IsNullOrEmpty($script:Runtime.State.Adb)) {
+            Wait-PullJob -Runtime $script:Runtime -TimeoutMs 1500
+            if (-not [string]::IsNullOrEmpty($script:Runtime.State.Adb) -and -not [string]::IsNullOrEmpty($script:Serial)) {
                 Remove-Tunnels -AdbPath $script:Runtime.State.Adb -Runtime $script:Runtime
             }
             Stop-BundledAdb
             Write-Log 'PJM Link 已退出'
         } catch {
-            # P1-4：退出清理失败不能静默，否则残留 adb / runspace 会锁住工具目录。
             Write-Log ('退出清理异常：' + $_.Exception.Message) '错误'
         }
     })
 
-    # P1-2：启动时清一次陈旧 .part（24h 以上），覆盖「只用手机推送、从不点接收」的用户。
     Remove-StalePartFiles
     Initialize-Connection -Runtime $runtime
     if ($runtime.State.Device -eq '已连接') {
+        [void](Start-Pull -Runtime $runtime -Mode 'server')
+        [void](Start-Pull -Runtime $runtime -Mode 'fast')
+    } else {
+        # 即使启动时手机未连接，也先把本机取回与快速接收服务拉起来，手机稍后插上即可直接收
         [void](Start-Pull -Runtime $runtime -Mode 'server')
         [void](Start-Pull -Runtime $runtime -Mode 'fast')
     }
     $timer.Start()
     Write-Log ('PJM Link 启动，数据目录：' + $script:Data)
     [System.Windows.Forms.Application]::Run($form)
-    # 兜底：窗口关掉后仍有残留 adb 或后台 runspace 时，让进程一定退出，
-    # 否则这些句柄会一直锁着工具目录，用户删不掉文件夹。
     Stop-BundledAdb
     [Environment]::Exit(0)
 }
-
 $jobVar = Get-Variable -Name PjmLinkJob -Scope Global -ErrorAction SilentlyContinue
 if ($null -ne $jobVar -and $jobVar.Value -is [hashtable]) {
     $script:Runtime = $jobVar.Value.Runtime
