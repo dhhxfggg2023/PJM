@@ -37,6 +37,7 @@ import com.dhhxfggg.pjm.domain.ai.AiReasoningEffort
 import com.dhhxfggg.pjm.domain.ai.ModelFetchResult
 import com.dhhxfggg.pjm.domain.ai.isEmbeddingModelId
 import com.dhhxfggg.pjm.ui.component.PjmIconButton
+import com.dhhxfggg.pjm.ui.component.asString
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmIconSize
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing

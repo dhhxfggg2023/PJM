@@ -18,6 +18,7 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolStreamEvent
 import com.dhhxfggg.pjm.domain.util.UiText
+import com.dhhxfggg.pjm.ui.component.asString
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.viewmodel.AttachmentUi

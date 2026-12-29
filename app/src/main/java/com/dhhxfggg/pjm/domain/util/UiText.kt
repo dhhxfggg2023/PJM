@@ -2,8 +2,6 @@ package com.dhhxfggg.pjm.domain.util
 
 import android.content.Context
 import androidx.annotation.StringRes
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.stringResource
 import java.util.Locale
 
 /**
@@ -107,51 +105,6 @@ sealed class UiText {
         data class Nested(
             val text: UiText,
         ) : Param
-    }
-
-    /**
-     * Compose 环境中解析为字符串。
-     *
-     * 嵌套片段用普通 for 循环展开（@Composable 调用不能出现在非 inline lambda 里）。
-     */
-    @Composable
-    fun asString(): String {
-        when (this) {
-            is DynamicString -> return value
-            is StringResource -> {
-                val formatted = ArrayList<Any>(argList.size)
-                for (arg in argList) formatted.add(if (arg is UiText) arg.asString() else arg)
-                return stringResource(resId, *formatted.toTypedArray())
-            }
-            is Template -> {
-                val rendered = ArrayList<String>(paramList.size)
-                for (param in paramList) {
-                    rendered.add(
-                        when (param) {
-                            is Param.Literal -> param.value
-                            is Param.Number -> String.format(Locale.ROOT, "%d", param.value)
-                            is Param.Nested -> param.text.asString()
-                        },
-                    )
-                }
-                return fillTemplate(paramList, stringResource(resId), rendered)
-            }
-            is Concat -> {
-                val sb = StringBuilder()
-                for (part in parts) sb.append(part.asString())
-                return sb.toString()
-            }
-            is Clamp -> return inner.asString().take(maxChars)
-            is Join -> {
-                val sep = stringResource(separatorRes)
-                val sb = StringBuilder()
-                items.forEachIndexed { index, item ->
-                    if (index > 0) sb.append(sep)
-                    sb.append(item)
-                }
-                return sb.toString()
-            }
-        }
     }
 
     /** 非 Compose 环境中解析为字符串（调用方传入按当前语言配置的 Context） */

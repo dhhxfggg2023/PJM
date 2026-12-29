@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.UiText
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.asString
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 
 /**

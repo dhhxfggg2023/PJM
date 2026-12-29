@@ -19,6 +19,7 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
+import com.dhhxfggg.pjm.ui.component.asString
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 

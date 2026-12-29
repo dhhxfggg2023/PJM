@@ -60,6 +60,7 @@ import com.dhhxfggg.pjm.ui.component.PjmIconButton
 import com.dhhxfggg.pjm.ui.component.PjmTextField
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
+import com.dhhxfggg.pjm.ui.component.asString
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.rememberIconPack
@@ -141,7 +142,6 @@ fun ChatScreen(
     var showSessionList by remember { mutableStateOf(false) }
     var showPersonaPicker by remember { mutableStateOf(false) }
     var showMoodDialog by remember { mutableStateOf(false) }
-
     // 判断有 45 分钟 TTL；到点把 chip 一起收掉。
     // 只靠发送时过滤的话，用户不发言就会一直看到一个已经失效的判断。
     LaunchedEffect(state.detectedMood?.createdAt) {
