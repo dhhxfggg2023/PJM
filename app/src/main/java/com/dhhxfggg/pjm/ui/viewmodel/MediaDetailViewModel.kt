@@ -3,9 +3,9 @@ package com.dhhxfggg.pjm.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.CategoryListCache
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
@@ -40,7 +40,7 @@ class MediaDetailViewModel
     @Inject
     constructor(
         application: Application,
-        private val fileDao: FileDao,
+        private val repository: FileRepository,
     ) : AndroidViewModel(application) {
         private val _fileEntity = MutableStateFlow<FileEntity?>(null)
         val fileEntity: StateFlow<FileEntity?> = _fileEntity
@@ -77,7 +77,7 @@ class MediaDetailViewModel
             viewModelScope.launch {
                 val loaded =
                     withContext(Dispatchers.IO) {
-                        val entity = fileDao.findByRelativePath(relativePath)
+                        val entity = repository.getFileByPath(relativePath)
                         val wantsSiblings =
                             entity != null &&
                                 (
@@ -96,7 +96,7 @@ class MediaDetailViewModel
                                             // 版本号在查询**之前**取：查询期间若发生入库/删除，
                                             // 这批结果就不该被当成新版本的缓存。
                                             val version = CabinetTasks.currentDataVersion()
-                                            fileDao.getFilesByCategoryOnce(entity.category).also {
+                                            repository.getFilesByCategoryOnce(entity.category).also {
                                                 CategoryListCache.put(entity.category, it, version)
                                             }
                                         }.getOrDefault(emptyList())
@@ -135,7 +135,7 @@ class MediaDetailViewModel
         ) {
             val app = getApplication<Application>()
             launchExtract(app, entity.name) {
-                val outcome = ArchiveCabinetExtractor.extractToCabinet(app, entity, fileDao, password)
+                val outcome = repository.extractArchiveToCabinet(entity, password)
                 if (outcome == ArchiveCabinetExtractor.Outcome.NeedPassword) {
                     withContext(Dispatchers.Main) { onNeedPassword(false) }
                 } else if (outcome == ArchiveCabinetExtractor.Outcome.WrongPassword) {
@@ -155,12 +155,10 @@ class MediaDetailViewModel
             val app = getApplication<Application>()
             launchExtract(app, entity.name) {
                 val outcome =
-                    ArchiveCabinetExtractor.extractSingleEntryToCabinet(
-                        context = app,
+                    repository.extractArchiveEntryToCabinet(
                         entity = entity,
                         entryPath = entryPath,
                         entryOrdinal = entryOrdinal,
-                        fileDao = fileDao,
                         explicitPassword = password,
                         savedPasswords =
                             com.dhhxfggg.pjm.domain.util.ArchivePasswordStore

@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.data.repository.FileRepository
@@ -93,7 +92,6 @@ class SettingsViewModel
         private val app: Application,
         private val settingsManager: SettingsManager,
         private val repository: FileRepository,
-        private val fileDao: FileDao,
     ) : AndroidViewModel(app) {
         private val _isInitialized = MutableStateFlow(value = false)
 
@@ -117,7 +115,6 @@ class SettingsViewModel
         private val maintenance: CabinetMaintenanceController by lazy {
             CabinetMaintenanceController(
                 app = app,
-                fileDao = fileDao,
                 repository = repository,
                 scope = viewModelScope,
             )
@@ -125,14 +122,14 @@ class SettingsViewModel
 
         // 随机抽取：只读数据库并打包或分享，不碰设置项
         private val randomPick: RandomPickController by lazy {
-            RandomPickController(app = app, fileDao = fileDao, scope = viewModelScope)
+            RandomPickController(app = app, repository = repository, scope = viewModelScope)
         }
 
         // Bilibili 相关职责委托独立控制器；懒加载是因为它需要 uiState 初始化后才能提供 settings 读取器
         private val biliController: BiliSettingsController by lazy {
             BiliSettingsController(
                 app = app,
-                fileDao = fileDao,
+                repository = repository,
                 scope = viewModelScope,
                 // 直接读 SettingsManager 的真实值（#150）：
                 // uiState 是 WhileSubscribed(5_000) 的 stateIn，没有订阅者时

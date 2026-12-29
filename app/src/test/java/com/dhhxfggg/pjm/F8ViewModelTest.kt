@@ -8,10 +8,15 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.db.FileDao
+import com.dhhxfggg.pjm.data.db.ImportDayCount
+import com.dhhxfggg.pjm.data.db.NameSize
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.Settings
 import com.dhhxfggg.pjm.data.repository.FileRepository
+import com.dhhxfggg.pjm.domain.util.ApkExporter
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
+import com.dhhxfggg.pjm.domain.util.DuplicateGroup
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.ui.viewmodel.FileViewerViewModel
@@ -123,6 +128,84 @@ class F8ViewModelTest {
         override suspend fun deleteFile(entity: FileEntity) {
             if (failDelete) error("模拟删除失败：文件被占用")
         }
+
+        // S27：UI 经 FileRepository 收口后的新增只读/维护入口，Fake 仅需满足契约
+        override suspend fun packUrisSingle(
+            uris: List<Uri>,
+            category: String,
+            baseName: String,
+            onProgress: (Float) -> Unit,
+        ): Result<File> = Result.failure(UnsupportedOperationException())
+
+        override suspend fun getDistinctCategories(): List<String> = emptyList()
+
+        override suspend fun getImportCountsByDay(): List<ImportDayCount> = emptyList()
+
+        override suspend fun getRecentImportDays(limit: Int): List<Int> = emptyList()
+
+        override suspend fun getSizesByCategory(category: String): List<Long> = emptyList()
+
+        override suspend fun countFilesMissingContentHash(
+            perceptualPrefix: String,
+            prefixLength: Int,
+        ): Int = 0
+
+        override suspend fun getFilesMissingContentHash(
+            afterId: Long,
+            perceptualPrefix: String,
+            prefixLength: Int,
+            limit: Int,
+        ): List<FileEntity> = emptyList()
+
+        override suspend fun updateContentHash(
+            relativePath: String,
+            hash: String,
+        ) = Unit
+
+        override suspend fun getFilesByPaths(paths: List<String>): List<FileEntity> = emptyList()
+
+        override suspend fun getCountByCategory(category: String): Int = 0
+
+        override suspend fun getFileByOffset(
+            category: String,
+            offset: Int,
+        ): FileEntity? = null
+
+        override suspend fun getFilesByCategoryOnce(category: String): List<FileEntity> = emptyList()
+
+        override suspend fun upsert(entity: FileEntity) = Unit
+
+        override suspend fun upsertLocked(entity: FileEntity) = Unit
+
+        override suspend fun findDuplicateFiles(onProgress: (Float) -> Unit): List<DuplicateGroup> = emptyList()
+
+        override suspend fun findSimilarImages(onProgress: (Float) -> Unit): List<DuplicateGroup> = emptyList()
+
+        override suspend fun fullSyncDatabase(onProgress: (Float) -> Unit) = Unit
+
+        override suspend fun deleteByPaths(paths: List<String>) = Unit
+
+        override suspend fun deleteByPath(relativePath: String) = Unit
+
+        override suspend fun getNameSizesByCategory(category: String): List<NameSize> = emptyList()
+
+        override suspend fun exportApps(
+            packageNames: List<String>,
+            onProgress: (Int, Int, String, Long, Long) -> Unit,
+        ): ApkExporter.BackupOutcome = ApkExporter.BackupOutcome(emptyList())
+
+        override suspend fun extractArchiveToCabinet(
+            entity: FileEntity,
+            password: String?,
+        ): ArchiveCabinetExtractor.Outcome = ArchiveCabinetExtractor.Outcome.WrongPassword
+
+        override suspend fun extractArchiveEntryToCabinet(
+            entity: FileEntity,
+            entryPath: String,
+            entryOrdinal: Int,
+            explicitPassword: String?,
+            savedPasswords: List<String>,
+        ): ArchiveCabinetExtractor.Outcome = ArchiveCabinetExtractor.Outcome.WrongPassword
 
         override suspend fun deleteFiles(entities: List<FileEntity>) {
             if (failDelete) error("模拟删除失败：文件被占用")
@@ -271,7 +354,7 @@ class F8ViewModelTest {
 
     @Test
     fun unknownSettingKeyIsReportedInsteadOfSilentlyIgnored() {
-        val vm = SettingsViewModel(app, settingsManager, FakeRepository(), fileDao)
+        val vm = SettingsViewModel(app, settingsManager, FakeRepository())
         vm.updateSetting("no_such_setting_key", true)
         flush()
         val error = vm.settingsError.value
@@ -283,7 +366,7 @@ class F8ViewModelTest {
 
     @Test
     fun knownSettingKeyDoesNotReportError() {
-        val vm = SettingsViewModel(app, settingsManager, FakeRepository(), fileDao)
+        val vm = SettingsViewModel(app, settingsManager, FakeRepository())
         vm.updateSetting(Settings.KEY_AUTO_DELETE_ORIGINAL, true)
         flush()
         assertEquals("已知设置项不应报错", null, vm.settingsError.value)
@@ -291,7 +374,7 @@ class F8ViewModelTest {
 
     @Test
     fun typeMismatchOnKnownKeyIsAlsoReported() {
-        val vm = SettingsViewModel(app, settingsManager, FakeRepository(), fileDao)
+        val vm = SettingsViewModel(app, settingsManager, FakeRepository())
         // KEY_AUTO_DELETE_ORIGINAL 是布尔项，传字符串属于类型不匹配：
         // 旧实现里这种情况只是「什么都不做」，界面上表现为「开关点了没反应」。
         vm.updateSetting(Settings.KEY_AUTO_DELETE_ORIGINAL, "not-a-boolean")
@@ -303,7 +386,7 @@ class F8ViewModelTest {
 
     @Test
     fun settingsErrorCanBeConsumed() {
-        val vm = SettingsViewModel(app, settingsManager, FakeRepository(), fileDao)
+        val vm = SettingsViewModel(app, settingsManager, FakeRepository())
         vm.updateSetting("bad_key_2", 1)
         flush()
         assertNotNull(vm.settingsError.value)

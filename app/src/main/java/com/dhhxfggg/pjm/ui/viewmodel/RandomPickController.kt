@@ -4,7 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.db.FileDao
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetNaming
@@ -36,12 +36,12 @@ data class RandomPickResult(
  *
  *
  * @param app Application（用于 getString / 库内路径解析）
- * @param fileDao 数据库访问（按分类随机取行）
+ * @param repository 文件数据仓储（按分类随机取行）
  * @param scope 协程作用域（通常传 viewModelScope）
  */
 class RandomPickController(
     private val app: Application,
-    private val fileDao: FileDao,
+    private val repository: FileRepository,
     private val scope: CoroutineScope,
 ) {
     /**
@@ -95,12 +95,10 @@ class RandomPickController(
                 val timeStamp = CabinetNaming.readableTimestamp()
                 // 抽取数量有限，不需要分卷，直接生成单个 .pjm 容器
                 val result =
-                    CabinetManager.packUrisSingle(
-                        context = app,
+                    repository.packUrisSingle(
                         uris = images,
                         category = CabinetManager.CAT_PJM,
                         baseName = "Random_$timeStamp",
-                        fileDao = fileDao,
                         onProgress = { p ->
                             // packUrisSingle 已映射到 ENCRYPT 链的 0–0.94：
                             // 前段 0–0.88 为加密写入，后段 0.88–0.94 为写索引与刷新
@@ -180,7 +178,7 @@ class RandomPickController(
      * offset 因并发删改落空（返回 null）时跳过该条，返回实际取到的数量。
      */
     private suspend fun pickRandomImages(count: Int): List<com.dhhxfggg.pjm.data.model.FileEntity> {
-        val total = fileDao.getCountByCategory(CabinetManager.CAT_IMAGES)
+        val total = repository.getCountByCategory(CabinetManager.CAT_IMAGES)
         if (total <= 0) return emptyList()
         val wanted = count.coerceAtMost(total)
         // 稀疏 Fisher–Yates：只维护 wanted 个选中 offset，空间是 O(wanted) 而非 O(total)。
@@ -197,7 +195,7 @@ class RandomPickController(
             picked[i] = a
         }
         val offsets = (0 until wanted).map { j -> picked[j] ?: j }
-        return offsets.mapNotNull { offset -> fileDao.getFileByOffset(CabinetManager.CAT_IMAGES, offset) }
+        return offsets.mapNotNull { offset -> repository.getFileByOffset(CabinetManager.CAT_IMAGES, offset) }
     }
 
     companion object {

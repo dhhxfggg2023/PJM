@@ -1,7 +1,11 @@
 package com.dhhxfggg.pjm.data.repository
 
 import android.net.Uri
+import com.dhhxfggg.pjm.data.db.ImportDayCount
+import com.dhhxfggg.pjm.data.db.NameSize
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
+import com.dhhxfggg.pjm.domain.util.DuplicateGroup
 import com.dhhxfggg.pjm.domain.util.IngestionSummary
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import kotlinx.coroutines.flow.Flow
@@ -134,4 +138,86 @@ interface FileRepository {
     suspend fun getFileByName(name: String): FileEntity?
 
     suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): IntegrityReport
+
+    /** UI 只读查询：以下方法由 Repository 统一收口，界面不直接持有 FileDao */
+    suspend fun packUrisSingle(
+        uris: List<Uri>,
+        category: String,
+        baseName: String,
+        onProgress: (Float) -> Unit,
+    ): Result<File>
+
+    suspend fun getDistinctCategories(): List<String>
+
+    suspend fun getImportCountsByDay(): List<ImportDayCount>
+
+    suspend fun getRecentImportDays(limit: Int): List<Int>
+
+    suspend fun getSizesByCategory(category: String): List<Long>
+
+    suspend fun countFilesMissingContentHash(
+        perceptualPrefix: String,
+        prefixLength: Int,
+    ): Int
+
+    suspend fun getFilesMissingContentHash(
+        afterId: Long,
+        perceptualPrefix: String,
+        prefixLength: Int,
+        limit: Int,
+    ): List<FileEntity>
+
+    suspend fun updateContentHash(
+        relativePath: String,
+        hash: String,
+    )
+
+    suspend fun getFilesByPaths(paths: List<String>): List<FileEntity>
+
+    suspend fun getCountByCategory(category: String): Int
+
+    suspend fun getFileByOffset(
+        category: String,
+        offset: Int,
+    ): FileEntity?
+
+    suspend fun getFilesByCategoryOnce(category: String): List<FileEntity>
+
+    suspend fun upsert(entity: FileEntity)
+
+    suspend fun upsertLocked(entity: FileEntity)
+
+    suspend fun findDuplicateFiles(
+        onProgress: (Float) -> Unit,
+    ): List<DuplicateGroup>
+
+    suspend fun findSimilarImages(
+        onProgress: (Float) -> Unit,
+    ): List<DuplicateGroup>
+
+    suspend fun fullSyncDatabase(onProgress: (Float) -> Unit)
+
+    suspend fun deleteByPaths(paths: List<String>)
+
+    suspend fun deleteByPath(relativePath: String)
+
+    suspend fun getNameSizesByCategory(category: String): List<NameSize>
+
+    suspend fun exportApps(
+        packageNames: List<String>,
+        onProgress: (Int, Int, String, Long, Long) -> Unit,
+    ): com.dhhxfggg.pjm.domain.util.ApkExporter.BackupOutcome
+
+    suspend fun extractArchiveToCabinet(
+        entity: FileEntity,
+        password: String?,
+    ): ArchiveCabinetExtractor.Outcome
+
+    suspend fun extractArchiveEntryToCabinet(
+        entity: FileEntity,
+        entryPath: String,
+        entryOrdinal: Int,
+        explicitPassword: String?,
+        savedPasswords: List<String>,
+    ): ArchiveCabinetExtractor.Outcome
 }

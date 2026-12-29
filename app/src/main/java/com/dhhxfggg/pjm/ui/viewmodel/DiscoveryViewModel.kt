@@ -6,7 +6,6 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
@@ -124,9 +123,8 @@ class DiscoveryViewModel
     @Inject
     constructor(
         private val application: Application,
-        private val fileDao: FileDao,
-        private val viewHistoryDao: ViewHistoryDao,
         private val repository: FileRepository,
+        private val viewHistoryDao: ViewHistoryDao,
         private val settingsManager: SettingsManager,
     ) : AndroidViewModel(application) {
         private val _window = MutableStateFlow(DiscoveryWindow())
@@ -187,7 +185,7 @@ class DiscoveryViewModel
                 // 用它判定会让大分类永远走不完一轮（#D1）。
                 unviewedCount = { category -> viewHistoryDao.getUnviewedCountByCategory(category) },
                 // 只要判断「分类是不是空的」：用 COUNT 聚合，不要把整分类的路径全读进内存
-                hasAnyPaths = { category -> fileDao.getCountByCategory(category) > 0 },
+                hasAnyPaths = { category -> repository.getCountByCategory(category) > 0 },
                 // 整轮看完后清掉本分类的浏览记录，下一轮又是全新一遍
                 onRoundRestart = { category -> viewHistoryDao.clearByCategory(category) },
             )
@@ -417,7 +415,7 @@ class DiscoveryViewModel
                 }
             }
             if (paths.isEmpty()) return emptyList()
-            return fileDao.getFilesByPaths(paths)
+            return repository.getFilesByPaths(paths)
         }
 
         /**
@@ -540,7 +538,7 @@ class DiscoveryViewModel
                 try {
                     // 顶部横幅：删除进度提示（独立进度条，与其他任务并行显示）
                     CabinetManager.updateProgress(0.3f, application.getString(R.string.status_shredding), taskId = CabinetManager.TASK_DELETE)
-                    CabinetManager.deleteFile(application, entity.relativePath, fileDao)
+                    repository.deleteByPath(entity.relativePath)
                     _window.update { current ->
                         val remaining = current.items.filter { it.entity.relativePath != entity.relativePath }
                         // 删空了就回到初始窗口，别让 baseIndex 停在一个空列表上

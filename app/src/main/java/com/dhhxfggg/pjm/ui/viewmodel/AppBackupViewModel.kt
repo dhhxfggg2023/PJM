@@ -5,7 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhhxfggg.pjm.data.db.FileDao
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.ApkExporter
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -72,7 +72,7 @@ class AppBackupViewModel
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
-        private val fileDao: FileDao,
+        private val repository: FileRepository,
     ) : ViewModel() {
         private val _apps = MutableStateFlow<List<BackupAppInfo>>(emptyList())
         val apps: StateFlow<List<BackupAppInfo>> = _apps.asStateFlow()
@@ -217,7 +217,7 @@ class AppBackupViewModel
                     val sizes = targets.map { sizeByPackage[it] ?: 0L }
                     val totalBytes = sizes.sum().coerceAtLeast(1L)
                     val result =
-                        ApkExporter.exportApps(context, targets, fileDao) { index, total, label, loaded, appTotal ->
+                        repository.exportApps(targets) { index, total, label, loaded, appTotal ->
                             // 导出器只报当前应用的字节数，已完成应用的体积要在这里补上：
                             // 否则进度条每换一个应用就归零重来，用户会以为备份卡住或重头开始。
                             val completedBytes = sizes.take((index - 1).coerceIn(0, sizes.size)).sum()

@@ -2,8 +2,8 @@ package com.dhhxfggg.pjm.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.ChatSessionEntity
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.ai.AiPersonaBook
 import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
@@ -53,7 +53,7 @@ class ChatViewModel
         private val chatService: ChatService,
         private val providerStore: AiProviderStore,
         private val personaStore: AiPersonaStore,
-        private val fileDao: FileDao,
+        private val repository: FileRepository,
         private val digestService: SessionDigestService,
         private val memoryStore: MemoryStore,
         private val moodAnalyzer: MoodAnalyzer,
@@ -528,7 +528,7 @@ class ChatViewModel
                         if (paths.isEmpty()) {
                             emptyMap()
                         } else {
-                            runCatching { fileDao.getFilesByPaths(paths) }
+                            runCatching { repository.getFilesByPaths(paths) }
                                 .getOrDefault(emptyList())
                                 .associateBy { it.relativePath }
                         }

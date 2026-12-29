@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.model.ChatMessageEntity
+import com.dhhxfggg.pjm.data.repository.FileRepositoryImpl
 import com.dhhxfggg.pjm.domain.ai.AiAvailability
 import com.dhhxfggg.pjm.domain.ai.AiCapabilities
 import com.dhhxfggg.pjm.domain.ai.AiFileUploader
@@ -192,7 +193,11 @@ class ChatViewModelBusyTest {
                 service,
                 AiProviderStore(context),
                 AiPersonaStore(context),
-                db.fileDao(),
+                FileRepositoryImpl(
+                    context = context,
+                    fileDao = db.fileDao(),
+                    takeoverJobDao = db.takeoverJobDao(),
+                ),
                 // 摘要默认关着，这个测试不碰它
                 SessionDigestService(
                     db.chatDao(),

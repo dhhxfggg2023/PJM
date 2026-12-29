@@ -2,7 +2,7 @@ package com.dhhxfggg.pjm.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhhxfggg.pjm.data.db.FileDao
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +56,7 @@ data class HeatmapUiState(
 class CabinetHeatmapViewModel
     @Inject
     constructor(
-        private val fileDao: FileDao,
+        private val repository: FileRepository,
     ) : ViewModel() {
         private val _state = MutableStateFlow(HeatmapUiState())
         val state: StateFlow<HeatmapUiState> = _state.asStateFlow()
@@ -79,7 +79,7 @@ class CabinetHeatmapViewModel
 
         fun load() {
             viewModelScope.launch(Dispatchers.IO) {
-                val rows = runCatching { fileDao.getImportCountsByDay() }.getOrDefault(emptyList())
+                val rows = runCatching { repository.getImportCountsByDay() }.getOrDefault(emptyList())
                 val counts = HashMap<Long, Int>(rows.size * 2)
                 var total = 0L
                 // SQL 已按「入库日」分组并给出 epochDay，这里只做搬运；日期换算只在一处完成。
@@ -109,7 +109,7 @@ class CabinetHeatmapViewModel
                     sizeCategories.associateWith { category ->
                         // getSizesByCategory 会把该分类的 size 全部读出来（可能上万行）。逐个分类顺序处理，
                         // 算完直方图后列表即可回收，峰值内存只有单个分类的全量列表。
-                        buildSizeHistogram(runCatching { fileDao.getSizesByCategory(category) }.getOrDefault(emptyList()))
+                        buildSizeHistogram(runCatching { repository.getSizesByCategory(category) }.getOrDefault(emptyList()))
                     }
                 var current = 0
                 var cursor = if ((counts[today] ?: 0) > 0) today else today - 1

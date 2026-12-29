@@ -6,8 +6,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.Settings
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.shizuku.EmbeddedPrivilegedIo
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.*
@@ -29,13 +29,13 @@ import kotlin.time.Duration.Companion.milliseconds
  * ViewModel 持有本控制器并做门面转发，UI 调用契约不变。
  *
  * @param app Application（用于 getString 与 contentResolver）
- * @param fileDao 数据库访问
+ * @param repository 文件数据仓储
  * @param scope 协程作用域（通常传 viewModelScope）
  * @param settingsProvider 读取当前设置的 lambda（规避控制器对 uiState 的循环依赖）
  */
 class BiliSettingsController(
     private val app: Application,
-    private val fileDao: FileDao,
+    private val repository: FileRepository,
     private val scope: CoroutineScope,
     private val settingsProvider: () -> Settings.AppSettings,
 ) {
@@ -207,7 +207,7 @@ class BiliSettingsController(
                                     expectedSize = FileUtils.getFileSize(app, item.uri),
                                     overrideCategory = CabinetManager.CAT_BILI_VIDEOS,
                                 ).onSuccess { entity ->
-                                    fileDao.upsertLocked(entity)
+                                    repository.upsertLocked(entity)
                                     ThumbnailCache.generateVideoThumbnail(app, entity)
                                     importedOk.add(item)
                                 }
@@ -380,7 +380,7 @@ class BiliSettingsController(
                                                 expectedSize = tempMp4.length(),
                                                 overrideCategory = CabinetManager.CAT_BILI_VIDEOS,
                                             ).onSuccess { entity ->
-                                                fileDao.upsertLocked(entity)
+                                                repository.upsertLocked(entity)
                                                 ThumbnailCache.generateVideoThumbnail(app, entity)
 
                                                 if (biliAutoDelete) {

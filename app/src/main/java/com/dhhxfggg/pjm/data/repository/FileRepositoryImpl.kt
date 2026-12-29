@@ -3,15 +3,20 @@ package com.dhhxfggg.pjm.data.repository
 import android.content.Context
 import android.net.Uri
 import com.dhhxfggg.pjm.data.db.FileDao
+import com.dhhxfggg.pjm.data.db.ImportDayCount
+import com.dhhxfggg.pjm.data.db.NameSize
 import com.dhhxfggg.pjm.data.db.TakeoverJobDao
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
 import com.dhhxfggg.pjm.domain.util.AudioLabeler
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetNaming
+import com.dhhxfggg.pjm.domain.util.DuplicateGroup
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.IngestionEngine
 import com.dhhxfggg.pjm.domain.util.IngestionSummary
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
+import com.dhhxfggg.pjm.domain.util.upsertLocked
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -51,6 +56,7 @@ class FileRepositoryImpl
         // 不再接 distinctUntilChanged（#15）：conflate 已经把中间态收敛掉，
         // 而 distinctUntilChanged 要对整表做 O(n) 逐字段深比较
         // （几万条 data class，每次列表发射都走一遍）—— 收益为零、代价很大。
+
         override val allFiles: Flow<List<FileEntity>> =
             fileDao
                 .getAllFiles()
@@ -278,4 +284,98 @@ class FileRepositoryImpl
         override suspend fun getFileByName(name: String): FileEntity? = fileDao.findFirstByName(name)
 
         override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): IntegrityReport = CabinetManager.checkIntegrity(context, fileDao, onProgress)
+
+        override suspend fun packUrisSingle(
+            uris: List<Uri>,
+            category: String,
+            baseName: String,
+            onProgress: (Float) -> Unit,
+        ): Result<File> = CabinetManager.packUrisSingle(context, uris, category, baseName, fileDao, onProgress)
+
+        override suspend fun getDistinctCategories(): List<String> = fileDao.getDistinctCategories()
+
+        override suspend fun getImportCountsByDay(): List<ImportDayCount> = fileDao.getImportCountsByDay()
+
+        override suspend fun getRecentImportDays(limit: Int): List<Int> = fileDao.getRecentImportDays(limit)
+
+        override suspend fun getSizesByCategory(category: String): List<Long> = fileDao.getSizesByCategory(category)
+
+        override suspend fun countFilesMissingContentHash(
+            perceptualPrefix: String,
+            prefixLength: Int,
+        ): Int = fileDao.countFilesMissingContentHash(perceptualPrefix, prefixLength)
+
+        override suspend fun getFilesMissingContentHash(
+            afterId: Long,
+            perceptualPrefix: String,
+            prefixLength: Int,
+            limit: Int,
+        ): List<FileEntity> = fileDao.getFilesMissingContentHash(afterId, perceptualPrefix, prefixLength, limit)
+
+        override suspend fun updateContentHash(
+            relativePath: String,
+            hash: String,
+        ) = fileDao.updateContentHash(relativePath, hash)
+
+        override suspend fun getFilesByPaths(paths: List<String>): List<FileEntity> = fileDao.getFilesByPaths(paths)
+
+        override suspend fun getCountByCategory(category: String): Int = fileDao.getCountByCategory(category)
+
+        override suspend fun getFileByOffset(
+            category: String,
+            offset: Int,
+        ): FileEntity? = fileDao.getFileByOffset(category, offset)
+
+        override suspend fun getFilesByCategoryOnce(category: String): List<FileEntity> = fileDao.getFilesByCategoryOnce(category)
+
+        override suspend fun upsert(entity: FileEntity) = fileDao.upsert(entity)
+
+        override suspend fun upsertLocked(entity: FileEntity) = fileDao.upsertLocked(entity)
+
+        override suspend fun findDuplicateFiles(
+            onProgress: (Float) -> Unit,
+        ): List<DuplicateGroup> = CabinetManager.findDuplicateFiles(context, fileDao, onProgress)
+
+        override suspend fun findSimilarImages(
+            onProgress: (Float) -> Unit,
+        ): List<DuplicateGroup> = CabinetManager.findSimilarImages(context, fileDao, onProgress)
+
+        override suspend fun fullSyncDatabase(onProgress: (Float) -> Unit) = CabinetManager.fullSyncDatabase(context, fileDao, onProgress)
+
+        override suspend fun deleteByPaths(paths: List<String>) = CabinetManager.deleteFiles(context, paths, fileDao)
+
+        override suspend fun deleteByPath(relativePath: String) = CabinetManager.deleteFile(context, relativePath, fileDao)
+
+        override suspend fun getNameSizesByCategory(category: String): List<NameSize> = fileDao.getNameSizesByCategory(category)
+
+        override suspend fun exportApps(
+            packageNames: List<String>,
+            onProgress: (Int, Int, String, Long, Long) -> Unit,
+        ): com.dhhxfggg.pjm.domain.util.ApkExporter.BackupOutcome =
+            com.dhhxfggg.pjm.domain.util.ApkExporter
+                .exportApps(context, packageNames, fileDao, onProgress)
+
+        override suspend fun extractArchiveToCabinet(
+            entity: FileEntity,
+            password: String?,
+        ): ArchiveCabinetExtractor.Outcome =
+            com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
+                .extractToCabinet(context, entity, fileDao, password)
+
+        override suspend fun extractArchiveEntryToCabinet(
+            entity: FileEntity,
+            entryPath: String,
+            entryOrdinal: Int,
+            explicitPassword: String?,
+            savedPasswords: List<String>,
+        ): ArchiveCabinetExtractor.Outcome =
+            com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor.extractSingleEntryToCabinet(
+                context = context,
+                entity = entity,
+                entryPath = entryPath,
+                fileDao = fileDao,
+                entryOrdinal = entryOrdinal,
+                explicitPassword = explicitPassword,
+                savedPasswords = savedPasswords,
+            )
     }

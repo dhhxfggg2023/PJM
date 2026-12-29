@@ -4,8 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.transfer.PcLinkClient
 import com.dhhxfggg.pjm.domain.transfer.PcTask
@@ -87,7 +87,7 @@ class TransferViewModel
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
-        private val fileDao: FileDao,
+        private val repository: FileRepository,
         private val runtime: TransferServerRuntime,
     ) : ViewModel() {
         // 短时间连点只保留最后一条提示，否则 Toast 会排队连弹好几次
@@ -160,7 +160,7 @@ class TransferViewModel
             viewModelScope.launch {
                 // 日期与文件清单必须一起刷新，只刷日期会让服务开启后新建的文件在 PC 端永远看不到
                 runtime.refreshFiles()
-                val groups = withContext(Dispatchers.IO) { runCatching { fileDao.getImportCountsByDay() }.getOrDefault(emptyList()) }
+                val groups = withContext(Dispatchers.IO) { runCatching { repository.getImportCountsByDay() }.getOrDefault(emptyList()) }
                 // 日期列表走 importedDay 索引的 DISTINCT + DESC + LIMIT，不必为列名把全表分组结果排序；
                 // 数量仍取自 groups（没有按日期求数量的 DAO 方法能替掉这次聚合）。
                 // 聚合结果给的是整数入库日；电脑端目录名要 yyyy-MM-dd，在这里统一转换，
@@ -168,7 +168,7 @@ class TransferViewModel
                 val recentDays =
                     withContext(Dispatchers.IO) {
                         // 限制 40 天：跨年库全量去重会让按月分组的日期网格膨胀、刷新变慢。
-                        runCatching { fileDao.getRecentImportDays(40) }.getOrDefault(emptyList())
+                        runCatching { repository.getRecentImportDays(40) }.getOrDefault(emptyList())
                     }
                 val list = recentDays.map { formatEpochDay(it.toLong()) }
                 _state.value =
@@ -257,7 +257,7 @@ class TransferViewModel
                     val all =
                         withContext(Dispatchers.IO) {
                             CabinetManager.CATEGORIES.flatMap { category ->
-                                runCatching { fileDao.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
+                                runCatching { repository.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
                             }
                         }
                     // 数万条实体逐条格式化日期必须放在 IO：留在主线程会明显掉帧甚至 ANR
@@ -473,7 +473,7 @@ class TransferViewModel
                         val knownInCabinet =
                             withContext(Dispatchers.IO) {
                                 runCatching {
-                                    fileDao
+                                    repository
                                         .getNameSizesByCategory(folder.category)
                                         .mapTo(HashSet()) { it.name to it.size }
                                 }.getOrDefault(HashSet())
@@ -623,7 +623,7 @@ class TransferViewModel
                         error(context.getString(R.string.transfer_write_cabinet_failed))
                     }
                     try {
-                        fileDao.upsert(entity)
+                        repository.upsert(entity)
                     } catch (e: Exception) {
                         // 尽力补偿：删掉无索引的正式文件；删不掉时保留它等待全量同步收养。
                         runCatching { final.delete() }
@@ -640,7 +640,7 @@ class TransferViewModel
                 runCatching {
                     val hash = CabinetManager.calculateHash(finalFile)
                     if (hash != null) {
-                        fileDao.updateContentHash(entity.relativePath, hash)
+                        repository.updateContentHash(entity.relativePath, hash)
                     }
                 }.onFailure {
                     PjmLogger.w("TransferViewModel", "取回文件补算指纹失败: " + finalFile.name)

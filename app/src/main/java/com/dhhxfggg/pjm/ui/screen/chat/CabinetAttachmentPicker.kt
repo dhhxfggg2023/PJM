@@ -41,8 +41,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.FileThumbnail
@@ -362,7 +362,7 @@ internal data class CabinetPickerState(
 internal class CabinetPickerViewModel
     @Inject
     constructor(
-        private val fileDao: FileDao,
+        private val repository: FileRepository,
     ) : ViewModel() {
         private val _state = MutableStateFlow(CabinetPickerState())
         val state: StateFlow<CabinetPickerState> = _state.asStateFlow()
@@ -377,7 +377,7 @@ internal class CabinetPickerViewModel
             viewModelScope.launch {
                 val categories =
                     withContext(Dispatchers.IO) {
-                        runCatching { fileDao.getDistinctCategories() }.getOrDefault(emptyList())
+                        runCatching { repository.getDistinctCategories() }.getOrDefault(emptyList())
                     }
                 _state.update { it.copy(categories = listOf(PICKER_ALL) + categories) }
                 reload()
@@ -416,7 +416,7 @@ internal class CabinetPickerViewModel
                 val page =
                     withContext(Dispatchers.IO) {
                         runCatching {
-                            fileDao.getFilesByQueryPage(
+                            repository.getFilesByQueryPage(
                                 category = snapshot.category.takeIf { it != PICKER_ALL }.orEmpty(),
                                 nameFilter = snapshot.query.trim(),
                                 afterId = cursor,

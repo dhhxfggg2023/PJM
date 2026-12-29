@@ -1,7 +1,7 @@
 package com.dhhxfggg.pjm.domain.util
 
 /** 解压密码本的最小读写接口：便于在 JVM 单测中替换为内存实现 */
-internal interface ArchivePasswordBook {
+interface ArchivePasswordBook {
     fun candidates(): List<String>
 
     fun remember(password: String)

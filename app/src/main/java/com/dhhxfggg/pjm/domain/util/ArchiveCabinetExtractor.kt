@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *    而是返回 [Outcome.NeedPassword] / [Outcome.WrongPassword]，由调用方 UI 重新弹出密码框就地重试。
  * 3. **进度单调**：`reportStatus` 只更新文案、不改写进度值；进度本身单调递增，不被拉回 0.5f。
  */
-internal object ArchiveCabinetExtractor {
+object ArchiveCabinetExtractor {
     /** 解压互斥锁：防止用户同时点多个压缩包互相覆盖进度卡与并发写盘 */
     private val taskMutex = Mutex()
 

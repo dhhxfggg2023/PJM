@@ -2,7 +2,6 @@ package com.dhhxfggg.pjm.ui.viewmodel
 
 import android.app.Application
 import com.dhhxfggg.pjm.R
-import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.util.*
@@ -29,13 +28,11 @@ import kotlin.time.Duration.Companion.milliseconds
  * 状态通过 [duplicateFiles] 暴露，ViewModel 直接并进自己的 uiState；UI 调用契约不变。
  *
  * @param app Application（用于 getString）
- * @param fileDao 数据库访问
- * @param repository 完整性校验的仓储
+ * @param repository 文件数据仓储
  * @param scope 协程作用域（通常传 viewModelScope）
  */
 class CabinetMaintenanceController(
     private val app: Application,
-    private val fileDao: FileDao,
     private val repository: FileRepository,
     private val scope: CoroutineScope,
 ) {
@@ -86,7 +83,7 @@ class CabinetMaintenanceController(
                 // 阶段 1：精确查重（MD5 完全一致 + 视频感知指纹）—— 0% → 45%
                 report(0f, app.getString(R.string.status_analyzing_duplicates))
                 val exactDuplicates =
-                    CabinetManager.findDuplicateFiles(app, fileDao) { progress: Float ->
+                    repository.findDuplicateFiles { progress: Float ->
                         report(0.45f * progress, app.getString(R.string.status_calculating_fingerprints))
                     }
                 report(0.45f, app.getString(R.string.status_analyzing_duplicates))
@@ -95,7 +92,7 @@ class CabinetMaintenanceController(
                 //   0.0 – 0.6 指纹计算 → 45%–75%；0.6 – 0.8 候选比对 → 75%–92%；
                 //   0.8 – 1.0 分组收尾 → 92%–100%（扫描器在比对结束后打点 0.9f）。
                 val similarImages =
-                    CabinetManager.findSimilarImages(app, fileDao) { progress: Float ->
+                    repository.findSimilarImages { progress: Float ->
                         when {
                             progress <= 0.6f ->
                                 report(
@@ -165,7 +162,7 @@ class CabinetMaintenanceController(
             CabinetManager.registerTaskJob(CabinetManager.TASK_SYNC, currentCoroutineContext().job)
             try {
                 CabinetManager.updateProgress(0.1f, app.getString(R.string.status_syncing_fast), taskId = CabinetManager.TASK_SYNC)
-                CabinetManager.fullSyncDatabase(app, fileDao) { progress: Float ->
+                repository.fullSyncDatabase { progress: Float ->
                     CabinetManager.updateProgress(
                         progress,
                         app.getString(R.string.status_indexing_files),
@@ -211,7 +208,7 @@ class CabinetMaintenanceController(
             }
             try {
                 CabinetManager.updateProgress(0.5f, app.getString(R.string.status_cleaning_duplicates), taskId = CabinetManager.TASK_DELETE)
-                CabinetManager.deleteFiles(app, entities.map { it.relativePath }, fileDao)
+                repository.deleteByPaths(entities.map { it.relativePath })
                 CabinetManager.updateProgress(1.0f, app.getString(R.string.status_all_tasks_complete), taskId = CabinetManager.TASK_DELETE)
                 delay(1000.milliseconds)
                 CabinetManager.clearProgress(CabinetManager.TASK_DELETE)
@@ -375,7 +372,7 @@ class CabinetMaintenanceController(
                 // 就分配几十 MB，而其中绝大多数行根本不缺指纹。
                 val prefix = CabinetScanner.VIDEO_FP_PREFIX
                 val totalTargets =
-                    fileDao.countFilesMissingContentHash(
+                    repository.countFilesMissingContentHash(
                         perceptualPrefix = prefix,
                         prefixLength = prefix.length,
                     )
@@ -388,7 +385,7 @@ class CabinetMaintenanceController(
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val page =
-                        fileDao.getFilesMissingContentHash(
+                        repository.getFilesMissingContentHash(
                             afterId = afterId,
                             perceptualPrefix = prefix,
                             prefixLength = prefix.length,
@@ -417,7 +414,7 @@ class CabinetMaintenanceController(
                             // 只写 contentHash 一列，perceptualHash 原样保留。
                             // 定向 UPDATE 而非整行 upsert：算指纹期间用户可能已经删了这个文件，
                             // upsert 会把刚删掉的行重新插回去，变成「有行、无文件」的幽灵条目。
-                            runCatching { fileDao.updateContentHash(entity.relativePath, hash) }
+                            runCatching { repository.updateContentHash(entity.relativePath, hash) }
                                 .onSuccess { ok++ }
                                 .onFailure { failed++ }
                         }

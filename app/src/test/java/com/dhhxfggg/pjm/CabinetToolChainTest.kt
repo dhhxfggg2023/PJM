@@ -1,5 +1,8 @@
 package com.dhhxfggg.pjm
 
+import android.net.Uri
+import com.dhhxfggg.pjm.data.db.ImportDayCount
+import com.dhhxfggg.pjm.data.db.NameSize
 import com.dhhxfggg.pjm.data.model.FileEntity
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
@@ -8,6 +11,9 @@ import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadFileTool
 import com.dhhxfggg.pjm.domain.ai.tool.CabinetReadTool
 import com.dhhxfggg.pjm.domain.ai.tool.CabinetRenameTool
 import com.dhhxfggg.pjm.domain.ai.tool.ViewCabinetImageTool
+import com.dhhxfggg.pjm.domain.util.ApkExporter
+import com.dhhxfggg.pjm.domain.util.ArchiveCabinetExtractor
+import com.dhhxfggg.pjm.domain.util.DuplicateGroup
 import com.dhhxfggg.pjm.domain.util.IntegrityReport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * 工具链的**贯通性**测试：`list_cabinet` 给出的东西，后面的工具能用吗？
@@ -159,6 +166,84 @@ class CabinetToolChainTest {
         override suspend fun getFileByName(name: String): FileEntity? = all.firstOrNull { it.name == name }
 
         override suspend fun performIntegrityCheck(onProgress: (Float) -> Unit): IntegrityReport = IntegrityReport(emptyList(), emptyList(), emptyList(), emptyList())
+
+        // S27：UI 经 FileRepository 收口后的新增只读/维护入口，Fake 仅需满足契约
+        override suspend fun packUrisSingle(
+            uris: List<Uri>,
+            category: String,
+            baseName: String,
+            onProgress: (Float) -> Unit,
+        ): Result<File> = Result.failure(UnsupportedOperationException())
+
+        override suspend fun getDistinctCategories(): List<String> = emptyList()
+
+        override suspend fun getImportCountsByDay(): List<ImportDayCount> = emptyList()
+
+        override suspend fun getRecentImportDays(limit: Int): List<Int> = emptyList()
+
+        override suspend fun getSizesByCategory(category: String): List<Long> = emptyList()
+
+        override suspend fun countFilesMissingContentHash(
+            perceptualPrefix: String,
+            prefixLength: Int,
+        ): Int = 0
+
+        override suspend fun getFilesMissingContentHash(
+            afterId: Long,
+            perceptualPrefix: String,
+            prefixLength: Int,
+            limit: Int,
+        ): List<FileEntity> = emptyList()
+
+        override suspend fun updateContentHash(
+            relativePath: String,
+            hash: String,
+        ) = Unit
+
+        override suspend fun getFilesByPaths(paths: List<String>): List<FileEntity> = emptyList()
+
+        override suspend fun getCountByCategory(category: String): Int = 0
+
+        override suspend fun getFileByOffset(
+            category: String,
+            offset: Int,
+        ): FileEntity? = null
+
+        override suspend fun getFilesByCategoryOnce(category: String): List<FileEntity> = emptyList()
+
+        override suspend fun upsert(entity: FileEntity) = Unit
+
+        override suspend fun upsertLocked(entity: FileEntity) = Unit
+
+        override suspend fun findDuplicateFiles(onProgress: (Float) -> Unit): List<DuplicateGroup> = emptyList()
+
+        override suspend fun findSimilarImages(onProgress: (Float) -> Unit): List<DuplicateGroup> = emptyList()
+
+        override suspend fun fullSyncDatabase(onProgress: (Float) -> Unit) = Unit
+
+        override suspend fun deleteByPaths(paths: List<String>) = Unit
+
+        override suspend fun deleteByPath(relativePath: String) = Unit
+
+        override suspend fun getNameSizesByCategory(category: String): List<NameSize> = emptyList()
+
+        override suspend fun exportApps(
+            packageNames: List<String>,
+            onProgress: (Int, Int, String, Long, Long) -> Unit,
+        ): ApkExporter.BackupOutcome = ApkExporter.BackupOutcome(emptyList())
+
+        override suspend fun extractArchiveToCabinet(
+            entity: FileEntity,
+            password: String?,
+        ): ArchiveCabinetExtractor.Outcome = ArchiveCabinetExtractor.Outcome.WrongPassword
+
+        override suspend fun extractArchiveEntryToCabinet(
+            entity: FileEntity,
+            entryPath: String,
+            entryOrdinal: Int,
+            explicitPassword: String?,
+            savedPasswords: List<String>,
+        ): ArchiveCabinetExtractor.Outcome = ArchiveCabinetExtractor.Outcome.WrongPassword
     }
 
     private fun payloadOf(envelope: ToolEnvelope): JsonObject {
