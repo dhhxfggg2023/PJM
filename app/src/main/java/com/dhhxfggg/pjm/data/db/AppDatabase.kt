@@ -42,6 +42,8 @@ import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
 abstract class AppDatabase : RoomDatabase() {
     abstract fun fileDao(): FileDao
 
+    abstract fun transferQueryDao(): TransferQueryDao
+
     abstract fun viewHistoryDao(): ViewHistoryDao
 
     abstract fun managedAppDao(): ManagedAppDao
@@ -54,7 +56,6 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         /**
          * 数据库版本号的**唯一来源**。
-         *
          * ### 为什么要有这个常量（真机 CI 换来的）
          * `@Database` 注解是 `AnnotationRetention.BINARY`（`RetentionPolicy.CLASS`），
          * **运行期反射读不到**。测试里写
@@ -558,14 +559,12 @@ abstract class AppDatabase : RoomDatabase() {
                     db.execSQL("ALTER TABLE `chat_attachments` ADD COLUMN `remoteFileId` TEXT")
                 }
             }
-
         private val MIGRATION_28_29 =
             object : Migration(28, 29) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_size` ON `files`(`size`)")
                 }
             }
-
         val MIGRATIONS: Array<Migration> =
             arrayOf(
                 /** 显式迁移注册表：从 v8→v9 起，每升一版追加一条；禁止 destructive fallback。 */

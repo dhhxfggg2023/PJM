@@ -7,6 +7,7 @@ import com.dhhxfggg.pjm.data.db.ChatDao
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ManagedAppDao
 import com.dhhxfggg.pjm.data.db.TakeoverJobDao
+import com.dhhxfggg.pjm.data.db.TransferQueryDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.data.repository.FileRepositoryImpl
@@ -82,6 +83,10 @@ abstract class AppModule {
         @Provides
         @Singleton
         fun provideFileDao(database: AppDatabase): FileDao = database.fileDao()
+
+        @Provides
+        @Singleton
+        fun provideTransferQueryDao(database: AppDatabase): TransferQueryDao = database.transferQueryDao()
 
         /** 提供浏览历史 DAO（发现页的「没看过优先」）。 */
         @Provides

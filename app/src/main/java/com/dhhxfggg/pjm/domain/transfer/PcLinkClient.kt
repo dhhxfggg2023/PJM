@@ -326,68 +326,33 @@ class PcLinkClient(
         return authClient.parseUploadReply(code, text, serverTime)
     }
 
-    /** 原 HttpListener 上传路径（电脑端兼容 / 快速通道不可用时的回退） */
+    /** 原 HttpListener 上传路径（电脑端兼容 / 快速通道不可用时的回退），实现在独立协作者 PcLinkHttpUploader */
     private fun uploadHttp(
         category: String,
         date: String,
         name: String,
         uuid: String,
-        file: File,
+        file: java.io.File,
         index: Int,
         total: Int,
         isCancelled: () -> Boolean,
         onBytes: (Long) -> Unit,
-    ): Boolean {
-        val length = file.length()
-        val conn =
-            (
-                URL(
-                    base + "/api/pc/upload?cat=" + enc(category) +
-                        "&date=" + enc(date) + "&name=" + enc(name) + "&uuid=" + enc(uuid),
-                ).openConnection() as HttpURLConnection
-            )
-        // 登记到可打断集合：停止时断开底层 socket，阻塞在 write 上的上传立即醒来
-        val guard = activeConnections.track(DisconnectableHttpConnection(conn))
-        conn.connectTimeout = 8000
-        conn.readTimeout = 60000
-        conn.requestMethod = "POST"
-        conn.doOutput = true
-        conn.setRequestProperty("Content-Type", "application/octet-stream")
-        conn.setRequestProperty("X-PJM-Index", index.toString())
-        conn.setRequestProperty("X-PJM-Total", total.toString())
-        val signed = authClient.sign("POST", "/api/pc/upload?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name) + "&uuid=" + enc(uuid))
-        signed?.applyTo(conn)
-        authClient.applyLegacyTo(conn)
-        conn.setFixedLengthStreamingMode(length)
-        try {
-            var sent = 0L
-            conn.outputStream.buffered(256 * 1024).use { out ->
-                file.inputStream().buffered(256 * 1024).use { input ->
-                    val buffer = ByteArray(256 * 1024)
-                    while (true) {
-                        if (isCancelled()) error("已取消")
-                        val n = input.read(buffer)
-                        if (n <= 0) break
-                        out.write(buffer, 0, n)
-                        sent += n
-                        onBytes(sent)
-                    }
-                }
-            }
-            if (sent != length) error("读取长度不一致：" + length + " → " + sent)
-            val code = conn.responseCode
-            val text =
-                (if (code == 200) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader(Charsets.UTF_8)
-                    ?.use { it.readText() }
-                    .orEmpty()
-            signed?.let { authClient.verifyCompatibleServerHeader(it, conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH)) }
-            return authClient.parseUploadReply(code, text, conn.getHeaderField("X-PJM-Server-Time"))
-        } finally {
-            activeConnections.untrack(guard)
-            conn.disconnect()
-        }
-    }
+    ): Boolean =
+        PcLinkHttpUploader.upload(
+            base,
+            authClient,
+            activeConnections,
+            category,
+            date,
+            name,
+            uuid,
+            file,
+            index,
+            total,
+            isCancelled,
+            onBytes,
+            ::enc,
+        )
 
     /** 告诉电脑端这次推送结束（用于结束对端的「接收中」状态） */
     fun uploadDone(): Boolean {
@@ -428,6 +393,9 @@ class PcLinkClient(
         val path = "/api/pc/file?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name)
         PcRangeDownloader(base, authClient, activeConnections).download(path, target, expectedSize, onBytes, isCancelled)
     }
+
+    /** 流式打开 GET 响应的 UTF-8 Reader（供预筛流式解析，不把整段大 JSON 复制进内存） */
+    internal fun openGet(path: String): java.io.Reader = PcLinkHttpUploader.openGetStream(base, authClient, activeConnections, path)
 
     internal fun get(path: String): String {
         val conn = URL(base + path).openConnection() as HttpURLConnection

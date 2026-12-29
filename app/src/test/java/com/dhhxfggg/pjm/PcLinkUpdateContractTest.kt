@@ -11,7 +11,7 @@ class PcLinkUpdateContractTest {
 
     @Test
     fun updateNeverOverwritesLocalWithSameOrOlderReleaseTag() {
-        assertTrue("必须声明本地构建号 ToolBuild 以区分同一 tag 下的增强构建", script.contains("$" + "script:ToolBuild = 35"))
+        assertTrue("必须声明本地构建号 ToolBuild 以区分同一 tag 下的增强构建", script.contains("$" + "script:ToolBuild = 36"))
         val cmp = script.substringAfter("function Compare-PjmVersion").substringBefore("`n}")
         assertTrue("必须提供纯函数 Compare-PjmVersion 按数值比较版本段", script.contains("function Compare-PjmVersion"))
         assertTrue(cmp.contains("[int]"))

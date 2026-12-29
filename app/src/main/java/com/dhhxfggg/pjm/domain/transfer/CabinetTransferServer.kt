@@ -33,65 +33,68 @@ class CabinetTransferServer(
      * 手机端每次开启服务随机生成并写入外部私有目录，PC 通过 adb 读取后随请求带上。
      */
     private val authTokenProvider: () -> String? = { null },
+    /**
+     * 轻量清单提供者（S37）：常驻内存只放 CabinetManifestItem 而不是完整 FileEntity，
+     * 避免十万级实体及其 contentHash/perceptualHash 字符串同时常驻吃内存。
+     */
+    private val lightweightProvider: (() -> List<CabinetManifestItem>)? = null,
 ) {
+    constructor(
+        cabinetRoot: File,
+        lightweightProvider: () -> List<CabinetManifestItem>,
+        preferredPort: Int = 8787,
+        authTokenProvider: () -> String? = { null },
+    ) : this(
+        cabinetRoot = cabinetRoot,
+        filesProvider = { emptyList() },
+        displayName = { it.name },
+        preferredPort = preferredPort,
+        authTokenProvider = authTokenProvider,
+        lightweightProvider = lightweightProvider,
+    )
+
     private val authGuard = TransferAuthGuard()
 
     private var serverSocket: ServerSocket? = null
 
-    /**
-     * accept 线程。
-     *
-     * 单独持有是为了 stop() 能 join 它：它阻塞在 accept() 上，
-     * 只有关掉 socket 才会醒。join 之后反复开关服务不会把线程越堆越多。
-     */
     @Volatile
     private var acceptThread: Thread? = null
 
-    /**
-     * 清单与派生索引的一次性快照。
-     *
-     * 原来每次 /file 请求都要 filesProvider().firstOrNull { it.relativePath == path }
-     * 全表扫一遍：四万条实体时每个下载请求都要扫四万次，PC 端连下几个文件就很慢。
-     * 清单变化不频繁（只有入库/删除才变），所以把「清单 + 派生索引」整体缓存起来，
-     * 清单换了就整体重建 —— 查找变成 O(1)。
-     */
+    /** 清单与派生索引的一次性快照（只存轻量条目）。 */
     private class FileSnapshot(
-        /** 全量清单，保持与 [filesProvider] 一致的顺序 */
-        val list: List<FileEntity>,
-        /** 相对路径 → 实体：/file 请求按路径直查，不再全表扫 */
-        val byPath: Map<String, FileEntity>,
-        /** 分类 → 该分类的实体（保持原顺序）：索引页按分类筛选时不必扫全库 */
-        val byCategory: Map<String, List<FileEntity>>,
+        val list: List<CabinetManifestItem>,
+        val byPath: Map<String, CabinetManifestItem>,
+        val byCategory: Map<String, List<CabinetManifestItem>>,
     )
 
-    /**
-     * 当前快照。
-     *
-     * 判空用**实例比较**：调用方（ViewModel）刷新清单时整体替换成新的 List 实例，
-     * 实例一变就说明清单换了 —— 用实例比较才能既不漏更新、也不在每次请求时重建索引。
-     */
     @Volatile
     private var snapshot: FileSnapshot? = null
 
-    /** 重建索引的锁：多个请求线程可能同时发现清单变了，只让一个真去重建 */
     private val snapshotLock = Any()
 
-    /** 取当前快照；清单被整体替换时重建索引 */
     private fun currentSnapshot(): FileSnapshot {
-        val list = filesProvider()
+        val list: List<CabinetManifestItem> =
+            lightweightProvider?.invoke() ?: filesProvider().map { entity ->
+                CabinetManifestItem(
+                    relativePath = entity.relativePath,
+                    name = entity.name,
+                    displayName = displayName(entity),
+                    size = entity.size,
+                    category = entity.category,
+                    lastModified = entity.lastModified,
+                    importedAt = entity.importedAt,
+                )
+            }
         val current = snapshot
         if (current != null && current.list === list) return current
-        // 清单变了要重建索引。同步一下：多个请求线程可能同时看到「变了」，
-        // 不同步就是各建一份全库哈希表，白白多花几倍内存与 CPU。
-        // 锁只在「清单真的变了」时才被争用，稳态下完全不进这里。
         return synchronized(snapshotLock) {
             val again = snapshot
             if (again != null && again.list === list) return@synchronized again
-            val byPath = HashMap<String, FileEntity>(list.size.coerceAtLeast(16))
-            val byCategory = HashMap<String, MutableList<FileEntity>>()
-            list.forEach { entity ->
-                byPath[entity.relativePath] = entity
-                byCategory.getOrPut(entity.category) { ArrayList() }.add(entity)
+            val byPath = HashMap<String, CabinetManifestItem>(list.size.coerceAtLeast(16))
+            val byCategory = HashMap<String, MutableList<CabinetManifestItem>>()
+            list.forEach { item ->
+                byPath[item.relativePath] = item
+                byCategory.getOrPut(item.category) { ArrayList() }.add(item)
             }
             val fresh = FileSnapshot(list, byPath, byCategory)
             snapshot = fresh
@@ -110,37 +113,21 @@ class CabinetTransferServer(
         snapshot = null
     }
 
-    /**
-     * 按分类取候选实体；分类为空时是全库。
-     *
-     * 分类在快照里已经分好组，这里直接取那一组，不再逐条比较分类字符串。
-     */
-    private fun candidates(category: String): List<FileEntity> {
+    /** 按查询条件取候选清单；单分类直接命中分组索引，多分类或无分类返回全量引用不复制。 */
+    private fun candidatesForQuery(query: Map<String, String>): List<CabinetManifestItem> {
         val snap = currentSnapshot()
-        if (category.isEmpty()) return snap.list
-        return snap.byCategory[category] ?: emptyList()
+        val cats = TransferManifestQuery.parseCategories(query)
+        if (cats.size == 1) return snap.byCategory[cats.first()] ?: emptyList()
+        return snap.list
     }
 
     @Volatile
     private var pool = newPool()
 
     private companion object {
-        /** 并发下载连接数上限 */
         const val POOL_SIZE = 8
-
-        /** 请求行/请求头单行字符上限：无上限时一行 10MB 的头就能把解析线程撑爆 */
         const val MAX_LINE_CHARS = 8192
-
-        /** 索引页每页条数：限制首屏 DOM 规模，四万条的库也不至于一次渲染两万行。 */
         const val PAGE_SIZE = 200
-
-        /**
-         * `/api/files` 单次响应的条数上限。
-         *
-         * 不能默认不限（limit=0）：一次请求会把全库元数据拼进**单个字符串**再写出，
-         * 四万条可达数 MB —— PC 端一次误点就可能触发一次大内存分配（#110）。
-         * 客户端可以带 limit 分批拉取，超过本上限的值也会被截到这里。
-         */
         const val MAX_FILES_PER_RESPONSE = 2000
     }
 
@@ -351,48 +338,48 @@ class CabinetTransferServer(
         writeText(out, 200, "application/json; charset=utf-8", json, proofHeader = proofHeader)
     }
 
-    /** 文件清单（PC 工具据此决定拉哪些、跳过哪些）；筛选按入库时间 */
+    /** 文件清单（PC 工具据此决定拉哪些、跳过哪些）；支持 categories 多分类、from/to 时间与 offset 分页。 */
     private fun writeFilesJson(
         out: OutputStream,
         query: Map<String, String>,
         proofHeader: String,
     ) {
-        val category = query["category"].orEmpty()
+        val scoped = candidatesForQuery(query)
+        val cats = TransferManifestQuery.parseCategories(query)
         val fromMs = query["from"]?.toLongOrNull() ?: 0L
         val toMs = query["to"]?.toLongOrNull() ?: 0L
-        // 可选 limit：PC 端可以分批拉。
-        // 服务端必须有上限：默认 0 = 不限制时，一次请求会把全库元数据
-        // 拼进**单个字符串**再写出，4 万条可达数 MB —— PC 端一次误点就可能
-        // 触发一次大内存分配（#110）。未指定时用默认分页上限，
-        // 指定值超过上限时也按上限截断（客户端可以分批继续拉）。
-        val limit =
-            query["limit"]?.toIntOrNull()?.takeIf { it > 0 }?.coerceAtMost(MAX_FILES_PER_RESPONSE)
-                ?: MAX_FILES_PER_RESPONSE
-        // 同一实体在一次请求里只算一次显示名（normalizedDisplayName 是字符串处理，4 万条时不值得重复跑）
-        val nameCache = HashMap<String, String>()
-        val json = java.lang.StringBuilder()
+        val limit = TransferManifestQuery.parseLimit(query)
+        val offset = TransferManifestQuery.parseOffset(query)
+        val json = StringBuilder(limit.coerceAtMost(MAX_FILES_PER_RESPONSE) * 160 + 2)
         json.append('[')
-        var first = true
+        var seen = 0
         var emitted = 0
-        // 按分类命中时只遍历该分类：全库四万条时逐条比较分类字符串是白费力气
-        val scoped = candidates(category)
-        for (entity in scoped) {
-            if (emitted >= limit) break
-            val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
-            val keep =
-                (fromMs <= 0L || stamp >= fromMs) &&
-                    (toMs <= 0L || stamp <= toMs)
-            if (keep) {
-                if (!first) json.append(',')
-                first = false
-                emitted++
-                json.append("{\"p\":\"").append(jsonEscape(entity.relativePath))
-                json
-                    .append("\",\"n\":\"")
-                    .append(jsonEscape(nameCache.getOrPut(entity.relativePath) { displayName(entity) }))
-                json.append("\",\"s\":").append(entity.size)
-                json.append(TransferIdentityStore.manifestMetaJson(entity, cabinetRoot, ::jsonEscape))
+        for (e in scoped) {
+            if (!TransferManifestQuery.matches(e, cats, fromMs, toMs)) continue
+            if (seen < offset) {
+                seen++
+                continue
             }
+            if (emitted >= limit) break
+            if (emitted > 0) json.append(',')
+            emitted++
+            val u = if (e.originUuid.isNotBlank()) e.originUuid else TransferIdentityStore.originUuidFor(cabinetRoot, e.relativePath)
+            json
+                .append("{\"p\":\"")
+                .append(jsonEscape(e.relativePath))
+                .append("\",\"n\":\"")
+                .append(jsonEscape(e.displayName))
+                .append("\",\"s\":")
+                .append(e.size)
+                .append(",\"m\":")
+                .append(e.lastModified)
+                .append(",\"i\":")
+                .append(e.importedAt)
+                .append(",\"u\":\"")
+                .append(jsonEscape(u))
+                .append("\",\"c\":\"")
+                .append(jsonEscape(e.category))
+                .append("\"}")
         }
         json.append(']')
         writeText(out, 200, "application/json; charset=utf-8", json.toString(), proofHeader = proofHeader)
@@ -418,27 +405,42 @@ class CabinetTransferServer(
         query: Map<String, String>,
         proofHeader: String,
     ) {
-        // HMAC 协议不再把令牌/挑战放进链接或隐藏域：每次请求都必须重新签名，链接只保留路径与筛选参数
         val category = query["category"].orEmpty()
         val from = query["from"].orEmpty()
         val to = query["to"].orEmpty()
-        val fromMs = parseDate(from)
-        // 结束日期表示「当天全天」，比较时必须包含 24 点之前的时间戳。
-        val toMs = parseDate(to)?.let { it + 86_399_999L }
-        // 按分类命中时只遍历该分类，不再对全库逐条比较分类字符串
-        val filtered =
-            candidates(category).filter { entity ->
-                // 与 /api/files 用同一个时间口径（入库时间），否则页面和 PC 端拿到的集合不一致
-                val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
-                (fromMs == null || stamp >= fromMs) &&
-                    (toMs == null || stamp <= toMs)
+        val fromMs = parseDate(from) ?: 0L
+        val toMs = parseDate(to)?.let { it + 86_399_999L } ?: 0L
+        val scoped = candidatesForQuery(query)
+        // 流式单遍筛选统计总量与当页条目：不再为分页复制一份全量 filtered 列表
+        var totalCount = 0
+        var totalBytes = 0L
+        val wantedPage = (query["page"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+        val matchedBefore = IntArray(1)
+        val pageBuf = ArrayList<CabinetManifestItem>(PAGE_SIZE)
+        for (entity in scoped) {
+            val stamp = entity.stampMs
+            if ((fromMs <= 0L || stamp >= fromMs) && (toMs <= 0L || stamp <= toMs)) {
+                totalCount++
+                totalBytes += entity.size
+                if (totalCount > wantedPage * PAGE_SIZE && pageBuf.size < PAGE_SIZE) pageBuf.add(entity)
             }
-        val totalBytes = filtered.sumOf { it.size }
-        // 分页：每页 PAGE_SIZE 条，默认第 0 页。一次只渲染一页，
-        // 4 万条的库光第一页就要拼 2 万行 HTML，PC 浏览器打开明显变慢。
-        val pageCount = if (filtered.isEmpty()) 1 else (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE
-        val page = (query["page"]?.toIntOrNull() ?: 0).coerceIn(0, pageCount - 1)
-        val pageItems = filtered.drop(page * PAGE_SIZE).take(PAGE_SIZE)
+        }
+        matchedBefore[0] = 0
+        val pageCount = if (totalCount == 0) 1 else (totalCount + PAGE_SIZE - 1) / PAGE_SIZE
+        val page = wantedPage.coerceIn(0, pageCount - 1)
+        val pageItems =
+            if (wantedPage == page) {
+                pageBuf
+            } else {
+                val skip = page * PAGE_SIZE
+                var idx = 0
+                scoped
+                    .filter { e ->
+                        val st = e.stampMs
+                        (fromMs <= 0L || st >= fromMs) && (toMs <= 0L || st <= toMs)
+                    }.drop(skip)
+                    .take(PAGE_SIZE)
+            }
         val body = StringBuilder()
         body.append("<!doctype html><html><head><meta charset='utf-8'>")
         body.append("<meta name='viewport' content='width=device-width,initial-scale=1'>")
@@ -451,37 +453,30 @@ class CabinetTransferServer(
         body.append("<h2>PJM 文件传输</h2>")
         body
             .append("<p class='muted'>共 ")
-            .append(filtered.size)
+            .append(totalCount)
             .append(" 个文件 · ")
             .append(formatSize(totalBytes))
             .append("</p>")
-        body.append("<form method='get' action='/'>")
-
-        body.append("<select name='category'><option value=''>全部分类</option>")
+        body.append("<form method='get' action='/'>").append("<select name='category'><option value=''>全部分类</option>")
         listOf("images" to "图片", "videos" to "视频", "bili_videos" to "B站视频", "audios" to "音频", "texts" to "文本", "pjm" to "PJM 容器", "others" to "其它").forEach { (key, label) ->
             body.append("<option value='").append(key).append("'")
             if (key == category) body.append(" selected")
             body.append(">").append(label).append("</option>")
         }
         body.append("</select> ")
-        // 查询参数不可信，拼进 HTML 属性前必须转义，否则会形成反射型 XSS。
         body.append("<input type='date' name='from' value='").append(escape(from)).append("'> ")
         body.append("<input type='date' name='to' value='").append(escape(to)).append("'> ")
         body.append("<button type='submit'>筛选</button></form><ul>")
-        // 同一实体在一次请求里只算一次显示名（与 /api/files 同理）
-        val nameCache = HashMap<String, String>()
         pageItems.forEach { entity ->
             body
                 .append("<li><a href='/file?path=")
                 .append(urlEncode(entity.relativePath))
                 .append("'>")
-            body
-                .append(escape(nameCache.getOrPut(entity.relativePath) { displayName(entity) }))
+                .append(escape(entity.displayName))
                 .append("</a> <span class='muted'>")
                 .append(formatSize(entity.size))
                 .append("</span></li>")
         }
-        // 上一页/下一页：只带筛选参数 + page，不再把整份清单塞进一页
         val listQuery = "category=" + urlEncode(category) + "&from=" + urlEncode(from) + "&to=" + urlEncode(to)
         body
             .append("</ul><p class='muted'>第 ")
@@ -600,7 +595,7 @@ class CabinetTransferServer(
                 .append(length)
                 .append("\r\n")
         }
-        header.append("Content-Disposition: attachment; filename*=UTF-8''").append(urlEncode(displayName(entity))).append("\r\n")
+        header.append("Content-Disposition: attachment; filename*=UTF-8''").append(urlEncode(entity.displayName)).append("\r\n")
         header.append(proofHeader)
         header.append("Connection: close\r\n\r\n")
         out.write(header.toString().toByteArray(Charsets.UTF_8))

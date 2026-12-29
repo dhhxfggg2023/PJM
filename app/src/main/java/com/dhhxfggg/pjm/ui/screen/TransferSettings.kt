@@ -4,8 +4,6 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -29,7 +26,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.composables.icons.lucide.File
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MonitorSmartphone
 import com.composables.icons.lucide.ShieldAlert
@@ -37,16 +33,15 @@ import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
-import com.dhhxfggg.pjm.ui.component.FileThumbnail
 import com.dhhxfggg.pjm.ui.component.PagerArrowButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
-import com.dhhxfggg.pjm.ui.viewmodel.TransferFailedItem
 import com.dhhxfggg.pjm.ui.viewmodel.TransferUiState
 import com.dhhxfggg.pjm.ui.viewmodel.TransferViewModel
 
@@ -132,14 +127,13 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
                     modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
                     horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
                 ) {
-                    RangeChip(stringResource(R.string.transfer_dir_push), mode == 0, Modifier.weight(1f)) { mode = 0 }
-                    RangeChip(stringResource(R.string.transfer_dir_pull), mode == 1, Modifier.weight(1f)) { mode = 1 }
+                    PjmChip(selected = mode == 0, onClick = { mode = 0 }, label = stringResource(R.string.transfer_dir_push), modifier = Modifier.weight(1f))
+                    PjmChip(selected = mode == 1, onClick = { mode = 1 }, label = stringResource(R.string.transfer_dir_pull), modifier = Modifier.weight(1f))
                 }
             }
             if (mode == 0) {
-                ExportSection(
+                TransferPushSection(
                     state = state,
-                    onStart = { dates -> transferViewModel.startPush(dates) },
                     viewModel = transferViewModel,
                 )
             } else {
@@ -259,297 +253,6 @@ private fun RangeChip(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExportSection(
-    state: TransferUiState,
-    onStart: (List<String>) -> Unit,
-    viewModel: TransferViewModel,
-) {
-    // 优先显示手机自己推送的进度；只有电脑端主动拉取时才回落到它回报的任务状态
-    val task = state.push ?: state.task
-    var showFailedDialog by remember { mutableStateOf(false) }
-    SettingsCategory(title = stringResource(R.string.transfer_dir_push)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Micro),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                if (state.selectedDates.isEmpty()) {
-                    stringResource(R.string.transfer_send_all)
-                } else {
-                    stringResource(R.string.transfer_selected_days, state.selectedDates.size)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            // 辅助工具动作（刷新/清空选择）走弱化档，不在标题行贴胶囊
-            TextActionButton(
-                text = stringResource(R.string.transfer_refresh_dates),
-                onClick = { viewModel.refreshDates() },
-            )
-            if (state.selectedDates.isNotEmpty()) {
-                TextActionButton(
-                    text = stringResource(R.string.transfer_clear),
-                    onClick = { viewModel.clearDates() },
-                )
-            }
-        }
-        if (state.dates.isEmpty()) {
-            Hint(stringResource(R.string.transfer_dates_hint))
-        } else {
-            // 按月分组：一次只显示一个月的日期，用左右按钮翻月。
-            // 把最近 30 天平铺出来（每行 3 个）时，日期一多整页就会被撑得很长。
-            val months =
-                remember(state.dates) {
-                    state.dates
-                        .map { it.substring(0, 7) }
-                        .distinct()
-                        .sortedDescending()
-                }
-            var monthIdx by remember(months) { mutableIntStateOf(0) }
-            val month = months.getOrNull(monthIdx)
-            val monthDays =
-                remember(state.dates, month) {
-                    if (month == null) emptyList() else state.dates.filter { it.startsWith(month) }
-                }
-            val monthAllSelected = monthDays.isNotEmpty() && monthDays.all { it in state.selectedDates }
-            val monthLabel = monthTitle(month)
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair)) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    PagerArrowButton(
-                        forward = false,
-                        enabled = monthIdx < months.size - 1,
-                        onClick = { if (monthIdx < months.size - 1) monthIdx++ },
-                    )
-                    Text(
-                        monthLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
-                    )
-                    PagerArrowButton(
-                        forward = true,
-                        enabled = monthIdx > 0,
-                        onClick = { if (monthIdx > 0) monthIdx-- },
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.transfer_month_days, monthDays.size),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextActionButton(
-                        text = stringResource(if (monthAllSelected) R.string.transfer_month_clear else R.string.transfer_month_select),
-                        onClick = { viewModel.toggleDates(monthDays) },
-                    )
-                }
-                monthDays.chunked(3).forEach { rowDays ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight)) {
-                        rowDays.forEach { day ->
-                            val selected = day in state.selectedDates
-                            Surface(
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .padding(vertical = 3.dp)
-                                        .clip(AppShapes.chip)
-                                        .clickable { viewModel.toggleDate(day) },
-                                shape = AppShapes.chip,
-                                color =
-                                    if (selected) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                    },
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        day.substring(5),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        (state.dateCounts[day] ?: 0).toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        repeat(3 - rowDays.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
-
-        // 传输状态：手机上也能看到进度、速度、已传量与剩余数量
-        task?.let { t ->
-            val percent = if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f
-            val remaining = (t.total - t.done).coerceAtLeast(0)
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
-                shape = AppShapes.inner,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            ) {
-                Column(modifier = Modifier.padding(PjmSpacing.Roomy)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            stringResource(if (t.active) R.string.transfer_status_active else R.string.transfer_status_last),
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            (percent * 100).toInt().toString() + "%",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Spacer(Modifier.height(PjmSpacing.Tight))
-                    PjmLinearProgress(progress = percent, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(PjmSpacing.Tight))
-                    Text(
-                        stringResource(R.string.transfer_progress, t.done, t.total) +
-                            " · " + FileUtils.formatFileSize(t.bytes) +
-                            " · " + FileUtils.formatFileSize(t.speed) + "/s" +
-                            (if (t.avgSpeed > 0) stringResource(R.string.transfer_avg_speed, FileUtils.formatFileSize(t.avgSpeed)) else "") +
-                            (if (t.active) stringResource(R.string.transfer_remaining, remaining) else ""),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (t.skipped > 0 || t.failed > 0) {
-                        Text(
-                            stringResource(R.string.transfer_skipped, t.skipped, t.failed) +
-                                (if (state.pushFailedItems.isNotEmpty()) "  ›" else ""),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = if (state.pushFailedItems.isNotEmpty()) Modifier.clickable { showFailedDialog = true } else Modifier,
-                        )
-                    }
-                    t.error?.let {
-                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
-            horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
-        ) {
-            PrimaryActionButton(
-                text = stringResource(if (task?.active == true) R.string.transfer_in_progress else R.string.transfer_start_push),
-                enabled = state.pcOnline && !state.checking && task?.active != true,
-                modifier = Modifier.weight(1f),
-                onClick = { onStart(state.selectedDates.toList()) },
-            )
-            if (task?.active == true) {
-                // 「停止」与主按钮并排走次要档（淡主色底）：区别于主操作又比纯文字更明确可点
-                TonalActionButton(
-                    text = stringResource(R.string.transfer_stop),
-                    onClick = { viewModel.stopPush() },
-                )
-            }
-        }
-    }
-
-    // 失败文件列表弹窗（只读）：列出全部失败文件及原因，图片/视频带缩略图便于辨认是哪一张
-    if (showFailedDialog) {
-        PjmAeroDialog(
-            onDismissRequest = { showFailedDialog = false },
-            title = stringResource(R.string.transfer_failed_list_title),
-            confirmButton = {
-                TextActionButton(text = stringResource(R.string.action_close), onClick = { showFailedDialog = false })
-            },
-        ) {
-            Column {
-                Text(
-                    stringResource(R.string.transfer_failed_list_hint, state.pushFailedItems.size),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(PjmSpacing.Small))
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
-                ) {
-                    items(state.pushFailedItems, key = { it.entity?.relativePath ?: it.name }) { item ->
-                        FailedFileRow(item)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 失败文件行：能出缩略图的（图片、视频）显示缩略图，其余类型显示文件图标。
- * 缩略图复用文件柜的 [FileThumbnail]：一级缓存（磁盘持久化缩略图）与文件柜命中同一份。
- */
-@Composable
-private fun FailedFileRow(item: TransferFailedItem) {
-    val entity = item.entity
-    val hasThumb = entity != null && (entity.isImage || FileUtils.isVideoFile(entity.name))
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(AppShapes.item)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                .padding(horizontal = PjmSpacing.Compact, vertical = PjmSpacing.Small),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .size(48.dp)
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            if (entity != null && hasThumb) {
-                FileThumbnail(
-                    fileEntity = entity,
-                    size = 160,
-                    crossfade = true,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    Lucide.File,
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(PjmSpacing.Normal),
-                )
-            }
-        }
-        Spacer(Modifier.width(PjmSpacing.Compact))
-        Column(Modifier.weight(1f)) {
-            Text(
-                item.name,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (item.reason.isNotBlank()) {
-                Text(
-                    item.reason,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 private fun ImportSection(
     state: TransferUiState,
     onToggle: (String) -> Unit,
@@ -603,11 +306,12 @@ private fun ImportSection(
                 maxItemsInEachRow = 4,
             ) {
                 categories.forEach { c ->
-                    RangeChip(
-                        label = stringResource(categoryLabelRes(c)),
+                    PjmChip(
                         selected = c == category,
+                        onClick = { picked = c },
+                        label = stringResource(categoryLabelRes(c)),
                         modifier = Modifier.weight(1f),
-                    ) { picked = c }
+                    )
                 }
             }
             Text(
@@ -758,7 +462,7 @@ private fun categoryRank(category: String): Int =
 
 /** 月份标题（yyyy-MM → 本地化的「YYYY年M月」/「YYYY-MM」） */
 @Composable
-private fun monthTitle(month: String?): String =
+internal fun monthTitle(month: String?): String =
     if (month == null) {
         ""
     } else {

@@ -3,7 +3,7 @@ package com.dhhxfggg.pjm.domain.transfer
 import android.content.Context
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.FileDao
-import com.dhhxfggg.pjm.data.model.FileEntity
+import com.dhhxfggg.pjm.data.db.TransferQueryDao
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetPaths
 import com.dhhxfggg.pjm.domain.util.FileUtils
@@ -68,13 +68,14 @@ class TransferServerRuntime
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
-        private val fileDao: FileDao,
+        val fileDao: FileDao,
+        private val transferQueryDao: TransferQueryDao? = null,
     ) : TransferServerControl {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val transition = Mutex()
 
         @Volatile
-        private var files: List<FileEntity> = emptyList()
+        private var manifest: List<CabinetManifestItem> = emptyList()
 
         @Volatile
         private var token: String? = null
@@ -96,10 +97,19 @@ class TransferServerRuntime
         private val server =
             CabinetTransferServer(
                 cabinetRoot = CabinetPaths.cabinetRoot(context),
-                filesProvider = { files },
-                displayName = { FileUtils.normalizedDisplayName(it) },
+                lightweightProvider = { manifest },
+                preferredPort = 8787,
                 authTokenProvider = { token },
             )
+
+        fun triggerHashBackfill() {
+            com.dhhxfggg.pjm.domain.util.FingerprintBackfill
+                .start(context, fileDao)
+        }
+
+        internal fun fileDaoOrNull(): FileDao = fileDao
+
+        internal fun transferQueryDaoOrNull(): TransferQueryDao? = transferQueryDao
 
         /** 推送/取回流程共用同一个客户端与令牌；页面不再自己创建一份 */
         val pcClient = PcLinkClient(authTokenProvider = { token })
@@ -209,14 +219,47 @@ class TransferServerRuntime
             }
         }
 
+        /**
+         * 刷新常驻轻量清单：分页（每页 1000）从数据库读轻量投影并立即转换为 CabinetManifestItem，
+         * 既不把完整 FileEntity 全表留在内存，也不在刷新瞬间堆积十万个临时实体。
+         */
         suspend fun refreshFiles() {
             val fresh =
                 withContext(Dispatchers.IO) {
-                    CabinetManager.CATEGORIES.flatMap { category ->
-                        runCatching { fileDao.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
+                    val out = ArrayList<CabinetManifestItem>()
+                    val dao = transferQueryDao
+                    if (dao != null) {
+                        var afterId = 0L
+                        while (true) {
+                            val page = runCatching { dao.pageLightAll(afterId, 1000) }.getOrDefault(emptyList())
+                            if (page.isEmpty()) break
+                            afterId = page.last().id
+                            for (r in page) {
+                                out.add(
+                                    CabinetManifestItem(
+                                        relativePath = r.relativePath,
+                                        name = r.name,
+                                        displayName = r.name,
+                                        size = r.size,
+                                        category = r.category,
+                                        lastModified = r.lastModified,
+                                        importedAt = r.importedAt,
+                                    ),
+                                )
+                            }
+                            if (page.size < 1000) break
+                        }
+                    } else {
+                        for (category in CabinetManager.CATEGORIES) {
+                            val rows = runCatching { fileDao.getNameSizesByCategory(category) }.getOrDefault(emptyList())
+                            for (ns in rows) {
+                                out.add(CabinetManifestItem("$category/${ns.name}", ns.name, ns.name, ns.size, category, 0L, 0L))
+                            }
+                        }
                     }
+                    out
                 }
-            files = fresh
+            manifest = fresh
             server.refreshIndex()
         }
 

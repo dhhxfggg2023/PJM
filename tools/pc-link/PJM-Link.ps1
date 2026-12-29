@@ -594,7 +594,7 @@ function Get-PullOriginUuid {
 }
 
 function Invoke-PullJob {
-    param($Runtime, [string[]]$Dates = @())
+    param($Runtime, [string[]]$Dates = @(), [string[]]$Categories = @())
     $task = $Runtime.Task
     $task.active = $true
     $task.done = 0
@@ -610,39 +610,66 @@ function Invoke-PullJob {
         $tmpDir = Join-Path $script:Data '.tmp'
         if (-not (Test-Path -LiteralPath $tmpDir)) { New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null }
         $ledger = Read-Ledger
-        $pathAndQuery = '/api/files?category=&from=0&to=0'
-        $url = 'http://127.0.0.1:' + $script:LocalForwardPort + $pathAndQuery
         Write-Log '正在获取手机文件清单…'
         $script:PjmToken = Get-PjmToken -AdbPath ([string]$Runtime.State.Adb)
         $pjmToken = $script:PjmToken
         $Runtime.State.Token = $pjmToken
-        $req = [System.Net.HttpWebRequest]::Create($url)
-        $req.Timeout = 20000
-        $req.ReadWriteTimeout = 30000
-        $manifestAuth = $null
-        if (-not [string]::IsNullOrEmpty($pjmToken)) {
-            # 同时带 HMAC 与 X-PJM-Token：新 App 校验 HMAC，已发布 v2.3.6 旧 App 认 X-PJM-Token
-            $manifestAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery $pathAndQuery
-            Add-PjmAuthHeaders -Request $req -Auth $manifestAuth -Token $pjmToken
-        }
-        $Runtime.CurrentWeb = $req
-        $resp = $req.GetResponse()
-        $manifestServerAuth = [string]$resp.Headers['X-PJM-Server-Auth']
-        # 新 App 回了回证头则强校验；旧 App（只认 X-PJM-Token）不回该头则兼容放行
-        if ($null -ne $manifestAuth -and -not [string]::IsNullOrEmpty($manifestServerAuth) -and -not (Test-PjmServerAuth -Auth $manifestAuth -Actual $manifestServerAuth)) {
+        # 分页拉取手机清单：新 App 支持 offset/limit/categories，旧 App 忽略 offset 时靠首键检测去重页避免死循环
+        $pageSize = 2000
+        $offset = 0
+        $seenPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $items = [System.Collections.ArrayList]::new()
+        $catQuery = ''
+        if ($Categories.Count -eq 1) { $catQuery = '&category=' + [Uri]::EscapeDataString($Categories[0]) }
+        elseif ($Categories.Count -gt 1) { $catQuery = '&categories=' + [Uri]::EscapeDataString(($Categories -join ',')) }
+        while ($true) {
+            if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0)) { throw [System.OperationCanceledException]::new('用户已停止') }
+            $pathAndQuery = '/api/files?from=0&to=0' + $catQuery + '&limit=' + $pageSize + '&offset=' + $offset
+            $url = 'http://127.0.0.1:' + $script:LocalForwardPort + $pathAndQuery
+            $req = [System.Net.HttpWebRequest]::Create($url)
+            $req.Timeout = 20000
+            $req.ReadWriteTimeout = 30000
+            $manifestAuth = $null
+            if (-not [string]::IsNullOrEmpty($pjmToken)) {
+                # 同时带 HMAC 与 X-PJM-Token（由 Add-PjmAuthHeaders 写入）：新 App 校验 HMAC，已发布 v2.3.6 旧 App 认 X-PJM-Token
+                $manifestAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery $pathAndQuery
+                Add-PjmAuthHeaders -Request $req -Auth $manifestAuth -Token $pjmToken
+            }
+            $Runtime.CurrentWeb = $req
+            $resp = $req.GetResponse()
+            $manifestServerAuth = [string]$resp.Headers['X-PJM-Server-Auth']
+            if ($null -ne $manifestAuth -and -not [string]::IsNullOrEmpty($manifestServerAuth) -and -not (Test-PjmServerAuth -Auth $manifestAuth -Actual $manifestServerAuth)) {
+                $resp.Close()
+                throw '手机端回证无效：传输认证失败（HMAC 挑战）'
+            }
+            $reader = [IO.StreamReader]::new($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+            $json = $reader.ReadToEnd()
+            $reader.Close()
             $resp.Close()
-            throw '手机端回证无效：传输认证失败（HMAC 挑战）'
+            $resp = $null
+            $Runtime.CurrentWeb = $null
+            $page = @(ConvertFrom-JsonFast $json)
+            if ($page.Count -eq 0) { break }
+            $addedThisPage = 0
+            foreach ($it in $page) {
+                $pp = [string]$it.p
+                if ([string]::IsNullOrWhiteSpace($pp)) { continue }
+                if ($seenPaths.Add($pp)) { [void]$items.Add($it); $addedThisPage++ }
+            }
+            if ($addedThisPage -eq 0) {
+                if ($offset -eq 0) { Write-Log '当前手机 App 不支持清单分页（单次最多 2000 条），如需拉取更多请升级手机 App' '警告' }
+                break
+            }
+            $offset += $page.Count
+            if ($page.Count -lt $pageSize) { break }
         }
-        $reader = [IO.StreamReader]::new($resp.GetResponseStream(), [Text.Encoding]::UTF8)
-        $json = $reader.ReadToEnd()
-        $reader.Close()
-        $resp.Close()
-        $resp = $null
-        $Runtime.CurrentWeb = $null
-        $items = ConvertFrom-JsonFast $json
+        $allItems = @($items.ToArray())
+        if ($Categories.Count -gt 0) {
+            $allItems = @($allItems | Where-Object { $catName = [string]$_.c; if ([string]::IsNullOrEmpty($catName)) { $catName = ([string]$_.p).Split('/')[0] }; $Categories -contains $catName })
+        }
         if ($Dates.Count -gt 0) {
             $picked = @()
-            foreach ($it in $items) {
+            foreach ($it in $allItems) {
                 $mm = Get-PullStampMs -Item $it
                 $dstr = (Get-Date).ToString('yyyy-MM-dd')
                 if ($mm -gt 0) { $dstr = ([DateTimeOffset]::FromUnixTimeMilliseconds($mm)).LocalDateTime.ToString('yyyy-MM-dd') }
@@ -650,6 +677,8 @@ function Invoke-PullJob {
             }
             $items = $picked
             Write-Log ('按日期筛选：' + ($Dates -join ', ') + '，共 ' + $items.Count + ' 个文件')
+        } else {
+            $items = $allItems
         }
         $task.total = $items.Count
         if ($items.Count -eq 0) {
@@ -660,6 +689,8 @@ function Invoke-PullJob {
         Write-Log ('开始接收 ' + $items.Count + ' 个文件')
         $samples = [System.Collections.Generic.Queue[object]]::new()
         $window = [long]0
+        $ledgerDirty = $false
+        $lastLedgerSaveAt = [DateTime]::UtcNow
         foreach ($item in $items) {
             if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0)) { throw [System.OperationCanceledException]::new('用户已停止') }
             $p = [string]$item.p
@@ -792,7 +823,8 @@ function Invoke-PullJob {
                 }
                 if ($moved) {
                     $ledger[$key] = [ordered]@{ p = $p; s = $s; m = $m; target = $target.Path; at = (Get-Date).ToString('s') }
-                    Save-Ledger -Map $ledger
+                    $ledgerDirty = $true
+                    if (([DateTime]::UtcNow - $lastLedgerSaveAt).TotalSeconds -ge 3 -or ($ledger.Count % 20 -eq 0)) { Save-Ledger -Map $ledger; $ledgerDirty = $false; $lastLedgerSaveAt = [DateTime]::UtcNow }
                     # 同步登记推送账本（cat|原上传uuid → 电脑落盘相对路径）：下次手机「发到电脑」直接跳过，不再反向重传
                     if (-not [string]::IsNullOrWhiteSpace($originUuid)) {
                         $ledgerKey = $cat + '|' + $originUuid
@@ -824,6 +856,7 @@ function Invoke-PullJob {
                 if ($null -ne $web -and $Runtime.CurrentWeb -eq $web) { $Runtime.CurrentWeb = $null }
             }
         }
+        if ($ledgerDirty) { Save-Ledger -Map $ledger; $ledgerDirty = $false }
         if ($task.failed -gt 0) { $task.error = '有 ' + $task.failed + ' 个文件失败' }
         Write-Log ('接收完成：成功 ' + ($task.done - $task.failed - $task.skipped) + '，跳过 ' + $task.skipped + '，失败 ' + $task.failed)
     } catch {
@@ -831,6 +864,7 @@ function Invoke-PullJob {
         if ($ex -is [System.OperationCanceledException]) { $task.error = '已停止'; Write-Log '接收已停止' }
         else { $task.error = Get-HttpErrorText -Exception $ex; Write-Log ('接收失败：' + $task.error) '错误' }
     } finally {
+        if ($null -ne $ledger -and $null -ne $ledgerDirty -and $ledgerDirty) { try { Save-Ledger -Map $ledger } catch { } }
         $task.active = $false
         $task.speedBps = 0
         $task.cancel = $false
@@ -1165,6 +1199,14 @@ function Add-PushLedgerEntry {
     if ([string]::IsNullOrWhiteSpace($Key)) { return }
     [void](Invoke-WithLedgerLock {
         $Runtime.Ledger.map[$Key] = $RelativePath
+        # 新增已传记录立即使已传清单缓存失效（下次预筛立刻看到新文件，不受 10 秒 TTL 滞后影响）
+        $Runtime.State.PushedCacheAt = [long]0
+        if ($Runtime.State.PushedScopeCache -is [hashtable]) {
+            $catPart = $Key.Split('|')[0]
+            foreach ($ck in @($Runtime.State.PushedScopeCache.Keys)) {
+                if ($ck.StartsWith($catPart + '|') -or $ck -eq '*') { $Runtime.State.PushedScopeCache.Remove($ck) }
+            }
+        }
         try {
             [IO.File]::AppendAllText((Get-PushLedgerPath), $Key + [char]9 + $RelativePath + [Environment]::NewLine, $script:Utf8)
         } catch { Write-Log ('推送记录写入失败：' + $_.Exception.Message) '错误' }
@@ -1701,34 +1743,71 @@ function Invoke-ServerLoop {
                         Write-HttpText $ctx 200 '{"ok":true}'
                     }
                     '/api/pc/pushed' {
-                        # 手机端续传计划：先取已有文件键（cat|uuid），只发未传过的文件。
-                        # 10 秒内复用上次扫描结果（几万次 stat 在机械盘上可达数秒，避免手机端 8s 读超时）。
+                        # 支持按分类（cat）或目录（cat+date）范围只返回该分类/目录已传键，手机端预筛不再拉全电脑几十万条账本。
+                        $qCat = [string]$query['cat']
+                        $qDate = [string]$query['date']
+                        $hasScope = -not [string]::IsNullOrWhiteSpace($qCat) -and ($script:Categories -contains $qCat)
+                        if ($hasScope -and -not [string]::IsNullOrWhiteSpace($qDate) -and $qDate -notmatch '^\d{4}-\d{2}-\d{2}$') { $hasScope = $false }
                         $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-                        if ($nowMs - [long]$Runtime.State.PushedCacheAt -lt 10000 -and $null -ne $Runtime.State.PushedCacheJson) {
-                            Write-HttpText $ctx 200 ([string]$Runtime.State.PushedCacheJson)
+                        $scopeKey = if ($hasScope) { $qCat + '|' + $qDate } else { '*' }
+                        if ($Runtime.State.PushedScopeCache -isnot [hashtable]) { $Runtime.State.PushedScopeCache = @{} }
+                        $cachedEntry = $null
+                        if ($Runtime.State.PushedScopeCache.ContainsKey($scopeKey)) { $cachedEntry = $Runtime.State.PushedScopeCache[$scopeKey] }
+                        if ($null -ne $cachedEntry -and ($nowMs - [long]$cachedEntry.At) -lt 10000) {
+                            Write-HttpText $ctx 200 ([string]$cachedEntry.Json)
                             break
                         }
                         Initialize-PushLedger -Runtime $Runtime
                         $snapshot = @()
                         [void](Invoke-WithLedgerLock {
-                            $snapshot = @($Runtime.Ledger.map.GetEnumerator() | ForEach-Object { ([string]$_.Key) + [char]1 + ([string]$_.Value) })
+                            if ($hasScope) {
+                                $prefix = $qCat + '|'
+                                $snapshot = @($Runtime.Ledger.map.GetEnumerator() | Where-Object { ([string]$_.Key).StartsWith($prefix, [StringComparison]::Ordinal) } | ForEach-Object { ([string]$_.Key) + [char]1 + ([string]$_.Value) })
+                            } else {
+                                $snapshot = @($Runtime.Ledger.map.GetEnumerator() | ForEach-Object { ([string]$_.Key) + [char]1 + ([string]$_.Value) })
+                            }
                         })
+                        # 目录内文件先一次性流式枚举成 HashSet（不做每键 Test-Path），几万文件也只需几十毫秒
+                        $presentRel = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                        $catsToScan = if ($hasScope) { @($qCat) } else { $script:Categories }
+                        foreach ($sc in $catsToScan) {
+                            $catDir = Join-Path $script:Data $sc
+                            if (-not (Test-Path -LiteralPath $catDir -PathType Container)) { continue }
+                            if ($hasScope -and -not [string]::IsNullOrWhiteSpace($qDate)) {
+                                $dayDir = Join-Path $catDir $qDate
+                                if (-not (Test-Path -LiteralPath $dayDir -PathType Container)) { continue }
+                                foreach ($fp in [IO.Directory]::EnumerateFiles($dayDir, '*', [IO.SearchOption]::TopDirectoryOnly)) {
+                                    $rel = $sc + '/' + $qDate + '/' + [IO.Path]::GetFileName($fp)
+                                    [void]$presentRel.Add($rel)
+                                }
+                            } else {
+                                foreach ($fp in [IO.Directory]::EnumerateFiles($catDir, '*', [IO.SearchOption]::AllDirectories)) {
+                                    $rel = $fp.Substring($script:Data.Length).TrimStart('\', '/').Replace('\', '/')
+                                    [void]$presentRel.Add($rel)
+                                }
+                            }
+                        }
                         $keys = [System.Collections.Generic.List[string]]::new()
                         foreach ($entry in $snapshot) {
                             $sep = $entry.IndexOf([char]1)
                             if ($sep -le 0) { continue }
                             $k = $entry.Substring(0, $sep)
                             $rel = $entry.Substring($sep + 1)
-                            if (Test-Path -LiteralPath (Join-Path $script:Data $rel) -PathType Leaf) { $keys.Add($k) }
+                            if ($presentRel.Contains($rel)) { $keys.Add($k) }
                         }
                         $jsonOut = ConvertTo-JsonArray $keys.ToArray()
-                        $Runtime.State.PushedCacheAt = $nowMs
-                        $Runtime.State.PushedCacheJson = $jsonOut
+                        $Runtime.State.PushedScopeCache[$scopeKey] = @{ At = $nowMs; Json = $jsonOut }
+                        if (-not $hasScope) {
+                            $Runtime.State.PushedCacheAt = $nowMs
+                            $Runtime.State.PushedCacheJson = $jsonOut
+                        }
                         Write-HttpText $ctx 200 $jsonOut
+                        break
                     }
                     '/api/pc/pull' {
-                        # 电脑端可选：主动把手机文件拉过来（手机推送不在进行时）
+                        # 电脑端可选：主动把手机文件拉过来（手机推送不在进行时）；支持可选 dates 与 categories
                         $dates = @()
+                        $cats = @()
                         $raw = Read-RequestBody $ctx
                         if (-not [string]::IsNullOrWhiteSpace($raw)) {
                             try {
@@ -1739,18 +1818,24 @@ function Invoke-ServerLoop {
                                         if ($s -match '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') { $dates += $s }
                                     }
                                 }
+                                if ($null -ne $obj -and $null -ne $obj.categories) {
+                                    foreach ($c in @($obj.categories)) {
+                                        $cs = [string]$c
+                                        if ($script:Categories -contains $cs) { $cats += $cs }
+                                    }
+                                }
                             } catch { Write-Log ('解析请求体失败：' + $_.Exception.Message) '警告' }
                             $dates = @($dates | Select-Object -Unique)
-                            if ($dates.Count -eq 0) { Write-Log ('请求体里没有日期：' + $raw) '警告' }
+                            $cats = @($cats | Select-Object -Unique)
                         }
                         if ($Runtime.Task.active -or (Test-PushLive $Runtime)) { Write-HttpText $ctx 200 '{"ok":false,"error":"正在传输中"}'; break }
-                        $started = Start-Pull -Runtime $Runtime -Mode 'pull' -Dates $dates
+                        $started = Start-Pull -Runtime $Runtime -Mode 'pull' -Dates $dates -Categories $cats
                         if ($started) {
-                            if ($dates.Count -gt 0) { Write-Log ('手机端请求接收：' + ($dates -join ', ')) } else { Write-Log '手机端请求接收：全部文件' }
                             Write-HttpText $ctx 200 '{"ok":true}'
                         } else {
                             Write-HttpText $ctx 200 '{"ok":false,"error":"正在传输中"}'
                         }
+                        break
                     }
                     '/api/pc/stop' {
                         Stop-Pull -Runtime $Runtime
@@ -2023,11 +2108,11 @@ function Initialize-Connection {
 }
 
 function Start-Pull {
-    param($Runtime, [string]$Mode = 'pull', [string[]]$Dates = @())
+    param($Runtime, [string]$Mode = 'pull', [string[]]$Dates = @(), [string[]]$Categories = @())
     if ($Mode -eq 'pull' -and $Runtime.Task.active) { return $false }
     $rs = [runspacefactory]::CreateRunspace()
     $rs.Open()
-    $rs.SessionStateProxy.SetVariable('PjmLinkJob', @{ Runtime = $Runtime; Mode = $Mode; Dates = $Dates })
+    $rs.SessionStateProxy.SetVariable('PjmLinkJob', @{ Runtime = $Runtime; Mode = $Mode; Dates = $Dates; Categories = $Categories })
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     $quoted = "'" + $script:Path.Replace("'", "''") + "'"
@@ -2089,7 +2174,7 @@ function Wait-PullJob {
 # 只替换 PJM-Link.ps1 / PJM-Link.cmd / README.md，绝不触碰 PJM-Transfer、日志或 adb。
 # ============================================================================
 $script:ToolVersion = '2.3.6'
-$script:ToolBuild = 35
+$script:ToolBuild = 36
 $script:UpdateState = @{ Running = $false; Kind = ''; WorkDir = ''; Proc = $null; OutFile = ''; AutoSilent = $false }
 
 function ConvertTo-PjmVersionParts {
@@ -3056,7 +3141,9 @@ if ($null -ne $jobVar -and $jobVar.Value -is [hashtable]) {
     } else {
         $dates = @()
         if ($null -ne $jobVar.Value.Dates) { $dates = @($jobVar.Value.Dates) }
-        Invoke-PullJob -Runtime $script:Runtime -Dates $dates
+        $cats = @()
+        if ($null -ne $jobVar.Value.Categories) { $cats = @($jobVar.Value.Categories) }
+        Invoke-PullJob -Runtime $script:Runtime -Dates $dates -Categories $cats
     }
     return
 }

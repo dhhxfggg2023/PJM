@@ -1698,4 +1698,31 @@
     <string name="settings_desc_status_bar_icon">Keeps one silent notification for a status bar icon (no sound or vibration); requires notification permission and can be hidden from the shade</string>
     <string name="settings_title_idle_hash">Precompute image hashes when idle</string>
     <string name="settings_desc_idle_hash">Gradually precompute MD5 hashes for images in the background so duplicate detection is instant; reads image files once for hashing</string>
+    <string name="transfer_push_scope_all">All dates</string>
+    <string name="transfer_push_scope_selected">Pick dates</string>
+    <string name="transfer_push_cat_title">Categories</string>
+    <string name="transfer_push_select_all_cats">Select all</string>
+    <string name="transfer_push_select_recent7">Last 7 days</string>
+    <string name="transfer_push_select_recent30">Last 30 days</string>
+    <string name="transfer_push_need_dates_hint">"Pick dates" mode: select at least one date (never falls back to sending everything)</string>
+    <string name="transfer_push_need_cats_hint">Select at least one category</string>
+    <string name="transfer_push_summary_line">%1$s · %2$s · ~%3$d files (%4$s)</string>
+    <string name="transfer_push_summary_all_cats">all %1$d categories</string>
+    <string name="transfer_push_summary_some_cats">%1$d categories</string>
+    <string name="transfer_push_summary_all_days">all dates</string>
+    <string name="transfer_push_summary_days_fmt">%1$d dates</string>
+    <string name="transfer_push_confirm_title">Confirm sending to PC</string>
+    <string name="transfer_push_confirm_msg">Send these files to %1$s?
+
+Categories: %2$s
+Date scope: %3$s
+Scale: ~%4$d files (%5$s)
+PC free space: %6$s
+
+Files already on the PC are skipped automatically. You can stop anytime.</string>
+    <string name="transfer_push_confirm_action">Start sending</string>
+    <string name="transfer_push_day_item_sub">%1$d files · %2$s</string>
+    <string name="transfer_phone_space_line">Phone free %1$s · System reserve %2$s</string>
+    <string name="transfer_push_days_with_records">%1$d days with files</string>
+    <string name="transfer_default_pc_label">Current PC</string>
 </resources>

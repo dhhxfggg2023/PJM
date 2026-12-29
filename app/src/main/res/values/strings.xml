@@ -1713,4 +1713,31 @@
     <string name="settings_desc_status_bar_icon">常驻一条静默通知显示小图标（不发提示音、不震动）；开启需允许通知权限，也可在下拉栏隐藏</string>
     <string name="settings_title_idle_hash">空闲时预计算图片哈希</string>
     <string name="settings_desc_idle_hash">开启后会在空闲时后台分批计算图片 MD5 哈希，查重时无需再逐张现算；会多为指纹读取一次图片文件</string>
+    <string name="transfer_push_scope_all">全部日期</string>
+    <string name="transfer_push_scope_selected">按日期选</string>
+    <string name="transfer_push_cat_title">发送分类</string>
+    <string name="transfer_push_select_all_cats">全选分类</string>
+    <string name="transfer_push_select_recent7">最近 7 天</string>
+    <string name="transfer_push_select_recent30">最近 30 天</string>
+    <string name="transfer_push_need_dates_hint">「按日期选」模式：请勾选要传的日期（不会自动变成传全部）</string>
+    <string name="transfer_push_need_cats_hint">请至少勾选一个分类</string>
+    <string name="transfer_push_summary_line">已选 %1$s · %2$s · 约 %3$d 个文件（%4$s）</string>
+    <string name="transfer_push_summary_all_cats">全部 %1$d 个分类</string>
+    <string name="transfer_push_summary_some_cats">%1$d 个分类</string>
+    <string name="transfer_push_summary_all_days">全部日期</string>
+    <string name="transfer_push_summary_days_fmt">%1$d 个日期</string>
+    <string name="transfer_push_confirm_title">确认传到电脑</string>
+    <string name="transfer_push_confirm_msg">确认把以下文件发送到电脑（%1$s）？
+
+分类：%2$s
+日期范围：%3$s
+规模：约 %4$d 个文件（%5$s）
+电脑剩余空间：%6$s
+
+电脑上已有的文件会自动跳过。传输中可随时点「停止」。</string>
+    <string name="transfer_push_confirm_action">开始发送</string>
+    <string name="transfer_push_day_item_sub">%1$d 个 · %2$s</string>
+    <string name="transfer_phone_space_line">手机可用 %1$s · 系统安全底线预留 %2$s</string>
+    <string name="transfer_push_days_with_records">%1$d 天有入库记录</string>
+    <string name="transfer_default_pc_label">当前电脑</string>
 </resources>
