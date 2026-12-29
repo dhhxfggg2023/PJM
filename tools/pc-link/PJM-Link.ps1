@@ -108,10 +108,17 @@ function Get-PjmToken {
     param([string]$AdbPath)
     if ([string]::IsNullOrEmpty($AdbPath)) { return '' }
     try {
-        $r = Invoke-Adb -AdbPath $AdbPath -Arguments ('shell cat ' + $script:TokenPath) -TimeoutMs 5000
-        if ($r.ExitCode -eq 0) {
-            $t = ([string]$r.Out).Trim()
-            if ($t -match '^[0-9a-fA-F]{16,128}$') { return $t }
+        # 先走外部私有目录（Android 11+ 上 shell 直接读 /sdcard/Android/data 可能被权限拦截），再兜底 run-as 应用内部目录
+        $cmds = @(
+            ('shell cat ' + $script:TokenPath),
+            ('shell run-as ' + $script:AndroidPackage + ' cat files/pjm_transfer_token')
+        )
+        foreach ($c in $cmds) {
+            $r = Invoke-Adb -AdbPath $AdbPath -Arguments $c -TimeoutMs 5000
+            if ($r.ExitCode -eq 0) {
+                $t = ([string]$r.Out).Trim()
+                if ($t -match '^[0-9a-fA-F]{16,128}$') { return $t }
+            }
         }
     } catch { }
     return ''
@@ -560,6 +567,32 @@ function Get-HttpErrorText {
     return $Exception.Message
 }
 
+# S35：电脑 pull 的日期/键时间戳优先用手机入库时间 importedAt（i 字段），旧 App 没有 i 或为 0 时回退 m（lastModified）。
+function Get-PullStampMs {
+    param($Item)
+    $iVal = [long]0
+    try { $iVal = Convert-ToEpochMs $Item.i } catch { }
+    if ($iVal -gt 0) { return $iVal }
+    $mVal = [long]0
+    try { $mVal = Convert-ToEpochMs $Item.m } catch { }
+    return $mVal
+}
+
+# 还原手机 push 所用的原始上传 uuid：优先清单 u（新版 App 稳定身份），
+# 否则按历史规则取 relativePath 末段去扩展名（与 substringAfterLast('/').substringBeforeLast('.') 等价）。
+function Get-PullOriginUuid {
+    param($Item, [string]$RelativePath)
+    try {
+        $u = [string]$Item.u
+        if (-not [string]::IsNullOrWhiteSpace($u)) { return $u.Trim() }
+    } catch { }
+    $idx = $RelativePath.LastIndexOf('/')
+    $leaf = if ($idx -ge 0) { $RelativePath.Substring($idx + 1) } else { $RelativePath }
+    $dot = $leaf.LastIndexOf('.')
+    if ($dot -ge 0) { return $leaf.Substring(0, $dot) }
+    return $leaf
+}
+
 function Invoke-PullJob {
     param($Runtime, [string[]]$Dates = @())
     $task = $Runtime.Task
@@ -577,7 +610,8 @@ function Invoke-PullJob {
         $tmpDir = Join-Path $script:Data '.tmp'
         if (-not (Test-Path -LiteralPath $tmpDir)) { New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null }
         $ledger = Read-Ledger
-        $url = 'http://127.0.0.1:' + $script:LocalForwardPort + '/api/files?category=&from=0&to=0'
+        $pathAndQuery = '/api/files?category=&from=0&to=0'
+        $url = 'http://127.0.0.1:' + $script:LocalForwardPort + $pathAndQuery
         Write-Log '正在获取手机文件清单…'
         $script:PjmToken = Get-PjmToken -AdbPath ([string]$Runtime.State.Adb)
         $pjmToken = $script:PjmToken
@@ -587,12 +621,15 @@ function Invoke-PullJob {
         $req.ReadWriteTimeout = 30000
         $manifestAuth = $null
         if (-not [string]::IsNullOrEmpty($pjmToken)) {
-            $manifestAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery '/api/files?category=&from=0&to=0'
-            Add-PjmAuthHeaders -Request $req -Auth $manifestAuth
+            # 同时带 HMAC 与 X-PJM-Token：新 App 校验 HMAC，已发布 v2.3.6 旧 App 认 X-PJM-Token
+            $manifestAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery $pathAndQuery
+            Add-PjmAuthHeaders -Request $req -Auth $manifestAuth -Token $pjmToken
         }
         $Runtime.CurrentWeb = $req
         $resp = $req.GetResponse()
-        if ($null -ne $manifestAuth -and -not (Test-PjmServerAuth -Auth $manifestAuth -Actual ([string]$resp.Headers['X-PJM-Server-Auth']))) {
+        $manifestServerAuth = [string]$resp.Headers['X-PJM-Server-Auth']
+        # 新 App 回了回证头则强校验；旧 App（只认 X-PJM-Token）不回该头则兼容放行
+        if ($null -ne $manifestAuth -and -not [string]::IsNullOrEmpty($manifestServerAuth) -and -not (Test-PjmServerAuth -Auth $manifestAuth -Actual $manifestServerAuth)) {
             $resp.Close()
             throw '手机端回证无效：传输认证失败（HMAC 挑战）'
         }
@@ -603,11 +640,10 @@ function Invoke-PullJob {
         $resp = $null
         $Runtime.CurrentWeb = $null
         $items = ConvertFrom-JsonFast $json
-        # 手机端可以指定「只传这几天」；没指定就是全部
         if ($Dates.Count -gt 0) {
             $picked = @()
             foreach ($it in $items) {
-                $mm = Convert-ToEpochMs $it.m
+                $mm = Get-PullStampMs -Item $it
                 $dstr = (Get-Date).ToString('yyyy-MM-dd')
                 if ($mm -gt 0) { $dstr = ([DateTimeOffset]::FromUnixTimeMilliseconds($mm)).LocalDateTime.ToString('yyyy-MM-dd') }
                 if ($Dates -contains $dstr) { $picked += $it }
@@ -630,8 +666,9 @@ function Invoke-PullJob {
             if ([string]::IsNullOrWhiteSpace($p)) { $task.failed++; $task.done++; continue }
             $s = [long]0
             try { $s = [long]$item.s } catch { }
-            $m = Convert-ToEpochMs $item.m
+            $m = Get-PullStampMs -Item $item
             $key = $p + '|' + $s + '|' + $m
+            $originUuid = Get-PullOriginUuid -Item $item -RelativePath $p
             if ($ledger.ContainsKey($key)) {
                 $task.skipped++
                 $task.done++
@@ -639,92 +676,140 @@ function Invoke-PullJob {
             }
             $cat = [string]$item.c
             if ($script:Categories -notcontains $cat) { $cat = 'others' }
+            # 日期目录优先用 importedAt（i 字段），旧 App 没有 i 时才回退 m，保证 pull 与 push 日期口径一致
             $date = (Get-Date).ToString('yyyy-MM-dd')
             if ($m -gt 0) { $date = ([DateTimeOffset]::FromUnixTimeMilliseconds($m)).LocalDateTime.ToString('yyyy-MM-dd') }
             $name = Get-SafeName ([string]$item.n)
             $destDir = Join-Path (Join-Path $script:Data $cat) $date
             if (-not (Test-Path -LiteralPath $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
             $target = Get-UniqueTarget -Directory $destDir -FileName $name
-            # 文档承诺的 FAT32 提前报错：在发起下载 / 建 .part 之前就拦下，
-            # 避免 FAT32 写到 4GB 才失败、留下半截文件。
             Test-Fat32FileLimit -Bytes $s
-            # P1-2：按「分类/日期/源路径/大小/修改时间」派生唯一 part 名，
-            # 同名不同内容的文件不再共享同一个临时文件，也不会互相误续传。
             $part = Get-PartPath -Category $cat -Date $date -Identity ($p + '|' + $s + '|' + $m)
-            $fileBytes = [long]0
             $web = $null
             $fs = $null
             try {
-                $partLen = [long]0
-                if (Test-Path -LiteralPath $part) { $partLen = ([IO.FileInfo]::new($part)).Length }
-                if ($s -gt 0 -and $partLen -eq $s) {
+                # restartFromZero：遇到 416 或落盘长度不符时删掉坏 .part，本轮内立即从 0 重下一次（最多重试一次）
+                $restartFromZero = $false
+                $moved = $false
+                for ($attempt = 0; $attempt -lt 2; $attempt++) {
+                    if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0)) { throw [System.OperationCanceledException]::new('用户已停止') }
+                    $partLen = [long]0
+                    if (Test-Path -LiteralPath $part) { $partLen = ([IO.FileInfo]::new($part)).Length }
+                    if ($s -gt 0 -and $partLen -eq $s -and -not $restartFromZero) {
+                        [IO.File]::Move($part, $target.Path)
+                        $moved = $true
+                        break
+                    }
+                    if ($s -gt 0 -and $partLen -gt $s) { Remove-Item -LiteralPath $part -Force; $partLen = 0 }
+                    if ($restartFromZero) {
+                        if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
+                        $partLen = 0
+                    }
+                    if (-not (Test-DiskSpaceEnough -NeedBytes ([Math]::Max(0, $s - $partLen)))) { throw ('电脑可用磁盘空间不足（剩余约 ' + (Format-Bytes $script:LastDiskFree) + '），已中止本批接收，清理空间后重试会自动断点续传') }
+                    $escapedPath = [Uri]::EscapeDataString($p)
+                    $filePathAndQuery = '/api/file?path=' + $escapedPath
+                    $downloadUrl = 'http://127.0.0.1:' + $script:LocalForwardPort + $filePathAndQuery
+                    $web = [System.Net.HttpWebRequest]::Create($downloadUrl)
+                    $web.Timeout = 20000
+                    $web.ReadWriteTimeout = 30000
+                    $web.KeepAlive = $false
+                    $fileAuth = $null
+                    if (-not [string]::IsNullOrEmpty($pjmToken)) {
+                        $fileAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery $filePathAndQuery
+                        Add-PjmAuthHeaders -Request $web -Auth $fileAuth -Token $pjmToken
+                    }
+                    if ($partLen -gt 0) { [void]$web.AddRange($partLen) }
+                    $Runtime.CurrentWeb = $web
+                    $resp = $null
+                    try {
+                        $resp = $web.GetResponse()
+                    } catch [System.Net.WebException] {
+                        $errCode = 0
+                        if ($null -ne $_.Exception.Response) { try { $errCode = [int]$_.Exception.Response.StatusCode } catch { } }
+                        if ($errCode -eq 416 -and $partLen -gt 0 -and -not $restartFromZero) {
+                            if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
+                            $restartFromZero = $true
+                            Write-Log ('分片偏移超出文件长度（HTTP 416），已从零重下：' + $name) '警告'
+                            continue
+                        }
+                        throw
+                    }
+                    if ($null -ne $fileAuth) {
+                        $srvProof = [string]$resp.Headers['X-PJM-Server-Auth']
+                        if (-not [string]::IsNullOrEmpty($srvProof) -and -not (Test-PjmServerAuth -Auth $fileAuth -Actual $srvProof)) {
+                            $resp.Close()
+                            $resp = $null
+                            throw '手机端回证无效：传输认证失败（HMAC 挑战）'
+                        }
+                    }
+                    $code = [int]$resp.StatusCode
+                    $append = $false
+                    if ($code -eq 206) { $append = $true }
+                    elseif ($code -eq 200) {
+                        if ($partLen -gt 0) { Remove-Item -LiteralPath $part -Force; $partLen = 0 }
+                    } else { throw ('HTTP ' + $code) }
+                    $mode = [IO.FileMode]::Create
+                    if ($append -and -not $restartFromZero) { $mode = [IO.FileMode]::Append }
+                    $fs = [IO.File]::Open($part, $mode, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+                    $input = $resp.GetResponseStream()
+                    $buffer = [byte[]]::new(262144)
+                    try {
+                        while ($true) {
+                            if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0)) { throw [System.OperationCanceledException]::new('用户已停止') }
+                            $read = $input.Read($buffer, 0, $buffer.Length)
+                            if ($read -le 0) { break }
+                            $fs.Write($buffer, 0, $read)
+                            $task.bytes = [long]$task.bytes + $read
+                            $nowTicks = [DateTime]::UtcNow.Ticks
+                            $samples.Enqueue([pscustomobject]@{ Ticks = $nowTicks; Bytes = [long]$read })
+                            $window += $read
+                            while ($samples.Count -gt 0) {
+                                $old = $samples.Peek()
+                                if (($nowTicks - $old.Ticks) -gt [TimeSpan]::TicksPerSecond) { [void]$samples.Dequeue(); $window -= $old.Bytes } else { break }
+                            }
+                            $task.speedBps = [long]$window
+                        }
+                        $fs.Flush()
+                    } finally {
+                        if ($null -ne $fs) { $fs.Dispose(); $fs = $null }
+                        if ($null -ne $input) { $input.Close() }
+                        if ($null -ne $resp) { $resp.Close(); $resp = $null }
+                        $Runtime.CurrentWeb = $null
+                    }
+                    $finalLen = ([IO.FileInfo]::new($part)).Length
+                    if ($s -gt 0 -and $finalLen -ne $s) {
+                        if (-not $restartFromZero) {
+                            Write-Log ('接收长度与清单不一致，已删除坏分片并从零重下一次：' + $name) '警告'
+                            Remove-Item -LiteralPath $part -Force
+                            $restartFromZero = $true
+                            continue
+                        }
+                        throw ('文件大小不一致：期望 ' + $s + '，实际 ' + $finalLen)
+                    }
                     [IO.File]::Move($part, $target.Path)
+                    $moved = $true
+                    break
+                }
+                if ($moved) {
                     $ledger[$key] = [ordered]@{ p = $p; s = $s; m = $m; target = $target.Path; at = (Get-Date).ToString('s') }
                     Save-Ledger -Map $ledger
-                    $task.done++
-                    continue
-                }
-                if ($s -gt 0 -and $partLen -gt $s) { Remove-Item -LiteralPath $part -Force; $partLen = 0 }
-                if (-not (Test-DiskSpaceEnough -NeedBytes ([Math]::Max(0, $s - $partLen)))) { throw ('电脑可用磁盘空间不足（剩余约 ' + (Format-Bytes $script:LastDiskFree) + '），已中止本批接收，清理空间后重试会自动断点续传') }
-                $downloadUrl = 'http://127.0.0.1:' + $script:LocalForwardPort + '/api/file?path=' + [Uri]::EscapeDataString($p)
-                $web = [System.Net.HttpWebRequest]::Create($downloadUrl)
-                $web.Timeout = 20000
-                $web.ReadWriteTimeout = 30000
-                $web.KeepAlive = $false
-                $fileAuth = $null
-                if (-not [string]::IsNullOrEmpty($pjmToken)) {
-                    $fileAuth = New-PjmClientAuth -Token $pjmToken -Method 'GET' -PathAndQuery ('/api/file?path=' + [Uri]::EscapeDataString($p))
-                    Add-PjmAuthHeaders -Request $web -Auth $fileAuth
-                }
-                if ($partLen -gt 0) { [void]$web.AddRange($partLen) }
-                $Runtime.CurrentWeb = $web
-                $resp = $web.GetResponse()
-                $code = [int]$resp.StatusCode
-                if ($null -ne $fileAuth -and -not (Test-PjmServerAuth -Auth $fileAuth -Actual ([string]$resp.Headers['X-PJM-Server-Auth']))) {
-                    $resp.Close()
-                    throw '手机端回证无效：传输认证失败（HMAC 挑战）'
-                }
-                $append = $false
-                if ($code -eq 206) { $append = $true }
-                elseif ($code -eq 200) {
-                    if ($partLen -gt 0) { Remove-Item -LiteralPath $part -Force; $partLen = 0 }
-                } else { throw ('HTTP ' + $code) }
-                $mode = [IO.FileMode]::Create
-                if ($append) { $mode = [IO.FileMode]::Append }
-                $fs = [IO.File]::Open($part, $mode, [IO.FileAccess]::Write, [IO.FileShare]::Read)
-                $input = $resp.GetResponseStream()
-                            $buffer = [byte[]]::new(262144)
-                while ($true) {
-                    if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0)) { throw [System.OperationCanceledException]::new('用户已停止') }
-                    $read = $input.Read($buffer, 0, $buffer.Length)
-                    if ($read -le 0) { break }
-                    $fs.Write($buffer, 0, $read)
-                    $fileBytes += $read
-                    $task.bytes = [long]$task.bytes + $read
-                    $nowTicks = [DateTime]::UtcNow.Ticks
-                    $samples.Enqueue([pscustomobject]@{ Ticks = $nowTicks; Bytes = [long]$read })
-                    $window += $read
-                    while ($samples.Count -gt 0) {
-                        $old = $samples.Peek()
-                        if (($nowTicks - $old.Ticks) -gt [TimeSpan]::TicksPerSecond) { [void]$samples.Dequeue(); $window -= $old.Bytes } else { break }
+                    # 同步登记推送账本（cat|原上传uuid → 电脑落盘相对路径）：下次手机「发到电脑」直接跳过，不再反向重传
+                    if (-not [string]::IsNullOrWhiteSpace($originUuid)) {
+                        $ledgerKey = $cat + '|' + $originUuid
+                        $rel = $cat + '/' + $date + '/' + $target.Name
+                        $existingRel = ''
+                        $hasExisting = $Runtime.Ledger.map.TryGetValue($ledgerKey, [ref]$existingRel)
+                        if (-not $hasExisting -or [string]::IsNullOrEmpty($existingRel) -or -not (Test-Path -LiteralPath (Join-Path $script:Data $existingRel) -PathType Leaf)) {
+                            Add-PushLedgerEntry -Runtime $Runtime -Key $ledgerKey -RelativePath $rel
+                        }
                     }
-                    $task.speedBps = [long]$window
+                    Update-FoldersCacheIncremental -Runtime $Runtime -Category $cat -Date $date -AddedBytes $s
+                    $task.done++
+                    Write-Log ('已接收：' + $target.Name + '（' + (Format-Bytes $s) + '）')
+                } else {
+                    $task.failed++
+                    $task.done++
                 }
-                $fs.Flush()
-                $fs.Dispose()
-                $fs = $null
-                $input.Close()
-                $resp.Close()
-                $resp = $null
-                $Runtime.CurrentWeb = $null
-                $finalLen = ([IO.FileInfo]::new($part)).Length
-                if ($s -gt 0 -and $finalLen -ne $s) { throw ('文件大小不一致：期望 ' + $s + '，实际 ' + $finalLen) }
-                [IO.File]::Move($part, $target.Path)
-                $ledger[$key] = [ordered]@{ p = $p; s = $s; m = $m; target = $target.Path; at = (Get-Date).ToString('s') }
-                Save-Ledger -Map $ledger
-                Update-FoldersCacheIncremental -Runtime $Runtime -Category $cat -Date $date -AddedBytes $finalLen
-                $task.done++
-                Write-Log ('已接收：' + $target.Name + '（' + (Format-Bytes $finalLen) + '）')
             } catch {
                 $ex = $_.Exception
                 if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0) -or $ex -is [System.OperationCanceledException]) { throw }
@@ -752,8 +837,6 @@ function Invoke-PullJob {
         try { if ($null -ne $Runtime.CurrentWeb) { $Runtime.CurrentWeb.Abort(); $Runtime.CurrentWeb = $null } } catch { }
     }
 }
-
-
 
 $script:HmacVersion = 'pjm-hmac-v1'
 $script:HmacClockSkewMs = 120000
@@ -796,7 +879,9 @@ function New-PjmClientAuth {
 }
 
 function Add-PjmAuthHeaders {
-    param($Request, [hashtable]$Auth)
+    param($Request, [hashtable]$Auth, [string]$Token = '')
+    $tok = if (-not [string]::IsNullOrEmpty($Token)) { $Token } else { [string]$script:PjmToken }
+    if (-not [string]::IsNullOrEmpty($tok)) { $Request.Headers['X-PJM-Token'] = $tok }
     if ($null -eq $Auth) { return }
     $Request.Headers['X-PJM-Nonce'] = [string]$Auth.Nonce
     $Request.Headers['X-PJM-Timestamp'] = [string]$Auth.Timestamp
@@ -837,7 +922,17 @@ function Test-PcRequestToken {
     $nonce = Get-PjmHeaderValue $Headers 'x-pjm-nonce'
     $ts = Get-PjmHeaderValue $Headers 'x-pjm-timestamp'
     $auth = Get-PjmHeaderValue $Headers 'x-pjm-auth'
-    if ([string]::IsNullOrEmpty($nonce) -or [string]::IsNullOrEmpty($ts) -or [string]::IsNullOrEmpty($auth)) { return $false }
+    if ([string]::IsNullOrEmpty($auth)) {
+        # S35 兼容已发布 v2.3.6 正式版 App：它们只发 X-PJM-Token。带匹配令牌即放行，不设置回证头。
+        $legacy = Get-PjmHeaderValue $Headers 'x-pjm-token'
+        if ([string]::IsNullOrEmpty($legacy)) { return $false }
+        $a = $token.ToCharArray(); $b = $legacy.Trim().ToCharArray()
+        if ($a.Length -ne $b.Length) { return $false }
+        $diff = 0
+        for ($i = 0; $i -lt $a.Length; $i++) { $diff = $diff -bor ($a[$i] -bxor $b[$i]) }
+        return ($diff -eq 0)
+    }
+    if ([string]::IsNullOrEmpty($nonce) -or [string]::IsNullOrEmpty($ts)) { return $false }
     if ($nonce -notmatch '^[0-9a-f]{32}$') { return $false }
     if ($auth -notmatch '^[0-9a-f]{64}$') { return $false }
     $tsNum = [long]0
@@ -920,17 +1015,19 @@ function ConvertFrom-JsonList {
 # 手机文件清单动辄几 MB，用 .NET 的序列化器解析，快一到两个数量级。
 function ConvertFrom-JsonFast {
     param([string]$Json)
-    if ([string]::IsNullOrWhiteSpace($Json)) { return @() }
+    if ([string]::IsNullOrWhiteSpace($Json)) { return ,@() }
     try {
         Add-Type -AssemblyName System.Web.Extensions -ErrorAction SilentlyContinue
         $ser = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
         $ser.MaxJsonLength = [int]::MaxValue
         $obj = $ser.DeserializeObject($Json)
-        if ($null -eq $obj) { return @() }
-        if ($obj -is [System.Array]) { return $obj }
-        return @($obj)
+        if ($null -eq $obj) { return ,@() }
+        # 逗号运算符阻止 PowerShell 管道拆包：否则单元素数组退化成单个 Dictionary，
+        # $items.Count 变成字典键数（5）而不是文件数 1，进度分母与索引全部错乱。
+        if ($obj -is [System.Array]) { return ,$obj }
+        return ,@($obj)
     } catch {
-        return (ConvertFrom-JsonList $Json)
+        return ,(ConvertFrom-JsonList $Json)
     }
 }
 
@@ -987,22 +1084,54 @@ function Send-FileResponse {
         $path = Join-Path (Join-Path (Join-Path $script:Data $Category) $Date) $Name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Write-HttpText $Context 404 '{"ok":false,"error":"文件不存在"}'; return }
         $file = [IO.FileInfo]::new($path)
-        $Context.Response.StatusCode = 200
+        $totalLen = [long]$file.Length
+        $startByte = [long]0
+        $endByte = if ($totalLen -gt 0) { $totalLen - 1 } else { 0 }
+        $partial = $false
+        $rangeHeader = [string]$Context.Request.Headers['Range']
+        if (-not [string]::IsNullOrWhiteSpace($rangeHeader) -and $totalLen -gt 0) {
+            $m = [regex]::Match($rangeHeader, '^bytes=(\d+)-(\d*)$')
+            if ($m.Success) {
+                $reqStart = [long]$m.Groups[1].Value
+                if ($reqStart -ge $totalLen) {
+                    try {
+                        $Context.Response.StatusCode = 416
+                        $Context.Response.Headers.Add('Content-Range', ('bytes */' + $totalLen))
+                        $Context.Response.ContentLength64 = 0
+                        $Context.Response.OutputStream.Close()
+                    } catch { }
+                    return
+                }
+                $startByte = $reqStart
+                if ($m.Groups[2].Success -and $m.Groups[2].Value.Length -gt 0) {
+                    $reqEnd = [long]$m.Groups[2].Value
+                    if ($reqEnd -lt $totalLen) { $endByte = $reqEnd }
+                }
+                $partial = $true
+            }
+        }
+        $bodyLen = if ($totalLen -gt 0) { $endByte - $startByte + 1 } else { 0 }
+        $Context.Response.StatusCode = if ($partial) { 206 } else { 200 }
         $Context.Response.ContentType = 'application/octet-stream'
-        $Context.Response.ContentLength64 = $file.Length
+        $Context.Response.ContentLength64 = $bodyLen
+        if ($partial) { $Context.Response.Headers.Add('Content-Range', ('bytes ' + $startByte + '-' + $endByte + '/' + $totalLen)) }
         if (-not [string]::IsNullOrEmpty($script:PcServerAuthProof)) { $Context.Response.AddHeader('X-PJM-Server-Auth', $script:PcServerAuthProof) }
         $Context.Response.AddHeader('Content-Disposition', ('attachment; filename*=UTF-8''' + [Uri]::EscapeDataString($Name)))
         $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
         try {
-            $buffer = [byte[]]::new(131072)
-            while ($true) {
-                $read = $stream.Read($buffer, 0, $buffer.Length)
+            if ($startByte -gt 0) { $stream.Seek($startByte, [IO.SeekOrigin]::Begin) | Out-Null }
+            $buffer = [byte[]]::new(262144)
+            $remain = [long]$bodyLen
+            while ($remain -gt 0) {
+                $want = [int][Math]::Min([long]$buffer.Length, $remain)
+                $read = $stream.Read($buffer, 0, $want)
                 if ($read -le 0) { break }
                 $Context.Response.OutputStream.Write($buffer, 0, $read)
+                $remain -= $read
             }
         } finally { $stream.Dispose() }
         $Context.Response.OutputStream.Close()
-    } catch { Write-Log ('发送文件失败：' + $_.Exception.Message) '错误' }
+    } catch { Write-Log ('发送文件失败：' + $_.Exception.Message) '警告' }
 }
 
 function Get-PushLedgerPath {
@@ -1077,7 +1206,7 @@ public class PjmFastUpload
 {
     public sealed class Req
     {
-        public string Cat, Date, Name, Uuid, Nonce, Timestamp, Auth;
+        public string Cat, Date, Name, Uuid, Nonce, Timestamp, Auth, Token;
         public int Index, Total;
         public long Length;
     }
@@ -1117,6 +1246,7 @@ public class PjmFastUpload
                 case "x-pjm-nonce": req.Nonce = v; break;
                 case "x-pjm-timestamp": req.Timestamp = v; break;
                 case "x-pjm-auth": req.Auth = v; break;
+                case "x-pjm-token": req.Token = v; break;
             }
         }
         return req;
@@ -1155,6 +1285,19 @@ public class PjmFastUpload
         ns.Flush();
     }
 
+    public static void WriteOkWithTime(Stream ns, string json, string serverTimeMs)
+    {
+        byte[] body = Encoding.UTF8.GetBytes(json);
+        string CRLF = "" + (char)13 + (char)10;
+        string tsLine = string.IsNullOrEmpty(serverTimeMs) ? "" : ("X-PJM-Server-Time: " + serverTimeMs + CRLF);
+        byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 401 Unauthorized" + CRLF +
+            "Content-Type: application/json; charset=utf-8" + CRLF +
+            "Content-Length: " + body.Length + CRLF + tsLine +
+            "Connection: keep-alive" + CRLF + CRLF);
+        ns.Write(head, 0, head.Length);
+        ns.Write(body, 0, body.Length);
+        ns.Flush();
+    }
     public static long SkipBody(Stream ns, long len, byte[] buf)
     {
         long remain = len;
@@ -1184,10 +1327,11 @@ function Receive-FastUpload {
     $number = [int]$Req.Total
     $buf = [byte[]]::new(262144)
 
-    $fastHeaders = @{ 'x-pjm-nonce' = [string]$Req.Nonce; 'x-pjm-timestamp' = [string]$Req.Timestamp; 'x-pjm-auth' = [string]$Req.Auth }
+    $fastHeaders = @{ 'x-pjm-nonce' = [string]$Req.Nonce; 'x-pjm-timestamp' = [string]$Req.Timestamp; 'x-pjm-auth' = [string]$Req.Auth; 'x-pjm-token' = [string]$Req.Token }
     if (-not (Test-PcRequestToken -Runtime $Runtime -Headers $fastHeaders -Method 'POST' -PathAndQuery '/')) {
         [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
-        [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"auth","upgrade":1}')
+        $tsHdr = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString([Globalization.CultureInfo]::InvariantCulture)
+        [PjmFastUpload]::WriteOkWithTime($Stream, '{"ok":false,"error":"auth","upgrade":1}', $tsHdr)
         return
     }
     $fastProof = $script:PcServerAuthProof
@@ -1273,11 +1417,19 @@ function Receive-FastUpload {
         $json = '{"ok":true,"skipped":false,"name":' + (ConvertTo-Json -InputObject $target.Name) + ',"size":' + $written + '}'
         [PjmFastUpload]::WriteOk($Stream, $true, $json, $fastProof)
     } catch {
-        $push.failed = [int]$push.failed + 1
+        $errMsg = [string]$_.Exception.Message
         if ($null -ne $fs) { try { $fs.Dispose() } catch { } }
         try { if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force } } catch { }
-        Write-Log ('接收文件失败：' + $_.Exception.Message) '错误'
-        [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"write failed"}')
+        # 手机主动点停止或直接拔线时 body 未发完（EOF / 连接重置）：属于取消而非失败，不计 failed、不刷错误日志
+        if ($errMsg -like '接收长度不一致*' -or $errMsg -like '*forcibly closed*' -or $errMsg -like '*closed*') {
+            $push.lastAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-Log ('手机取消或中断推送（连接已断开），已清理未完成临时文件：' + $safe)
+            try { [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"aborted"}', $fastProof) } catch { }
+        } else {
+            $push.failed = [int]$push.failed + 1
+            Write-Log ('接收文件失败：' + $errMsg) '错误'
+            try { [PjmFastUpload]::WriteOk($Stream, $false, ('{"ok":false,"error":' + (ConvertTo-Json -InputObject $errMsg) + '}'), $fastProof) } catch { }
+        }
     }
 }
 
@@ -1435,11 +1587,19 @@ function Receive-UploadFile {
         $json = '{"ok":true,"skipped":false,"name":' + (ConvertTo-Json -InputObject $target.Name) + ',"size":' + $written + '}'
         Write-HttpText $Context 200 $json
     } catch {
-        $push.failed = [int]$push.failed + 1
+        $errMsg = [string]$_.Exception.Message
         if ($null -ne $stream) { try { $stream.Dispose() } catch { } }
         try { if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force } } catch { }
-        Write-Log ('接收文件失败：' + $_.Exception.Message) '错误'
-        try { Write-HttpText $Context 500 ('{"ok":false,"error":' + (ConvertTo-Json -InputObject $_.Exception.Message) + '}') } catch { }
+        # 手机主动取消/断线时请求流未收完：不算电脑端失败，不刷错误日志
+        if ($errMsg -like '接收长度不一致*') {
+            $push.lastAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-Log ('手机取消或中断推送（请求未收完），已清理未完成临时文件：' + $safe)
+            try { Write-HttpText $Context 200 '{"ok":false,"error":"aborted"}' } catch { }
+        } else {
+            $push.failed = [int]$push.failed + 1
+            Write-Log ('接收文件失败：' + $errMsg) '错误'
+            try { Write-HttpText $Context 500 ('{"ok":false,"error":' + (ConvertTo-Json -InputObject $errMsg) + '}') } catch { }
+        }
     }
 }
 
@@ -1493,6 +1653,7 @@ function Invoke-ServerLoop {
                 $rawUrl = $ctx.Request.RawUrl
                 if (-not (Test-PcRequestToken -Runtime $Runtime -Headers $ctx.Request.Headers -Method $ctx.Request.HttpMethod -PathAndQuery $rawUrl)) {
                     $script:PcServerAuthProof = ''
+                    try { $ctx.Response.Headers.Add('X-PJM-Server-Time', [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString([Globalization.CultureInfo]::InvariantCulture)) } catch { }
                     Write-HttpText $ctx 401 '{"ok":false,"error":"auth","upgrade":1}'
                     continue
                 }
@@ -1504,7 +1665,24 @@ function Invoke-ServerLoop {
                         $dir = Join-Path (Join-Path $script:Data $cat) $date
                         $items = @()
                         if ((Test-Path -LiteralPath $dir) -and $script:Categories -contains $cat -and $date -match '^\d{4}-\d{2}-\d{2}$') {
-                            $items = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | ForEach-Object { @{ name = $_.Name; size = [long]$_.Length } })
+                            # 反查推送账本取原始上传身份 u（供手机取回时继承身份；查不到则留空，手机端自行回退）
+                            Initialize-PushLedger -Runtime $Runtime
+                            $prefix = ($cat + '/' + $date + '/').ToLowerInvariant()
+                            $relToKey = @{}
+                            [void](Invoke-WithLedgerLock {
+                                foreach ($k in @($Runtime.Ledger.map.Keys)) {
+                                    $v = [string]$Runtime.Ledger.map[$k]
+                                    if ($v -and $v.ToLowerInvariant().StartsWith($prefix)) {
+                                        $idx = $k.IndexOf('|')
+                                        if ($idx -ge 0 -and -not $relToKey.ContainsKey($v)) { $relToKey[$v] = $k.Substring($idx + 1) }
+                                    }
+                                }
+                            })
+                            $items = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | ForEach-Object {
+                                $rel = $cat + '/' + $date + '/' + $_.Name
+                                $u = if ($relToKey.ContainsKey($rel)) { [string]$relToKey[$rel] } else { '' }
+                                @{ name = $_.Name; size = [long]$_.Length; u = $u }
+                            })
                         }
                         Write-HttpText $ctx 200 (ConvertTo-Json -InputObject @($items) -Depth 4 -Compress)
                     }

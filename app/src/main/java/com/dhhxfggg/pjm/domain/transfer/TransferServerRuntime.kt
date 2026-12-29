@@ -252,6 +252,13 @@ class TransferServerRuntime
         /** 原子写令牌文件：电脑端可能在服务启动瞬间读取，避免读到半截内容 */
         private fun writeToken(token: String) {
             runCatching {
+                // Android 11+ 上 adb shell 直接 cat /sdcard/Android/data/... 可能被权限拦截：
+                // 同步写一份到内部 filesDir，电脑端可用 adb shell run-as <pkg> cat files/pjm_transfer_token 兜底读取。
+                runCatching {
+                    val internalDir = context.filesDir
+                    if (!internalDir.exists()) internalDir.mkdirs()
+                    File(internalDir, TOKEN_FILE_NAME).writeText(token)
+                }
                 val dir = context.getExternalFilesDir(null) ?: return
                 if (!dir.exists()) dir.mkdirs()
                 val target = File(dir, TOKEN_FILE_NAME)
@@ -266,6 +273,7 @@ class TransferServerRuntime
 
         private fun deleteToken() {
             runCatching { tokenFile()?.delete() }
+            runCatching { File(context.filesDir, TOKEN_FILE_NAME).delete() }
         }
 
         private companion object {

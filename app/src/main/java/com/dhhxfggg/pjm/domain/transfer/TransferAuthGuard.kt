@@ -22,6 +22,14 @@ internal class TransferAuthGuard(
         headers: Map<String, String>,
     ): Boolean {
         responseProof.remove()
+        // 兼容已发布的 v2.3.6 正式版 App / 旧版电脑工具：它们只发 X-PJM-Token 头。
+        // 只要出现 x-pjm-auth 就必须按严格 HMAC 校验（防止降级绕过）；没有 x-pjm-auth 才走令牌头匹配。
+        // URL 查询参数 ?token= 永远不在这里读取，继续拒绝。
+        if (!headers.containsKey(TransferHmac.HEADER_AUTH)) {
+            val legacy = headers[HEADER_LEGACY_TOKEN]?.trim()
+            if (legacy.isNullOrEmpty() || !TransferHmac.constantTimeEquals(legacy, token)) return false
+            return true
+        }
         val nonce = headers[TransferHmac.HEADER_NONCE] ?: return false
         val ts = headers[TransferHmac.HEADER_TIMESTAMP] ?: return false
         val auth = headers[TransferHmac.HEADER_AUTH] ?: return false
@@ -52,8 +60,9 @@ internal class TransferAuthGuard(
         responseProof.remove()
     }
 
-    private companion object {
-        const val MAX_TRACKED_NONCES = 8192
+    companion object {
+        const val HEADER_LEGACY_TOKEN = "x-pjm-token"
+        private const val MAX_TRACKED_NONCES = 8192
     }
 }
 
@@ -83,6 +92,46 @@ internal class TransferAuthClient(
             val expected = TransferHmac.serverProof(token, method, pathAndQuery, timestamp, nonce)
             return TransferHmac.constantTimeEquals(expected, value.trim().lowercase())
         }
+    }
+
+    fun applyLegacyTo(conn: java.net.HttpURLConnection) {
+        val token = tokenProvider()?.takeIf { it.isNotBlank() } ?: return
+        conn.setRequestProperty("X-PJM-Token", token)
+    }
+
+    fun legacyHeaderLine(): String {
+        val token = tokenProvider()?.takeIf { it.isNotBlank() } ?: return ""
+        return "X-PJM-Token: ${token.replace("\r", "").replace("\n", "")}\r\n"
+    }
+
+    /** 新电脑工具会回 X-PJM-Server-Auth（必须匹配），旧电脑工具不回该头则兼容放行。 */
+    fun verifyCompatibleServerHeader(
+        signed: Signed,
+        value: String?,
+    ) {
+        if (!value.isNullOrBlank() && !signed.verifyServerHeader(value)) {
+            throw TransferUploadException(TransferErrorKind.FATAL_AUTH, "服务端回证无效")
+        }
+    }
+
+    /** 解析电脑上传响应：必须明确 ok:true，绝不再把 ok:false 的 HTTP 200 当成功。 */
+    fun parseUploadReply(
+        code: Int,
+        text: String,
+        serverTime: String?,
+    ): Boolean {
+        val okTrue = Regex("\"ok\"\\s*:\\s*true").containsMatchIn(text)
+        val okFalse = Regex("\"ok\"\\s*:\\s*false").containsMatchIn(text)
+        if (code == 401 || Regex("\"error\"\\s*:\\s*\"auth\"").containsMatchIn(text)) {
+            throw TransferUploadException(TransferErrorKind.FATAL_AUTH, TransferErrorPolicy.describeAuthError(serverTime))
+        }
+        if (code != 200 || okFalse || !okTrue) {
+            // 用正则提取 error 而不依赖 org.json：parseUploadReply 保持纯 Kotlin/JVM 可测（org.json 在非 Robolectric JVM 下是 stub）
+            val m = Regex("\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)
+            val reason = m?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "快速通道响应异常：HTTP $code"
+            throw TransferUploadException(TransferErrorPolicy.classify(reason), reason)
+        }
+        return Regex("\"skipped\"\\s*:\\s*true").containsMatchIn(text)
     }
 
     fun sign(

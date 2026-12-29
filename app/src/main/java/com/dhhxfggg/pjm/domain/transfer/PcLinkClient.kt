@@ -43,6 +43,8 @@ data class PcFile(
     val name: String,
     val size: Long,
     val date: String,
+    /** 电脑账本记录的原上传 ID（新版工具才有，旧工具为空字符串） */
+    val originUuid: String = "",
 )
 
 /**
@@ -118,7 +120,7 @@ class PcLinkClient(
             val arr = org.json.JSONArray(get("/api/pc/files?cat=" + enc(category) + "&date=" + enc(date)))
             (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                PcFile(o.optString("name"), o.optLong("size"), date)
+                PcFile(o.optString("name"), o.optLong("size"), date, o.optString("u"))
             }
         }.getOrDefault(emptyList())
 
@@ -224,25 +226,32 @@ class PcLinkClient(
         onBytes: (Long) -> Unit,
     ): Boolean {
         var conn = acquireFastConn()
-        if (conn != null) {
+        var lastFastFailure: Exception? = null
+        var retriedOnce = false
+        while (conn != null) {
             try {
                 return uploadFast(conn, category, date, name, uuid, file, index, total, isCancelled, onBytes)
             } catch (e: Exception) {
                 closeFastConn()
-                if (isCancelled()) throw e
-                // 旧连接可能已被对端关闭（工具重启）：重开一条再试一次
-                conn = acquireFastConn()
-                if (conn != null) {
-                    try {
-                        return uploadFast(conn, category, date, name, uuid, file, index, total, isCancelled, onBytes)
-                    } catch (e2: Exception) {
-                        closeFastConn()
-                        throw e2
+                lastFastFailure = e
+                val kind = (e as? TransferUploadException)?.kind ?: TransferErrorPolicy.classify(e.message)
+                // 电脑明确回了拒绝（认证/磁盘/FAT32 等 ok:false）时绝不能再回退 HTTP 把同一文件传第二遍；
+                // 只有瞬时断连允许重连一次，重连也失败才考虑回退 HTTP。
+                if (isCancelled() || e is TransferUploadException) throw e
+                conn =
+                    if (!retriedOnce && kind == TransferErrorKind.TRANSIENT) {
+                        retriedOnce = true
+                        acquireFastConn()
+                    } else {
+                        null
                     }
-                }
             }
         }
-        // 电脑端没有 8789 服务：回退到 HTTP 路径，保证兼容
+        // 只有快速通道连不上（端口未开放等）才回退 HTTP 路径；若最后错误已是非瞬时拒绝则原样上抛
+        lastFastFailure?.let { e ->
+            val kind = (e as? TransferUploadException)?.kind ?: TransferErrorPolicy.classify(e.message)
+            if (kind != TransferErrorKind.TRANSIENT) throw e
+        }
         return uploadHttp(category, date, name, uuid, file, index, total, isCancelled, onBytes)
     }
 
@@ -274,7 +283,7 @@ class PcLinkClient(
                 "X-PJM-Uuid: " + header(uuid) + "\r\n" +
                 "X-PJM-Index: " + index + "\r\n" +
                 "X-PJM-Total: " + total + "\r\n" +
-                (signed?.headerLines() ?: "") +
+                (signed?.headerLines() ?: "") + authClient.legacyHeaderLine() +
                 "\r\n"
         conn.out.write(head.toByteArray(Charsets.UTF_8))
         var sent = 0L
@@ -295,26 +304,26 @@ class PcLinkClient(
         // 读取响应：状态行 + 头 + 定长 body（必须读满，否则下个请求错位）。
         // body 一律按字节读再按 UTF-8 解码 —— Content-Length 是字节数，
         // 中文文件名的响应体字节数大于字符数，按字符读会卡到套接字超时。
+        // 无论 200 还是 400 都先读完响应头与 body：否则丢失错误原因且残留字节导致下条长连接请求错位。
         val status = conn.readAsciiLine() ?: error("快速通道无响应")
-        if (!status.contains("200")) error("快速通道响应异常：" + status)
+        val code = status.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
         var contentLength = 0
         var serverAuth: String? = null
+        var serverTime: String? = null
         while (true) {
             val line = conn.readAsciiLine() ?: error("快速通道响应头提前结束")
             if (line.isEmpty()) break
-            if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                contentLength = line.substringAfter(':').trim().toInt()
-            }
-            if (line.startsWith(TransferHmac.HEADER_SERVER_AUTH + ":", ignoreCase = true)) {
-                serverAuth = line.substringAfter(':').trim()
+            when {
+                line.startsWith("Content-Length:", ignoreCase = true) -> contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                line.startsWith(TransferHmac.HEADER_SERVER_AUTH + ":", ignoreCase = true) -> serverAuth = line.substringAfter(':').trim()
+                line.startsWith("X-PJM-Server-Time:", ignoreCase = true) -> serverTime = line.substringAfter(':').trim()
             }
         }
         val body = ByteArray(contentLength)
         val read = conn.readFully(body, contentLength)
         val text = String(body, 0, read, Charsets.UTF_8)
-        // 服务端回证校验（fail-closed）：电脑端必须证明持有同一令牌，否则拒绝本次结果
-        if (signed != null && !signed.verifyServerHeader(serverAuth)) error("快速通道服务端回证无效")
-        return text.contains("\"skipped\":true")
+        signed?.let { authClient.verifyCompatibleServerHeader(it, serverAuth) }
+        return authClient.parseUploadReply(code, text, serverTime)
     }
 
     /** 原 HttpListener 上传路径（电脑端兼容 / 快速通道不可用时的回退） */
@@ -348,6 +357,7 @@ class PcLinkClient(
         conn.setRequestProperty("X-PJM-Total", total.toString())
         val signed = authClient.sign("POST", "/api/pc/upload?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name) + "&uuid=" + enc(uuid))
         signed?.applyTo(conn)
+        authClient.applyLegacyTo(conn)
         conn.setFixedLengthStreamingMode(length)
         try {
             var sent = 0L
@@ -371,9 +381,8 @@ class PcLinkClient(
                     ?.bufferedReader(Charsets.UTF_8)
                     ?.use { it.readText() }
                     .orEmpty()
-            if (code != 200) error("HTTP " + code + " " + text)
-            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
-            return text.contains("\"skipped\":true")
+            signed?.let { authClient.verifyCompatibleServerHeader(it, conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH)) }
+            return authClient.parseUploadReply(code, text, conn.getHeaderField("X-PJM-Server-Time"))
         } finally {
             activeConnections.untrack(guard)
             conn.disconnect()
@@ -416,74 +425,23 @@ class PcLinkClient(
         isCancelled: () -> Boolean = { false },
         expectedSize: Long? = null,
     ) {
-        val conn =
-            (
-                URL(base + "/api/pc/file?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name))
-                    .openConnection() as HttpURLConnection
-            )
-        val guard = activeConnections.track(DisconnectableHttpConnection(conn))
-        conn.connectTimeout = 8000
-        conn.readTimeout = 30000
-        conn.requestMethod = "GET"
-        // 取回方向同样必须带 HMAC 挑战头：与上传、握手一致，电脑端校验客户端证明并回证。
-        val signed = authClient.sign("GET", "/api/pc/file?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name))
-        signed?.applyTo(conn)
-        try {
-            val code = conn.responseCode
-            // 401 单独说一句：它几乎总是「电脑端与手机的令牌对不上」
-            // （电脑端读到的是上一轮的令牌文件，或还没读到）。
-            // 只报 "HTTP 401" 的话，用户完全不知道该看哪一边。
-            if (code == 401) error("HTTP 401：传输认证失败，请让电脑端重新读取令牌后重试")
-            if (code != 200) error("HTTP " + code)
-            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
-            val total = conn.contentLengthLong
-            var read = 0L
-            target.parentFile?.mkdirs()
-            conn.inputStream.use { input ->
-                target.outputStream().buffered(256 * 1024).use { output ->
-                    val buffer = ByteArray(256 * 1024)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n <= 0) break
-                        output.write(buffer, 0, n)
-                        read += n
-                        onBytes(read)
-                        if (isCancelled()) error("已取消")
-                    }
-                }
-            }
-            // 完整性校验：Content-Length 缺失（-1）时**不能**当成「无需校验」。
-            // 条件写成 `total > 0 && read != total` 会漏掉这种情况：电脑端不回长度时整段校验被跳过，
-            // 被截断的文件照样改名进了库 —— 之后既查不出问题，也无法再补全。
-            // 没有长度就没法证明文件完整，只能拒绝：宁可这一次传输失败，
-            // 也不能把半个文件当成完整的存进资源柜。
-            val expected =
-                when {
-                    total >= 0L -> total
-                    // 电脑端清单里的长度作为第二来源：只认正数 —— 0 意味着电脑端
-                    // 根本没报这个字段（而不是「文件是空的」），拿它当期望值会误报。
-                    expectedSize != null && expectedSize > 0L -> expectedSize
-                    else -> null
-                }
-            if (expected == null) error("电脑端没有报告文件长度，无法确认文件是否完整，已放弃保存")
-            if (read != expected) error("文件大小不一致：期望 " + expected + "，实际 " + read)
-        } finally {
-            activeConnections.untrack(guard)
-            conn.disconnect()
-        }
+        val path = "/api/pc/file?cat=" + enc(category) + "&date=" + enc(date) + "&name=" + enc(name)
+        PcRangeDownloader(base, authClient, activeConnections).download(path, target, expectedSize, onBytes, isCancelled)
     }
 
     internal fun get(path: String): String {
-        val conn = (URL(base + path).openConnection() as HttpURLConnection)
+        val conn = URL(base + path).openConnection() as HttpURLConnection
         conn.connectTimeout = 1500
         conn.readTimeout = 8000
         conn.requestMethod = "GET"
         val signed = authClient.sign("GET", path)
         signed?.applyTo(conn)
+        authClient.applyLegacyTo(conn)
         try {
             val code = conn.responseCode
+            if (code == 401) throw TransferUploadException(TransferErrorKind.FATAL_AUTH, TransferErrorPolicy.describeAuthError(conn.getHeaderField("X-PJM-Server-Time")))
             if (code != 200) error("HTTP " + code)
-            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
+            signed?.let { authClient.verifyCompatibleServerHeader(it, conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH)) }
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
@@ -494,7 +452,7 @@ class PcLinkClient(
         path: String,
         body: String,
     ): String {
-        val conn = (URL(base + path).openConnection() as HttpURLConnection)
+        val conn = URL(base + path).openConnection() as HttpURLConnection
         conn.connectTimeout = 2500
         conn.readTimeout = 8000
         conn.requestMethod = "POST"
@@ -502,11 +460,13 @@ class PcLinkClient(
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
         val signed = authClient.sign("POST", path)
         signed?.applyTo(conn)
+        authClient.applyLegacyTo(conn)
         try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
+            if (code == 401) throw TransferUploadException(TransferErrorKind.FATAL_AUTH, TransferErrorPolicy.describeAuthError(conn.getHeaderField("X-PJM-Server-Time")))
             if (code != 200) error("HTTP " + code)
-            if (signed != null && !signed.verifyServerHeader(conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH))) error("服务端回证无效")
+            signed?.let { authClient.verifyCompatibleServerHeader(it, conn.getHeaderField(TransferHmac.HEADER_SERVER_AUTH)) }
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()

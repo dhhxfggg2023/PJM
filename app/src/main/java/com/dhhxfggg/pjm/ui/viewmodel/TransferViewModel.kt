@@ -9,12 +9,17 @@ import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.transfer.PcLinkClient
 import com.dhhxfggg.pjm.domain.transfer.PcTask
+import com.dhhxfggg.pjm.domain.transfer.PushJobItem
 import com.dhhxfggg.pjm.domain.transfer.PushResumeFilter
+import com.dhhxfggg.pjm.domain.transfer.TransferErrorKind
+import com.dhhxfggg.pjm.domain.transfer.TransferErrorPolicy
+import com.dhhxfggg.pjm.domain.transfer.TransferIdentityStore
+import com.dhhxfggg.pjm.domain.transfer.TransferPushRunner
 import com.dhhxfggg.pjm.domain.transfer.TransferServerRuntime
+import com.dhhxfggg.pjm.domain.transfer.TransferUploadException
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.CabinetPaths
-import com.dhhxfggg.pjm.domain.util.CryptoUtils
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -107,6 +112,16 @@ class TransferViewModel
 
         private val _state = MutableStateFlow(TransferUiState())
         val state: StateFlow<TransferUiState> = _state.asStateFlow()
+
+        // 独立小映射文件：只记「本版本之后取回落盘的文件 → 原始上传身份」，旧文件查不到则回退历史规则
+        private val identityStore: TransferIdentityStore by lazy {
+            TransferIdentityStore(File(context.filesDir, "pjm_transfer_ids.properties"))
+        }
+
+        /** 未完成取回的分片目录：位于隐藏子目录，全量同步只扫各分类顶层 isFile，绝不会把它收进索引 */
+        private val downloadPartsDir: File by lazy {
+            File(CabinetPaths.cabinetRoot(context), ".transfer-tmp").apply { mkdirs() }
+        }
 
         init {
             viewModelScope.launch {
@@ -261,35 +276,28 @@ class TransferViewModel
                                 runCatching { repository.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
                             }
                         }
-                    val chosen = withContext(Dispatchers.IO) { PushResumeFilter.pending(runtime.pcClient, all, dates) }
+                    val chosen = withContext(Dispatchers.IO) { PushResumeFilter.pending(runtime.pcClient, all, dates, identityStore) }
                     // 存在性与大小校验依赖磁盘 stat，同样在 IO 里一次性算好
-                    val existsOnDisk =
-                        withContext(Dispatchers.IO) {
-                            chosen.associateWith { entity ->
-                                val file = File(CabinetPaths.cabinetRoot(context), entity.relativePath)
-                                file.exists() && file.isFile && file.length() == entity.size
-                            }
+                    val jobs =
+                        chosen.map { entity ->
+                            val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
+                            PushJobItem(
+                                entity = entity,
+                                file = File(CabinetPaths.cabinetRoot(context), entity.relativePath),
+                                day = fmt.format(java.util.Date(stamp)),
+                                name = FileUtils.normalizedDisplayName(entity),
+                                uuid = TransferIdentityStore.uuidForUpload(entity.relativePath, identityStore),
+                            )
                         }
-                    if (chosen.isEmpty()) {
-                        _state.value = _state.value.copy(checking = false, pcOnline = true, push = null, message = context.getString(R.string.transfer_no_files))
-                        return@launch
-                    }
-                    val planBytes = chosen.sumOf { it.size }
-                    val total = chosen.size
-                    var done = 0
-                    var failed = 0
+                    val planBytes = jobs.filter { it.file.exists() && it.file.length() == it.entity.size }.sumOf { it.file.length() }
+                    val total = jobs.size
+                    val missing = jobs.filter { !(it.file.exists() && it.file.isFile && it.file.length() == it.entity.size) }
+                    val present = jobs.filterNot { missing.contains(it) }
+                    var failed = missing.size
                     var skipped = 0
-                    var bytes = 0L
+                    var done = 0
                     val failedItems = mutableListOf<TransferFailedItem>()
-                    var lastUiAt = 0L
-                    // 速率用 1 秒时间窗的平均值：150ms 的瞬时差值跳得太快，肉眼读不出来
-                    var speedWindowAt = System.currentTimeMillis()
-                    var speedWindowBytes = 0L
-                    var shownSpeed = 0L
-                    // 总平均速度：只统计真正传输的部分 —— 从第一个实际传出的字节开始计时，
-                    // 跳过的文件既不进分子也不进分母（否则"上次已传"的体量会摊进平均速度）。
-                    var avgStartedAt = 0L
-                    var avgSpeed = 0L
+                    missing.forEach { failedItems.add(TransferFailedItem(it.name, context.getString(R.string.transfer_file_mismatch, it.name), it.entity)) }
                     pushCancel = false
                     _state.value =
                         _state.value.copy(
@@ -299,95 +307,46 @@ class TransferViewModel
                             push = PcTask(active = true, done = 0, total = total, bytes = 0, speed = 0, skipped = 0, failed = 0, error = null),
                             pushFailedItems = emptyList(),
                         )
-                    for (entity in chosen) {
-                        if (pushCancel) break
-                        val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
-                        val day = fmt.format(java.util.Date(stamp))
-                        val name = FileUtils.normalizedDisplayName(entity)
-                        // 身份以库里文件的 uuid 为准：改名、改入库时间都不影响「是不是同一个文件」
-                        val uuid = entity.relativePath.substringAfterLast('/').substringBeforeLast('.')
-                        val base = bytes
-                        val file = File(CabinetPaths.cabinetRoot(context), entity.relativePath)
-                        if (existsOnDisk[entity] != true) {
-                            failed++
-                            done++
-                            failedItems.add(
-                                TransferFailedItem(name, context.getString(R.string.transfer_file_mismatch, name), entity),
-                            )
-                            _state.value =
-                                _state.value.copy(
-                                    push = PcTask(true, done, total, bytes, 0, skipped, failed, context.getString(R.string.transfer_file_mismatch, name)),
-                                )
-                            continue
-                        }
-                        try {
-                            val skippedOnPc =
+                    val batch =
+                        TransferPushRunner.run(
+                            items = present,
+                            isCancelled = { pushCancel },
+                            transferOne = { item, index, count, onSent ->
                                 withContext(Dispatchers.IO) {
-                                    runtime.pcClient.upload(entity.category, day, name, uuid, file, done + 1, total, { pushCancel }) { sent ->
-                                        bytes = base + sent
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastUiAt >= 150) {
-                                            lastUiAt = now
-                                            if (now - speedWindowAt >= SPEED_WINDOW_MS) {
-                                                val elapsed = (now - speedWindowAt).coerceAtLeast(1L)
-                                                shownSpeed = ((bytes - speedWindowBytes) * 1000L / elapsed).coerceAtLeast(0L)
-                                                speedWindowAt = now
-                                                speedWindowBytes = bytes
-                                            }
-                                            if (avgStartedAt == 0L) avgStartedAt = now
-                                            val elapsedAvg = (now - avgStartedAt).coerceAtLeast(1L)
-                                            avgSpeed = (bytes * 1000L / elapsedAvg).coerceAtLeast(0L)
-                                            _state.value =
-                                                _state.value.copy(
-                                                    push = PcTask(true, done, total, bytes, shownSpeed, skipped, failed, null, avgSpeed),
-                                                )
-                                        }
-                                    }
+                                    runtime.pcClient.upload(item.entity.category, item.day, item.name, item.uuid, item.file, index, count, { pushCancel }, onSent)
                                 }
-                            // 电脑端说「这个我这儿已经有了」：跳过是它判的，本地只记账
-                            if (skippedOnPc) skipped++
-                            done++
-                        } catch (e: Exception) {
-                            if (pushCancel) break
-                            failed++
-                            done++
-                            failedItems.add(TransferFailedItem(name, e.message.orEmpty(), entity))
-                            _state.value =
-                                _state.value.copy(
-                                    push = PcTask(true, done, total, bytes, 0, skipped, failed, e.message),
-                                )
-                        }
-                        val now = System.currentTimeMillis()
-                        if (now - speedWindowAt >= SPEED_WINDOW_MS) {
-                            val elapsed = (now - speedWindowAt).coerceAtLeast(1L)
-                            shownSpeed = ((bytes - speedWindowBytes) * 1000L / elapsed).coerceAtLeast(0L)
-                            speedWindowAt = now
-                            speedWindowBytes = bytes
-                        }
-                        lastUiAt = now
-                        if (avgStartedAt == 0L && bytes > 0L) avgStartedAt = now
-                        if (avgStartedAt > 0L) {
-                            val elapsedAvg = (now - avgStartedAt).coerceAtLeast(1L)
-                            avgSpeed = (bytes * 1000L / elapsedAvg).coerceAtLeast(0L)
-                        }
-                        _state.value =
-                            _state.value.copy(
-                                push = PcTask(true, done, total, bytes, shownSpeed, skipped, failed, _state.value.push?.error, avgSpeed),
-                            )
-                    }
-                    val cancelled = pushCancel
+                            },
+                            onProgress = { d, t, b, sk, f, sp, avg, err ->
+                                done = d + missing.size
+                                skipped = sk
+                                failed = f + missing.size
+                                _state.value =
+                                    _state.value.copy(
+                                        push = PcTask(true, done, total, b, sp, skipped, failed, err, avg),
+                                    )
+                            },
+                        )
+                    val fatalMsg = batch.fatalError
+                    failedItems.clear()
+                    missing.forEach { failedItems.add(TransferFailedItem(it.name, context.getString(R.string.transfer_file_mismatch, it.name), it.entity)) }
+                    batch.failed.forEach { failedItems.add(TransferFailedItem(it.item.name, it.reason, it.item.entity)) }
+                    failed = failedItems.size
+                    done = batch.done + missing.size
+                    skipped = batch.skipped
+                    val cancelled = batch.cancelled || pushCancel
                     val closed = withContext(Dispatchers.IO) { runtime.pcClient.uploadDone() }
                     _state.value =
                         _state.value.copy(
-                            push = PcTask(false, done, total, bytes, 0, skipped, failed, null, avgSpeed),
+                            push = PcTask(false, done, total, batch.bytes, 0, skipped, failed, fatalMsg, batch.avgSpeed),
                             pushFailedItems = failedItems.toList(),
                             message =
                                 when {
                                     cancelled -> context.getString(R.string.transfer_push_cancelled, done, total)
+                                    !fatalMsg.isNullOrBlank() -> fatalMsg
                                     failed > 0 -> context.getString(R.string.transfer_push_failed, done, total, failed)
                                     skipped > 0 -> context.getString(R.string.transfer_push_skipped, done - skipped, skipped)
-                                    !closed && done == total -> context.getString(R.string.transfer_push_done_all, total, FileUtils.formatFileSize(bytes))
-                                    else -> context.getString(R.string.transfer_push_done, done, total, FileUtils.formatFileSize(bytes))
+                                    !closed && done == total -> context.getString(R.string.transfer_push_done_all, total, FileUtils.formatFileSize(batch.bytes))
+                                    else -> context.getString(R.string.transfer_push_done, done, total, FileUtils.formatFileSize(batch.bytes))
                                 },
                         )
                 }.invokeOnCompletion { runtime.markActivity(false) }
@@ -462,8 +421,6 @@ class TransferViewModel
                         if (importCancel) break
                         val list = withContext(Dispatchers.IO) { runtime.pcClient.files(folder.category, folder.date) }
                         if (list.isEmpty()) continue
-                        // 分母不动态抬高（#159）：空目录的 count 仍留在初始分母，单调不变才不倒退；已在库判定以数据库为准（同分类+同名+同大小）
-                        // 账本会漏清已删文件与同日换目录；每分类只查一次库建集合避免 O(文件数×库内条数)，同步 add 让同批重复项不下载两次
                         val knownInCabinet =
                             withContext(Dispatchers.IO) {
                                 runCatching {
@@ -481,21 +438,34 @@ class TransferViewModel
                             }
                             try {
                                 withContext(Dispatchers.IO) {
-                                    // saveOne 的 onBytes 回传的是【本文件累计读取字节】（见 PcLinkClient.download），
-                                    // 不能直接 += 到全局 bytes，否则一个 N 块文件会被记成 1+2+...+N 块。
-                                    // 与上传路径一致：先记 base，再用 base + 当前文件进度覆盖。
                                     val base = bytes
-                                    saveOne(folder.category, folder.date, item.name, item.size, { read -> bytes = base + read }, { importCancel })
+                                    // 瞬时断连当场最多重试 1 次（复用同一 .part 分片续传），全局错误抛出由外层熔断
+                                    var attempt = 0
+                                    while (true) {
+                                        try {
+                                            saveOne(folder.category, folder.date, item.name, item.size, item.originUuid, { read -> bytes = base + read }, { importCancel })
+                                            break
+                                        } catch (e: Exception) {
+                                            val kind = (e as? TransferUploadException)?.kind ?: TransferErrorPolicy.classify(e.message)
+                                            if (importCancel || kind == TransferErrorKind.CANCELLED || TransferErrorPolicy.isFatalBatchError(kind) || attempt >= 1) throw e
+                                            attempt++
+                                            kotlinx.coroutines.delay(800L)
+                                        }
+                                    }
                                 }
                                 done++
                             } catch (e: Exception) {
                                 done++
-                                // 下载失败要把刚占位的键撤回来：否则同一次导入里后续出现的同名同大小文件
-                                // 会被误判成「已在库」而跳过，而这批文件其实一个都没落盘。
                                 knownInCabinet.remove(item.name to item.size)
-                                // 用户主动停止不算失败：不弹红字，只在结尾给一句「已停止」
                                 if (!importCancel) {
                                     failed++
+                                    val kind = (e as? TransferUploadException)?.kind ?: TransferErrorPolicy.classify(e.message)
+                                    if (TransferErrorPolicy.isFatalBatchError(kind)) {
+                                        importCancel = false
+                                        failed = 0
+                                        _state.value = _state.value.copy(importError = e.message, message = e.message)
+                                        break
+                                    }
                                     _state.value = _state.value.copy(importError = e.message)
                                 }
                             }
@@ -515,6 +485,10 @@ class TransferViewModel
                         }
                     }
                     CabinetManager.triggerRefresh()
+                    withContext(Dispatchers.IO) {
+                        runCatching { identityStore.flush() }
+                        runCatching { TransferIdentityStore.cleanupStaleDownloadParts(downloadPartsDir, TransferIdentityStore.STALE_PART_MAX_AGE_MS) }
+                    }
                     val cancelled = importCancel
                     _state.value =
                         _state.value.copy(
@@ -559,6 +533,7 @@ class TransferViewModel
             date: String,
             name: String,
             expectedSize: Long,
+            originUuid: String = "",
             onBytes: (Long) -> Unit,
             isCancelled: () -> Boolean,
         ) {
@@ -566,18 +541,14 @@ class TransferViewModel
             val dir = File(root, category).apply { mkdirs() }
             val ext = FileUtils.getFileExtension(name)
             val uuid = UUID.randomUUID().toString()
-            // 临时名必须带 CryptoUtils.TEMP_FILE_MARKER：下载中途被杀时残留的文件会留在分类目录里，
-            // 而全量同步/命名迁移只靠 CabinetManager.isTransientFile（判本标记）过滤，
-            // 用 ".part" 这种自定义后缀等于把半截文件直接暴露成正式资产。
-            val part = File(dir, uuid + CryptoUtils.TEMP_FILE_MARKER + System.currentTimeMillis())
+            // 断点续传分片放在隐藏子目录 .transfer-tmp/ 里（全量同步只扫分类顶层 isFile，不会误索引），
+            // 命名由内容参数哈希决定：中途断网或重进页面再次取同一文件时复用已有分片继续下载，超过 7 天才清理。
+            val part = TransferIdentityStore.partFileFor(downloadPartsDir, category, date, name, expectedSize)
             val final = File(dir, if (ext.isEmpty()) uuid else uuid + "." + ext)
             try {
-                // 把电脑端清单里报的大小一并传下去：电脑端若不回 Content-Length，
-                // 完整性校验就靠这个值判断文件有没有被截断（见 PcLinkClient.download）。
                 runtime.pcClient.download(category, date, name, part, onBytes, isCancelled, expectedSize)
             } catch (e: Exception) {
-                // 下载失败或被取消时要清理临时文件：否则残留会一直堆在分类目录里，既不进库也不清理
-                part.delete()
+                // 保留未写完的分片供下次断点续传（在 .transfer-tmp 隔离目录，过期自动清理）
                 throw e
             }
             // 先刷盘再改名：只写进页缓存就 rename，进程/设备在回写前掉电，目录里会出现一个
@@ -621,9 +592,11 @@ class TransferViewModel
                     try {
                         repository.upsert(entity)
                     } catch (e: Exception) {
-                        // 尽力补偿：删掉无索引的正式文件；删不掉时保留它等待全量同步收养。
                         runCatching { final.delete() }
                         throw e
+                    }
+                    runCatching {
+                        identityStore.rememberImported(entity.relativePath, originUuid, category, name, entity.size, date)
                     }
                 }
             }

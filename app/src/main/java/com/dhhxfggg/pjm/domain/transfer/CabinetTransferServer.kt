@@ -17,9 +17,8 @@ import java.util.concurrent.RejectedExecutionException
  *
  *
  * 安全边界说明：回环地址**不按 UID 隔离**，同机任意应用都能连 127.0.0.1:8787。
- * 鉴权（S21 HMAC 双向挑战）：数据接口要求每请求带 X-PJM-Nonce / X-PJM-Timestamp / X-PJM-Auth，
- * 服务端用 [authTokenProvider] 的令牌校验客户端证明并回 X-PJM-Server-Auth 回证；固定明文令牌不再接受，
- * 否则 401（响应体带 `upgrade:1`）。
+ * 鉴权（S35 双认）：优先校验 X-PJM-Nonce / X-PJM-Timestamp / X-PJM-Auth（HMAC 挑战）并回证；
+ * 未带 HMAC 头时兼容已发布 v2.3.6 发来的 X-PJM-Token 头（匹配才放行，URL ?token= 继续拒绝），否则 401。
  * `/api/hello` 保持开放，只报告端口与是否需要鉴权，便于 PC 端在拿令牌前先探测。
  * 令牌只防「同机其它应用误连/顺手抓一把」：回环地址不按 UID 隔离，能读应用外部私有目录的进程
  * 同样能读到令牌文件，因此本服务仍只适用于「通过 adb 隧道、设备上无可信疑虑」的场景，不是加密通道。
@@ -392,9 +391,7 @@ class CabinetTransferServer(
                     .append("\",\"n\":\"")
                     .append(jsonEscape(nameCache.getOrPut(entity.relativePath) { displayName(entity) }))
                 json.append("\",\"s\":").append(entity.size)
-                json.append(",\"m\":").append(entity.lastModified)
-                json.append(",\"i\":").append(entity.importedAt)
-                json.append(",\"c\":\"").append(jsonEscape(entity.category)).append("\"}")
+                json.append(TransferIdentityStore.manifestMetaJson(entity, cabinetRoot, ::jsonEscape))
             }
         }
         json.append(']')

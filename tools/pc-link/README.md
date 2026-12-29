@@ -31,5 +31,6 @@
 
 - 关闭窗口时只移除 adb 隧道，**不会关闭 adb 服务**；
 - 手机端服务只监听 127.0.0.1，电脑靠隧道接入，同一网络里的其他设备连不上；
-- 手机端每次开启传输服务都会生成随机令牌并写到自己外部私有目录，本工具会自动用 `adb shell cat` 读取；双方使用 **HMAC-SHA256 双向挑战**（`X-PJM-Nonce` / `X-PJM-Timestamp` / `X-PJM-Auth`，服务端回证 `X-PJM-Server-Auth`），请求不再明文携带令牌，抓包也无法重放。**手机端与电脑端必须同为 HMAC 挑战协议版本**，旧版工具或旧版 App 会因协议不匹配收到 401（手机端会提示「请更新 PJM-Link」）；
+- 手机端每次开启传输服务都会生成随机令牌并写到私有目录（外部 `Android/data/...` 与内部 `filesDir` 各一份，Android 11+ 限制外部目录读取时自动用 `run-as` 兜底）；电脑端自动通过 adb 读取令牌后使用 **HMAC-SHA256 双向挑战**（`X-PJM-Nonce` / `X-PJM-Timestamp` / `X-PJM-Auth`，服务端回证 `X-PJM-Server-Auth`）；
+- **新旧版本双向兼容（S35）**：新版电脑工具与新版 App 同时兼容 **已发布 `v2.3.6` 正式版 App / 旧版电脑工具的 `X-PJM-Token` 头**。请求只要带 `x-pjm-auth` 就必须按严格 HMAC 校验（防降级攻击与重放）；不带 HMAC 头时校验 `X-PJM-Token` 是否与手机令牌一致（URL `?token=` 查询参数仍然拒绝）。旧手机未返回 `X-PJM-Server-Auth` 回证头时电脑端兼容放行，回了则必须匹配；401 响应附带 `X-PJM-Server-Time` 供手机识别时钟偏差。
 - 首次运行 Windows 可能提示「未知发布者」，选「更多信息 → 仍要运行」。

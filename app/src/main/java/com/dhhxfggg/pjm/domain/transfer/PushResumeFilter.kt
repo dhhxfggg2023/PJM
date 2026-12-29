@@ -8,7 +8,10 @@ import java.util.Date
  * 旧版电脑端无 /api/pc/pushed 或查询失败时返回全量，仍由电脑端逐文件裁决。
  */
 object PushResumeFilter {
-    fun keyOf(entity: FileEntity): String = entity.category + "|" + entity.relativePath.substringAfterLast('/').substringBeforeLast('.')
+    fun keyOf(
+        entity: FileEntity,
+        store: TransferIdentityStore? = null,
+    ): String = entity.category + "|" + TransferIdentityStore.uuidForUpload(entity.relativePath, store)
 
     fun pendingKeys(
         keys: List<String>,
@@ -19,6 +22,7 @@ object PushResumeFilter {
         client: PcLinkClient,
         all: List<FileEntity>,
         dates: List<String> = emptyList(),
+        store: TransferIdentityStore? = null,
     ): List<FileEntity> {
         val pushed =
             runCatching {
@@ -28,7 +32,7 @@ object PushResumeFilter {
         return all.filter { entity ->
             val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
             val day = PcLinkClient.DATE_FORMAT.format(Date(stamp))
-            (dates.isEmpty() || day in dates) && keyOf(entity) !in pushed
+            (dates.isEmpty() || day in dates) && keyOf(entity, store) !in pushed
         }
     }
 }

@@ -133,11 +133,13 @@ class TransferServerAuthTest {
     }
 
     @Test
-    fun legacyPlainTokenHeaderIsRejected() {
+    fun legacyPlainTokenHeaderAcceptedOnlyWhenMatchingButQueryTokenStillRejected() {
         val plain = send("/api/files", signingToken = null, legacyHeader = token)
-        assertEquals("固定明文令牌已退役，不得再放行", 401, plain.code)
+        assertEquals("已发布 v2.3.6 正式版只发 X-PJM-Token，必须向下兼容放行", 200, plain.code)
+        val wrong = send("/api/files", signingToken = null, legacyHeader = "wrong-token")
+        assertEquals("错误明文令牌必须拒绝", 401, wrong.code)
         val query = send("/api/files?token=$token", signingToken = null)
-        assertEquals("查询参数明文令牌不得再放行", 401, query.code)
+        assertEquals("URL 查询参数明文令牌会泄露在日志里，继续拒绝", 401, query.code)
     }
 
     @Test
