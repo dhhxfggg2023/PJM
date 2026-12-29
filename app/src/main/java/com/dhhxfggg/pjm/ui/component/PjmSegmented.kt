@@ -69,7 +69,7 @@ fun PjmSegmented(
                 .fillMaxWidth()
                 .height(SegmentHeight)
                 .clip(AppShapes.inner)
-                .background(scheme.surfaceVariant.copy(alpha = 0.35f))
+                .background(scheme.surfaceVariant.copy(alpha = 0.65f))
                 .padding(3.dp)
                 .selectableGroup(),
     ) {
@@ -86,7 +86,7 @@ fun PjmSegmented(
                     .offset { IntOffset(thumbX.roundToPx(), 0) }
                     .width(segmentWidth)
                     .height(SegmentHeight - PjmSpacing.Tight)
-                    .clip(AppShapes.inner)
+                    .clip(AppShapes.pill)
                     .background(scheme.primaryContainer),
         )
         Row(modifier = Modifier.fillMaxWidth().height(SegmentHeight - PjmSpacing.Tight)) {

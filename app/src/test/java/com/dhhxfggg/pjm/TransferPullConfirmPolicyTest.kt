@@ -45,7 +45,7 @@ class TransferPullConfirmPolicyTest {
         fun read(path: String) = File("src/main/java/com/dhhxfggg/pjm/$path").readText(Charsets.UTF_8)
         val screen = read("ui/screen/TransferSettings.kt")
         val dialog = read("ui/screen/TransferPullConfirmDialog.kt")
-        assertTrue("取回按钮必须走确认状态而不是直接 importSelected", screen.contains("onImport = { showPullConfirm = true }") && screen.contains("TransferPullConfirmDialog("))
+        assertTrue("取回主按钮必须走确认状态而不是直接 importSelected", screen.contains("onClick = { showPullConfirm = true }") && screen.contains("TransferPullConfirmDialog("))
         assertTrue("确认后才调用 importSelected()", screen.contains("transferViewModel.importSelected()"))
         assertTrue("弹窗组件必须提供取消与确认两个出口", dialog.contains("onDismiss") && dialog.contains("onConfirm"))
     }

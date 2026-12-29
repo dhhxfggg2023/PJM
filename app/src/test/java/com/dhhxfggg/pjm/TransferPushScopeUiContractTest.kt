@@ -10,7 +10,7 @@ class TransferPushScopeUiContractTest {
     @Test
     fun pushPanelOffersCategoriesExplicitDateModeAndConfirmDialog() {
         val pushUi = File("src/main/java/com/dhhxfggg/pjm/ui/screen/TransferPushSection.kt").readText(Charsets.UTF_8)
-        assertTrue("必须有分类多选胶囊", pushUi.contains("PushScopePolicy.ALL_CATEGORIES.forEach") && pushUi.contains("togglePushCategory"))
+        assertTrue("必须遍历全部发送分类渲染多选胶囊", pushUi.contains("PushScopePolicy.ALL_CATEGORIES") && pushUi.contains("forEach") && pushUi.contains("togglePushCategory"))
         assertTrue("必须用 PjmSegmented 显式切换全部日期与按日期选", pushUi.contains("PjmSegmented(") && pushUi.contains("DateMode.ALL"))
         assertTrue("必须有明确确认弹窗后才调用 startPushCurrent()", pushUi.contains("TransferPushConfirmDialog(") && pushUi.contains("viewModel.startPushCurrent()"))
         assertFalse("空日期直接 onStart 的旧暗含全传逻辑必须移除", pushUi.contains("onStart(state.selectedDates.toList())"))

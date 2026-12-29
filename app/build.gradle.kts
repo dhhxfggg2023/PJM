@@ -68,8 +68,8 @@ android {
         // 暂不跟进 API 37：本地网络权限强制、外部键盘口令隐藏等行为需真机验证，且现有功能未访问局域网。
         // 因此 lint-baseline.xml 保留一条有意为之的 OldTargetApi（targetSdk = 36）warning，属已接受决策。
         targetSdk = 36
-        versionCode = 82
-        versionName = "2.3.6"
+        versionCode = 83
+        versionName = "2.3.7"
 
         // ABI 过滤放在 buildTypes 里（见下方 debug / release）：
         // 之前写在 defaultConfig，导致 debug 包也不含 x86_64 原生库，模拟器上

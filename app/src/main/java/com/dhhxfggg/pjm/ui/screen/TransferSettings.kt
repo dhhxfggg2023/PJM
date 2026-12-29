@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -19,10 +18,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,13 +34,16 @@ import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.DangerConfirmButton
 import com.dhhxfggg.pjm.ui.component.PagerArrowButton
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
+import com.dhhxfggg.pjm.ui.component.PjmCheckbox
 import com.dhhxfggg.pjm.ui.component.PjmChip
 import com.dhhxfggg.pjm.ui.component.PjmLinearProgress
+import com.dhhxfggg.pjm.ui.component.PjmSegmented
 import com.dhhxfggg.pjm.ui.component.PrimaryActionButton
 import com.dhhxfggg.pjm.ui.component.TextActionButton
 import com.dhhxfggg.pjm.ui.component.TonalActionButton
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
+import com.dhhxfggg.pjm.ui.theme.PjmStroke
 import com.dhhxfggg.pjm.ui.viewmodel.TransferUiState
 import com.dhhxfggg.pjm.ui.viewmodel.TransferViewModel
 
@@ -53,112 +55,171 @@ internal fun TransferSettings(transferViewModel: TransferViewModel = hiltViewMod
     var showLegacyTokenWarning by remember { mutableStateOf(false) }
     // 取回前的二次确认：旧行为点一下「导入到手机」就直接拉取写入资源柜，看不到选中规模也容易误触
     var showPullConfirm by remember { mutableStateOf(false) }
-    Column(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = PjmSpacing.ScreenGutter),
-    ) {
-        SettingsCategory(title = stringResource(R.string.transfer_group_usb)) {
-            StatusLine(
-                stringResource(R.string.transfer_pc_tool),
-                stringResource(if (state.pcOnline) R.string.transfer_online else R.string.transfer_offline),
-                state.pcOnline,
-            )
-            if (state.pcOnline) {
-                StatusLine(stringResource(R.string.transfer_recv_location), state.pcRoot, true)
-                StatusLine(
-                    stringResource(R.string.transfer_disk),
-                    stringResource(
-                        R.string.transfer_disk_free,
-                        state.pcFs,
-                        FileUtils.formatFileSize(state.pcFree),
-                        FileUtils.formatFileSize(state.pcTotal),
-                    ),
-                    true,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // 弱化档：右侧文字已在说「点这里重新探测」，再加描边/胶囊重复且扎眼
-                TextActionButton(
-                    text = stringResource(if (state.checking) R.string.transfer_testing else R.string.transfer_test_connection),
-                    enabled = !state.checking,
-                    onClick = { transferViewModel.probe() },
-                )
-                Text(
-                    stringResource(if (state.pcOnline) R.string.transfer_probe_online else R.string.transfer_probe_offline),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (state.checking) {
-                PjmLinearProgress(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair))
-            }
-            SettingsSwitch(
-                icon = Lucide.MonitorSmartphone,
-                title = stringResource(R.string.transfer_start_service),
-                description = stringResource(R.string.transfer_start_service_desc),
-                checked = state.serverRunning,
-                onCheckedChange = { enabled ->
-                    // Android 10 及以下令牌写共享存储，其它应用也能读取并连回环服务拖走资源柜（#153），因此先显式告知再开
-                    if (enabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                        showLegacyTokenWarning = true
-                    } else {
-                        transferViewModel.toggleServer()
-                    }
-                },
-            )
-        }
-
-        if (!state.serverRunning) {
-            SettingsCategory(title = stringResource(R.string.transfer_howto)) {
-                Hint(stringResource(R.string.transfer_step1))
-                Hint(stringResource(R.string.transfer_step2))
-                Hint(stringResource(R.string.transfer_step3))
-                Hint(stringResource(R.string.transfer_step4))
-            }
-        } else {
-            SettingsCategory(title = stringResource(R.string.transfer_direction)) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = PjmSpacing.ScreenGutter),
+        ) {
+            SettingsCategory(title = stringResource(R.string.transfer_group_usb)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-                    horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PjmChip(selected = mode == 0, onClick = { mode = 0 }, label = stringResource(R.string.transfer_dir_push), modifier = Modifier.weight(1f))
-                    PjmChip(selected = mode == 1, onClick = { mode = 1 }, label = stringResource(R.string.transfer_dir_pull), modifier = Modifier.weight(1f))
+                    Text(
+                        stringResource(R.string.transfer_pc_tool),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(PjmSpacing.Small))
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(PjmSpacing.Tight)
+                                .background(
+                                    if (state.pcOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    AppShapes.pill,
+                                ),
+                    )
+                    Spacer(Modifier.width(PjmSpacing.Micro))
+                    Text(
+                        stringResource(if (state.pcOnline) R.string.transfer_online else R.string.transfer_offline),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.pcOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextActionButton(
+                        text = stringResource(if (state.checking) R.string.transfer_testing else R.string.transfer_test_connection),
+                        enabled = !state.checking,
+                        onClick = { transferViewModel.probe() },
+                    )
+                }
+                if (state.pcOnline) {
+                    StatusLine(stringResource(R.string.transfer_recv_location), state.pcRoot, true)
+                    StatusLine(
+                        stringResource(R.string.transfer_disk),
+                        stringResource(
+                            R.string.transfer_disk_free,
+                            state.pcFs,
+                            FileUtils.formatFileSize(state.pcFree),
+                            FileUtils.formatFileSize(state.pcTotal),
+                        ),
+                        true,
+                    )
+                }
+                if (state.checking) {
+                    PjmLinearProgress(modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Hair))
+                }
+                SettingsSwitch(
+                    icon = Lucide.MonitorSmartphone,
+                    title = stringResource(R.string.transfer_start_service),
+                    description = stringResource(R.string.transfer_start_service_desc),
+                    checked = state.serverRunning,
+                    onCheckedChange = { enabled ->
+                        // Android 10 及以下令牌写共享存储，其它应用也能读取并连回环服务拖走资源柜（#153），因此先显式告知再开
+                        if (enabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                            showLegacyTokenWarning = true
+                        } else {
+                            transferViewModel.toggleServer()
+                        }
+                    },
+                )
+            }
+
+            if (!state.serverRunning) {
+                SettingsCategory(title = stringResource(R.string.transfer_howto)) {
+                    Hint(stringResource(R.string.transfer_step1))
+                    Hint(stringResource(R.string.transfer_step2))
+                    Hint(stringResource(R.string.transfer_step3))
+                    Hint(stringResource(R.string.transfer_step4))
+                }
+            } else {
+                // 方向切换用分段控件（互斥单选），不再单独开一张「方向」卡叠两个胶囊
+                PjmSegmented(
+                    options = listOf(stringResource(R.string.transfer_dir_push), stringResource(R.string.transfer_dir_pull)),
+                    selectedIndex = mode,
+                    onSelect = { mode = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Micro),
+                )
+                if (mode == 0) {
+                    TransferPushSection(
+                        state = state,
+                        viewModel = transferViewModel,
+                        showFooter = false,
+                    )
+                } else {
+                    ImportSection(
+                        state = state,
+                        onToggle = transferViewModel::toggleFolder,
+                        onToggleMany = transferViewModel::toggleFolders,
+                        onStop = transferViewModel::stopImport,
+                    )
                 }
             }
-            if (mode == 0) {
-                TransferPushSection(
-                    state = state,
-                    viewModel = transferViewModel,
-                )
-            } else {
-                ImportSection(
-                    state = state,
-                    onToggle = transferViewModel::toggleFolder,
-                    onToggleMany = transferViewModel::toggleFolders,
-                    onImport = { showPullConfirm = true },
-                    onStop = transferViewModel::stopImport,
+
+            // 结果就地显示在对应按钮下方：只在页面底部给一行小字，点了按钮会看不到任何反馈
+            state.message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
                 )
             }
-        }
 
-        // 结果就地显示在对应按钮下方：只在页面底部给一行小字，点了按钮会看不到任何反馈
-        state.message?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Tight),
-            )
+            // 末尾补出底栏与固定操作条高度，保证最后一条内容也能完整滚出来
+            SettingsBottomSpacer()
+            Spacer(Modifier.height(StickyActionReserve))
         }
-
-        // 末尾补出底栏高度（和设置页其它子页一致，见 SettingsBottomSpacer）
-        SettingsBottomSpacer()
+        if (state.serverRunning) {
+            Surface(
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = PjmSpacing.ScreenGutter)
+                        .padding(bottom = StickyActionBottomPadding),
+                shape = AppShapes.panel,
+                shadowElevation = PjmSpacing.Hair,
+                color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(PjmStroke.Hairline, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                if (mode == 0) {
+                    TransferPushActionBar(
+                        state = state,
+                        viewModel = transferViewModel,
+                        modifier = Modifier.padding(PjmSpacing.Hair),
+                    )
+                } else {
+                    Column(modifier = Modifier.padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact)) {
+                        Text(
+                            stringResource(R.string.transfer_selected_folders, state.selected.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.selected.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = PjmSpacing.Tight),
+                            horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PrimaryActionButton(
+                                text = stringResource(if (state.importing) R.string.transfer_importing else R.string.transfer_import_to_phone),
+                                enabled = !state.importing && state.selected.isNotEmpty() && state.pcOnline,
+                                modifier = Modifier.weight(1f),
+                                onClick = { showPullConfirm = true },
+                            )
+                            if (state.importing) {
+                                TonalActionButton(text = stringResource(R.string.transfer_stop), onClick = transferViewModel::stopImport)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     if (showLegacyTokenWarning) {
         PjmAeroDialog(
@@ -224,40 +285,12 @@ private fun Hint(text: String) {
     )
 }
 
-@Composable
-private fun RangeChip(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = AppShapes.item,
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = PjmSpacing.Tight, vertical = 9.dp),
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ImportSection(
     state: TransferUiState,
     onToggle: (String) -> Unit,
     onToggleMany: (List<String>) -> Unit,
-    onImport: () -> Unit,
     onStop: () -> Unit,
 ) {
     SettingsCategory(title = stringResource(R.string.transfer_dir_pull)) {
@@ -298,20 +331,21 @@ private fun ImportSection(
                 }
             val monthSelected = monthFolders.isNotEmpty() && monthFolders.all { it.key in state.selected }
 
-            // 7 个分类横排会挤成一团：FlowRow 每行最多 4 个、chip 等宽铺满，两行放下且无需横向滚动
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Hair),
-                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
-                verticalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
-                maxItemsInEachRow = 4,
-            ) {
-                categories.forEach { c ->
-                    PjmChip(
-                        selected = c == category,
-                        onClick = { picked = c },
-                        label = stringResource(categoryLabelRes(c)),
-                        modifier = Modifier.weight(1f),
-                    )
+            // 分类胶囊按每行 4 个显式等宽排布，与发送页完全一致
+            categories.chunked(4).forEach { rowCats ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Micro),
+                    horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Tight),
+                ) {
+                    rowCats.forEach { c ->
+                        PjmChip(
+                            selected = c == category,
+                            onClick = { picked = c },
+                            label = stringResource(categoryLabelRes(c)),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(4 - rowCats.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             Text(
@@ -364,24 +398,6 @@ private fun ImportSection(
             monthFolders.forEach { folder ->
                 FolderRow(folder, folder.key in state.selected) { onToggle(folder.key) }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Small),
-                horizontalArrangement = Arrangement.spacedBy(PjmSpacing.Small),
-            ) {
-                PrimaryActionButton(
-                    text = stringResource(if (state.importing) R.string.transfer_importing else R.string.transfer_import_to_phone),
-                    enabled = !state.importing && state.selected.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
-                    onClick = onImport,
-                )
-                // 传输中必须能停下来：大文件动辄几个 GB，等它自己传完不现实
-                if (state.importing) {
-                    TonalActionButton(
-                        text = stringResource(R.string.transfer_stop),
-                        onClick = onStop,
-                    )
-                }
-            }
         }
         if (state.importing || state.importTotal > 0) {
             val percent = if (state.importTotal > 0) state.importDone.toFloat() / state.importTotal else 0f
@@ -407,16 +423,15 @@ private fun FolderRow(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = PjmSpacing.ScreenGutter, vertical = PjmSpacing.Compact),
+        Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.item)
+            .clickable(onClick = onClick)
+            .padding(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Compact),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(20.dp).background(
-                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                RoundedCornerShape(6.dp),
-            ),
-        )
-        Spacer(Modifier.width(PjmSpacing.Normal))
+        PjmCheckbox(checked = selected, onCheckedChange = null)
+        Spacer(Modifier.width(PjmSpacing.Tight))
         Column(Modifier.weight(1f)) {
             // 分类与月份已在上面选好，行里只留「月-日」，省掉重复的分类名
             Text(
@@ -441,7 +456,7 @@ private fun categoryLabelRes(category: String): Int =
     when (category) {
         "images" -> R.string.cat_short_images
         "videos" -> R.string.cat_short_videos
-        "bili_videos" -> R.string.cat_short_bili_videos
+        "bili_videos" -> R.string.cat_chip_bili
         "audios" -> R.string.cat_short_audios
         "texts" -> R.string.cat_short_texts
         "pjm" -> R.string.cat_short_pjm
@@ -472,3 +487,6 @@ internal fun monthTitle(month: String?): String =
             month.substring(5, 7).toIntOrNull() ?: 0,
         )
     }
+
+private val StickyActionReserve = PjmSpacing.FeatureRowHeight + PjmSpacing.FeatureRowHeight
+private val StickyActionBottomPadding = com.dhhxfggg.pjm.ui.component.BottomNavBarVerticalPadding * 2 + com.dhhxfggg.pjm.ui.component.BottomNavBarContentHeight + com.dhhxfggg.pjm.ui.component.BottomNavBarTopFade + PjmSpacing.Small

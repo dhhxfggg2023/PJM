@@ -69,7 +69,7 @@ fun PagerArrowButton(
                 } else {
                     // 禁用态必须显式给色：Material 默认的 disabled 前景
                     // 在半透明卡片上会糊进背景，看不出这里还有一个控件。
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 },
         )
     }

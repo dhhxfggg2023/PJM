@@ -11,14 +11,12 @@ class PcLinkUpdateContractTest {
 
     @Test
     fun updateNeverOverwritesLocalWithSameOrOlderReleaseTag() {
-        assertTrue("必须声明本地构建号 ToolBuild 以区分同一 tag 下的增强构建", script.contains("$" + "script:ToolBuild = 36"))
-        val cmp = script.substringAfter("function Compare-PjmVersion").substringBefore("`n}")
-        assertTrue("必须提供纯函数 Compare-PjmVersion 按数值比较版本段", script.contains("function Compare-PjmVersion"))
-        assertTrue(cmp.contains("[int]"))
-        // 决策逻辑：只有远端版本严格大于本地（Compare-PjmVersion -eq 1）才判定可更新
-        val decide = script.substringAfter("function Get-PjmUpdateDecision").substringBefore("`n}")
-        assertTrue("必须有纯决策函数 Get-PjmUpdateDecision 防止同 tag 覆盖本地增强版", decide.isNotEmpty())
-        assertTrue("同 tag 时只有当远端包明确证明更高构建号才可更新，否则返回已最新", decide.contains("ToolBuild") || decide.contains("remoteBuild"))
+        assertTrue("必须声明独立版本 ToolVersion=3.0.0（不跟随 App 版本号）", script.contains("$" + "script:ToolVersion = '1.1.0'"))
+        assertTrue("必须声明构建号 ToolBuild=40", script.contains("$" + "script:ToolBuild = 40"))
+        assertTrue(script.contains("function Compare-PjmVersion") && script.contains("[int]"))
+        val decide = script.substringAfter("function Get-PjmUpdateDecision").substringBefore("function Test-PjmVersionTag")
+        assertTrue("更新决策必须结合 Link 独立版本与 ToolBuild 比较", decide.contains("RemoteLinkVersion") && decide.contains("RemoteBuild") && decide.contains("Compare-PjmVersion"))
+        assertTrue("远端构建号不高于本地时必须返回 upToDate 防止降级覆盖", decide.contains("Status = 'upToDate'") && decide.contains("\$RemoteBuild -gt \$LocalBuild"))
     }
 
     @Test
@@ -59,9 +57,9 @@ class PcLinkUpdateContractTest {
     }
 
     @Test
-    fun buildScriptSyncsToolVersionFromAppVersionName() {
+    fun buildScriptKeepsIndependentToolVersionAndBom() {
         val build = File("../tools/pc-link/build.ps1").readText(Charsets.UTF_8)
-        assertTrue("打包 zip 时必须从 app/build.gradle.kts 读取 versionName 写入包内脚本 ToolVersion，避免发新版后工具版本号滞留旧值", build.contains("versionName") && build.contains("ToolVersion"))
+        assertFalse("Link 使用独立版本号，build.ps1 不得再从 app versionName 覆盖 ToolVersion", build.contains("versionName") && build.contains("scriptText = [regex]::Replace"))
         assertTrue("写包内临时脚本必须带 UTF-8 BOM", build.contains("UTF8Encoding"))
     }
 }

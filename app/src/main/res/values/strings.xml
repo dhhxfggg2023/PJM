@@ -1719,22 +1719,18 @@
     <string name="transfer_push_select_all_cats">全选分类</string>
     <string name="transfer_push_select_recent7">最近 7 天</string>
     <string name="transfer_push_select_recent30">最近 30 天</string>
-    <string name="transfer_push_need_dates_hint">「按日期选」模式：请勾选要传的日期（不会自动变成传全部）</string>
+    <string name="transfer_push_need_dates_hint">按日期选：勾选上方要传的日期（不会自动传全部）</string>
     <string name="transfer_push_need_cats_hint">请至少勾选一个分类</string>
-    <string name="transfer_push_summary_line">已选 %1$s · %2$s · 约 %3$d 个文件（%4$s）</string>
+    <string name="transfer_push_block_pc_offline">电脑端未连接：确认电脑已打开 PJM Link，点右侧重试连接</string>
+    <string name="transfer_push_block_empty_scope">所选范围内没有可传文件，请调整分类或日期</string>
+    <string name="cat_chip_bili">B站</string>
+    <string name="transfer_push_summary_line">已选 %1$s · %2$s · 共 %3$d 个文件（%4$s）</string>
     <string name="transfer_push_summary_all_cats">全部 %1$d 个分类</string>
     <string name="transfer_push_summary_some_cats">%1$d 个分类</string>
     <string name="transfer_push_summary_all_days">全部日期</string>
     <string name="transfer_push_summary_days_fmt">%1$d 个日期</string>
     <string name="transfer_push_confirm_title">确认传到电脑</string>
-    <string name="transfer_push_confirm_msg">确认把以下文件发送到电脑（%1$s）？
-
-分类：%2$s
-日期范围：%3$s
-规模：约 %4$d 个文件（%5$s）
-电脑剩余空间：%6$s
-
-电脑上已有的文件会自动跳过。传输中可随时点「停止」。</string>
+    <string name="transfer_push_confirm_msg">保存位置：%1$s\n\n分类：%2$s\n日期范围：%3$s\n文件数量：%4$d 个（%5$s）\n电脑可用空间：%6$s\n\n电脑已有的文件会自动跳过，传输中可随时点「停止」。</string>
     <string name="transfer_push_confirm_action">开始发送</string>
     <string name="transfer_push_day_item_sub">%1$d 个 · %2$s</string>
     <string name="transfer_phone_space_line">手机可用 %1$s · 系统安全底线预留 %2$s</string>

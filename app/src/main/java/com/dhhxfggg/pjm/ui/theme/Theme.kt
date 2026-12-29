@@ -128,29 +128,31 @@ private val PjmShapes =
     )
 
 /**
- * 按当前文字颜色生成整套字阶。
+ * 生成整套字阶（只定义字号/字重/行高，**不写死 color**）。
  *
- * 字阶的颜色统一由 [textColor] 注入，而不是让每种 [TextStyle] 各自回落到
- * Material 默认值 —— 那样会绕过项目色板（Color.kt），换主题时出现浅底浅字。
- * 现在明暗两套配色都显式赋值，字阶跟着 onBackground 走，只有一处来源。
- *
- * @param textColor 正文颜色，调用方通常传 colorScheme.onBackground
+ * ### 为什么 TextStyle 里绝不写死 color
+ * 曾经这里给每个 TextStyle 都填了 color = onBackground，结果按钮、FilterChip 等
+ * 靠 LocalContentColor 传递前景色的容器全部失效：Text 优先读 style.color，
+ * 把 Button 传进来的白色 onPrimary 覆盖成深色 onBackground，渲染成「深蓝底 + 深黑字」。
+ * 现在统一不写 color，由 PJMTheme 在根部提供 LocalContentColor = onBackground 给普通正文兜底，
+ * 彩色容器（Button / FilterChip / Surface）则自然用各自的 contentColor。
  */
-internal fun pjmTypography(textColor: Color) =
-    Typography(
-        headlineLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 38.sp, color = textColor),
-        headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 34.sp, color = textColor),
-        headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 30.sp, color = textColor),
-        titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp, color = textColor),
-        titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, color = textColor),
-        titleSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp, color = textColor),
-        bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp, color = textColor),
-        bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp, color = textColor),
-        bodySmall = TextStyle(fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp, color = textColor),
-        labelLarge = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, color = textColor),
-        labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, color = textColor),
-        labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, color = textColor),
-    )
+internal fun pjmTypography(
+    @Suppress("UNUSED_PARAMETER") textColor: Color,
+) = Typography(
+    headlineLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 38.sp),
+    headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 34.sp),
+    headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 30.sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp),
+    labelLarge = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+    labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp),
+)
 
 /**
  * 应用主题根节点：解析明暗模式、字阶、圆角与全局 UI 缩放。
@@ -219,8 +221,12 @@ fun PJMTheme(
             colorScheme = colorScheme,
             typography = typography,
             shapes = PjmShapes,
-            content = content,
-        )
+        ) {
+            // 根部给普通 Text 提供 onBackground 作为默认字色；Button / FilterChip 内部会用自己的 contentColor 覆盖它。
+            CompositionLocalProvider(LocalContentColor provides colorScheme.onBackground) {
+                content()
+            }
+        }
     }
 }
 

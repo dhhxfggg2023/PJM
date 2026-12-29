@@ -1,6 +1,8 @@
 package com.dhhxfggg.pjm.ui.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -8,7 +10,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dhhxfggg.pjm.ui.theme.AppShapes
+import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.controlOutline
 
 /**
@@ -47,9 +52,18 @@ fun PjmChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label) },
-        modifier = modifier,
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        modifier = modifier.heightIn(min = ChipMinHeight),
         enabled = enabled,
+        shape = AppShapes.pill,
+        contentPadding = PaddingValues(horizontal = PjmSpacing.Normal, vertical = PjmSpacing.Tight),
         colors =
             FilterChipDefaults.filterChipColors(
                 containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -67,3 +81,5 @@ fun PjmChip(
             ),
     )
 }
+
+private val ChipMinHeight = 36.dp

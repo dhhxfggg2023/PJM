@@ -3,21 +3,12 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $zip = [IO.Path]::GetFullPath((Join-Path (Split-Path $root -Parent) 'PJM-Link.zip'))
 
-# Sync script ToolVersion with app versionName inside the zip without mutating the repo source file.
-$appGradle = [IO.Path]::GetFullPath((Join-Path (Split-Path (Split-Path $root -Parent) -Parent) 'app\build.gradle.kts'))
+# PJM Link 使用独立版本号：直接以 PJM-Link.ps1 内声明的 ToolVersion 为准，不跟随手机 App 的 versionName。
 $scriptSrc = Join-Path $root 'PJM-Link.ps1'
 $stagedDir = Join-Path $env:TEMP ('pjm-link-build-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $stagedDir -Force | Out-Null
 $stagedScript = Join-Path $stagedDir 'PJM-Link.ps1'
-$scriptText = [IO.File]::ReadAllText($scriptSrc, [Text.UTF8Encoding]::new($false)) -replace "`r`n", "`n"
-if (Test-Path -LiteralPath $appGradle) {
-    $gradleText = [IO.File]::ReadAllText($appGradle, [Text.UTF8Encoding]::new($false))
-    $m = [regex]::Match($gradleText, 'versionName\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"')
-    if ($m.Success) {
-        $vn = $m.Groups[1].Value
-        $scriptText = [regex]::Replace($scriptText, "(?m)^\`$script:ToolVersion = '[^']*'", ('$script:ToolVersion = ' + "'" + $vn + "'"), 1)
-    }
-}
+$scriptText = [IO.File]::ReadAllText($scriptSrc, [Text.UTF8Encoding]::new($true)) -replace "`r`n", "`n"
 [IO.File]::WriteAllText($stagedScript, $scriptText, [Text.UTF8Encoding]::new($true))
 
 try {

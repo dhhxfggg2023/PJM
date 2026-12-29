@@ -2173,8 +2173,8 @@ function Wait-PullJob {
 # 检查更新：独立隐藏 powershell.exe 子进程查版本与下载，主界面 Timer 只查 HasExited（零阻塞）。
 # 只替换 PJM-Link.ps1 / PJM-Link.cmd / README.md，绝不触碰 PJM-Transfer、日志或 adb。
 # ============================================================================
-$script:ToolVersion = '2.3.6'
-$script:ToolBuild = 36
+$script:ToolVersion = '1.1.0'
+$script:ToolBuild = 40
 $script:UpdateState = @{ Running = $false; Kind = ''; WorkDir = ''; Proc = $null; OutFile = ''; AutoSilent = $false }
 
 function ConvertTo-PjmVersionParts {
@@ -2209,20 +2209,30 @@ function Compare-PjmVersion {
 
 # 纯决策：只有远端版本严格更高，或同 tag 但远端构建号严格更高时才允许更新，杜绝用旧包覆盖本地增强版
 function Get-PjmUpdateDecision {
-    param([string]$RemoteTag, [string]$LocalVersion, [int]$LocalBuild, [int]$RemoteBuild = 0)
-    $pa = ConvertTo-PjmVersionParts $LocalVersion
-    $pb = ConvertTo-PjmVersionParts $RemoteTag
-    if ($null -eq $pa -or $null -eq $pb) {
-        return @{ Status = 'unknown'; Tag = [string]$RemoteTag; Reason = '无法解析版本号' }
+    param([string]$RemoteTag, [string]$LocalVersion, [int]$LocalBuild, [string]$RemoteLinkVersion = '', [int]$RemoteBuild = 0)
+    # PJM Link 使用独立版本号（如 1.1.0），不再跟随手机 App 的 2.3.x。
+    # 更新源严格是 GitHub：读取最新 Release tag 在仓库中附带的 tools/pc-link/PJM-Link.ps1 的 ToolVersion 与 ToolBuild。
+    # 线上旧版 Release（如 v2.3.6）里的 ToolVersion 仍是 2.3.6，但它属于旧编号规则且 ToolBuild <= 36；
+    # 因此构建号 ToolBuild 严格大于本地构建号才代表「更新的 Link 工具」，否则按 1.x 独立版本号比较（同代内）。
+    $isLocalNewScheme = $LocalVersion -match '^1\.'
+    $isRemoteNewScheme = (-not [string]::IsNullOrWhiteSpace($RemoteLinkVersion)) -and ($RemoteLinkVersion -match '^1\.')
+    if ($isLocalNewScheme -and $isRemoteNewScheme -and $RemoteBuild -le $LocalBuild) {
+        # 同套独立版本号且远端构建号不比本地新时，按版本号比较
+        $cmpSame = Compare-PjmVersion $RemoteLinkVersion $LocalVersion
+        if ($cmpSame -gt 0) {
+            return @{ Status = 'updateAvailable'; Tag = [string]$RemoteTag; Reason = ('发现 PJM Link 新版本 ' + $RemoteLinkVersion + '（当前 ' + $LocalVersion + '，来自 GitHub 发布 ' + $RemoteTag + '）') }
+        }
     }
-    $cmp = Compare-PjmVersion $RemoteTag $LocalVersion
-    if ($cmp -gt 0) {
-        return @{ Status = 'updateAvailable'; Tag = [string]$RemoteTag; Reason = ('发现新版本 ' + $RemoteTag + '（当前 ' + $LocalVersion + ' 构建 #' + $LocalBuild + '）') }
+    if ($RemoteBuild -gt $LocalBuild) {
+        $label = if ([string]::IsNullOrWhiteSpace($RemoteLinkVersion)) { [string]$RemoteTag } else { [string]$RemoteLinkVersion }
+        return @{ Status = 'updateAvailable'; Tag = [string]$RemoteTag; Reason = ('发现 PJM Link 新版本 ' + $label + '（构建 #' + $RemoteBuild + '，当前 ' + $LocalVersion + ' #' + $LocalBuild + '，来自 GitHub 发布 ' + $RemoteTag + '）') }
     }
-    if ($cmp -eq 0 -and $RemoteBuild -gt 0 -and $LocalBuild -gt 0 -and $RemoteBuild -gt $LocalBuild) {
-        return @{ Status = 'updateAvailable'; Tag = [string]$RemoteTag; Reason = ('同版本发现更高构建 #' + $RemoteBuild + '（当前 #' + $LocalBuild + '）') }
+    $remoteShown = if ($isRemoteNewScheme) { $RemoteLinkVersion } else { ('旧编号 ' + $RemoteTag + ' 附带版') }
+    $why = if (-not [string]::IsNullOrWhiteSpace($RemoteTag)) {
+        ('PJM Link 已是最新版本 ' + $LocalVersion + '（构建 #' + $LocalBuild + '；GitHub 最新发布 ' + $RemoteTag + ' 附带 Link ' + $remoteShown + ' #' + $RemoteBuild + '）')
+    } else {
+        ('PJM Link 已是最新版本 ' + $LocalVersion + '（构建 #' + $LocalBuild + '）')
     }
-    $why = if ($cmp -lt 0) { ('本地版本 ' + $LocalVersion + '（#' + $LocalBuild + '）已领先线上 ' + $RemoteTag) } else { ('已是最新版本 ' + $RemoteTag + '（本地增强构建 #' + $LocalBuild + '）') }
     return @{ Status = 'upToDate'; Tag = [string]$RemoteTag; Reason = $why }
 }
 
@@ -2316,6 +2326,7 @@ param([string]$WorkDir, [string]$LocalVersion, [string]$Mode, [string]$TagToFetc
 $ErrorActionPreference = 'Stop'
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 $ua = 'PJM-Link-Updater/' + $LocalVersion
+$script:SysProxy = [System.Net.WebRequest]::GetSystemWebProxy()
 
 function Test-Tag([string]$Tag) {
     return (-not [string]::IsNullOrWhiteSpace($Tag) -and $Tag -match '^v?\d+\.\d+(\.\d+)?([.-][0-9A-Za-z]+)?$' -and $Tag.Length -le 40)
@@ -2335,6 +2346,7 @@ try {
     $req = [System.Net.HttpWebRequest]::Create('https://github.com/dhhxfggg2023/PJM/releases/latest')
     $req.Method = 'GET'
     $req.AllowAutoRedirect = $false
+    $req.Proxy = $script:SysProxy
     $req.UserAgent = $ua
     $req.Timeout = 12000
     $req.ReadWriteTimeout = 12000
@@ -2351,6 +2363,7 @@ try {
         $zipUrl = 'https://github.com/dhhxfggg2023/PJM/releases/download/' + [Uri]::EscapeDataString($remoteTag) + '/PJM-Link.zip'
         try {
             $ra = [System.Net.HttpWebRequest]::Create('https://api.github.com/repos/dhhxfggg2023/PJM/releases/latest')
+            $ra.Proxy = $script:SysProxy
             $ra.UserAgent = $ua
             $ra.Timeout = 3500
             $ra.ReadWriteTimeout = 3500
@@ -2363,7 +2376,7 @@ try {
         $rbVal = 0
         try {
             $rr = [System.Net.HttpWebRequest]::Create("https://raw.githubusercontent.com/dhhxfggg2023/PJM/" + [Uri]::EscapeDataString($remoteTag) + "/tools/pc-link/PJM-Link.ps1")
-            $rr.UserAgent = $ua; $rr.Timeout = 2500; $rr.ReadWriteTimeout = 2500
+            $rr.Proxy = $script:SysProxy; $rr.UserAgent = $ua; $rr.Timeout = 2500; $rr.ReadWriteTimeout = 2500
             $respR = $rr.GetResponse()
             $headBuf = New-Object byte[] 8192
             $rn = $respR.GetResponseStream().Read($headBuf, 0, 8192)
@@ -2371,7 +2384,7 @@ try {
             $hTxt = [Text.Encoding]::UTF8.GetString($headBuf, 0, [Math]::Max(0, $rn))
             if ($hTxt -match '\$script:ToolBuild\s*=\s*(\d+)') { $rbVal = [int]$Matches[1] }
         } catch { }
-        @{ ok = $true; tag = $remoteTag; assetUrl = $zipUrl; sha256 = $digest; remoteBuild = $rbVal; message = '' } | ConvertTo-Json -Compress
+        @{ ok = $true; tag = $remoteTag; assetUrl = $zipUrl; sha256 = $digest; remoteBuild = $rbVal; remoteLinkVersion = $remoteLinkVer; message = '' } | ConvertTo-Json -Compress
         exit 0
     }
 
@@ -2379,7 +2392,8 @@ try {
     $shaExpected = ''
     try {
         $ra = [System.Net.HttpWebRequest]::Create('https://api.github.com/repos/dhhxfggg2023/PJM/releases/tags/' + [Uri]::EscapeDataString($TagToFetch))
-        $ra.UserAgent = $ua; $ra.Timeout = 5000; $ra.ReadWriteTimeout = 5000
+        $ra.Proxy = $script:SysProxy
+            $ra.UserAgent = $ua; $ra.Timeout = 5000; $ra.ReadWriteTimeout = 5000
         $r2 = $ra.GetResponse()
         $sr = New-Object IO.StreamReader($r2.GetResponseStream(), [Text.Encoding]::UTF8)
         $apiJson = $sr.ReadToEnd(); $sr.Close(); $r2.Close()
@@ -2396,6 +2410,7 @@ try {
     for ($hop = 0; $hop -lt 8; $hop++) {
         if (-not (Test-RedirectHost $cur)) { throw ('下载重定向到了非官方域名，已中止：' + $cur) }
         $dl = [System.Net.HttpWebRequest]::Create($cur)
+        $dl.Proxy = $script:SysProxy
         $dl.AllowAutoRedirect = $false; $dl.UserAgent = $ua; $dl.Timeout = 30000; $dl.ReadWriteTimeout = 60000
         try { $r = $dl.GetResponse() } catch [System.Net.WebException] {
             $er = $_.Exception.Response
@@ -2568,7 +2583,8 @@ function Update-PjmUpdateJobTick {
         $remoteTag = [string]$parsed.tag
         $rbNum = 0
         try { if ($null -ne $parsed.remoteBuild) { $rbNum = [int]$parsed.remoteBuild } } catch { }
-        $dec = Get-PjmUpdateDecision -RemoteTag $remoteTag -LocalVersion $script:ToolVersion -LocalBuild $script:ToolBuild -RemoteBuild $rbNum
+        $rlv = if ($null -ne $parsed.remoteLinkVersion) { [string]$parsed.remoteLinkVersion } else { '' }
+        $dec = Get-PjmUpdateDecision -RemoteTag $remoteTag -LocalVersion $script:ToolVersion -LocalBuild $script:ToolBuild -RemoteLinkVersion $rlv -RemoteBuild $rbNum
         if ($dec.Status -eq 'updateAvailable') {
             $msg = $dec.Reason + [Environment]::NewLine + [Environment]::NewLine + '现在下载并更新吗？' + [Environment]::NewLine + '（只替换工具脚本，不动 PJM-Transfer 里的文件；旧脚本自动备份；重启后生效）'
             $ans = [System.Windows.Forms.MessageBox]::Show($Ui.Form, $msg, '发现新版本', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
@@ -2578,7 +2594,7 @@ function Update-PjmUpdateJobTick {
             Write-Log ('检查更新：' + $dec.Reason)
             Remove-Item -LiteralPath ([string]$script:UpdateState.WorkDir) -Recurse -Force -ErrorAction SilentlyContinue
             if (-not [bool]$script:UpdateState.AutoSilent) {
-                [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, ($dec.Reason + [Environment]::NewLine + [Environment]::NewLine + '本地构建领先或等同线上正式版时，不会用旧包覆盖你的工具。'), '检查更新', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+                [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, ($dec.Reason + [Environment]::NewLine + [Environment]::NewLine + 'PJM Link 使用独立版本号；GitHub 上附带的 Link 版本低于本地时不会用旧包覆盖你的工具。'), '检查更新', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
             }
         }
         return
@@ -2626,11 +2642,327 @@ function Start-PjmRelauncher {
     [IO.File]::WriteAllText($rl, $code, [Text.UTF8Encoding]::new($true))
     Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $rl) -WindowStyle Hidden | Out-Null
 }
+
+# 高 DPI 感知与现代化自绘控件：必须在创建任何窗体之前调用，否则 Windows 会按 96 DPI 位图拉伸导致 125%/150% 下字体发虚。
+function Enable-PjmDpiAwareness {
+    if (-not ('PjmUi.DpiHelper' -as [type])) {
+        $src = @'
+using System;
+using System.Runtime.InteropServices;
+namespace PjmUi {
+    public static class DpiHelper {
+        [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+        public static bool Enable() {
+            try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return true; } catch { }
+            try { return SetProcessDPIAware(); } catch { return false; }
+        }
+        public static int DpiOf(IntPtr hwnd) {
+            try { uint d = GetDpiForWindow(hwnd); return d > 0 ? (int)d : 96; } catch { return 96; }
+        }
+    }
+}
+'@
+        try { Add-Type -TypeDefinition $src -Language CSharp } catch { }
+    }
+    try { [void][PjmUi.DpiHelper]::Enable() } catch { }
+}
+
+function Initialize-PjmUiTypes {
+    if ('PjmUi.RndButton' -as [type]) { return }
+    $code = @'
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Windows.Forms;
+
+namespace PjmUi {
+    public static class ShapeUtil {
+        public static GraphicsPath RoundRect(RectangleF r, float radius) {
+            var p = new GraphicsPath();
+            float d = Math.Min(radius * 2f, Math.Min(r.Width, r.Height));
+            if (d <= 0.5f || r.Width <= 1f || r.Height <= 1f) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+        public static Color Mix(Color a, Color b, float t) {
+            return Color.FromArgb(
+                (int)(a.A + (b.A - a.A) * t),
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+    }
+
+    public class CardPanel : Panel {
+        public float Corner = 14f;
+        public Color FillColor = Color.White;
+        public Color BorderColor = Color.FromArgb(226, 233, 242);
+        public CardPanel() {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Color bg = Parent != null ? Parent.BackColor : Color.FromArgb(243, 246, 251);
+            e.Graphics.Clear(bg);
+            float corner = Corner * (DeviceDpi / 96f);
+            using (var path = ShapeUtil.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), corner)) {
+                using (var b = new SolidBrush(FillColor)) e.Graphics.FillPath(b, path);
+                using (var pen = new Pen(BorderColor, 1f)) e.Graphics.DrawPath(pen, path);
+            }
+        }
+    }
+
+    public class DotPanel : Panel {
+        public Color DotColor = Color.FromArgb(156, 163, 175);
+        public DotPanel() { DoubleBuffered = true; }
+        protected override void OnPaint(PaintEventArgs e) {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.Clear(Color.White);
+            float halo = Width;
+            using (var hb = new SolidBrush(Color.FromArgb(38, DotColor))) e.Graphics.FillEllipse(hb, 0, 0, halo, halo);
+            float inner = Width * 0.6f;
+            float off = (Width - inner) / 2f;
+            using (var b = new SolidBrush(DotColor)) e.Graphics.FillEllipse(b, off, off, inner, inner);
+        }
+    }
+
+    public class PillLabel : Panel {
+        public Color PillBg = Color.FromArgb(236, 253, 245);
+        public Color PillFg = Color.FromArgb(5, 150, 105);
+        public string TextValue = "";
+        public float FontPoints = 8.5f;
+        private Font f;
+        public PillLabel() { DoubleBuffered = true; f = new Font("Microsoft YaHei UI", FontPoints, FontStyle.Bold); }
+        public void SetText(string t) { TextValue = t; Invalidate(); }
+        public void SetColors(Color bg, Color fg) { PillBg = bg; PillFg = fg; Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e) {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            e.Graphics.Clear(Color.White);
+            float corner = (Height - 1f) / 2f;
+            using (var path = ShapeUtil.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), corner)) {
+                using (var b = new SolidBrush(PillBg)) e.Graphics.FillPath(b, path);
+            }
+            using (var fnt = new Font("Microsoft YaHei UI", FontPoints, FontStyle.Bold)) {
+                var size = e.Graphics.MeasureString(TextValue, fnt);
+                float tx = (Width - size.Width) / 2f;
+                float ty = (Height - size.Height) / 2f - 1f;
+                using (var tb = new SolidBrush(PillFg)) e.Graphics.DrawString(TextValue, fnt, tb, tx, ty);
+            }
+        }
+    }
+
+    public class RndButton : Button {
+        public float Corner = 10f;
+        public Color NormalBg = Color.White;
+        public Color HoverBg = Color.FromArgb(241, 246, 253);
+        public Color BorderColor = Color.FromArgb(214, 224, 236);
+        public Color DisabledBg = Color.FromArgb(238, 242, 247);
+        public Color DisabledFg = Color.FromArgb(148, 163, 184);
+        public bool SolidFill = false;
+        public bool DangerStyle = false;
+        private bool hover = false;
+        private bool pressed = false;
+        public RndButton() {
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            UseVisualStyleBackColor = false;
+            TabStop = true;
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) {
+            if (!Enabled) Cursor = Cursors.Default; else Cursor = Cursors.Hand;
+            Invalidate();
+            base.OnEnabledChanged(e);
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Color bg = Parent != null ? Parent.BackColor : Color.FromArgb(243, 246, 251);
+            e.Graphics.Clear(bg);
+            Color fill = NormalBg;
+            Color border = BorderColor;
+            Color fg = ForeColor;
+            if (SolidFill) {
+                fill = ForeColor == Color.White ? Color.FromArgb(0, 116, 190) : NormalBg;
+                if (hover) fill = Color.FromArgb(0, 99, 164);
+                if (pressed) fill = Color.FromArgb(0, 86, 143);
+                border = fill;
+            } else if (DangerStyle) {
+                fill = hover ? Color.FromArgb(254, 226, 226) : Color.FromArgb(254, 242, 242);
+                border = Color.FromArgb(254, 202, 202);
+                fg = Color.FromArgb(220, 38, 38);
+            } else {
+                if (hover) fill = HoverBg;
+                if (pressed) fill = Color.FromArgb(233, 240, 249);
+            }
+            if (!Enabled) {
+                fill = SolidFill ? Color.FromArgb(226, 232, 240) : DisabledBg;
+                border = fill;
+                fg = DisabledFg;
+            }
+            float corner = Corner * (DeviceDpi / 96f);
+            using (var path = ShapeUtil.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), corner)) {
+                using (var b = new SolidBrush(fill)) e.Graphics.FillPath(b, path);
+                using (var pen = new Pen(border, 1f)) e.Graphics.DrawPath(pen, path);
+            }
+            using (var tb = new SolidBrush(fg)) {
+                e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                var fmt = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+                var rect = new RectangleF(4f, 0, Width - 8f, Height);
+                e.Graphics.DrawString(Text, Font, tb, rect, fmt);
+            }
+        }
+    }
+
+    public class RoundProgress : Panel {
+        public int Minimum = 0;
+        public int Maximum = 100;
+        private int value = 0;
+        public int Value {
+            get { return value; }
+            set { int v = Math.Max(Minimum, Math.Min(Maximum, valueOf(value))); fieldSet(ref this.value, v); }
+        }
+        private int valueOf(int v) { return v; }
+        private void fieldSet(ref int slot, int v) { if (slot != v) { slot = v; Invalidate(); } }
+        public ProgressBarStyle Style = ProgressBarStyle.Continuous;
+        public Color TrackColor = Color.FromArgb(232, 238, 246);
+        public Color FillColor = Color.FromArgb(0, 116, 190);
+        private Timer animTimer;
+        private int marqueePos = 0;
+        public RoundProgress() {
+            DoubleBuffered = true;
+            animTimer = new Timer();
+            animTimer.Interval = 40;
+            animTimer.Tick += (s, e) => {
+                marqueePos = (marqueePos + 9) % Math.Max(1, Width + Width / 2);
+                Invalidate();
+            };
+        }
+        public void SyncAnim() {
+            if (Style == ProgressBarStyle.Marquee && Visible) animTimer.Start();
+            else animTimer.Stop();
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Color bg = Parent != null ? Parent.BackColor : Color.White;
+            e.Graphics.Clear(bg);
+            float scale = DeviceDpi / 96f;
+            RectangleF trackRect = new RectangleF(0, 0, Width, Height);
+            using (var path = ShapeUtil.RoundRect(trackRect, Height / 2f)) {
+                using (var b = new SolidBrush(TrackColor)) e.Graphics.FillPath(b, path);
+            }
+            if (Style == ProgressBarStyle.Marquee) {
+                float bw = Width * 0.32f;
+                float x = (marqueePos * 1.0f / Math.Max(1, Width + bw)) * (Width + bw * 2f) - bw;
+                if (x < 0) x = 0;
+                float r = x + bw; if (r > Width) r = Width;
+                if (r > x) {
+                    using (var path = ShapeUtil.RoundRect(new RectangleF(x, 0, r - x, Height), Height / 2f))
+                    using (var b = new SolidBrush(FillColor)) e.Graphics.FillPath(b, path);
+                }
+            } else {
+                double ratio = Maximum > Minimum ? (double)(Value - Minimum) / (Maximum - Minimum) : 0;
+                if (ratio > 0) {
+                    float fw = (float)(Width * Math.Min(1.0, ratio));
+                    if (fw > 2f) {
+                        using (var path = ShapeUtil.RoundRect(new RectangleF(0, 0, fw, Height), Height / 2f))
+                        using (var b = new SolidBrush(FillColor)) e.Graphics.FillPath(b, path);
+                    }
+                }
+            }
+            SyncAnim();
+        }
+        protected override void Dispose(bool disposing) {
+            if (disposing && animTimer != null) { animTimer.Stop(); animTimer.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+
+    public class LogBox : RichTextBox {
+        public LogBox() {
+            BorderStyle = BorderStyle.None;
+            ReadOnly = true;
+            Multiline = true;
+            ScrollBars = RichTextBoxScrollBars.Vertical;
+            WordWrap = false;
+            BackColor = Color.FromArgb(15, 23, 42);
+            ForeColor = Color.FromArgb(203, 213, 225);
+            DetectUrls = false;
+            TabStop = false;
+            Font = new Font("Consolas", 9.5f);
+            try {
+                foreach (System.Drawing.Text.InstalledFontCollection fc in new System.Drawing.Text.InstalledFontCollection[] { new System.Drawing.Text.InstalledFontCollection() }) {
+                    foreach (var fam in fc.Families) {
+                        if (string.Equals(fam.Name, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)) {
+                            Font = new Font("Cascadia Mono", 9.5f);
+                            break;
+                        }
+                    }
+                }
+            } catch { }
+        }
+    }
+}
+'@
+    try { Add-Type -TypeDefinition $code -Language CSharp -ReferencedAssemblies System.Drawing,System.Windows.Forms } catch { Write-Log ('初始化界面组件失败：' + $_.Exception.Message) '错误'; throw }
+}
+
+function New-PjmUiFont {
+    param([double]$Size = 9.5, [bool]$Bold = $false)
+    $style = if ($Bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
+    return [System.Drawing.Font]::new('Microsoft YaHei UI', [single]$Size, $style)
+}
+
+function New-PjmRoundButton {
+    param([string]$Text, [string]$Kind = 'Secondary')
+    $b = New-Object PjmUi.RndButton
+    $b.Text = $Text
+    $b.Font = New-PjmUiFont 9.5 $true
+    $b.UseVisualStyleBackColor = $false
+    if ($Kind -eq 'Primary') {
+        $b.SolidFill = $true
+        $b.ForeColor = [System.Drawing.Color]::White
+    } elseif ($Kind -eq 'Danger') {
+        $b.DangerStyle = $true
+        $b.ForeColor = [System.Drawing.Color]::FromArgb(220, 38, 38)
+    } else {
+        $b.NormalBg = [System.Drawing.Color]::White
+        $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
+    }
+    return $b
+}
+
+function Set-PjmLogColoredLine {
+    param($Box, [string]$Text)
+    $c = [System.Drawing.Color]::FromArgb(203, 213, 225)
+    if ($Text.Contains('[错误]')) { $c = [System.Drawing.Color]::FromArgb(251, 113, 133) }
+    elseif ($Text.Contains('[警告]')) { $c = [System.Drawing.Color]::FromArgb(251, 191, 36) }
+    elseif ($Text.Contains('已连接') -or $Text.Contains('已打通') -or $Text.Contains('完成')) { $c = [System.Drawing.Color]::FromArgb(110, 231, 183) }
+    $Box.SelectionColor = $c
+    $Box.AppendText($Text + [Environment]::NewLine)
+}
+
 function Start-MainWindow {
+    # 必须在创建任何 Form 之前开启 PerMonitorV2（失败后回退系统 DPI 感知），让 125%/150%/200% 缩放屏文字原生矢量渲染不发虚
+    Enable-PjmDpiAwareness
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     [System.Windows.Forms.Application]::EnableVisualStyles()
     [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+    Initialize-PjmUiTypes
 
     $runtime = New-Runtime
     $script:Runtime = $runtime
@@ -2643,128 +2975,130 @@ function Start-MainWindow {
     $runtime.State.Total = $disk.Total
     $runtime.State.Writable = $disk.Writable
 
-    # ---------- 配色与字号（柔和浅色卡片 + 蓝色主强调 + 状态色点） ----------
-    $bg = [System.Drawing.Color]::FromArgb(244, 246, 250)
+    # ---------- 现代浅色卡片配色（与手机端晴空蓝同源） ----------
+    $bg = [System.Drawing.Color]::FromArgb(243, 246, 251)
     $card = [System.Drawing.Color]::White
-    $line = [System.Drawing.Color]::FromArgb(228, 232, 240)
-    $text = [System.Drawing.Color]::FromArgb(24, 32, 48)
-    $muted = [System.Drawing.Color]::FromArgb(110, 119, 135)
-    $primary = [System.Drawing.Color]::FromArgb(37, 99, 235)
-    $primaryHover = [System.Drawing.Color]::FromArgb(29, 78, 216)
-    $danger = [System.Drawing.Color]::FromArgb(220, 38, 38)
-    $okGreen = [System.Drawing.Color]::FromArgb(22, 163, 74)
+    $line = [System.Drawing.Color]::FromArgb(226, 233, 242)
+    $text = [System.Drawing.Color]::FromArgb(21, 34, 54)
+    $muted = [System.Drawing.Color]::FromArgb(100, 116, 139)
+    $primary = [System.Drawing.Color]::FromArgb(0, 116, 190)
+    $okGreen = [System.Drawing.Color]::FromArgb(5, 150, 105)
     $warnAmber = [System.Drawing.Color]::FromArgb(217, 119, 6)
     $grayDot = [System.Drawing.Color]::FromArgb(156, 163, 175)
 
-    $form = [System.Windows.Forms.Form]::new()
-    $form.Text = ('PJM Link · 手机传输助手  v' + $script:ToolVersion + ' (#' + $script:ToolBuild + ')')
-    $form.ClientSize = [System.Drawing.Size]::new(860, 680)
-    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
-    $form.MaximizeBox = $false
+    $font = New-PjmUiFont 9.5 $false
+    $smallFont = New-PjmUiFont 9 $false
+    $bold = New-PjmUiFont 10.5 $true
+    $titleFont = New-PjmUiFont 18 $true
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = ('PJM Link  v' + $script:ToolVersion + ' · 手机传输助手')
+    $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::Sizable
+    $form.MaximizeBox = $true
+    $form.MinimizeBox = $true
     $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
     $form.BackColor = $bg
     $form.ForeColor = $text
-    $form.Font = [System.Drawing.Font]::new('Microsoft YaHei UI', 9)
+    $form.Font = $font
+    $null = $form.Handle
+    $dpi = [PjmUi.DpiHelper]::DpiOf($form.Handle)
+    $s = $dpi / 96.0
+    $initW = [int](980 * $s)
+    $initH = [int](740 * $s)
+    $form.ClientSize = [System.Drawing.Size]::new($initW, $initH)
+    $form.MinimumSize = [System.Drawing.Size]::new([int](920 * $s), [int](700 * $s))
+    $screenArea = [System.Windows.Forms.Screen]::FromHandle($form.Handle).WorkingArea
+    $maxW = [Math]::Min($form.Width, $screenArea.Width - 40)
+    $maxH = [Math]::Min($form.Height, $screenArea.Height - 40)
+    $form.Size = [System.Drawing.Size]::new($maxW, $maxH)
 
-    $font = [System.Drawing.Font]::new('Microsoft YaHei UI', 9)
-    $smallFont = [System.Drawing.Font]::new('Microsoft YaHei UI', 8.5)
-    $bold = [System.Drawing.Font]::new('Microsoft YaHei UI', 10, [System.Drawing.FontStyle]::Bold)
-    $titleFont = [System.Drawing.Font]::new('Microsoft YaHei UI', 18, [System.Drawing.FontStyle]::Bold)
+    # ---------- 顶部品牌区 ----------
+    $logoBox = [System.Windows.Forms.PictureBox]::new()
+    $logoBox.BackColor = $bg
+    $logoBmp = New-Object System.Drawing.Bitmap([int](44 * $s), [int](44 * $s))
+    $lg = [System.Drawing.Graphics]::FromImage($logoBmp)
+    $lg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $lg.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $rect0 = New-Object System.Drawing.RectangleF(0, 0, $logoBmp.Width, $logoBmp.Height)
+    $path0 = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d0 = [float]([int](11 * $s) * 2)
+    $path0.AddArc(0, 0, $d0, $d0, 180, 90)
+    $path0.AddArc($rect0.Width - $d0, 0, $d0, $d0, 270, 90)
+    $path0.AddArc($rect0.Width - $d0, $rect0.Height - $d0, $d0, $d0, 0, 90)
+    $path0.AddArc(0, $rect0.Height - $d0, $d0, $d0, 90, 90)
+    $path0.CloseFigure()
+    $b0 = New-Object System.Drawing.SolidBrush($primary)
+    $lg.FillPath($b0, $path0)
+    $fnt0 = New-PjmUiFont 15 $true
+    $br0 = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $sf0 = New-Object System.Drawing.StringFormat
+    $sf0.Alignment = 'Center'; $sf0.LineAlignment = 'Center'
+    $lg.DrawString('P', $fnt0, $br0, $rect0, $sf0)
+    $lg.Dispose(); $b0.Dispose(); $br0.Dispose(); $path0.Dispose(); $fnt0.Dispose()
+    $logoBox.Image = $logoBmp
+    $form.Controls.Add($logoBox)
 
-    # 顶部标题 + 副标题
     $title = [System.Windows.Forms.Label]::new()
     $title.Text = 'PJM Link'
     $title.Font = $titleFont
     $title.ForeColor = $text
-    $title.Location = [System.Drawing.Point]::new(24, 18)
-    $title.Size = [System.Drawing.Size]::new(300, 36)
+    $title.AutoSize = $true
+    $title.BackColor = $bg
     $form.Controls.Add($title)
 
     $subtitle = [System.Windows.Forms.Label]::new()
     $subtitle.Text = 'USB 直连 · 只走数据线，不经网络 · 模拟器不会被自动连接'
     $subtitle.Font = $font
     $subtitle.ForeColor = $muted
-    $subtitle.Location = [System.Drawing.Point]::new(26, 56)
-    $subtitle.Size = [System.Drawing.Size]::new(620, 20)
+    $subtitle.AutoSize = $true
+    $subtitle.BackColor = $bg
     $form.Controls.Add($subtitle)
 
-    $btnHelp = [System.Windows.Forms.Button]::new()
-    $btnHelp.Text = '使用说明'
-    $btnHelp.Font = $font
-    $btnHelp.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnHelp.FlatAppearance.BorderSize = 1
-    $btnHelp.FlatAppearance.BorderColor = $line
-    $btnHelp.BackColor = $card
-    $btnHelp.ForeColor = $text
-    $btnHelp.Location = [System.Drawing.Point]::new(726, 26)
-    $btnHelp.Size = [System.Drawing.Size]::new(110, 32)
-    $btnHelp.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnHelp.UseVisualStyleBackColor = $false
+    $btnHelp = New-PjmRoundButton '使用说明' 'Secondary'
+    $btnHelp.Font = $smallFont
     $form.Controls.Add($btnHelp)
-    $btnUpdate = [System.Windows.Forms.Button]::new()
-    $btnUpdate.Text = '检查更新'
-    $btnUpdate.Font = $font
-    $btnUpdate.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnUpdate.FlatAppearance.BorderSize = 1
-    $btnUpdate.FlatAppearance.BorderColor = $line
-    $btnUpdate.BackColor = $card
-    $btnUpdate.ForeColor = $text
-    $btnUpdate.Location = [System.Drawing.Point]::new(598, 26)
-    $btnUpdate.Size = [System.Drawing.Size]::new(116, 32)
-    $btnUpdate.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnUpdate.UseVisualStyleBackColor = $false
+    $btnUpdate = New-PjmRoundButton '检查更新' 'Secondary'
+    $btnUpdate.Font = $smallFont
     $form.Controls.Add($btnUpdate)
 
     # ---------- 状态卡片 ----------
-    $statusCard = [System.Windows.Forms.Panel]::new()
-    $statusCard.BackColor = $card
-    $statusCard.Location = [System.Drawing.Point]::new(24, 90)
-    $statusCard.Size = [System.Drawing.Size]::new(812, 136)
-    $statusCard.Add_Paint({
-        param($sender, $e)
-        $pen = [System.Drawing.Pen]::new($line, 1)
-        try { $e.Graphics.DrawRectangle($pen, 0, 0, $sender.Width - 1, $sender.Height - 1) } finally { $pen.Dispose() }
-    })
+    $statusCard = New-Object PjmUi.CardPanel
+    $statusCard.FillColor = $card
+    $statusCard.BorderColor = $line
     $form.Controls.Add($statusCard)
 
-    # 左侧状态色点（自绘圆点，跟随连接状态变色）
-    $dotColor = $grayDot
-    $statusDot = [System.Windows.Forms.Panel]::new()
-    $statusDot.Location = [System.Drawing.Point]::new(20, 22)
-    $statusDot.Size = [System.Drawing.Size]::new(12, 12)
+    $statusDot = New-Object PjmUi.DotPanel
     $statusDot.BackColor = $card
-    $statusDot.Tag = $grayDot
-    $statusDot.Add_Paint({
-        param($sender, $e)
-        $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $c = if ($null -ne $sender.Tag) { [System.Drawing.Color]$sender.Tag } else { $grayDot }
-        $b = [System.Drawing.SolidBrush]::new($c)
-        try { $e.Graphics.FillEllipse($b, 1, 1, 9, 9) } finally { $b.Dispose() }
-    })
     $statusCard.Controls.Add($statusDot)
 
     $lblDevice = [System.Windows.Forms.Label]::new()
     $lblDevice.Text = '设备：未连接'
     $lblDevice.Font = $bold
     $lblDevice.ForeColor = $text
-    $lblDevice.Location = [System.Drawing.Point]::new(42, 16)
-    $lblDevice.Size = [System.Drawing.Size]::new(520, 24)
+    $lblDevice.BackColor = $card
+    $lblDevice.AutoEllipsis = $true
     $statusCard.Controls.Add($lblDevice)
+
+    $statusBadge = New-Object PjmUi.PillLabel
+    $statusBadge.BackColor = $card
+    $statusBadge.SetText('等待连接')
+    $statusBadge.SetColors([System.Drawing.Color]::FromArgb(241, 245, 249), $muted)
+    $statusCard.Controls.Add($statusBadge)
 
     $lblSerial = [System.Windows.Forms.Label]::new()
     $lblSerial.Text = '序列号：—'
     $lblSerial.Font = $smallFont
     $lblSerial.ForeColor = $muted
-    $lblSerial.Location = [System.Drawing.Point]::new(42, 42)
-    $lblSerial.Size = [System.Drawing.Size]::new(520, 20)
+    $lblSerial.BackColor = $card
+    $lblSerial.AutoEllipsis = $true
     $statusCard.Controls.Add($lblSerial)
 
     $lblDisk = [System.Windows.Forms.Label]::new()
     $lblDisk.Text = '磁盘：'
     $lblDisk.Font = $smallFont
     $lblDisk.ForeColor = $muted
-    $lblDisk.Location = [System.Drawing.Point]::new(20, 70)
-    $lblDisk.Size = [System.Drawing.Size]::new(770, 20)
+    $lblDisk.BackColor = $card
     $lblDisk.AutoEllipsis = $true
     $statusCard.Controls.Add($lblDisk)
 
@@ -2772,127 +3106,98 @@ function Start-MainWindow {
     $lblData.Text = '保存位置：'
     $lblData.Font = $smallFont
     $lblData.ForeColor = $muted
-    $lblData.Location = [System.Drawing.Point]::new(20, 96)
-    $lblData.Size = [System.Drawing.Size]::new(770, 20)
+    $lblData.BackColor = $card
     $lblData.AutoEllipsis = $true
     $statusCard.Controls.Add($lblData)
 
-    # 右侧设备下拉选择
     $lblPick = [System.Windows.Forms.Label]::new()
     $lblPick.Text = '连接设备'
     $lblPick.Font = $smallFont
     $lblPick.ForeColor = $muted
-    $lblPick.Location = [System.Drawing.Point]::new(584, 20)
-    $lblPick.Size = [System.Drawing.Size]::new(210, 20)
+    $lblPick.BackColor = $card
     $statusCard.Controls.Add($lblPick)
 
+    $comboWrap = New-Object PjmUi.CardPanel
+    $comboWrap.FillColor = [System.Drawing.Color]::FromArgb(248, 250, 253)
+    $comboWrap.BorderColor = [System.Drawing.Color]::FromArgb(205, 215, 228)
+    $comboWrap.Corner = 8
     $deviceCombo = [System.Windows.Forms.ComboBox]::new()
     $deviceCombo.DisplayMember = 'Label'
     $deviceCombo.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
     $deviceCombo.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $deviceCombo.Font = $smallFont
-    $deviceCombo.Location = [System.Drawing.Point]::new(584, 42)
-    $deviceCombo.Size = [System.Drawing.Size]::new(210, 26)
-    $statusCard.Controls.Add($deviceCombo)
+    $deviceCombo.Font = $font
+    $deviceCombo.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 253)
+    $deviceCombo.ForeColor = $text
+    $comboWrap.Controls.Add($deviceCombo)
+    $statusCard.Controls.Add($comboWrap)
 
-    # ---------- 操作按钮行 ----------
-    function New-ActionButton {
-        param([string]$Caption, [int]$X, [int]$Width, [bool]$IsPrimary = $false, [bool]$IsDanger = $false)
-        $b = [System.Windows.Forms.Button]::new()
-        $b.Text = $Caption
-        $b.Font = $font
-        $b.Location = [System.Drawing.Point]::new($X, 246)
-        $b.Size = [System.Drawing.Size]::new($Width, 40)
-        $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $b.FlatAppearance.BorderSize = 1
-        if ($IsPrimary) {
-            $b.BackColor = $primary
-            $b.ForeColor = [System.Drawing.Color]::White
-            $b.FlatAppearance.BorderColor = $primary
-        } elseif ($IsDanger) {
-            $b.BackColor = $card
-            $b.ForeColor = $danger
-            $b.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(254, 202, 202)
-        } else {
-            $b.BackColor = $card
-            $b.ForeColor = $text
-            $b.FlatAppearance.BorderColor = $line
-        }
-        $b.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $b.UseVisualStyleBackColor = $false
-        $form.Controls.Add($b)
-        return $b
-    }
-    $btnOpen = New-ActionButton '打开保存文件夹' 24 180 $true $false
-    $btnRefresh = New-ActionButton '重新检测手机' 214 152 $false $false
-    $btnStop = New-ActionButton '停止接收' 628 102 $false $true
+    # ---------- 操作按钮行（统一高度与风格，禁用态不再刺眼红框） ----------
+    $btnOpen = New-PjmRoundButton '打开保存文件夹' 'Primary'
+    $form.Controls.Add($btnOpen)
+    $btnRefresh = New-PjmRoundButton '重新检测手机' 'Secondary'
+    $form.Controls.Add($btnRefresh)
+    $btnStop = New-PjmRoundButton '停止接收' 'Danger'
     $btnStop.Enabled = $false
-    $btnExit = New-ActionButton '退出' 738 98 $false $false
+    $form.Controls.Add($btnStop)
+    $btnExit = New-PjmRoundButton '退出' 'Secondary'
+    $form.Controls.Add($btnExit)
 
     # ---------- 进度卡片 ----------
-    $progressCard = [System.Windows.Forms.Panel]::new()
-    $progressCard.BackColor = $card
-    $progressCard.Location = [System.Drawing.Point]::new(24, 300)
-    $progressCard.Size = [System.Drawing.Size]::new(812, 98)
-    $progressCard.Add_Paint({
-        param($sender, $e)
-        $pen = [System.Drawing.Pen]::new($line, 1)
-        try { $e.Graphics.DrawRectangle($pen, 0, 0, $sender.Width - 1, $sender.Height - 1) } finally { $pen.Dispose() }
-    })
+    $progressCard = New-Object PjmUi.CardPanel
+    $progressCard.FillColor = $card
+    $progressCard.BorderColor = $line
     $form.Controls.Add($progressCard)
 
     $lblStage = [System.Windows.Forms.Label]::new()
     $lblStage.Text = '就绪'
     $lblStage.Font = $bold
     $lblStage.ForeColor = $text
-    $lblStage.Location = [System.Drawing.Point]::new(18, 14)
-    $lblStage.Size = [System.Drawing.Size]::new(776, 24)
+    $lblStage.BackColor = $card
     $lblStage.AutoEllipsis = $true
     $progressCard.Controls.Add($lblStage)
 
-    $progress = [System.Windows.Forms.ProgressBar]::new()
-    $progress.Location = [System.Drawing.Point]::new(18, 46)
-    $progress.Size = [System.Drawing.Size]::new(776, 10)
+    $lblPct = [System.Windows.Forms.Label]::new()
+    $lblPct.Text = ''
+    $lblPct.Font = $bold
+    $lblPct.ForeColor = $primary
+    $lblPct.BackColor = $card
+    $lblPct.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $progressCard.Controls.Add($lblPct)
+
+    $progress = New-Object PjmUi.RoundProgress
     $progress.Minimum = 0
     $progress.Maximum = 100
-    $progress.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
+    $progress.Value = 0
+    $progress.BackColor = $card
     $progressCard.Controls.Add($progress)
 
     $lblSpeed = [System.Windows.Forms.Label]::new()
     $lblSpeed.Text = '等待连接手机开始传输'
     $lblSpeed.Font = $smallFont
     $lblSpeed.ForeColor = $muted
-    $lblSpeed.Location = [System.Drawing.Point]::new(18, 66)
-    $lblSpeed.Size = [System.Drawing.Size]::new(776, 22)
+    $lblSpeed.BackColor = $card
     $lblSpeed.AutoEllipsis = $true
     $progressCard.Controls.Add($lblSpeed)
 
-    # ---------- 日志区 ----------
+    # ---------- 日志区（深色终端卡片 + 按级别着色） ----------
     $lblLog = [System.Windows.Forms.Label]::new()
     $lblLog.Text = '运行日志'
     $lblLog.Font = $bold
     $lblLog.ForeColor = $text
-    $lblLog.Location = [System.Drawing.Point]::new(26, 410)
-    $lblLog.Size = [System.Drawing.Size]::new(300, 22)
+    $lblLog.BackColor = $bg
     $form.Controls.Add($lblLog)
 
-    $btnClearLog = New-ActionButton '清空显示' 714 122 $false $false
-    $btnClearLog.Location = [System.Drawing.Point]::new(714, 406)
-    $btnClearLog.Size = [System.Drawing.Size]::new(122, 26)
+    $btnClearLog = New-PjmRoundButton '清空显示' 'Secondary'
     $btnClearLog.Font = $smallFont
+    $form.Controls.Add($btnClearLog)
 
-    $log = [System.Windows.Forms.TextBox]::new()
-    $log.Multiline = $true
-    $log.ReadOnly = $true
-    $log.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
-    $log.WordWrap = $false
-    $log.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $log.Font = [System.Drawing.Font]::new('Consolas', 9)
-    $log.Location = [System.Drawing.Point]::new(24, 438)
-    $log.Size = [System.Drawing.Size]::new(812, 218)
-    $log.BackColor = [System.Drawing.Color]::FromArgb(252, 253, 255)
-    $log.ForeColor = $text
-    $form.Controls.Add($log)
+    $logWrap = New-Object PjmUi.CardPanel
+    $logWrap.FillColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+    $logWrap.BorderColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+    $form.Controls.Add($logWrap)
+
+    $log = New-Object PjmUi.LogBox
+    $logWrap.Controls.Add($log)
 
     $tip = [System.Windows.Forms.ToolTip]::new()
     $tip.SetToolTip($lblData, $script:Data)
@@ -2904,8 +3209,106 @@ function Start-MainWindow {
         Form = $form; Device = $lblDevice; Serial = $lblSerial; Data = $lblData; Disk = $lblDisk
         Dot = $statusDot; Open = $btnOpen; Stop = $btnStop; Help = $btnHelp; Exit = $btnExit
         Progress = $progress; Stage = $lblStage; Speed = $lblSpeed; Log = $log; Timer = $timer
-        Combo = $deviceCombo; Subtitle = $subtitle; UpdateBtn = $btnUpdate
+        Combo = $deviceCombo; Subtitle = $subtitle; UpdateBtn = $btnUpdate; Pct = $lblPct
     }
+
+    # 响应式布局：窗口缩放、最大化、跨屏 DPI 变化时按物理像素精确重排，不重叠不裁切
+    $layoutBlock = {
+        $sCur = [PjmUi.DpiHelper]::DpiOf($form.Handle) / 96.0
+        $cw = $form.ClientSize.Width
+        $ch = $form.ClientSize.Height
+        $m = [int](24 * $sCur)
+        $w = [Math]::Max([int](600 * $sCur), $cw - 2 * $m)
+        $gap = [int](10 * $sCur)
+
+        $logoBox.Location = [System.Drawing.Point]::new($m, [int](20 * $sCur))
+        $title.Location = [System.Drawing.Point]::new($m + [int](56 * $sCur), [int](16 * $sCur))
+        $subtitle.Location = [System.Drawing.Point]::new($m + [int](58 * $sCur), [int](52 * $sCur))
+
+        $btnHelpSize = [System.Drawing.Size]::new([int](104 * $sCur), [int](34 * $sCur))
+        $btnUpdateSize = [System.Drawing.Size]::new([int](112 * $sCur), [int](34 * $sCur))
+        $btnHelp.Size = $btnHelpSize
+        $btnUpdate.Size = $btnUpdateSize
+        $btnHelp.Location = [System.Drawing.Point]::new($m + $w - $btnHelpSize.Width, [int](28 * $sCur))
+        $btnUpdate.Location = [System.Drawing.Point]::new($btnHelp.Location.X - $gap - $btnUpdateSize.Width, [int](28 * $sCur))
+
+        $statusY = [int](92 * $sCur)
+        $statusH = [int](144 * $sCur)
+        $statusCard.Location = [System.Drawing.Point]::new($m, $statusY)
+        $statusCard.Size = [System.Drawing.Size]::new($w, $statusH)
+
+        $dotS = [int](20 * $sCur)
+        $statusDot.Size = [System.Drawing.Size]::new($dotS, $dotS)
+        $statusDot.Location = [System.Drawing.Point]::new([int](20 * $sCur), [int](21 * $sCur))
+        $lblDevice.Location = [System.Drawing.Point]::new([int](48 * $sCur), [int](16 * $sCur))
+        $lblDevice.Size = [System.Drawing.Size]::new([int](430 * $sCur), [int](28 * $sCur))
+
+        $badgeW = [int](136 * $sCur)
+        $badgeH = [int](24 * $sCur)
+        $statusBadge.Size = [System.Drawing.Size]::new($badgeW, $badgeH)
+        $statusBadge.Location = [System.Drawing.Point]::new([int](48 * $sCur), [int](46 * $sCur))
+        $lblSerial.Location = [System.Drawing.Point]::new([int](196 * $sCur), [int](49 * $sCur))
+        $lblSerial.Size = [System.Drawing.Size]::new($w - [int](500 * $sCur), [int](22 * $sCur))
+        $lblDisk.Location = [System.Drawing.Point]::new([int](20 * $sCur), [int](84 * $sCur))
+        $lblDisk.Size = [System.Drawing.Size]::new($w - [int](300 * $sCur), [int](24 * $sCur))
+        $lblData.Location = [System.Drawing.Point]::new([int](20 * $sCur), [int](112 * $sCur))
+        $lblData.Size = [System.Drawing.Size]::new($w - [int](300 * $sCur), [int](24 * $sCur))
+
+        $comboW = [int](248 * $sCur)
+        $comboX = $w - $comboW - [int](20 * $sCur)
+        $lblPick.Location = [System.Drawing.Point]::new($comboX, [int](44 * $sCur))
+        $lblPick.Size = [System.Drawing.Size]::new($comboW, [int](20 * $sCur))
+        $comboWrap.Location = [System.Drawing.Point]::new($comboX, [int](68 * $sCur))
+        $comboWrap.Size = [System.Drawing.Size]::new($comboW, [int](36 * $sCur))
+        $deviceCombo.Location = [System.Drawing.Point]::new([int](8 * $sCur), [int](5 * $sCur))
+        $deviceCombo.Size = [System.Drawing.Size]::new($comboW - [int](16 * $sCur), [int](26 * $sCur))
+
+        $actY = $statusY + $statusH + [int](18 * $sCur)
+        $btnH = [int](38 * $sCur)
+        $btnOpen.Size = [System.Drawing.Size]::new([int](190 * $sCur), $btnH)
+        $btnOpen.Location = [System.Drawing.Point]::new($m, $actY)
+        $btnRefresh.Size = [System.Drawing.Size]::new([int](142 * $sCur), $btnH)
+        $btnRefresh.Location = [System.Drawing.Point]::new($btnOpen.Right + $gap, $actY)
+        $btnExit.Size = [System.Drawing.Size]::new([int](88 * $sCur), $btnH)
+        $btnExit.Location = [System.Drawing.Point]::new($m + $w - $btnExit.Width, $actY)
+        $btnStop.Size = [System.Drawing.Size]::new([int](116 * $sCur), $btnH)
+        $btnStop.Location = [System.Drawing.Point]::new($btnExit.Left - $gap - $btnStop.Width, $actY)
+
+        $progY = $actY + $btnH + [int](18 * $sCur)
+        $progH = [int](108 * $sCur)
+        $progressCard.Location = [System.Drawing.Point]::new($m, $progY)
+        $progressCard.Size = [System.Drawing.Size]::new($w, $progH)
+        $lblStage.Location = [System.Drawing.Point]::new([int](20 * $sCur), [int](14 * $sCur))
+        $lblStage.Size = [System.Drawing.Size]::new($w - [int](140 * $sCur), [int](26 * $sCur))
+        $lblPct.Size = [System.Drawing.Size]::new([int](96 * $sCur), [int](26 * $sCur))
+        $lblPct.Location = [System.Drawing.Point]::new($w - $lblPct.Width - [int](20 * $sCur), [int](14 * $sCur))
+        $progress.Location = [System.Drawing.Point]::new([int](20 * $sCur), [int](50 * $sCur))
+        $progress.Size = [System.Drawing.Size]::new($w - [int](40 * $sCur), [int](10 * $sCur))
+        $progress.Invalidate()
+        $lblSpeed.Location = [System.Drawing.Point]::new([int](20 * $sCur), [int](72 * $sCur))
+        $lblSpeed.Size = [System.Drawing.Size]::new($w - [int](40 * $sCur), [int](24 * $sCur))
+
+        $logHdrY = $progY + $progH + [int](16 * $sCur)
+        $lblLog.Location = [System.Drawing.Point]::new($m + [int](2 * $sCur), $logHdrY)
+        $lblLog.Size = [System.Drawing.Size]::new([int](240 * $sCur), [int](30 * $sCur))
+        $btnClearLog.Size = [System.Drawing.Size]::new([int](104 * $sCur), [int](30 * $sCur))
+        $btnClearLog.Location = [System.Drawing.Point]::new($m + $w - $btnClearLog.Width, $logHdrY)
+        $logWrapY = $logHdrY + [int](38 * $sCur)
+        $logWrapH = [Math]::Max([int](120 * $sCur), $ch - $logWrapY - [int](20 * $sCur))
+        $logWrap.Location = [System.Drawing.Point]::new($m, $logWrapY)
+        $logWrap.Size = [System.Drawing.Size]::new($w, $logWrapH)
+        $pad = [int](12 * $sCur)
+        $log.Location = [System.Drawing.Point]::new($pad, $pad)
+        $log.Size = [System.Drawing.Size]::new($logWrap.Width - 2 * $pad, $logWrap.Height - 2 * $pad)
+    }
+    $script:Ui.Layout = $layoutBlock
+    $form.Add_Resize($layoutBlock)
+    $form.Add_DpiChanged({
+        param($sender, $e)
+        $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+        & $script:Ui.Layout
+    })
+    & $layoutBlock
 
     $btnOpen.Add_Click({
         try {
@@ -2960,6 +3363,7 @@ function Start-MainWindow {
 
     $script:LastConnectionCheck = [long]0
     $script:LastDeviceListCheck = [long]0
+    $script:LastBadgeText = ''
     $timer.Add_Tick({
         try {
             Update-PjmUpdateJobTick -Ui $script:Ui
@@ -3004,14 +3408,23 @@ function Start-MainWindow {
             $st = $rt.State
             $task = $rt.Task
             $isConnected = ($st.Device -eq '已连接')
-            $script:dotColor = if ($isConnected) { $okGreen } elseif ($st.Device -like '只检测到模拟器*') { $warnAmber } else { $grayDot }
-            $statusDot.Tag = $script:dotColor
-            $statusDot.Invalidate()
+            $dotColor = if ($isConnected) { $okGreen } elseif ($st.Device -like '只检测到模拟器*') { $warnAmber } else { $grayDot }
+            if ($statusDot.DotColor -ne $dotColor) { $statusDot.DotColor = $dotColor; $statusDot.Invalidate() }
+            $badgeText = if ($isConnected) { 'USB 隧道已连接' } else { '等待 USB 连接' }
+            if ($script:LastBadgeText -ne $badgeText) {
+                $script:LastBadgeText = $badgeText
+                $statusBadge.SetText($badgeText)
+                if ($isConnected) {
+                    $statusBadge.SetColors([System.Drawing.Color]::FromArgb(220, 252, 231), [System.Drawing.Color]::FromArgb(5, 150, 105))
+                } else {
+                    $statusBadge.SetColors([System.Drawing.Color]::FromArgb(241, 245, 249), $muted)
+                }
+            }
+            $script:Ui.Device.Text = $st.Device
             $serialText = if ([string]::IsNullOrEmpty($script:Serial)) { '—' } else { $script:Serial }
-            $script:Ui.Device.Text = ('设备：' + $st.Device)
-            $script:Ui.Serial.Text = ('序列号：' + $serialText + $(if ($isConnected) { ' · USB 隧道已打通' } else { '' }))
+            $script:Ui.Serial.Text = ('序列号：' + $serialText)
             $script:Ui.Data.Text = ('保存位置：' + $st.DataRoot)
-            $script:Ui.Disk.Text = ('磁盘：' + $st.Fs + ' · 可用 ' + (Format-Bytes $st.Free) + ' / 共 ' + (Format-Bytes $st.Total))
+            $script:Ui.Disk.Text = ('磁盘 ' + $st.Fs + ' · 可用 ' + (Format-Bytes $st.Free) + ' / 共 ' + (Format-Bytes $st.Total))
             $push = $rt.Push
             $pushLive = Test-PushLive $rt
             if ($pushLive) {
@@ -3020,7 +3433,7 @@ function Start-MainWindow {
                 $script:Ui.Progress.Maximum = $pTotal
                 $script:Ui.Progress.Value = [Math]::Min($pTotal, [Math]::Max(0, [int]$push.done))
                 $script:Ui.Stage.Text = ('手机推送中 · ' + $push.done + '/' + $push.total + ' 个')
-                            $pushRateText = if ([long]$push.speedBps -gt 0) { (' · ' + (Format-Bytes $push.speedBps) + '/s') } else { '' }
+                $pushRateText = if ([long]$push.speedBps -gt 0) { (' · ' + (Format-Bytes $push.speedBps) + '/s') } else { '' }
                 $script:Ui.Speed.Text = ('已收 ' + (Format-Bytes $push.bytes) + $pushRateText + ' · 跳过 ' + $push.skipped + ' · 失败 ' + $push.failed + ' · 当前 ' + $push.current)
             } elseif ($task.active) {
                 if ($task.total -gt 0) {
@@ -3046,31 +3459,36 @@ function Start-MainWindow {
                     $script:Ui.Stage.Text = ('上次推送完成 · ' + $push.done + '/' + $push.total + ' 个')
                     $script:Ui.Speed.Text = ('共收 ' + (Format-Bytes $push.bytes) + ' · 跳过 ' + $push.skipped + ' · 失败 ' + $push.failed)
                 } else {
+                    $script:Ui.Progress.Maximum = 100
                     $script:Ui.Progress.Value = 0
                     $script:Ui.Stage.Text = '就绪'
                     $script:Ui.Speed.Text = if ($isConnected) { '连接正常，等待手机端发起传输' } else { '请用数据线连接手机并在手机上允许 USB 调试' }
                 }
             }
+            $pMax = [Math]::Max(1, [int]$script:Ui.Progress.Maximum)
+            $pPct = [int]([Math]::Round(100.0 * [int]$script:Ui.Progress.Value / $pMax))
+            $script:Ui.Pct.Text = if (($pushLive -or $task.active -or [int]$script:Ui.Progress.Value -gt 0) -and $script:Ui.Progress.Style -ne [System.Windows.Forms.ProgressBarStyle]::Marquee) { ($pPct.ToString() + '%') } else { '' }
+            $script:Ui.Progress.Invalidate()
             $script:Ui.Stop.Enabled = [bool]$task.active
             $count = 0
-            $sb = [Text.StringBuilder]::new()
+            $linesBatch = New-Object System.Collections.Generic.List[string]
             while ($count -lt 200) {
                 $lineText = $null
                 if (-not $rt.LogQueue.TryDequeue([ref]$lineText)) { break }
-                [void]$sb.Append($lineText).Append([Environment]::NewLine)
+                $linesBatch.Add($lineText)
                 $count++
             }
             if ($count -gt 0) {
-                # 限制 TextBox 最大长度，避免 WinForms 内部文本上限截断或卡顿
+                # 限制 RichTextBox 最大长度，避免无限增长卡顿
                 if ($script:Ui.Log.TextLength -gt 400000) {
                     $trimStart = [Math]::Max(0, $script:Ui.Log.TextLength - 300000)
-                    $keep = $script:Ui.Log.Text.Substring($trimStart)
                     $script:Ui.Log.Select(0, $trimStart)
                     $script:Ui.Log.SelectedText = ''
                 }
-                $script:Ui.Log.SelectionStart = $script:Ui.Log.TextLength
-                $script:Ui.Log.SelectionLength = 0
-                $script:Ui.Log.AppendText($sb.ToString())
+                $script:Ui.Log.SuspendLayout()
+                try {
+                    foreach ($ln in $linesBatch) { Set-PjmLogColoredLine $script:Ui.Log $ln }
+                } finally { $script:Ui.Log.ResumeLayout() }
                 $script:Ui.Log.SelectionStart = $script:Ui.Log.TextLength
                 $script:Ui.Log.ScrollToCaret()
             }
@@ -3122,12 +3540,14 @@ function Start-MainWindow {
         [void](Start-Pull -Runtime $runtime -Mode 'server')
         [void](Start-Pull -Runtime $runtime -Mode 'fast')
     }
+    & $layoutBlock
     $timer.Start()
     Write-Log ('PJM Link 启动，数据目录：' + $script:Data)
     [System.Windows.Forms.Application]::Run($form)
     Stop-BundledAdb
     [Environment]::Exit(0)
 }
+
 $jobVar = Get-Variable -Name PjmLinkJob -Scope Global -ErrorAction SilentlyContinue
 if ($null -ne $jobVar -and $jobVar.Value -is [hashtable]) {
     $script:Runtime = $jobVar.Value.Runtime
@@ -3148,12 +3568,13 @@ if ($null -ne $jobVar -and $jobVar.Value -is [hashtable]) {
     return
 }
 
+Enable-PjmDpiAwareness
 $script:InstanceMutex = Enter-SingleInstance
 if ($null -eq $script:InstanceMutex) {
     Write-Log '已有 PJM Link 正在运行（同一数据目录），本次启动已忽略。' '警告'
     try {
         Add-Type -AssemblyName System.Windows.Forms
-        [void][System.Windows.Forms.MessageBox]::Show('已有 PJM Link 正在运行（同一保存目录）。\n为避免争抢端口与重复接收，本次不会重复启动。', 'PJM Link', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+        [void][System.Windows.Forms.MessageBox]::Show('已有 PJM Link 正在运行（同一保存目录）。' + [Environment]::NewLine + '为避免争抢端口与重复接收，本次不会重复启动。', 'PJM Link', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
     } catch { }
     exit 0
 }

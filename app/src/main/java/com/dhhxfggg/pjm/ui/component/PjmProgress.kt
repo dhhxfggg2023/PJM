@@ -1,12 +1,21 @@
 package com.dhhxfggg.pjm.ui.component
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -15,50 +24,69 @@ import androidx.compose.ui.unit.dp
  *
  * 通知横幅、备份、传输、密码强度这类**常规进度**一律走这里。
  *
- * 播放进度条（`PlayerProgressBar`，可拖动）与滑杆（`PjmSlider`）是**不同的大类**，
- * 形态与交互都与普通进度不同，不需要合并 —— 只要每类各自只有一个实现。
- * 但这不等于「自绘的就可以乱写」：同类进度若出现两套画法，仍然要收口。
- *
- * ---
- *
- * 线性进度条 —— 常规进度的默认形态。
+ * ### 为什么自绘轨道而不用 Material LinearProgressIndicator
+ * 实拍发现 Material3 新版 LinearProgressIndicator 在 progress = 0f 时会把 stopIndicator 画成
+ * 一颗孤立的小圆点，而 trackColor 默认半透明导致整条轨道几乎看不见，看起来像「进度条坏了只剩一个点」。
+ * 这里直接用圆角轨道 + 圆角进度段自绘，保留完整的 progressBarRangeInfo 无障碍语义，
+ * 0% 是干净的完整轨道、进行中是清晰的圆角进度条。
  *
  * @param progress 0..1；传 null 表示不确定进度（转圈式来回扫）
- * @param trackColor 轨道色。默认 `surfaceVariant @ 40%`；密码强度条这类
- *   需要「轨道跟随指示色」的场景可以显式传入。
- * @param height 明确指定高度时用它，否则沿用 Material 默认厚度。
  */
 @Composable
 fun PjmLinearProgress(
     modifier: Modifier = Modifier,
     progress: Float? = null,
-    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
-    trackColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     height: Dp? = null,
 ) {
-    val sized = if (height != null) modifier.height(height) else modifier
+    val barHeight = height ?: DefaultBarHeight
     if (progress == null) {
-        LinearProgressIndicator(
-            modifier = sized,
+        // 不确定进度仍用 Material 的 indeterminate 实现，但去掉 stop 圆点
+        androidx.compose.material3.LinearProgressIndicator(
+            modifier = modifier.height(barHeight),
             color = color,
             trackColor = trackColor,
         )
-    } else {
-        LinearProgressIndicator(
-            progress = { progress.coerceIn(0f, 1f) },
-            modifier = sized,
-            color = color,
-            trackColor = trackColor,
+        return
+    }
+    val fraction = progress.coerceIn(0f, 1f)
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(barHeight)
+                .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) },
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .clip(CircleShape)
+                    .background(trackColor),
         )
+        if (fraction > 0f) {
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(fraction)
+                        .height(barHeight)
+                        .clip(CircleShape)
+                        .background(color),
+            )
+        }
     }
 }
+
+private val DefaultBarHeight = 4.dp
 
 /**
  * 环形进度条。
  *
  * @param progress 0..1；传 null 表示不确定进度（无限转圈）。
- *   两者的视觉语义不同：确定进度要让用户看到「还剩多少」，
- *   不确定进度只表示「在忙」。
  * @param size 外径。默认 24dp；行内小号（如「检测中」按钮旁）传 16dp。
  * @param strokeWidth 线宽。默认按 [size] 的 1/8 推导，小尺寸不会显得过粗。
  */
@@ -68,7 +96,7 @@ fun PjmCircularProgress(
     progress: Float? = null,
     size: Dp = 24.dp,
     strokeWidth: Dp = (size.value / 8f).dp,
-    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+    color: Color = MaterialTheme.colorScheme.primary,
 ) {
     if (progress == null) {
         CircularProgressIndicator(
