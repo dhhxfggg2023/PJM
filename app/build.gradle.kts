@@ -175,8 +175,9 @@ android {
     // 于 PKCS12KeyStore.engineLoad 处 OOM（默认堆过小 + 并发测试任务争抢），
     // 表现为随机变红，不能靠本机偶然内存宽裕来通过。
     tasks.withType<Test>().configureEach {
-        maxHeapSize = "2g"
+        maxHeapSize = "1536m"
         maxParallelForks = 1
+        jvmArgs("-XX:ActiveProcessorCount=6", "-XX:ParallelGCThreads=2", "-XX:ConcGCThreads=1")
         // JaCoCo 的 `.exec` 不在 Test 任务的声明输出里。一旦单测命中 Gradle 构建缓存（FROM-CACHE），
         // 测试根本不会执行，`.exec` 就不会生成/更新，jacocoTestReport 于是读到旧文件或空文件。
         // 因此对挂了覆盖率任务的测试禁用 build-cache 复用，确保每次覆盖率报告都来自真实执行。

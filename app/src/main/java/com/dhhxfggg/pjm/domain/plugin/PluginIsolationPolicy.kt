@@ -24,11 +24,17 @@ object PluginIsolationPolicy {
     /** 当前进程是否以普通（非 isolatedProcess）身份运行：只有它才执行主进程的 Application.onCreate 初始化。 */
     fun isMainProcess(isolated: Boolean): Boolean = !isolated
 
-    /** 在 Application.onCreate 里判断当前进程是否是隔离进程。API 29+ 用系统精确判定；26~28 用进程名兜底。 */
+    fun isMainProcess(application: Application): Boolean = isMainProcess(isIsolatedProcess(application))
+
+    /**
+     * 在 Application.onCreate 里判断当前进程是否是隔离进程。
+     * API 29+ 用系统精确判定；26~28 用 ActivityManager 进程名兜底（getProcessName 需 API 28，这里不用）。
+     */
     fun isIsolatedProcess(application: Application): Boolean {
         if (Build.VERSION.SDK_INT >= 29) return Process.isIsolated()
         if (Build.VERSION.SDK_INT < MIN_ISOLATED_API) return false
-        val name = Application.getProcessName() ?: return false
+        val manager = application.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return false
+        val name = manager.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName ?: return false
         return name.endsWith(":plugin")
     }
 

@@ -7,8 +7,8 @@ import android.content.Context
  *
  * 文件名与键名字面值不可改：否则老用户升级后会读不到标志而重跑历史迁移。
  */
-internal object MigrationFlags {
-    internal const val PREFS_FILE_NAME = "pjm_misc_prefs"
+object MigrationFlags {
+    const val PREFS_FILE_NAME = "pjm_misc_prefs"
     internal const val KEY_TEXTS_CATEGORY_MIGRATED = "texts_category_migrated"
 
     fun isTextsCategoryMigrated(context: Context): Boolean = prefs(context).getBoolean(KEY_TEXTS_CATEGORY_MIGRATED, false)

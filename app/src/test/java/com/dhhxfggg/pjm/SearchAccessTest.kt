@@ -92,8 +92,14 @@ class SearchAccessTest {
 
     @Test
     fun searxngAppendsSearchToNormalizedInstanceUrl() {
-        assertEquals("https://searx.example.com", normalizeSearxngEndpoint("  https://searx.example.com///  "))
-        assertEquals("https://searx.example.com", normalizeSearxngEndpoint("https://searx.example.com"))
+        assertEquals(
+            "https://searx.example.com",
+            normalizeSearxngEndpoint("  https://searx.example.com///  "),
+        )
+        assertEquals(
+            "https://searx.example.com",
+            normalizeSearxngEndpoint("https://searx.example.com"),
+        )
         val root = SearchAccess(SearchProvider.SEARXNG, "", endpoint = "https://searx.example.com/")
         assertEquals("https://searx.example.com/search", root.searchUrl)
         assertNull(root.fetchUrl)

@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm
 
+import com.dhhxfggg.pjm.domain.ai.search.PublicOnlyDns
 import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpFetcher
 import com.dhhxfggg.pjm.domain.sandbox.SandboxHttpPolicy
@@ -426,5 +427,10 @@ class SandboxHttpFetcherTest {
         assertEquals("跨源第二跳发出前必须被拦下", 1, server.requestCount)
         val firstHop = server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)
         assertEquals("首跳同源凭据仍正常注入", "REAL-SECRET", firstHop?.getHeader("Authorization"))
+    }
+
+    @Test
+    fun defaultClientUsesPublicOnlyDns() {
+        assertTrue(SandboxHttpFetcher.defaultClient().dns is PublicOnlyDns)
     }
 }

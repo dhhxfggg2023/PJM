@@ -1,5 +1,6 @@
 package com.dhhxfggg.pjm
 
+import com.dhhxfggg.pjm.domain.ai.search.PublicOnlyDns
 import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
 import com.dhhxfggg.pjm.domain.net.DownloadFailure
 import com.dhhxfggg.pjm.domain.net.DownloadRequest
@@ -451,5 +452,45 @@ class SegmentedDownloaderTest {
             } catch (_: CancellationException) {
             }
             assertFalse("取消后 .part 标记必须清除", marker.exists())
+        }
+
+    @Test
+    fun defaultClientUsesPublicOnlyDns() {
+        assertTrue(SegmentedDownloader.defaultClient().dns is PublicOnlyDns)
+    }
+
+    @Test
+    fun socketDisconnectDuringSegmentReportsNetworkFailure() =
+        runBlocking {
+            val dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val range = request.getHeader("Range")
+                        if (range == "bytes=0-0") {
+                            return MockResponse()
+                                .setResponseCode(206)
+                                .setHeader("Content-Range", "bytes 0-0/" + payload.size)
+                                .setHeader("Content-Length", "1")
+                                .setBody(Buffer().write(payload, 0, 1))
+                        }
+                        return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+                    }
+                }
+            server.dispatcher = dispatcher
+            server.start()
+            val result = downloader.download(DownloadRequest(url = server.url("/file.bin").toString(), target = target()))
+            assertTrue("连接中断必须报 NETWORK，实际 $result", result is DownloadResult.Failure && result.reason == DownloadFailure.NETWORK)
+        }
+
+    @Test
+    fun tooManyRedirectsAreRejected() =
+        runBlocking {
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setResponseCode(302).setHeader("Location", "/loop")
+                }
+            server.start()
+            val result = downloader.download(DownloadRequest(url = server.url("/loop").toString(), target = target()))
+            assertTrue("重定向循环必须失败，实际 $result", result is DownloadResult.Failure)
         }
 }

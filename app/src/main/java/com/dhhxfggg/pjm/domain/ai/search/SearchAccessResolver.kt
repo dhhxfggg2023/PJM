@@ -57,22 +57,6 @@ internal fun resolveFrom(
     }
 }
 
-/** SEARXNG 实例地址归一化（:app 侧入口，逻辑与 :core:domain 同名纯函数一致） */
-internal fun normalizeSearxngEndpoint(endpoint: String): String = endpoint.trim().trimEnd('/')
-
-/** 把对话服务的 baseUrl 拼成 DeepSeek 的搜索接口地址（逻辑与 :core:domain 同名纯函数一致） */
-internal fun deepSeekEndpoint(
-    baseUrl: String,
-    path: String,
-): String {
-    val root =
-        baseUrl
-            .trim()
-            .trimEnd('/')
-            .removeSuffix("/chat/completions")
-    return root + "/" + path.trimStart('/')
-}
-
 /** 是否官方 DeepSeek 端点。必须按解析后的主机名精确判断。 */
 internal fun isOfficialDeepSeekHost(baseUrl: String): Boolean {
     val base = baseUrl.trim().trimEnd('/')

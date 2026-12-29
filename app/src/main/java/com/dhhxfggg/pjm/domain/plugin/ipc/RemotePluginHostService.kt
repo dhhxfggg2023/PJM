@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.plugin.ipc
 
 import android.app.Service
 import android.content.Intent
+import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
@@ -178,7 +179,7 @@ class RemotePluginHostService : Service() {
         val remoteContext = RemotePjmPluginContext(bridge ?: return envelopeError(null, "context bridge missing"))
         val isolation = PluginIsolationPolicy.isHostServiceIsolated(applicationContext)
         val result =
-            if (isolation) {
+            if (isolation && Build.VERSION.SDK_INT >= 27) {
                 val bytes = readDexBytes(dexFds, manifest.dexFiles.size)
                 if (bytes == null) {
                     return envelopeError(AiFailureMessages.str(R.string.plugin_ui_isolated_dex_read_failed), "isolated dex read failed")

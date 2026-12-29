@@ -52,11 +52,7 @@ class SettingsResetSafetyTest {
         background.shutdownNow()
         storeJobs.forEach { it.cancel() }
         touchedPrefs.forEach { name ->
-            context
-                .getSharedPreferences(name, Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .commit()
+            context.deleteSharedPreferences(name)
         }
         touchedPrefs.clear()
         tempDataStoreDirs.forEach { it.deleteRecursively() }

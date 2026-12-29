@@ -1,6 +1,7 @@
 package com.dhhxfggg.pjm.domain.plugin
 
 import android.os.Build
+import androidx.annotation.RequiresApi
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -36,6 +37,7 @@ object PluginDexInstanceLoader {
     }
 
     /** 从主进程传入的 DEX 字节装载（隔离进程专用）；parent 为宿主 PjmPluginEntry 的 ClassLoader。 */
+    @RequiresApi(27)
     fun loadFromMemory(
         dexBytes: List<ByteArray>,
         manifest: PjmPluginManifest,

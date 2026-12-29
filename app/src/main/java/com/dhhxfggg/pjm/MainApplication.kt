@@ -198,7 +198,7 @@ class MainApplication :
         // S23：isolatedProcess=true 的插件宿主进程没有应用 UID，访问 filesDir/SharedPreferences/
         // Room/DataStore 都会失败，也绝不执行主进程的 Hilt、Shizuku、插件扫描与冷启动维护任务。
         // 只保留进程内 logcat，插件的上下文请求全部经 Binder 回到主进程执行。
-        if (!PluginIsolationPolicy.isMainProcess(PluginIsolationPolicy.isIsolatedProcess(this))) {
+        if (!PluginIsolationPolicy.isMainProcess(this)) {
             PjmLogger.i("MainApplication", "插件隔离进程已启动（跳过主进程初始化）")
             return
         }
