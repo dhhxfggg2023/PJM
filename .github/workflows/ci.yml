@@ -42,14 +42,14 @@ jobs:
           packages: platform-tools
 
       - name: Install Android SDK packages (platform 37.1, NDK 28.2, CMake 3.22.1)
-        shell: bash
+        shell: powershell
         run: |
-          SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager.bat | head -n 1)
-          if [ -z "$SDKMGR" ]; then SDKMGR=$(find "$ANDROID_SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager.bat | head -n 1); fi
-          echo "Using sdkmanager at $SDKMGR"
-          SDKMGR_WIN=$(cygpath -w "$SDKMGR")
-          (for i in $(seq 1 300); do echo "y"; done) | cmd //c "call \"$SDKMGR_WIN\" --licenses" >/dev/null 2>&1 || true
-          cmd //c "call \"$SDKMGR_WIN\" \"platforms;android-37.1\" \"build-tools;36.1.0\" \"ndk;28.2.13676358\" \"cmake;3.22.1\" \"platform-tools\""
+          $sdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
+          $sdkMgr = Get-ChildItem (Join-Path $sdkRoot 'cmdline-tools\*\bin\sdkmanager.bat') | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "Using sdkmanager at $sdkMgr"
+          1..300 | ForEach-Object { 'y' } | & $sdkMgr --licenses | Out-Null
+          & $sdkMgr 'platforms;android-37.1' 'build-tools;36.1.0' 'ndk;28.2.13676358' 'cmake;3.22.1' 'platform-tools'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
