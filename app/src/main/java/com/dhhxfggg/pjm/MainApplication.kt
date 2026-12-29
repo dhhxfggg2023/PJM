@@ -30,6 +30,7 @@ import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityBootstrap
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
+import com.dhhxfggg.pjm.domain.plugin.PluginIsolationPolicy
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
 import com.dhhxfggg.pjm.domain.shizuku.ShizukuBridge
 import com.dhhxfggg.pjm.domain.util.AppBackgroundScope
@@ -194,6 +195,13 @@ class MainApplication :
 
     override fun onCreate() {
         super.onCreate()
+        // S23：isolatedProcess=true 的插件宿主进程没有应用 UID，访问 filesDir/SharedPreferences/
+        // Room/DataStore 都会失败，也绝不执行主进程的 Hilt、Shizuku、插件扫描与冷启动维护任务。
+        // 只保留进程内 logcat，插件的上下文请求全部经 Binder 回到主进程执行。
+        if (!PluginIsolationPolicy.isMainProcess(PluginIsolationPolicy.isIsolatedProcess(this))) {
+            PjmLogger.i("MainApplication", "插件隔离进程已启动（跳过主进程初始化）")
+            return
+        }
         // 显式初始化日志引擎，确保文件物理落盘
         PjmLogger.init(this)
         // 音效设置迁移/读取移到 IO 线程，避免冷启动主线程做 SharedPreferences 迁移 commit() 与 Equalizer IPC；

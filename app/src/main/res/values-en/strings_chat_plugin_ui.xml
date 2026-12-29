@@ -53,4 +53,6 @@
     <string name="plugin_ui_remote_bind_timeout">The plugin service did not start in time. Please try again shortly.</string>
     <string name="plugin_ui_remote_unavailable">The plugin service is unavailable. Please try again shortly.</string>
     <string name="plugin_ui_remote_load_failed">Failed to load the plugin</string>
+    <string name="plugin_ui_isolated_dex_read_failed">Could not read plugin DEX bytes from the main process</string>
+    <string name="plugin_ui_isolated_args_failed">Could not read plugin arguments from the main process</string>
 </resources>

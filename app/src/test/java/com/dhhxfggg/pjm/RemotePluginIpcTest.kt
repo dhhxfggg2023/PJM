@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.DeadObjectException
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginHost
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
@@ -75,31 +76,25 @@ class RemotePluginIpcTest {
     private fun host() = PjmPluginHost(manifest, PluginHttpBridge(), PjmPluginSecureStore(app))
 
     @Test
-    fun largePayloadUsesTempFileAndDeletesItAfterDecode() {
-        val dir = File(temp.root, "ipc")
+    fun largePayloadUsesChunkRefWithoutTouchingDisk() {
+        val dir = File(temp.root, "ipc").apply { mkdirs() }
         val big = "x".repeat(RemoteIpcPayload.INLINE_LIMIT_BYTES + 1024)
-        val encoded = RemoteIpcPayload.encode(big, dir)
-        assertTrue("超大载荷应走临时文件引用", encoded.startsWith("file:"))
-        val file = File(encoded.removePrefix("file:"))
-        assertTrue(file.isFile)
-        val decoded = RemoteIpcPayload.decode(encoded, dir)
-        assertEquals(big, decoded)
-        assertFalse("解码后临时文件必须立即清理", file.exists())
+        val ref = RemoteIpcPayload.refForTransport(big)
+        assertTrue("超大载荷应走 chunk 引用", RemoteIpcPayload.isChunkedRef(ref))
+        assertEquals("载荷编码不得写任何临时文件", 0, dir.listFiles()?.size ?: 0)
+        assertEquals(big, RemoteIpcPayload.resolveArgs(ref, RemoteIpcPayload.newArgsSource(big)))
     }
 
     @Test
-    fun smallPayloadIsInlineAndTraversalOutsideIpcDirIsRejected() {
-        val dir = File(temp.root, "ipc")
+    fun smallPayloadIsInlineAndLegacyFileRefIsRejected() {
         val small = "{\"ok\":true}"
-        val enc = RemoteIpcPayload.encode(small, dir)
-        assertEquals(small, enc)
-        assertEquals(small, RemoteIpcPayload.decode(enc, dir))
+        assertEquals(small, RemoteIpcPayload.refForTransport(small))
+        assertEquals(small, RemoteIpcPayload.resolveArgs(small, null))
 
-        // 伪造一个指向 ipc 目录之外、但文件名以 pjm-ipc- 开头的引用（经典 ../ 穿越），必须被拒绝
         val outside = File(temp.root, "pjm-ipc-outside.txt").apply { writeText("secret") }
         try {
-            RemoteIpcPayload.decode("file:" + outside.absolutePath, dir)
-            fail("ipc 目录之外的文件引用必须拒绝")
+            RemoteIpcPayload.resolveArgs("file:" + outside.absolutePath, null)
+            fail("旧文件引用形式必须拒绝")
         } catch (_: SecurityException) {
             // expected
         }
@@ -137,6 +132,7 @@ class RemotePluginIpcTest {
                     override fun openPlugin(
                         manifestJson: String,
                         hostBinder: IBinder?,
+                        dexFds: Array<ParcelFileDescriptor?>?,
                     ): String = """{"ok":true}"""
 
                     override fun invokePlugin(
@@ -149,6 +145,14 @@ class RemotePluginIpcTest {
                         release.await(2, TimeUnit.SECONDS)
                         throw DeadObjectException("remote died")
                     }
+
+                    override fun readResultChunk(
+                        token: String,
+                        offset: Int,
+                        maxChars: Int,
+                    ): String = ""
+
+                    override fun releaseResult(token: String) {}
 
                     override fun closePlugin(pluginId: String) {}
                 }
@@ -191,6 +195,7 @@ class RemotePluginIpcTest {
                     override fun openPlugin(
                         manifestJson: String,
                         hostBinder: IBinder?,
+                        dexFds: Array<ParcelFileDescriptor?>?,
                     ): String {
                         opens.incrementAndGet()
                         return """{"ok":true}"""
@@ -212,6 +217,14 @@ class RemotePluginIpcTest {
                             put("result", JsonPrimitive("""{"ok":true,"text":"recovered"}"""))
                         }.toString()
                     }
+
+                    override fun readResultChunk(
+                        token: String,
+                        offset: Int,
+                        maxChars: Int,
+                    ): String = ""
+
+                    override fun releaseResult(token: String) {}
 
                     override fun closePlugin(pluginId: String) {}
                 }
@@ -237,6 +250,7 @@ class RemotePluginIpcTest {
                     override fun openPlugin(
                         manifestJson: String,
                         hostBinder: IBinder?,
+                        dexFds: Array<ParcelFileDescriptor?>?,
                     ): String = """{"ok":true}"""
 
                     override fun invokePlugin(
@@ -245,6 +259,14 @@ class RemotePluginIpcTest {
                         argsPayload: String,
                         hostBinder: IBinder?,
                     ): String = """{"ok":false,"error":"quota exceeded"}"""
+
+                    override fun readResultChunk(
+                        token: String,
+                        offset: Int,
+                        maxChars: Int,
+                    ): String = ""
+
+                    override fun releaseResult(token: String) {}
 
                     override fun closePlugin(pluginId: String) {}
                 }
@@ -294,6 +316,7 @@ class RemotePluginIpcTest {
                     override fun openPlugin(
                         manifestJson: String,
                         hostBinder: IBinder?,
+                        dexFds: Array<ParcelFileDescriptor?>?,
                     ): String = """{"ok":true}"""
 
                     override fun invokePlugin(
@@ -307,6 +330,14 @@ class RemotePluginIpcTest {
                             put("ui", JsonPrimitive(UiTextWire.encode(UiText.StringResource(R.string.plugin_ui_empty_result))))
                             put("error", JsonPrimitive("fallback"))
                         }.toString()
+
+                    override fun readResultChunk(
+                        token: String,
+                        offset: Int,
+                        maxChars: Int,
+                    ): String = ""
+
+                    override fun releaseResult(token: String) {}
 
                     override fun closePlugin(pluginId: String) {}
                 }
@@ -329,6 +360,7 @@ class RemotePluginIpcTest {
                     override fun openPlugin(
                         manifestJson: String,
                         hostBinder: IBinder?,
+                        dexFds: Array<ParcelFileDescriptor?>?,
                     ): String =
                         buildJsonObject {
                             put("ok", JsonPrimitive(false))
@@ -341,6 +373,14 @@ class RemotePluginIpcTest {
                         argsPayload: String,
                         hostBinder: IBinder?,
                     ): String = """{"ok":false,"error":"unreachable"}"""
+
+                    override fun readResultChunk(
+                        token: String,
+                        offset: Int,
+                        maxChars: Int,
+                    ): String = ""
+
+                    override fun releaseResult(token: String) {}
 
                     override fun closePlugin(pluginId: String) {}
                 }
@@ -365,6 +405,7 @@ class RemotePluginIpcTest {
                     override fun openPlugin(
                         manifestJson: String,
                         hostBinder: IBinder?,
+                        dexFds: Array<ParcelFileDescriptor?>?,
                     ): String {
                         release.await(5, TimeUnit.SECONDS)
                         return """{"ok":true}"""
@@ -376,6 +417,14 @@ class RemotePluginIpcTest {
                         argsPayload: String,
                         hostBinder: IBinder?,
                     ): String = """{"ok":true,"result":""}"""
+
+                    override fun readResultChunk(
+                        token: String,
+                        offset: Int,
+                        maxChars: Int,
+                    ): String = ""
+
+                    override fun releaseResult(token: String) {}
 
                     override fun closePlugin(pluginId: String) {}
                 }

@@ -154,11 +154,13 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- 通用原生插件（.pjmplugin）宿主进程：DEX 在独立进程装载执行，插件死循环/崩溃不拖垮主进程 -->
+        <!-- 通用原生插件（.pjmplugin）宿主进程：Android 8.0+ 以 isolatedProcess 真隔离运行，无应用 UID，
+             DEX 由主进程以只读 ParcelFileDescriptor 传入并内存装载；插件死循环/崩溃/恶意调用均不拖垮主进程 -->
         <service
             android:name=".domain.plugin.ipc.RemotePluginHostService"
             android:enabled="true"
             android:exported="false"
-            android:process=":plugin" />
+            android:process=":plugin"
+            android:isolatedProcess="true" />
     </application>
 </manifest>

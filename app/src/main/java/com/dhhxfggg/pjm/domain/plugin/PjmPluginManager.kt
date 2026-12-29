@@ -38,9 +38,13 @@ class PjmPluginManager
         private val registry: AiProviderRegistry,
         private val providerStore: AiProviderStore,
     ) {
-        /** 默认在独立 `:plugin` 进程装载 DEX；仅测试可直接置 false 走主进程直载 */
+        /** 默认在隔离 `:plugin` 进程装载 DEX；API 24/25 与单元测试回退主进程直载 */
         @Volatile
-        internal var useRemoteProcess: Boolean = !isRobolectricRuntime()
+        internal var useRemoteProcess: Boolean =
+            PluginIsolationPolicy.shouldUseIsolatedProcess(
+                sdkInt = android.os.Build.VERSION.SDK_INT,
+                robolectric = isRobolectricRuntime(),
+            )
 
         private fun isRobolectricRuntime(): Boolean =
             android.os.Build.FINGERPRINT

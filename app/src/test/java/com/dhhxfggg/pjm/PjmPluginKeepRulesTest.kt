@@ -54,7 +54,14 @@ class PjmPluginKeepRulesTest {
             assertTrue("$name Stub 必须保留", rules.contains("-keep class com.dhhxfggg.pjm.domain.plugin.ipc.$name\$Stub { *; }"))
         }
         assertTrue(rules.contains("-keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemotePluginHostService"))
+        assertTrue("内存 DEX 装载入口必须保留", rules.contains("-keep class com.dhhxfggg.pjm.domain.plugin.PluginDexInstanceLoader"))
+        assertTrue("分片协议类必须保留", rules.contains("-keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemoteIpcPayload"))
         val manifest = File("src/main/AndroidManifest.xml").readText(Charsets.UTF_8)
-        assertTrue(":plugin 独立插件服务必须在 Manifest 声明且不可导出", manifest.contains("android:process=\":plugin\"") && manifest.contains("RemotePluginHostService"))
+        assertTrue(
+            ":plugin 真隔离服务必须在 Manifest 声明、不可导出且启用 isolatedProcess",
+            manifest.contains("android:process=\":plugin\"") &&
+                manifest.contains("RemotePluginHostService") &&
+                manifest.contains("android:isolatedProcess=\"true\""),
+        )
     }
 }

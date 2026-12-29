@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.AiFailureMessages
 import com.dhhxfggg.pjm.domain.plugin.PjmPlugin
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginHost
+import com.dhhxfggg.pjm.domain.plugin.PjmPluginInstaller
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifest
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManifestCodec
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -25,6 +27,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -36,9 +39,11 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * 主进程侧的远端插件代理（实现 [PjmPlugin] 接口，可直接传给 [com.dhhxfggg.pjm.domain.plugin.PjmPluginProvider]）。
  *
- * - 所有 `call` 都经 Binder 转发给 `:plugin` 进程里的真实插件实例；
+ * - 所有 `call` 都经 Binder 转发给隔离 `:plugin` 进程里的真实插件实例；
  * - 每次调用携带本实例对应的 [PjmPluginHost] Binder 桥，使插件的 `context.emit()`、HTTP、私有存储
  *   全部回到主进程执行，插件进程无法直接触碰 Keystore 或主进程内存对象；
+ * - 隔离进程无应用 UID：DEX 由主进程以只读 [ParcelFileDescriptor] 传入（内存装载），
+ *   大参数/大结果按 `chunk:`/`res:` 引用经 Binder 分片回调传递，全程不落盘；
  * - 若插件超时卡死并触发外层熔断，调用 [killRemoteProcess] 直接物理杀死 `:plugin` 进程，
  *   下次调用时自动重连一个全新的 `:plugin` 进程并重新加载插件实例；被主动杀死的连接不会在
  *   已超时的调用线程里自动重试（否则等于把卡死的调用换个进程再跑一遍）；
@@ -68,7 +73,31 @@ class RemotePjmPlugin(
 
     @Volatile private var closed = false
 
-    private val contextBridge by lazy { PjmContextBridgeServer(host) }
+    /** 主进程内存中待传给远端的大参数来源（按调用线程隔离，无文件） */
+    private val pendingArgs = ThreadLocal<RemoteIpcPayload.ArgsSource>()
+
+    /** 当前活跃连接：测试注入的 remoteConnector 不经过 onServiceConnected，必须显式记录 */
+    @Volatile private var activeApi: IPjmRemoteHost? = null
+
+    private val resultReader: RemoteIpcPayload.ResultReader =
+        object : RemoteIpcPayload.ResultReader {
+            override fun readResultChunk(
+                token: String,
+                offset: Int,
+                maxChars: Int,
+            ): String = activeApi?.readResultChunk(token, offset, maxChars).orEmpty()
+
+            override fun releaseResult(token: String) {
+                runCatching { activeApi?.releaseResult(token) }
+            }
+        }
+
+    private val contextBridge by lazy {
+        PjmContextBridgeServer(
+            host = host,
+            argsSource = { pendingArgs.get() },
+        )
+    }
 
     private val connection =
         object : ServiceConnection {
@@ -84,7 +113,10 @@ class RemotePjmPlugin(
                 runCatching {
                     service.linkToDeath({ onRemoteDied(service) }, 0)
                 }
-                synchronized(lock) { remote = api }
+                synchronized(lock) {
+                    remote = api
+                    activeApi = api
+                }
                 connecting.getAndSet(null)?.complete(api)
             }
 
@@ -98,6 +130,7 @@ class RemotePjmPlugin(
             val current = remote
             if (current != null && (deadBinder == null || current.asBinder() === deadBinder || !current.asBinder().isBinderAlive)) {
                 remote = null
+                activeApi = null
             }
         }
         PjmLogger.w(TAG, "插件进程连接断开：${manifest.id}")
@@ -123,10 +156,11 @@ class RemotePjmPlugin(
                 throw e
             }
         val generation = connectionGeneration.get()
-        val ipcDir = RemotePluginHostService.ipcDir(appContext.cacheDir)
-        val payload = RemoteIpcPayload.encode(argsJson, ipcDir)
+        val payload = RemoteIpcPayload.refForTransport(argsJson)
+        val source = RemoteIpcPayload.newArgsSource(argsJson)
         val response =
             try {
+                pendingArgs.set(source)
                 api.invokePlugin(manifest.id, method, payload, contextBridge)
             } catch (e: Exception) {
                 onRemoteDied(null)
@@ -136,8 +170,10 @@ class RemotePjmPlugin(
                     if (runCatching { recoverConnection() }.getOrDefault(false)) return invokeOnce(method, argsJson, true)
                 }
                 throw e
+            } finally {
+                pendingArgs.remove()
             }
-        val decoded = RemoteIpcPayload.decode(response, ipcDir)
+        val decoded = RemoteIpcPayload.resolveResult(response, resultReader)
         val obj =
             runCatching { Json.parseToJsonElement(decoded).jsonObject }.getOrNull()
                 ?: throw IllegalStateException("远端插件返回了无法解析的结果")
@@ -214,6 +250,7 @@ class RemotePjmPlugin(
     private fun disconnectLocal() {
         synchronized(lock) {
             remote = null
+            activeApi = null
             runCatching { appContext.unbindService(connection) }
         }
     }
@@ -242,7 +279,10 @@ class RemotePjmPlugin(
                 val ui = (obj?.get("ui") as? JsonPrimitive)?.contentOrNull?.let(UiTextWire::decode)
                 throw RemotePluginLoadException(ui ?: AiFailureMessages.str(R.string.plugin_ui_remote_load_failed))
             }
-            synchronized(lock) { remote = api }
+            synchronized(lock) {
+                remote = api
+                activeApi = api
+            }
             api
         }
     }
@@ -280,7 +320,7 @@ class RemotePjmPlugin(
                 Thread(r, "pjm-plugin-open-${manifest.id}").apply { isDaemon = true }
             }
         try {
-            return executor.submit(Callable { api.openPlugin(manifestJson, contextBridge) }).get(openTimeoutMs, TimeUnit.MILLISECONDS)
+            return executor.submit(Callable { api.openPlugin(manifestJson, contextBridge, openDexFds()) }).get(openTimeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             // 卡在 create() 里的远端线程无法中断：直接杀掉整个 :plugin 进程
             connectionGeneration.incrementAndGet()
@@ -293,6 +333,15 @@ class RemotePjmPlugin(
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    /** 以只读 FD 把已安装 DEX 传给隔离进程；隔离进程没有应用 UID，不能直接读 filesDir。 */
+    private fun openDexFds(): Array<ParcelFileDescriptor?>? {
+        val dir = PjmPluginInstaller.inFilesDir(appContext.filesDir).dirOf(manifest.id)
+        return manifest.dexFiles
+            .map { name ->
+                runCatching { ParcelFileDescriptor.open(File(dir, name), ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
+            }.toTypedArray()
     }
 
     private fun closedCheck() {
@@ -309,19 +358,16 @@ class RemotePjmPlugin(
 /** 远端把宿主 UiText 原样透传回主进程时使用的载体异常（携带类型化 UiText） */
 class RemotePluginUiException(
     val uiText: UiText,
-) : Exception("remote plugin error")
+) : Exception("remote plugin ui error")
 
-/** 远端 `:plugin` 进程明确返回装载失败（携带类型化原因） */
-internal class RemotePluginLoadException(
+class RemotePluginLoadException(
     val uiText: UiText,
 ) : Exception("remote plugin load failed")
 
-/** 远端装载超时：已物理杀死 `:plugin` 进程 */
-internal class RemotePluginOpenTimeoutException(
+class RemotePluginBindTimeoutException(
     message: String,
 ) : Exception(message)
 
-/** 绑定 `:plugin` 服务超时 */
-internal class RemotePluginBindTimeoutException(
+class RemotePluginOpenTimeoutException(
     message: String,
 ) : Exception(message)

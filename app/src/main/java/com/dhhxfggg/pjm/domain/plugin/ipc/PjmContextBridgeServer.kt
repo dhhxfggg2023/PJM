@@ -3,6 +3,8 @@ package com.dhhxfggg.pjm.domain.plugin.ipc
 import android.os.IBinder
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginHost
 import com.dhhxfggg.pjm.domain.plugin.PjmStreamSink
+import com.dhhxfggg.pjm.domain.plugin.ipc.RemoteIpcPayload.ArgsSource
+import com.dhhxfggg.pjm.domain.plugin.ipc.RemoteIpcPayload.ResultReader
 
 /**
  * 运行在主进程内的 [IPjmContextBridge] 服务端：把远端 `:plugin` 进程的上下文请求
@@ -11,6 +13,8 @@ import com.dhhxfggg.pjm.domain.plugin.PjmStreamSink
  */
 class PjmContextBridgeServer(
     private val host: PjmPluginHost,
+    private val argsSource: () -> ArgsSource? = { null },
+    private val resultReader: ResultReader? = null,
 ) : IPjmContextBridge.Stub() {
     override fun pluginId(): String = host.pluginId()
 
@@ -50,4 +54,13 @@ class PjmContextBridgeServer(
     }
 
     override fun emit(eventJson: String): String = host.emit(eventJson)
+
+    override fun readArgsChunk(
+        offset: Int,
+        maxChars: Int,
+    ): String = argsSource()?.readChunk(offset, maxChars) ?: ""
+
+    override fun releaseResult(token: String) {
+        resultReader?.releaseResult(token)
+    }
 }

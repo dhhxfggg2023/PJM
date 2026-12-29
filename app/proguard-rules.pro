@@ -99,3 +99,7 @@
 -keep class com.dhhxfggg.pjm.domain.plugin.ipc.IPjmSseListener$Stub$Proxy { *; }
 -keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemotePluginHostService { *; }
 -keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemotePjmPluginContext { *; }
+# S23 真隔离：内存 DEX 装载入口、分片协议与隔离判定通过反射/Manifest 字符串引用
+-keep class com.dhhxfggg.pjm.domain.plugin.PluginDexInstanceLoader { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemoteIpcPayload { *; }
+-keep class com.dhhxfggg.pjm.domain.plugin.ipc.RemoteResultChunks { *; }
