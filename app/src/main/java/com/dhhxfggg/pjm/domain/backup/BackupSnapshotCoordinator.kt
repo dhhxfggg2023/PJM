@@ -181,9 +181,8 @@ class BackupSnapshotCoordinator
                                 )
                                 zip.finish()
                                 // 把 manifest 的哈希表回填到返回对象（zip 内的 manifest 不含自身哈希）
-                                temp.renameTo(target).also { ok ->
-                                    if (!ok) throw java.io.IOException("快照文件落盘失败：$target")
-                                }
+                                val ok = temp.renameTo(target) || (target.exists() && target.delete() && temp.renameTo(target))
+                                if (!ok) throw java.io.IOException("快照文件落盘失败：$target")
                                 return@withLock manifest
                             }
                         } finally {

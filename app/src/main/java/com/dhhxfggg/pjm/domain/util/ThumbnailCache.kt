@@ -156,7 +156,10 @@ object ThumbnailCache {
                 fos.flush()
                 fos.fd.sync()
             }
-            if (!tmp.renameTo(target)) throw java.io.IOException("rename thumbnail failed: $target")
+            if (!tmp.renameTo(target)) {
+                if (target.exists() && !target.delete()) throw java.io.IOException("delete old thumbnail failed: $target")
+                if (!tmp.renameTo(target)) throw java.io.IOException("rename thumbnail failed: $target")
+            }
         } finally {
             if (tmp.exists()) tmp.delete()
         }
