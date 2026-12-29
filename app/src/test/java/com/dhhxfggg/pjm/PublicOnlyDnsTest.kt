@@ -163,6 +163,6 @@ class PublicOnlyDnsTest {
         assertTrue("PageFetcher 默认 OkHttpClient 必须挂 PublicOnlyDns", pageFetcher.contains(".dns(PublicOnlyDns("))
         assertTrue("SegmentedDownloader 默认 OkHttpClient 必须挂 PublicOnlyDns", downloader.contains(".dns(PublicOnlyDns("))
         assertTrue("SandboxHttpFetcher 默认 OkHttpClient 必须挂 PublicOnlyDns", sandbox.contains(".dns(PublicOnlyDns("))
-        assertTrue("WebUrlGuard 的地址分类必须可被 PublicOnlyDns 复用", File("src/main/java/com/dhhxfggg/pjm/domain/ai/search/WebUrlGuard.kt").readText(Charsets.UTF_8).contains("internal fun isPrivateAddress"))
+        assertTrue("WebUrlGuard 的地址分类必须可被 PublicOnlyDns 复用", File("../core/domain/src/main/kotlin/com/dhhxfggg/pjm/domain/ai/search/WebUrlGuard.kt").readText(Charsets.UTF_8).contains("fun isPrivateAddress"))
     }
 }

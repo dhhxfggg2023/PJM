@@ -103,10 +103,11 @@ class SearchSettingsStore
                 prefs.putOrRemove(KEY_PROVIDER_ID, next.providerId?.takeIf { it.isNotBlank() })
                 prefs.putOrRemove(KEY_ENDPOINT, next.endpoint?.trim()?.takeIf { it.isNotEmpty() })
                 saveCustom(prefs, next.custom)
-                if (next.apiKey.isNullOrBlank()) {
+                val rawKey = next.apiKey?.takeIf { it.isNotBlank() }
+                if (rawKey == null) {
                     prefs.remove(KEY_API_KEY)
                 } else {
-                    val sealed = SearchCredentialCipher.seal(next.apiKey)
+                    val sealed = SearchCredentialCipher.seal(rawKey)
                     if (sealed == null) {
                         // 密钥库不可用：宁可不存，也不能把第三方账号凭据明文落盘。
                         PjmLogger.w(TAG, "密钥库不可用，拒绝明文保存搜索 Key")

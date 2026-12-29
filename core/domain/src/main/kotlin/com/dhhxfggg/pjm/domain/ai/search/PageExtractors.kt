@@ -20,7 +20,7 @@ data class ExtractRequest(
  * 响应 2xx 但正文为空 / 失败标志 → [PageFetch.Failure.Reason.EMPTY]（带上服务方原因）；
  * HTTP 错误由 [PageFetcher] 统一映射为 HTTP，网络异常映射为 NETWORK。
  */
-internal object PageExtractors {
+object PageExtractors {
     const val CONTENT_TYPE_JSON = "application/json; charset=utf-8"
 
     fun supports(provider: SearchProvider): Boolean = provider.supportsExtract

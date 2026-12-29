@@ -129,7 +129,7 @@ object WebUrlGuard {
         return isPrivateIpv4(ipv4)
     }
 
-    internal fun isPrivateAddress(address: InetAddress): Boolean {
+    fun isPrivateAddress(address: InetAddress): Boolean {
         if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) {
             return true
         }

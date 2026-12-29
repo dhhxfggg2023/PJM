@@ -280,7 +280,7 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
 
     // O17: 纯 Kotlin/JVM 核心协议与预算模块（自定义搜索协议、上下文裁剪估算、令牌切分、心情解析、工具信封）。
-    implementation(project(":core:domain"))
+    api(project(":core:domain"))
 
     // Compose (BOM 统一版本)
     implementation(platform(libs.androidx.compose.bom))

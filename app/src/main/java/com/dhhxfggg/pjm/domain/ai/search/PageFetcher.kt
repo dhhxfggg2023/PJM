@@ -19,53 +19,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 一次「按 URL 取正文」的结果。
- *
- * 刻意不在这里写用户能读的整句话：
- *  - [com.dhhxfggg.pjm.domain.ai.tool.ReadWebPageTool] 的读者是模型，它需要「页面取不到」这类完整说明；
- *  - 知识库导入的读者是用户，文案要走 `strings.xml`（还有英文）。
- *
- * 所以这里只给**稳定的分类**（[PageFetch.Failure.reason]）与**技术细节**（detail）。
- * 谁展示、怎么说，由各自的调用方决定。
- */
-sealed interface PageFetch {
-    /** 拿到正文。[title] 可能为空（页面没写 `<title>`）；[provider] 为 null 表示是应用自己直连抓的 */
-    data class Success(
-        val title: String,
-        val content: String,
-        val provider: SearchProvider?,
-    ) : PageFetch
-
-    /**
-     * 失败。
-     *
-     * [detail] 是技术细节：`HTTP 401: {...}`、`HTTP 404`、`UnknownHostException` 之类。
-     * 它只用于把话说得更具体，**不作为分支依据** —— 分支一律看 [reason]。
-     */
-    data class Failure(
-        val reason: Reason,
-        val detail: String? = null,
-    ) : PageFetch {
-        enum class Reason {
-            /** 没配置联网搜索，且调用方不允许直连抓取 */
-            NOT_CONFIGURED,
-
-            /** 服务端返回了非 2xx */
-            HTTP,
-
-            /** 请求成功但正文是空的（JS 渲染、登录墙、纯图片页） */
-            EMPTY,
-
-            /** 连不上、超时、DNS 失败 */
-            NETWORK,
-
-            /** 页面太大 */
-            TOO_LARGE,
-        }
-    }
-}
-
-/**
  * 按 URL 取网页正文 —— 全项目**唯一**的实现。
  *
  * ### 正文从哪来
