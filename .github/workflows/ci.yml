@@ -36,6 +36,10 @@ jobs:
 
       - name: Set up Android SDK command line tools
         uses: android-actions/setup-android@v3
+        with:
+          # 必须显式覆盖默认值 'tools platform-tools'：谷歌仓库已下架 legacy 'tools' 包，
+          # 不设此项 setup-android 会执行 sdkmanager tools 并报 Failed to find package 'tools'（上游 #537）。
+          packages: platform-tools
 
       - name: Install Android SDK packages (platform 37.1, NDK 28.2, CMake 3.22.1)
         shell: bash
