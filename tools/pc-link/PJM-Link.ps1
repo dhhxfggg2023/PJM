@@ -117,15 +117,42 @@ function Get-PjmToken {
     return ''
 }
 
+# 只清理指定设备上属于本工具的端口映射（绝不 remove-all，绝不碰其它设备/其它工具的隧道）。
+# 即使当前设备已拔掉（offline），也允许传入最后已知的 TargetSerial 尽力清理，失败静默。
 function Remove-Tunnels {
-    param([string]$AdbPath, $Runtime = $null)
+    param([string]$AdbPath, [string]$TargetSerial = '', $Runtime = $null)
     if ([string]::IsNullOrEmpty($AdbPath)) { return }
-    $r = Invoke-Adb -AdbPath $AdbPath -Arguments ('forward --remove tcp:' + $script:LocalForwardPort) -TimeoutMs 4000 -Runtime $Runtime
-    if ($r.ExitCode -eq 0) { Write-Log ('已移除 adb forward 127.0.0.1:' + $script:LocalForwardPort) } else { Write-Log ('移除 adb forward 返回：' + ($r.Out + $r.Err).Trim()) '警告' }
-    $r = Invoke-Adb -AdbPath $AdbPath -Arguments 'reverse --remove tcp:8788' -TimeoutMs 4000 -Runtime $Runtime
-    $rFast = Invoke-Adb -AdbPath $AdbPath -Arguments 'reverse --remove tcp:8789' -TimeoutMs 4000 -Runtime $Runtime
-    Write-Log ('fast reverse remove exit=' + $rFast.ExitCode)
-    if ($r.ExitCode -eq 0) { Write-Log '已移除 adb reverse 127.0.0.1:8788' } else { Write-Log ('移除 adb reverse 返回：' + ($r.Out + $r.Err).Trim()) '警告' }
+    $serial = if ([string]::IsNullOrEmpty($TargetSerial)) { [string]$script:Serial } else { $TargetSerial }
+    if ([string]::IsNullOrEmpty($serial)) { return }
+    # Invoke-Adb 对非空 $script:Serial 会自动拼 -s <script:Serial>；为保证清理的是 TargetSerial，
+    # 这里直接用 adb.exe 显式带 -s 执行，不受当前全局 Serial 影响。
+    function Invoke-TargetAdb([string]$argsText) {
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = $AdbPath
+        $psi.Arguments = '-s "' + $serial + '" ' + $argsText
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::new()
+        $p.StartInfo = $psi
+        try {
+            [void]$p.Start()
+            if (-not $p.WaitForExit(2500)) { try { $p.Kill() } catch { } }
+        } catch { } finally { try { $p.Dispose() } catch { } }
+    }
+    Invoke-TargetAdb ('forward --remove tcp:' + $script:LocalForwardPort)
+    Invoke-TargetAdb 'reverse --remove tcp:8788'
+    Invoke-TargetAdb 'reverse --remove tcp:8789'
+    Write-Log ('已清理设备 ' + $serial + ' 的 PJM 隧道映射（不影响其它设备）')
+}
+
+function Disconnect-OldSerialTunnels {
+    param([string]$AdbPath, $Runtime)
+    $old = [string]$script:Serial
+    if (-not [string]::IsNullOrEmpty($old)) {
+        Remove-Tunnels -AdbPath $AdbPath -TargetSerial $old -Runtime $Runtime
+    }
 }
 
 # 退出时清掉「本工具目录里」跑起来的 adb.exe 子进程。
@@ -179,6 +206,9 @@ function Get-DiskInfo {
 # FAT32 单文件硬上限（4GiB - 1）；文档里承诺「超了会直接报错」，这里落实门禁。
 # 上限按 0xFFFFFFFF（4294967295）取，留 1 字节余量给文件系统元数据。
 $script:Fat32MaxFileBytes = [long]4294967294
+$script:LastDiskCheckMs = [long]0
+$script:LastDiskFree = [long]0
+$script:LastDiskRoot = ''
 
 function Test-Fat32FileLimit {
     param([long]$Bytes)
@@ -213,11 +243,13 @@ function Get-SafeName {
     $safe = [regex]::Replace($Name, '[\\/:*?"<>|\x00-\x1F]', '_')
     $safe = $safe.Trim().TrimEnd([char[]]@('.', ' '))
     if ([string]::IsNullOrWhiteSpace($safe)) { return '未命名文件' }
-    # 截断时保留扩展名：超长中文名直接 Substring(0,120) 会把 .txt/.jpg 切没
+    # 截断时保留扩展名：且文件名上限收紧到 96 字符，避免叠加中文根目录/分类/日期后超 MAX_PATH(260)
     $ext = [IO.Path]::GetExtension($safe)
-    if ($ext.Length -gt 16) { $ext = '' }
-    $base = if ($ext.Length -gt 0) { $safe.Substring(0, $safe.Length - [IO.Path]::GetExtension($safe).Length) } else { $safe }
-    if ($base.Length -gt (120 - $ext.Length)) { $base = $base.Substring(0, (120 - $ext.Length)).TrimEnd([char[]]@('.', ' ')) }
+    if ($ext.Length -gt 12) { $ext = '' }
+    $rawExtLen = [IO.Path]::GetExtension($safe).Length
+    $base = if ($rawExtLen -gt 0) { $safe.Substring(0, $safe.Length - $rawExtLen) } else { $safe }
+    $maxBase = 96 - $ext.Length
+    if ($base.Length -gt $maxBase) { $base = $base.Substring(0, $maxBase).TrimEnd([char[]]@('.', ' ')) }
     if ([string]::IsNullOrWhiteSpace($base)) { $base = '未命名文件' }
     $upperBase = $base.ToUpperInvariant()
     if ($upperBase -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') { $base = '_' + $base }
@@ -242,13 +274,44 @@ function Get-PartPath {
     } finally { $sha.Dispose() }
 }
 
+# push 不可续传：每次发送都重写，用独立后缀 .pushpart；与 pull 可断点续传的 .part 分开清理。
+function Get-PushPartPath {
+    param([string]$Category, [string]$Date, [string]$Identity)
+    return (Get-PartPath -Category $Category -Date $Date -Identity $Identity -Extension '.pushpart')
+}
+
+function Test-DiskSpaceEnough {
+    # 空间检查做短缓存（2 秒），避免每个文件都写探测文件；盘被拔掉/盘满时提前拒绝，不落半截文件。
+    param([long]$NeedBytes)
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if (($nowMs - [long]$script:LastDiskCheckMs) -lt 2000 -and [string]::Equals([string]$script:LastDiskRoot, [string]$script:Data, [StringComparison]::OrdinalIgnoreCase)) {
+        return ($script:LastDiskFree -ge $NeedBytes)
+    }
+    try {
+        $d = Get-DiskInfo
+        if (-not $d.Writable) { throw ('目标目录不可写：' + $script:Data) }
+        $script:LastDiskFree = [long]$d.Free
+        $script:LastDiskCheckMs = $nowMs
+        $script:LastDiskRoot = [string]$script:Data
+        return ([long]$d.Free -ge $NeedBytes)
+    } catch {
+        if ($_.Exception.Message -like '目标目录不可写*') { throw }
+        Write-Log ('磁盘可用空间检测失败：' + $_.Exception.Message) '警告'
+        return $true
+    }
+}
+
 function Remove-StalePartFiles {
     $tmpDir = Join-Path $script:Data '.tmp'
     if (-not (Test-Path -LiteralPath $tmpDir)) { return }
+    # pull 的 .part 支持断点续传，只清 24h 未动的；push 的 .pushpart 永不复用，启动时全部清理。
     $cutoff = (Get-Date).AddHours(-24)
     try {
         Get-ChildItem -LiteralPath $tmpDir -File -Filter '*.part' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff } | ForEach-Object {
             try { Remove-Item -LiteralPath $_.FullName -Force; Write-Log ('清理陈旧临时文件：' + $_.Name) } catch { }
+        }
+        Get-ChildItem -LiteralPath $tmpDir -File -Filter '*.pushpart' -ErrorAction SilentlyContinue | ForEach-Object {
+            try { Remove-Item -LiteralPath $_.FullName -Force } catch { }
         }
     } catch { }
 }
@@ -508,6 +571,7 @@ function Invoke-PullJob {
                     continue
                 }
                 if ($s -gt 0 -and $partLen -gt $s) { Remove-Item -LiteralPath $part -Force; $partLen = 0 }
+                if (-not (Test-DiskSpaceEnough -NeedBytes ([Math]::Max(0, $s - $partLen)))) { throw ('电脑可用磁盘空间不足（剩余约 ' + (Format-Bytes $script:LastDiskFree) + '），已中止本批接收，清理空间后重试会自动断点续传') }
                 $downloadUrl = 'http://127.0.0.1:' + $script:LocalForwardPort + '/api/file?path=' + [Uri]::EscapeDataString($p)
                 $web = [System.Net.HttpWebRequest]::Create($downloadUrl)
                 $web.Timeout = 20000
@@ -569,6 +633,7 @@ function Invoke-PullJob {
             } catch {
                 $ex = $_.Exception
                 if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0) -or $ex -is [System.OperationCanceledException]) { throw }
+                if ($_.Exception.Message -like '电脑可用磁盘空间不足*' -or $_.Exception.Message -like '目标目录不可写*') { $task.cancel = $true; throw [System.OperationCanceledException]::new($_.Exception.Message) }
                 $task.failed++
                 $task.done++
                 $task.error = Get-HttpErrorText -Exception $ex
@@ -597,7 +662,7 @@ function Invoke-PullJob {
 
 $script:HmacVersion = 'pjm-hmac-v1'
 $script:HmacClockSkewMs = 120000
-$script:HmacMaxNonces = 8192
+$script:HmacMaxNonces = 65536
 $script:PcServerAuthProof = ''
 
 # HMAC-SHA256 hex digest for the transfer challenge protocol (same spec string as Android TransferHmac).
@@ -692,10 +757,12 @@ function Test-PcRequestToken {
         $lock = $Runtime.AuthLock
         $nonces = $Runtime.AuthNonces
     }
-    if ($null -eq $lock -or $null -eq $nonces) {
-        if ($null -eq $script:PcAuthLock) { $script:PcAuthLock = [object]::new(); $script:PcAuthNonces = @{} }
+    $nonceQueue = if ($null -ne $Runtime) { $Runtime.AuthNonceQueue } else { $null }
+    if ($null -eq $lock -or $null -eq $nonces -or $null -eq $nonceQueue) {
+        if ($null -eq $script:PcAuthLock) { $script:PcAuthLock = [object]::new(); $script:PcAuthNonces = @{}; $script:PcAuthNonceQueue = [System.Collections.Generic.Queue[string]]::new() }
         $lock = $script:PcAuthLock
         $nonces = $script:PcAuthNonces
+        $nonceQueue = $script:PcAuthNonceQueue
     }
     [System.Threading.Monitor]::Enter($lock)
     try {
@@ -704,9 +771,10 @@ function Test-PcRequestToken {
         }
         if ($nonces.ContainsKey($nonce)) { return $false }
         $nonces[$nonce] = $tsNum + $script:HmacClockSkewMs + 1
-        while ($nonces.Count -gt $script:HmacMaxNonces) {
-            $first = @($nonces.Keys)[0]
-            $nonces.Remove($first)
+        [void]$nonceQueue.Enqueue($nonce)
+        while ($nonceQueue.Count -gt $script:HmacMaxNonces) {
+            $oldest = $nonceQueue.Dequeue()
+            if ($nonces.ContainsKey($oldest)) { $nonces.Remove($oldest) }
         }
     } finally { [System.Threading.Monitor]::Exit($lock) }
     $script:PcServerAuthProof = Get-PjmAuthProof -Token $token -Role 'server' -Method $Method -PathAndQuery $PathAndQuery -Timestamp $ts -Nonce $nonce
@@ -859,7 +927,7 @@ function Initialize-PushLedger {
                     $tab = $line.IndexOf([char]9)
                     if ($tab -le 0) { continue }
                     $key = $line.Substring(0, $tab)
-                    if (-not $ledger.map.ContainsKey($key)) { $ledger.map[$key] = $line.Substring($tab + 1) }
+                    $ledger.map.TryAdd($key, $line.Substring($tab + 1)) | Out-Null
                 }
             } catch { Write-Log ('推送记录读取失败：' + $_.Exception.Message) '警告' }
         }
@@ -1038,10 +1106,14 @@ function Receive-FastUpload {
         [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"bad date"}')
         return
     }
-    try { Test-Fat32FileLimit -Bytes $length }
+    try {
+        Test-Fat32FileLimit -Bytes $length
+        if (-not (Test-DiskSpaceEnough -NeedBytes $length)) { throw '电脑可用磁盘空间不足' }
+    }
     catch {
+        $msg = $_.Exception.Message
         [void][PjmFastUpload]::SkipBody($Stream, $length, $buf)
-        [PjmFastUpload]::WriteOk($Stream, $false, '{"ok":false,"error":"fat32 limit"}')
+        [PjmFastUpload]::WriteOk($Stream, $false, ('{"ok":false,"error":' + (ConvertTo-Json -InputObject $msg) + '}'), '')
         return
     }
 
@@ -1063,7 +1135,8 @@ function Receive-FastUpload {
     $ledgerKey = $cat + '|' + $uuid
     Initialize-PushLedger -Runtime $Runtime
     $known = ''
-    if ($Runtime.Ledger.map.ContainsKey($ledgerKey)) { $known = [string]$Runtime.Ledger.map[$ledgerKey] }
+    $tmpKnown = ''
+    if ($Runtime.Ledger.map.TryGetValue($ledgerKey, [ref]$tmpKnown)) { $known = $tmpKnown }
     $knownFull = if (-not [string]::IsNullOrEmpty($known)) { Join-Path $script:Data $known } else { $null }
     if ($null -ne $knownFull -and (Test-Path -LiteralPath $knownFull -PathType Leaf)) {
         $knownLen = [long](Get-Item -LiteralPath $knownFull).Length
@@ -1078,7 +1151,7 @@ function Receive-FastUpload {
     }
 
     $target = Get-UniqueTarget -Directory $dir -FileName $safe
-    $part = Get-PartPath -Category $cat -Date $date -Identity ($ledgerKey + '|' + $safe)
+    $part = Get-PushPartPath -Category $cat -Date $date -Identity ($ledgerKey + '|' + $safe)
     $fs = $null
     try {
         if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
@@ -1160,10 +1233,15 @@ function Receive-UploadFile {
     $length = [long]$Context.Request.ContentLength64
     # 与 pull 路径一致：FAT32 4GB 门禁必须在建 .part 之前。
     # 注意要先耗尽请求流或返回错误，否则手机端会一直等响应；这里直接 500 返回。
-    try { Test-Fat32FileLimit -Bytes $length }
+    try {
+        Test-Fat32FileLimit -Bytes $length
+        if (-not (Test-DiskSpaceEnough -NeedBytes $length)) { throw '电脑可用磁盘空间不足' }
+    }
     catch {
-        Write-Log ('拒绝接收：' + $_.Exception.Message) '错误'
-        try { Write-HttpText $Context 500 ('{"ok":false,"error":' + (ConvertTo-Json -InputObject $_.Exception.Message) + '}') } catch { }
+        $msg = $_.Exception.Message
+        Write-Log ('拒绝接收：' + $msg) '错误'
+        $authHdr = $script:PcServerAuthProof
+        try { Write-HttpText $Context 500 ('{"ok":false,"error":' + (ConvertTo-Json -InputObject $msg) + '}') } catch { }
         return
     }
     $index = [int]$Context.Request.Headers['X-PJM-Index']
@@ -1190,7 +1268,8 @@ function Receive-UploadFile {
     $ledgerKey = $cat + '|' + $uuid
     Initialize-PushLedger -Runtime $Runtime
     $known = ''
-    if ($Runtime.Ledger.map.ContainsKey($ledgerKey)) { $known = [string]$Runtime.Ledger.map[$ledgerKey] }
+    $tmpKnown = ''
+    if ($Runtime.Ledger.map.TryGetValue($ledgerKey, [ref]$tmpKnown)) { $known = $tmpKnown }
     $knownFull = if (-not [string]::IsNullOrEmpty($known)) { Join-Path $script:Data $known } else { $null }
     if ($null -ne $knownFull -and (Test-Path -LiteralPath $knownFull -PathType Leaf)) {
         $knownLen = [long](Get-Item -LiteralPath $knownFull).Length
@@ -1207,7 +1286,7 @@ function Receive-UploadFile {
 
     $target = Get-UniqueTarget -Directory $dir -FileName $safe
     # P1-2：与 pull 一致，按内容身份派生唯一 part 名（uuid + 安全名）。
-    $part = Get-PartPath -Category $cat -Date $date -Identity ($ledgerKey + '|' + $safe)
+    $part = Get-PushPartPath -Category $cat -Date $date -Identity ($ledgerKey + '|' + $safe)
     $stream = $null
     try {
         # P1-2：push 不续传，先清掉上次中断留下的同名残留（否则 CreateNew 会失败），
@@ -1326,8 +1405,13 @@ function Invoke-ServerLoop {
                         Write-HttpText $ctx 200 '{"ok":true}'
                     }
                     '/api/pc/pushed' {
-                        # 手机端续传计划：先取已有文件键（cat|uuid），只发未传过的文件；
-                        # 锁内只复制快照，磁盘 stat 放锁外，避免锁着账本做几万次 IO。
+                        # 手机端续传计划：先取已有文件键（cat|uuid），只发未传过的文件。
+                        # 10 秒内复用上次扫描结果（几万次 stat 在机械盘上可达数秒，避免手机端 8s 读超时）。
+                        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                        if ($nowMs - [long]$Runtime.State.PushedCacheAt -lt 10000 -and $null -ne $Runtime.State.PushedCacheJson) {
+                            Write-HttpText $ctx 200 ([string]$Runtime.State.PushedCacheJson)
+                            break
+                        }
                         Initialize-PushLedger -Runtime $Runtime
                         $snapshot = @()
                         [void](Invoke-WithLedgerLock {
@@ -1341,7 +1425,10 @@ function Invoke-ServerLoop {
                             $rel = $entry.Substring($sep + 1)
                             if (Test-Path -LiteralPath (Join-Path $script:Data $rel) -PathType Leaf) { $keys.Add($k) }
                         }
-                        Write-HttpText $ctx 200 (ConvertTo-JsonArray $keys.ToArray())
+                        $jsonOut = ConvertTo-JsonArray $keys.ToArray()
+                        $Runtime.State.PushedCacheAt = $nowMs
+                        $Runtime.State.PushedCacheJson = $jsonOut
+                        Write-HttpText $ctx 200 $jsonOut
                     }
                     '/api/pc/pull' {
                         # 电脑端可选：主动把手机文件拉过来（手机推送不在进行时）
@@ -1395,6 +1482,21 @@ $script:Runtime = $null
 $script:Closing = $false
 $script:Ui = @{}
 
+function Enter-SingleInstance {
+    # 同一工具目录只允许一个实例：防止双开后争抢端口、互删隧道、重复写账本。
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $key = 'PJM-Link-SingleInstance-' + ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:Data.ToLowerInvariant()))) -replace '-', '').Substring(0, 24)
+    } finally { $sha.Dispose() }
+    $created = $false
+    $mutex = New-Object System.Threading.Mutex($true, $key, [ref]$created)
+    if (-not $created) {
+        try { $mutex.Dispose() } catch { }
+        return $null
+    }
+    return $mutex
+}
+
 function New-Runtime {
     $state = [hashtable]::Synchronized(@{
         Adb = ''
@@ -1407,6 +1509,8 @@ function New-Runtime {
         Token = ''
         Serial = ''
         PreferredSerial = ''
+        PushedCacheAt = [long]0
+        PushedCacheJson = $null
     })
     $task = [hashtable]::Synchronized(@{
         active = $false
@@ -1432,7 +1536,7 @@ function New-Runtime {
         lastAt = [long]0
     })
     # 已接收记录：cat|uuid → 相对路径。按 uuid 记账：改名、改入库日期都不会重复接收
-    $ledger = [hashtable]::Synchronized(@{ loaded = $false; map = @{} })
+    $ledger = [hashtable]::Synchronized(@{ loaded = $false; map = [System.Collections.Concurrent.ConcurrentDictionary[string,string]]::new() })
     return [hashtable]::Synchronized(@{
         State = $state
         Task = $task
@@ -1450,6 +1554,7 @@ function New-Runtime {
         Job = $null
         AuthLock = [object]::new()
         AuthNonces = [hashtable]::Synchronized(@{})
+        AuthNonceQueue = [System.Collections.Generic.Queue[string]]::new()
     })
 }
 
@@ -1521,6 +1626,10 @@ function Ensure-Connection {
             Write-Log ($msg + '：请连接 USB 真机（模拟器不会被自动连接），或在上方手动选择设备') '警告'
             $Runtime.State.Device = $msg
         }
+        if (-not [string]::IsNullOrEmpty($script:Serial)) {
+            Disconnect-OldSerialTunnels -AdbPath $adb -Runtime $Runtime
+        }
+        $script:Serial = $null
         $Runtime.State.Serial = ''
         return
     }
@@ -1532,9 +1641,12 @@ function Ensure-Connection {
         if (-not [string]::IsNullOrEmpty($freshToken) -and $freshToken -ne [string]$Runtime.State.Token) { $Runtime.State.Token = $freshToken }
         return
     }
-    $Runtime.State.Serial = $serial
+    if (-not [string]::IsNullOrEmpty($script:Serial) -and $script:Serial -ne $serial) {
+        Disconnect-OldSerialTunnels -AdbPath $adb -Runtime $Runtime
+    }
     Write-Log ('设备变化：' + ($script:Serial) + ' → ' + $serial + '，重建 USB 隧道')
     $script:Serial = $serial
+    $Runtime.State.Serial = $serial
     $fwd = Invoke-Adb -AdbPath $adb -Arguments ('forward tcp:' + $script:LocalForwardPort + ' tcp:8787') -TimeoutMs 3000 -Runtime $Runtime
     $rev = Invoke-Adb -AdbPath $adb -Arguments ('reverse tcp:8788 tcp:' + $script:LocalPullPort) -TimeoutMs 3000 -Runtime $Runtime
     $revFast = Invoke-Adb -AdbPath $adb -Arguments ('reverse tcp:8789 tcp:' + $script:LocalFastPort) -TimeoutMs 3000 -Runtime $Runtime
@@ -1565,8 +1677,11 @@ function Initialize-Connection {
     }
     $Runtime.State.Adb = $adb
     Write-Log ('使用 adb：' + $adb)
-    $r = Invoke-Adb -AdbPath $adb -Arguments 'start-server' -TimeoutMs 15000 -Runtime $Runtime
-    if ($r.ExitCode -ne 0) { Write-Log ('adb start-server 失败：' + ($r.Err + $r.Out).Trim()) '警告' }
+    # 不执行 adb start-server：本机可能有其它工具（如挂机脚本）跑着不同版本号的 adb server，
+    # start-server 会杀掉版本不匹配的现有 server 重启，导致别人掉线。
+    # 直接执行 adb devices：已有 server 就复用，没有时 adb 自己会按需拉起。
+    $r = Invoke-Adb -AdbPath $adb -Arguments 'devices' -TimeoutMs 8000 -Runtime $Runtime
+    if ($r.ExitCode -ne 0) { Write-Log ('adb devices 失败：' + ($r.Err + $r.Out).Trim()) '警告' }
     # 多设备（USB + 无线调试 + 模拟器）时先选定一台，否则后面的 forward/reverse 会直接失败
     $script:Serial = Select-AdbDevice -AdbPath $adb -Runtime $Runtime -PreferredSerial $PreferredSerial
     $Runtime.State.Serial = [string]$script:Serial
@@ -2124,7 +2239,7 @@ function Start-MainWindow {
             $script:Runtime.FastJob = $null
             Wait-PullJob -Runtime $script:Runtime -TimeoutMs 1500
             if (-not [string]::IsNullOrEmpty($script:Runtime.State.Adb) -and -not [string]::IsNullOrEmpty($script:Serial)) {
-                Remove-Tunnels -AdbPath $script:Runtime.State.Adb -Runtime $script:Runtime
+                Remove-Tunnels -AdbPath $script:Runtime.State.Adb -TargetSerial $script:Serial -Runtime $script:Runtime
             }
             Stop-BundledAdb
             Write-Log 'PJM Link 已退出'
@@ -2165,6 +2280,16 @@ if ($null -ne $jobVar -and $jobVar.Value -is [hashtable]) {
         Invoke-PullJob -Runtime $script:Runtime -Dates $dates
     }
     return
+}
+
+$script:InstanceMutex = Enter-SingleInstance
+if ($null -eq $script:InstanceMutex) {
+    Write-Log '已有 PJM Link 正在运行（同一数据目录），本次启动已忽略。' '警告'
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [void][System.Windows.Forms.MessageBox]::Show('已有 PJM Link 正在运行（同一保存目录）。\n为避免争抢端口与重复接收，本次不会重复启动。', 'PJM Link', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+    } catch { }
+    exit 0
 }
 
 try {
