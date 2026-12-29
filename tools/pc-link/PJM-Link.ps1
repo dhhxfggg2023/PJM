@@ -1874,7 +1874,7 @@ function Get-AdbDeviceCandidates {
     param([string]$AdbPath, $Runtime, [int]$TimeoutMs = 3000, [bool]$IncludeEmulators = $false)
     $result = [System.Collections.Generic.List[object]]::new()
     $r = Invoke-Adb -AdbPath $AdbPath -Arguments 'devices' -TimeoutMs $TimeoutMs -Runtime $Runtime
-    if ($r.ExitCode -ne 0) { return ,$result }
+    if ($r.ExitCode -ne 0) { return $result.ToArray() }
     foreach ($line in $r.Out.Split([char[]]@(13, 10))) {
         $t = $line.Trim()
         if ([string]::IsNullOrEmpty($t) -or $t.StartsWith('List of devices')) { continue }
@@ -1886,7 +1886,7 @@ function Get-AdbDeviceCandidates {
         $kind = if ($isEmu) { '模拟器' } elseif ($serial -match ':') { '无线' } else { 'USB' }
         [void]$result.Add([pscustomobject]@{ Serial = $serial; Status = $status; Kind = $kind; Ready = ($status -eq 'device') })
     }
-    return ,$result
+    return $result.ToArray()
 }
 
 function Select-AdbDevice {
@@ -2084,6 +2084,463 @@ function Wait-PullJob {
     $Runtime.Job = $null
 }
 
+# ============================================================================
+# 检查更新：独立隐藏 powershell.exe 子进程查版本与下载，主界面 Timer 只查 HasExited（零阻塞）。
+# 只替换 PJM-Link.ps1 / PJM-Link.cmd / README.md，绝不触碰 PJM-Transfer、日志或 adb。
+# ============================================================================
+$script:ToolVersion = '2.3.6'
+$script:ToolBuild = 35
+$script:UpdateState = @{ Running = $false; Kind = ''; WorkDir = ''; Proc = $null; OutFile = ''; AutoSilent = $false }
+
+function ConvertTo-PjmVersionParts {
+    param([string]$Tag)
+    if ([string]::IsNullOrWhiteSpace($Tag)) { return $null }
+    $t = $Tag.Trim().TrimStart('v', 'V')
+    $main = ($t -split '[-+]')[0]
+    $segs = $main.Split('.')
+    if ($segs.Count -lt 2 -or $segs.Count -gt 4) { return $null }
+    $nums = @()
+    foreach ($s in $segs) {
+        if ($s -notmatch '^\d{1,5}$') { return $null }
+        $n = 0
+        if (-not [int]::TryParse($s, [ref]$n)) { return $null }
+        $nums += $n
+    }
+    while ($nums.Count -lt 3) { $nums += 0 }
+    return ,$nums
+}
+
+function Compare-PjmVersion {
+    param([string]$A, [string]$B)
+    $pa = ConvertTo-PjmVersionParts $A
+    $pb = ConvertTo-PjmVersionParts $B
+    if ($null -eq $pa -or $null -eq $pb) { return 0 }
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($pa[$i] -gt $pb[$i]) { return 1 }
+        if ($pa[$i] -lt $pb[$i]) { return -1 }
+    }
+    return 0
+}
+
+# 纯决策：只有远端版本严格更高，或同 tag 但远端构建号严格更高时才允许更新，杜绝用旧包覆盖本地增强版
+function Get-PjmUpdateDecision {
+    param([string]$RemoteTag, [string]$LocalVersion, [int]$LocalBuild, [int]$RemoteBuild = 0)
+    $pa = ConvertTo-PjmVersionParts $LocalVersion
+    $pb = ConvertTo-PjmVersionParts $RemoteTag
+    if ($null -eq $pa -or $null -eq $pb) {
+        return @{ Status = 'unknown'; Tag = [string]$RemoteTag; Reason = '无法解析版本号' }
+    }
+    $cmp = Compare-PjmVersion $RemoteTag $LocalVersion
+    if ($cmp -gt 0) {
+        return @{ Status = 'updateAvailable'; Tag = [string]$RemoteTag; Reason = ('发现新版本 ' + $RemoteTag + '（当前 ' + $LocalVersion + ' 构建 #' + $LocalBuild + '）') }
+    }
+    if ($cmp -eq 0 -and $RemoteBuild -gt 0 -and $LocalBuild -gt 0 -and $RemoteBuild -gt $LocalBuild) {
+        return @{ Status = 'updateAvailable'; Tag = [string]$RemoteTag; Reason = ('同版本发现更高构建 #' + $RemoteBuild + '（当前 #' + $LocalBuild + '）') }
+    }
+    $why = if ($cmp -lt 0) { ('本地版本 ' + $LocalVersion + '（#' + $LocalBuild + '）已领先线上 ' + $RemoteTag) } else { ('已是最新版本 ' + $RemoteTag + '（本地增强构建 #' + $LocalBuild + '）') }
+    return @{ Status = 'upToDate'; Tag = [string]$RemoteTag; Reason = $why }
+}
+
+function Test-PjmVersionTag {
+    param([string]$Tag)
+    return (-not [string]::IsNullOrWhiteSpace($Tag) -and $Tag -match '^v?\d+\.\d+(\.\d+)?([.-][0-9A-Za-z]+)?$' -and $Tag.Length -le 40)
+}
+
+function Test-PjmUpdateAssetUrl {
+    param([string]$Url)
+    if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
+    if ($Url.Contains(' ') -or $Url.Contains([char]9) -or $Url.Contains([char]39)) { return $false }
+    $prefix = 'https://github.com/dhhxfggg2023/PJM/releases/download/'
+    if (-not $Url.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if (-not $Url.EndsWith('/PJM-Link.zip', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $tagPart = $Url.Substring($prefix.Length)
+    $tagPart = $tagPart.Substring(0, $tagPart.Length - '/PJM-Link.zip'.Length)
+    if (-not (Test-PjmVersionTag $tagPart)) { return $false }
+    return $true
+}
+
+function Test-PjmRedirectHost {
+    param([string]$Url)
+    try {
+        $u = [Uri]$Url
+        if ($u.Scheme -ne 'https') { return $false }
+        $hostName = $u.Host.ToLowerInvariant()
+        $allowed = @('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com', 'codeload.github.com')
+        return ($allowed -contains $hostName)
+    } catch { return $false }
+}
+
+# 更新包中的脚本必须经 UTF-8 BOM + 核心标识 + PowerShell 语法三重校验，拒绝截断或乱码脚本
+function Test-PjmScriptForUpdate {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @{ Ok = $false; Error = '更新包中缺少 PJM-Link.ps1' } }
+    $len = ([IO.FileInfo]::new($Path)).Length
+    if ($len -lt 30000 -or $len -gt 2000000) { return @{ Ok = $false; Error = ('脚本体积异常（' + $len + ' 字节），疑似下载不完整') } }
+    try {
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        if (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) {
+            return @{ Ok = $false; Error = '脚本缺少 UTF-8 BOM，PowerShell 5.1 无法正确读取中文' }
+        }
+        $text = [Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+        if (-not ($text.Contains('function Start-MainWindow') -and $text.Contains('function Invoke-PullJob') -and $text.Contains('$script:ToolBuild'))) {
+            return @{ Ok = $false; Error = '脚本内容缺少 PJM-Link 核心标识，拒绝替换' }
+        }
+        $errs = $null; $toks = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$toks, [ref]$errs)
+        if ($null -ne $errs -and $errs.Count -gt 0) {
+            return @{ Ok = $false; Error = ('脚本语法检查未通过（' + $errs.Count + ' 处错误）') }
+        }
+        return @{ Ok = $true; Error = '' }
+    } catch {
+        return @{ Ok = $false; Error = ('校验脚本异常：' + $_.Exception.Message) }
+    }
+}
+
+# 下载完成后在主进程做校验、备份并替换（绝不靠后台进程直接改正式文件）
+function Apply-PjmUpdatePackage {
+    param([string]$ExtractDir, [string]$TargetDir)
+    if ([string]::IsNullOrWhiteSpace($ExtractDir) -or -not (Test-Path -LiteralPath $ExtractDir)) { return @{ Ok = $false; Error = '解压目录不存在' } }
+    if ([string]::IsNullOrWhiteSpace($TargetDir) -or -not (Test-Path -LiteralPath $TargetDir)) { return @{ Ok = $false; Error = '目标目录不存在' } }
+    $scriptInZip = Join-Path $ExtractDir 'PJM-Link.ps1'
+    $v = Test-PjmScriptForUpdate -Path $scriptInZip
+    if (-not $v.Ok) { return @{ Ok = $false; Error = $v.Error } }
+    $targetScript = Join-Path $TargetDir 'PJM-Link.ps1'
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $bak = Join-Path $TargetDir ('PJM-Link.ps1.bak-update-' + $stamp)
+    try {
+        if (Test-Path -LiteralPath $targetScript) { Copy-Item -LiteralPath $targetScript -Destination $bak -Force }
+        Copy-Item -LiteralPath $scriptInZip -Destination $targetScript -Force
+        $after = Test-PjmScriptForUpdate -Path $targetScript
+        if (-not $after.Ok) {
+            if (Test-Path -LiteralPath $bak) { Copy-Item -LiteralPath $bak -Destination $targetScript -Force }
+            return @{ Ok = $false; Error = ('替换后校验失败，已自动恢复原脚本：' + $after.Error) }
+        }
+        foreach ($aux in @('PJM-Link.cmd', 'README.md')) {
+            $srcAux = Join-Path $ExtractDir $aux
+            if (Test-Path -LiteralPath $srcAux -PathType Leaf) { Copy-Item -LiteralPath $srcAux -Destination (Join-Path $TargetDir $aux) -Force }
+        }
+        return @{ Ok = $true; Error = ''; Backup = $bak }
+    } catch {
+        return @{ Ok = $false; Error = ('写入更新失败：' + $_.Exception.Message + '（可从备份 ' + $bak + ' 恢复）') }
+    }
+}
+
+# 子进程执行的 worker 脚本正文（写入临时 UTF-8 BOM .ps1 后用 powershell.exe -File 执行）
+$script:UpdateWorkerScript = @'
+param([string]$WorkDir, [string]$LocalVersion, [string]$Mode, [string]$TagToFetch)
+$ErrorActionPreference = 'Stop'
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+$ua = 'PJM-Link-Updater/' + $LocalVersion
+
+function Test-Tag([string]$Tag) {
+    return (-not [string]::IsNullOrWhiteSpace($Tag) -and $Tag -match '^v?\d+\.\d+(\.\d+)?([.-][0-9A-Za-z]+)?$' -and $Tag.Length -le 40)
+}
+
+function Test-RedirectHost([string]$Url) {
+    try {
+        $u = [Uri]$Url
+        if ($u.Scheme -ne 'https') { return $false }
+        $allowed = @('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com', 'codeload.github.com')
+        return ($allowed -contains $u.Host.ToLowerInvariant())
+    } catch { return $false }
+}
+
+try {
+    # releases/latest 302 跳转读取 tag：不占 api.github.com 匿名配额，避开共享出口 IP 403 限流
+    $req = [System.Net.HttpWebRequest]::Create('https://github.com/dhhxfggg2023/PJM/releases/latest')
+    $req.Method = 'GET'
+    $req.AllowAutoRedirect = $false
+    $req.UserAgent = $ua
+    $req.Timeout = 12000
+    $req.ReadWriteTimeout = 12000
+    $resp = $req.GetResponse()
+    $loc = [string]$resp.Headers['Location']
+    $resp.Close()
+    if ([string]::IsNullOrWhiteSpace($loc) -or $loc -notmatch '/releases/tag/([^/?#]+)') { throw ('未找到最新 Release 标签：' + $loc) }
+    $remoteTag = [Uri]::UnescapeDataString($Matches[1])
+    if (-not (Test-Tag $remoteTag)) { throw ('最新 Release 标签格式异常：' + $remoteTag) }
+
+    if ($Mode -eq 'check') {
+        # 计算线上资产 sha256（尝试 GitHub API，限流则返回空字符串，主进程做基本体积与脚本三重校验）
+        $digest = ''
+        $zipUrl = 'https://github.com/dhhxfggg2023/PJM/releases/download/' + [Uri]::EscapeDataString($remoteTag) + '/PJM-Link.zip'
+        try {
+            $ra = [System.Net.HttpWebRequest]::Create('https://api.github.com/repos/dhhxfggg2023/PJM/releases/latest')
+            $ra.UserAgent = $ua
+            $ra.Timeout = 3500
+            $ra.ReadWriteTimeout = 3500
+            $r2 = $ra.GetResponse()
+            $sr = New-Object IO.StreamReader($r2.GetResponseStream(), [Text.Encoding]::UTF8)
+            $apiJson = $sr.ReadToEnd()
+            $sr.Close(); $r2.Close()
+            if ($apiJson -match 'PJM-Link\.zip[\s\S]{0,600}?"digest"\s*:\s*"sha256:([0-9a-fA-F]{64})"') { $digest = $Matches[1].ToLowerInvariant() }
+        } catch { }
+        $rbVal = 0
+        try {
+            $rr = [System.Net.HttpWebRequest]::Create("https://raw.githubusercontent.com/dhhxfggg2023/PJM/" + [Uri]::EscapeDataString($remoteTag) + "/tools/pc-link/PJM-Link.ps1")
+            $rr.UserAgent = $ua; $rr.Timeout = 2500; $rr.ReadWriteTimeout = 2500
+            $respR = $rr.GetResponse()
+            $headBuf = New-Object byte[] 8192
+            $rn = $respR.GetResponseStream().Read($headBuf, 0, 8192)
+            $respR.Close()
+            $hTxt = [Text.Encoding]::UTF8.GetString($headBuf, 0, [Math]::Max(0, $rn))
+            if ($hTxt -match '\$script:ToolBuild\s*=\s*(\d+)') { $rbVal = [int]$Matches[1] }
+        } catch { }
+        @{ ok = $true; tag = $remoteTag; assetUrl = $zipUrl; sha256 = $digest; remoteBuild = $rbVal; message = '' } | ConvertTo-Json -Compress
+        exit 0
+    }
+
+    # Mode = download：下载指定 tag 的 zip，优先校验 API 给出的 sha256
+    $shaExpected = ''
+    try {
+        $ra = [System.Net.HttpWebRequest]::Create('https://api.github.com/repos/dhhxfggg2023/PJM/releases/tags/' + [Uri]::EscapeDataString($TagToFetch))
+        $ra.UserAgent = $ua; $ra.Timeout = 5000; $ra.ReadWriteTimeout = 5000
+        $r2 = $ra.GetResponse()
+        $sr = New-Object IO.StreamReader($r2.GetResponseStream(), [Text.Encoding]::UTF8)
+        $apiJson = $sr.ReadToEnd(); $sr.Close(); $r2.Close()
+        if ($apiJson -match 'PJM-Link\.zip[\s\S]{0,600}?"digest"\s*:\s*"sha256:([0-9a-fA-F]{64})"') { $shaExpected = $Matches[1].ToLowerInvariant() }
+    } catch { }
+
+    $zipUrl = 'https://github.com/dhhxfggg2023/PJM/releases/download/' + [Uri]::EscapeDataString($TagToFetch) + '/PJM-Link.zip'
+    $outZip = Join-Path $WorkDir 'PJM-Link.zip'
+    $extractDir = Join-Path $WorkDir 'extract'
+    if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+
+    $cur = $zipUrl
+    for ($hop = 0; $hop -lt 8; $hop++) {
+        if (-not (Test-RedirectHost $cur)) { throw ('下载重定向到了非官方域名，已中止：' + $cur) }
+        $dl = [System.Net.HttpWebRequest]::Create($cur)
+        $dl.AllowAutoRedirect = $false; $dl.UserAgent = $ua; $dl.Timeout = 30000; $dl.ReadWriteTimeout = 60000
+        try { $r = $dl.GetResponse() } catch [System.Net.WebException] {
+            $er = $_.Exception.Response
+            if ($null -ne $er) {
+                $c = [int]$er.StatusCode
+                if ($c -ge 300 -and $c -lt 400) {
+                    $next = [string]$er.Headers['Location']; $er.Close()
+                    if ([string]::IsNullOrWhiteSpace($next)) { throw '重定向缺少目标地址' }
+                    $cur = ([Uri]::new([Uri]$cur, $next)).AbsoluteUri; continue
+                }
+                $er.Close()
+            }
+            throw
+        }
+        $code = [int]$r.StatusCode
+        if ($code -ge 300 -and $code -lt 400) {
+            $next = [string]$r.Headers['Location']; $r.Close()
+            if ([string]::IsNullOrWhiteSpace($next)) { throw '重定向缺少目标地址' }
+            $cur = ([Uri]::new([Uri]$cur, $next)).AbsoluteUri; continue
+        }
+        if ($code -ne 200) { $r.Close(); throw ('下载失败：HTTP ' + $code) }
+        if ($r.ContentLength -gt 100MB) { $r.Close(); throw '下载包体积异常过大' }
+        $in = $r.GetResponseStream()
+        $fs = [IO.File]::Open($outZip, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $buf = New-Object byte[] 65536
+        $written = [long]0
+        try {
+            while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) { $fs.Write($buf, 0, $n); $written += $n; if ($written -gt 100MB) { throw '下载超出大小上限' } }
+        } finally { $fs.Dispose(); $in.Close(); $r.Close() }
+        break
+    }
+    if (-not (Test-Path -LiteralPath $outZip)) { throw '下载未完成' }
+    if (-not [string]::IsNullOrEmpty($shaExpected)) {
+        $actualSha = (Get-FileHash -LiteralPath $outZip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualSha -ne $shaExpected) { Remove-Item -LiteralPath $outZip -Force -ErrorAction SilentlyContinue; throw '更新包 SHA-256 校验不匹配，已拒绝并删除下载包' }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($outZip, $extractDir)
+    @{ ok = $true; tag = $TagToFetch; sha256 = $shaExpected; message = $extractDir } | ConvertTo-Json -Compress
+    exit 0
+} catch {
+    $msg = $_.Exception.Message
+    Write-Output ('{"ok":false,"message":' + ($msg | ConvertTo-Json -Compress) + '}')
+    exit 1
+}
+'@
+
+function Start-PjmUpdateWorkerProcess {
+    param([string]$Kind, [string]$Tag = '', [bool]$AutoSilent = $false)
+    $workDir = Join-Path $env:TEMP ('pjm-link-upd-' + [Guid]::NewGuid().ToString('N').Substring(0, 10))
+    New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+    $workerPs1 = Join-Path $workDir 'worker.ps1'
+    [IO.File]::WriteAllText($workerPs1, $script:UpdateWorkerScript, [Text.UTF8Encoding]::new($true))
+    $outFile = Join-Path $workDir 'result.json'
+    $errFile = Join-Path $workDir 'stderr.txt'
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = 'powershell.exe'
+    $tagArg = if ([string]::IsNullOrWhiteSpace($Tag)) { 'NONE' } else { $Tag }
+    # PowerShell 5.1 的 -File 会把空字符串参数 "" 丢弃导致后续参数错位，这里空 tag 统一传 NONE 占位
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $workerPs1 + '" -WorkDir "' + $workDir + '" -LocalVersion "' + $script:ToolVersion + '" -Mode "' + $Kind + '" -TagToFetch "' + $tagArg + '"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
+    # 用异步读取事件把输出写进文件，避免管道缓冲区满导致子进程卡死
+    [void]$proc.Start()
+    $stdOut = $proc.StandardOutput.ReadToEndAsync()
+    $stdErr = $proc.StandardError.ReadToEndAsync()
+    $script:UpdateState.Running = $true
+    $script:UpdateState.Kind = $Kind
+    $script:UpdateState.WorkDir = $workDir
+    $script:UpdateState.Proc = $proc
+    $script:UpdateState.StdOutTask = $stdOut
+    $script:UpdateState.StdErrTask = $stdErr
+    $script:UpdateState.StartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $script:UpdateState.AutoSilent = $AutoSilent
+}
+
+function Reset-PjmUpdateUiButton {
+    if ($null -ne $script:Ui -and $null -ne $script:Ui.UpdateBtn) {
+        $script:Ui.UpdateBtn.Enabled = $true
+        $script:Ui.UpdateBtn.Text = '检查更新'
+    }
+}
+
+function Start-PjmUpdateCheck {
+    param($Ui, [switch]$AutoSilent)
+    if ([bool]$script:UpdateState.Running) {
+        if (-not $AutoSilent) { Write-Log '正在检查更新，请稍候…' }
+        return
+    }
+    if ($null -ne $Ui -and $null -ne $Ui.UpdateBtn) { $Ui.UpdateBtn.Enabled = $false; $Ui.UpdateBtn.Text = '检查中…' }
+    Write-Log '正在检查工具更新…'
+    try {
+        Start-PjmUpdateWorkerProcess -Kind 'check' -Tag '' -AutoSilent ([bool]$AutoSilent)
+    } catch {
+        $script:UpdateState.Running = $false
+        Reset-PjmUpdateUiButton
+        Write-Log ('启动检查更新失败：' + $_.Exception.Message) '错误'
+    }
+}
+
+function Start-PjmUpdateDownload {
+    param([string]$Tag)
+    if (-not (Test-PjmVersionTag $Tag)) { Write-Log ('非法的版本标签，拒绝下载：' + $Tag) '错误'; return }
+    if ([bool]$script:UpdateState.Running) { return }
+    Reset-PjmUpdateUiButton
+    if ($null -ne $script:Ui -and $null -ne $script:Ui.UpdateBtn) { $script:Ui.UpdateBtn.Enabled = $false; $script:Ui.UpdateBtn.Text = '下载中…' }
+    Write-Log ('开始下载工具更新包：' + $Tag)
+    try {
+        Start-PjmUpdateWorkerProcess -Kind 'download' -Tag $Tag -AutoSilent $false
+    } catch {
+        $script:UpdateState.Running = $false
+        Reset-PjmUpdateUiButton
+        Write-Log ('启动下载失败：' + $_.Exception.Message) '错误'
+    }
+}
+
+function Stop-PjmUpdateWorker {
+    try {
+        if ($null -ne $script:UpdateState.Proc -and -not $script:UpdateState.Proc.HasExited) {
+            $script:UpdateState.Proc.Kill()
+        }
+    } catch { }
+    $script:UpdateState.Running = $false
+    if (-not [string]::IsNullOrWhiteSpace([string]$script:UpdateState.WorkDir)) {
+        try { Remove-Item -LiteralPath ([string]$script:UpdateState.WorkDir) -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
+# 由 Timer 每 350ms 非阻塞轮询一次（只查 HasExited），绝不在 UI 线程等待网络
+function Update-PjmUpdateJobTick {
+    param($Ui)
+    if (-not [bool]$script:UpdateState.Running) { return }
+    $proc = $script:UpdateState.Proc
+    if ($null -eq $proc) { $script:UpdateState.Running = $false; return }
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if (-not $proc.HasExited) {
+        if (($nowMs - [long]$script:UpdateState.StartedAt) -gt 150000) {
+            Stop-PjmUpdateWorker
+            Reset-PjmUpdateUiButton
+            Write-Log '检查更新超时，已取消后台任务' '警告'
+        }
+        return
+    }
+    $raw = ''
+    try { if ($script:UpdateState.StdOutTask.Wait(1000)) { $raw = [string]$script:UpdateState.StdOutTask.Result } } catch { $raw = '' }
+    try { [void]$script:UpdateState.StdErrTask.Wait(500) } catch { }
+    $exitCode = $proc.ExitCode
+    $script:UpdateState.Running = $false
+    $script:UpdateState.Proc = $null
+    Reset-PjmUpdateUiButton
+
+    $parsed = $null
+    try { $parsed = $raw.Trim() | ConvertFrom-Json } catch { }
+    if ($null -eq $parsed -or -not $parsed.PSObject.Properties['ok'] -or -not $parsed.ok) {
+        $errText = if ($null -ne $parsed -and $parsed.message) { [string]$parsed.message } else { ('进程异常退出（exit=' + $exitCode + '）') }
+        if (-not [bool]$script:UpdateState.AutoSilent) {
+            Write-Log ('检查更新失败：' + $errText) '警告'
+            [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, ('检查更新失败：' + $errText + [Environment]::NewLine + '请确认网络可访问 github.com，稍后重试。'), '检查更新', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        }
+        Remove-Item -LiteralPath ([string]$script:UpdateState.WorkDir) -Recurse -Force -ErrorAction SilentlyContinue
+        return
+    }
+
+    if ($script:UpdateState.Kind -eq 'check') {
+        $remoteTag = [string]$parsed.tag
+        $rbNum = 0
+        try { if ($null -ne $parsed.remoteBuild) { $rbNum = [int]$parsed.remoteBuild } } catch { }
+        $dec = Get-PjmUpdateDecision -RemoteTag $remoteTag -LocalVersion $script:ToolVersion -LocalBuild $script:ToolBuild -RemoteBuild $rbNum
+        if ($dec.Status -eq 'updateAvailable') {
+            $msg = $dec.Reason + [Environment]::NewLine + [Environment]::NewLine + '现在下载并更新吗？' + [Environment]::NewLine + '（只替换工具脚本，不动 PJM-Transfer 里的文件；旧脚本自动备份；重启后生效）'
+            $ans = [System.Windows.Forms.MessageBox]::Show($Ui.Form, $msg, '发现新版本', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
+            Remove-Item -LiteralPath ([string]$script:UpdateState.WorkDir) -Recurse -Force -ErrorAction SilentlyContinue
+            if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { Start-PjmUpdateDownload -Tag $remoteTag }
+        } else {
+            Write-Log ('检查更新：' + $dec.Reason)
+            Remove-Item -LiteralPath ([string]$script:UpdateState.WorkDir) -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not [bool]$script:UpdateState.AutoSilent) {
+                [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, ($dec.Reason + [Environment]::NewLine + [Environment]::NewLine + '本地构建领先或等同线上正式版时，不会用旧包覆盖你的工具。'), '检查更新', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+            }
+        }
+        return
+    }
+
+    if ($script:UpdateState.Kind -eq 'download') {
+        $extractDir = [string]$parsed.message
+        $res = Apply-PjmUpdatePackage -ExtractDir $extractDir -TargetDir $script:Dir
+        Remove-Item -LiteralPath ([string]$script:UpdateState.WorkDir) -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not $res.Ok) {
+            Write-Log ('更新未应用：' + $res.Error) '错误'
+            [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, ('更新未应用：' + $res.Error), '检查更新', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error)
+            return
+        }
+        Write-Log ('工具脚本已更新到磁盘（旧脚本已备份：' + $res.Backup + '）')
+        $pushLive = Test-PushLive $script:Runtime
+        if ($script:Runtime.Task.active -or $pushLive) {
+            [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, '新脚本已替换完成，但当前正在传输文件，暂不重启。等本批传输结束后请手动重新打开 PJM Link。', '更新已就绪', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+            return
+        }
+        $ans = [System.Windows.Forms.MessageBox]::Show($Ui.Form, '新版本已就绪（旧脚本已自动备份）。现在重启 PJM Link 使其生效吗？', '更新完成', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+            Start-PjmRelauncher -ScriptPath $script:Path -OldProcessId $PID
+            $script:Ui.Form.Close()
+        }
+    }
+}
+
+# 干净重启：等旧进程退出（释放单实例 Mutex 与隧道）后再拉起新脚本，不强杀进程
+function Start-PjmRelauncher {
+    param([string]$ScriptPath, [int]$OldProcessId)
+    $rl = Join-Path $env:TEMP ('pjm-link-relaunch-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.ps1')
+    $code = @(
+        "`$oldPid = $OldProcessId"
+        "`$target = '" + ($ScriptPath -replace "'", "''") + "'"
+        'for ($i = 0; $i -lt 100; $i++) {'
+        '    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }'
+        '    Start-Sleep -Milliseconds 250'
+        '}'
+        'Start-Sleep -Milliseconds 600'
+        "Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',`$target) -WorkingDirectory (Split-Path -Parent `$target)"
+        'Start-Sleep -Seconds 2'
+        'Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue'
+    ) -join [Environment]::NewLine
+    [IO.File]::WriteAllText($rl, $code, [Text.UTF8Encoding]::new($true))
+    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $rl) -WindowStyle Hidden | Out-Null
+}
 function Start-MainWindow {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -2115,7 +2572,7 @@ function Start-MainWindow {
     $grayDot = [System.Drawing.Color]::FromArgb(156, 163, 175)
 
     $form = [System.Windows.Forms.Form]::new()
-    $form.Text = 'PJM Link · 手机传输助手'
+    $form.Text = ('PJM Link · 手机传输助手  v' + $script:ToolVersion + ' (#' + $script:ToolBuild + ')')
     $form.ClientSize = [System.Drawing.Size]::new(860, 680)
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
     $form.MaximizeBox = $false
@@ -2154,11 +2611,24 @@ function Start-MainWindow {
     $btnHelp.FlatAppearance.BorderColor = $line
     $btnHelp.BackColor = $card
     $btnHelp.ForeColor = $text
-    $btnHelp.Location = [System.Drawing.Point]::new(712, 26)
-    $btnHelp.Size = [System.Drawing.Size]::new(120, 32)
+    $btnHelp.Location = [System.Drawing.Point]::new(726, 26)
+    $btnHelp.Size = [System.Drawing.Size]::new(110, 32)
     $btnHelp.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnHelp.UseVisualStyleBackColor = $false
     $form.Controls.Add($btnHelp)
+    $btnUpdate = [System.Windows.Forms.Button]::new()
+    $btnUpdate.Text = '检查更新'
+    $btnUpdate.Font = $font
+    $btnUpdate.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnUpdate.FlatAppearance.BorderSize = 1
+    $btnUpdate.FlatAppearance.BorderColor = $line
+    $btnUpdate.BackColor = $card
+    $btnUpdate.ForeColor = $text
+    $btnUpdate.Location = [System.Drawing.Point]::new(598, 26)
+    $btnUpdate.Size = [System.Drawing.Size]::new(116, 32)
+    $btnUpdate.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnUpdate.UseVisualStyleBackColor = $false
+    $form.Controls.Add($btnUpdate)
 
     # ---------- 状态卡片 ----------
     $statusCard = [System.Windows.Forms.Panel]::new()
@@ -2349,7 +2819,7 @@ function Start-MainWindow {
         Form = $form; Device = $lblDevice; Serial = $lblSerial; Data = $lblData; Disk = $lblDisk
         Dot = $statusDot; Open = $btnOpen; Stop = $btnStop; Help = $btnHelp; Exit = $btnExit
         Progress = $progress; Stage = $lblStage; Speed = $lblSpeed; Log = $log; Timer = $timer
-        Combo = $deviceCombo; Subtitle = $subtitle
+        Combo = $deviceCombo; Subtitle = $subtitle; UpdateBtn = $btnUpdate
     }
 
     $btnOpen.Add_Click({
@@ -2399,10 +2869,15 @@ function Start-MainWindow {
 
     $btnExit.Add_Click({ $script:Ui.Form.Close() })
 
+    $btnUpdate.Add_Click({
+        try { Start-PjmUpdateCheck -Ui $script:Ui } catch { Write-Log ('检查更新异常：' + $_.Exception.Message) '错误' }
+    })
+
     $script:LastConnectionCheck = [long]0
     $script:LastDeviceListCheck = [long]0
     $timer.Add_Tick({
         try {
+            Update-PjmUpdateJobTick -Ui $script:Ui
             $rt = $script:Runtime
             if ($null -eq $rt) { return }
             $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -2533,6 +3008,7 @@ function Start-MainWindow {
             $script:Ui.Stage.Text = '正在安全退出…'
             [System.Windows.Forms.Application]::DoEvents()
             $script:Ui.Timer.Stop()
+            Stop-PjmUpdateWorker
             $script:Runtime.QuitEvent.Set()
             Stop-Pull -Runtime $script:Runtime -Quiet $true
             Stop-TransferServices -Runtime $script:Runtime
