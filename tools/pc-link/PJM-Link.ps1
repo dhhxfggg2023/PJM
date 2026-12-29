@@ -209,32 +209,126 @@ $script:Fat32MaxFileBytes = [long]4294967294
 $script:LastDiskCheckMs = [long]0
 $script:LastDiskFree = [long]0
 $script:LastDiskRoot = ''
+$script:CachedFsFormat = ''
+$script:CachedFsAt = [long]0
+$script:FoldersCache = $null
+$script:FoldersCacheAt = [long]0
+$script:FoldersCacheLock = [object]::new()
+
+function Get-CachedFsFormat {
+    # 文件系统格式不会变，缓存 60 秒；不再每收一个文件都调 Get-DiskInfo 写一次探测文件再删。
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if (-not [string]::IsNullOrEmpty($script:CachedFsFormat) -and ($nowMs - $script:CachedFsAt) -lt 60000) {
+        return $script:CachedFsFormat
+    }
+    $fs = 'NTFS'
+    try {
+        $full = [IO.Path]::GetFullPath($script:Data)
+        $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($full))
+        $fs = $drive.DriveFormat
+    } catch { }
+    $script:CachedFsFormat = $fs
+    $script:CachedFsAt = $nowMs
+    return $fs
+}
 
 function Test-Fat32FileLimit {
     param([long]$Bytes)
     if ($Bytes -le 0) { return }  # 未知大小：由写入后的长度校验兜底，不提前误报
-    $d = Get-DiskInfo
-    if ([string]$d.Fs -eq 'FAT32' -and $Bytes -gt $script:Fat32MaxFileBytes) {
+    if ((Get-CachedFsFormat) -eq 'FAT32' -and $Bytes -gt $script:Fat32MaxFileBytes) {
         throw ('目标磁盘是 FAT32，单文件不能超过 4GB；该文件 ' + (Format-Bytes $Bytes) + '，已提前停止以免写出损坏的半截文件。请改用 NTFS/exFAT 磁盘。')
     }
 }
 
-function Get-Folders {
-    $list = [System.Collections.ArrayList]::new()
-    foreach ($cat in $script:Categories) {
-        $catDir = Join-Path $script:Data $cat
-        if (-not (Test-Path -LiteralPath $catDir)) { continue }
-        $dirs = @(Get-ChildItem -LiteralPath $catDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
-        foreach ($d in $dirs) {
-            if ($d.Name -notmatch '^\d{4}-\d{2}-\d{2}$') { continue }
-            $files = @(Get-ChildItem -LiteralPath $d.FullName -File -ErrorAction SilentlyContinue)
-            if ($files.Count -eq 0) { continue }
-            $size = [long]0
-            foreach ($f in $files) { $size += $f.Length }
-            [void]$list.Add([ordered]@{ cat = $cat; date = $d.Name; count = $files.Count; size = $size })
-        }
+function Get-FoldersCacheLockObj {
+    # 跨 runspace 共享同一把锁（script 作用域不跨 runspace，$Runtime 对象才是共享引用）。
+    param($Runtime = $null)
+    if ($null -ne $Runtime) { return $Runtime.FoldersLock }
+    if ($null -ne $script:Runtime) { return $script:Runtime.FoldersLock }
+    return $script:FoldersCacheLock
+}
+
+function Invalidate-FoldersCache {
+    param($Runtime = $null)
+    # 共享对象上的缓存时间戳清零，任何 runspace 的下次查询立即重扫
+    $rt = if ($null -ne $Runtime) { $Runtime } else { $script:Runtime }
+    if ($null -ne $rt) {
+        $rt.State.FoldersCacheAt = [long]0
+    } else {
+        $script:FoldersCacheAt = [long]0
     }
-    return $list
+}
+
+function Get-Folders {
+    # 手机每 1.2 秒轮询 /api/pc/state，实测 7 万文件全量枚举要 ~1.28s，会把轮询拖死。
+    # 缓存放在跨 runspace 共享的 Runtime.State 上：15 秒内直接返回缓存；
+    # 收到新文件落盘时走 Update-FoldersCacheIncremental 增量累加，无需重扫磁盘。
+    $rt = if ($null -ne $script:Runtime) { $script:Runtime } else { $null }
+    $lockObj = Get-FoldersCacheLockObj -Runtime $rt
+    [System.Threading.Monitor]::Enter($lockObj)
+    try {
+        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $cachedAt = if ($null -ne $rt) { [long]$rt.State.FoldersCacheAt } else { [long]$script:FoldersCacheAt }
+        $cached = if ($null -ne $rt) { $rt.State.FoldersCache } else { $script:FoldersCache }
+        if ($null -ne $cached -and ($nowMs - $cachedAt) -lt 15000) {
+            return $cached
+        }
+        $list = [System.Collections.ArrayList]::new()
+        foreach ($cat in $script:Categories) {
+            $catDir = Join-Path $script:Data $cat
+            if (-not (Test-Path -LiteralPath $catDir)) { continue }
+            $dirs = @(Get-ChildItem -LiteralPath $catDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+            foreach ($d in $dirs) {
+                if ($d.Name -notmatch '^\d{4}-\d{2}-\d{2}$') { continue }
+                $files = @(Get-ChildItem -LiteralPath $d.FullName -File -ErrorAction SilentlyContinue)
+                if ($files.Count -eq 0) { continue }
+                $size = [long]0
+                foreach ($f in $files) { $size += $f.Length }
+                [void]$list.Add([ordered]@{ cat = $cat; date = $d.Name; count = $files.Count; size = $size })
+            }
+        }
+        $arr = @($list.ToArray())
+        if ($null -ne $rt) {
+            $rt.State.FoldersCache = $arr
+            $rt.State.FoldersCacheAt = $nowMs
+        } else {
+            $script:FoldersCache = $arr
+            $script:FoldersCacheAt = $nowMs
+        }
+        return $arr
+    } finally {
+        [System.Threading.Monitor]::Exit($lockObj)
+    }
+}
+
+function Update-FoldersCacheIncremental {
+    # 新文件落盘后直接把增量加进内存缓存（避免推一万张图时每 15 秒重扫一次 7 万文件）。
+    param($Runtime, [string]$Category, [string]$Date, [long]$AddedBytes)
+    $rt = if ($null -ne $Runtime) { $Runtime } else { $script:Runtime }
+    if ($null -eq $rt -or $null -eq $rt.State.FoldersCache) { return }
+    $lockObj = $rt.FoldersLock
+    [System.Threading.Monitor]::Enter($lockObj)
+    try {
+        $arr = @($rt.State.FoldersCache)
+        $found = $false
+        foreach ($item in $arr) {
+            if ([string]$item.cat -eq $Category -and [string]$item.date -eq $Date) {
+                $item.count = [int]$item.count + 1
+                $item.size = [long]$item.size + $AddedBytes
+                $found = $true
+                break
+            }
+        }
+        if (-not $found) {
+            # 新日期目录：标记失效走下一次重扫
+            $rt.State.FoldersCacheAt = [long]0
+        } else {
+            $rt.State.FoldersCache = $arr
+            $rt.State.FoldersCacheAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        }
+    } finally {
+        [System.Threading.Monitor]::Exit($lockObj)
+    }
 }
 
 function Get-SafeName {
@@ -599,7 +693,7 @@ function Invoke-PullJob {
                 if ($append) { $mode = [IO.FileMode]::Append }
                 $fs = [IO.File]::Open($part, $mode, [IO.FileAccess]::Write, [IO.FileShare]::Read)
                 $input = $resp.GetResponseStream()
-                $buffer = [byte[]]::new(131072)
+                            $buffer = [byte[]]::new(262144)
                 while ($true) {
                     if ($task.cancel -or $Runtime.QuitEvent.WaitOne(0)) { throw [System.OperationCanceledException]::new('用户已停止') }
                     $read = $input.Read($buffer, 0, $buffer.Length)
@@ -628,6 +722,7 @@ function Invoke-PullJob {
                 [IO.File]::Move($part, $target.Path)
                 $ledger[$key] = [ordered]@{ p = $p; s = $s; m = $m; target = $target.Path; at = (Get-Date).ToString('s') }
                 Save-Ledger -Map $ledger
+                Update-FoldersCacheIncremental -Runtime $Runtime -Category $cat -Date $date -AddedBytes $finalLen
                 $task.done++
                 Write-Log ('已接收：' + $target.Name + '（' + (Format-Bytes $finalLen) + '）')
             } catch {
@@ -1156,13 +1251,23 @@ function Receive-FastUpload {
     try {
         if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
         $fs = [IO.File]::Open($part, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $winStartMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $written = [PjmFastUpload]::CopyBody($Stream, $fs, $length, $buf)
         $fs.Dispose(); $fs = $null
         if ($length -ge 0 -and $written -ne $length) { throw ('接收长度不一致：期望 ' + $length + '，实际 ' + $written) }
         [IO.File]::Move($part, $target.Path)
         Add-PushLedgerEntry -Runtime $Runtime -Key $ledgerKey -RelativePath ($cat + '/' + $date + '/' + $target.Name)
+        Update-FoldersCacheIncremental -Runtime $Runtime -Category $cat -Date $date -AddedBytes $written
         $push.done = if ($index -gt 0) { $index } else { [int]$push.done + 1 }
         $push.bytes = [long]$push.bytes + $written
+        $winEndMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        if ([long]$push.winAt -eq 0) { $push.winAt = $winStartMs; $push.winBytes = 0 }
+        $elapsedMs = $winEndMs - [long]$push.winAt
+        if ($elapsedMs -ge 1000) {
+            $push.speedBps = [long](($push.bytes - [long]$push.winBytes) * 1000 / $elapsedMs)
+            $push.winAt = $winEndMs
+            $push.winBytes = [long]$push.bytes
+        }
         $push.lastAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Write-Log ('已接收：' + $target.Name + '（' + (Format-Bytes $written) + '）')
         $json = '{"ok":true,"skipped":false,"name":' + (ConvertTo-Json -InputObject $target.Name) + ',"size":' + $written + '}'
@@ -1297,6 +1402,9 @@ function Receive-UploadFile {
         $buffer = [byte[]]::new(262144)
         $written = [long]0
         $lastTick = $now
+        $winAt = $now
+        $winBytes = [long]$push.bytes
+        $push.speedBps = [long]0
         while ($true) {
             $read = $input.Read($buffer, 0, $buffer.Length)
             if ($read -le 0) { break }
@@ -1305,12 +1413,22 @@ function Receive-UploadFile {
             $push.bytes = [long]$push.bytes + $read
             $t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             if (($t - $lastTick) -gt 400) { $push.lastAt = $t; $lastTick = $t }
+            # 1 秒滑窗速率：增量字节 / 间隔秒数（无锁字段写入，展示用）
+            if ($t -gt $winAt) {
+                $winSec = [Math]::Max(0.05, ($t - $winAt) / 1000.0)
+                if ($winSec -ge 1.0) {
+                    $push.speedBps = [long](($push.bytes - $winBytes) / $winSec)
+                    $winAt = $t
+                    $winBytes = [long]$push.bytes
+                }
+            }
         }
         $stream.Dispose()
         $stream = $null
         if ($length -ge 0 -and $written -ne $length) { throw ('接收长度不一致：期望 ' + $length + '，实际 ' + $written) }
         [IO.File]::Move($part, $target.Path)
         Add-PushLedgerEntry -Runtime $Runtime -Key $ledgerKey -RelativePath ($cat + '/' + $date + '/' + $target.Name)
+        Update-FoldersCacheIncremental -Runtime $Runtime -Category $cat -Date $date -AddedBytes $written
         $push.done = if ($index -gt 0) { $index } else { [int]$push.done + 1 }
         $push.lastAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Write-Log ('已接收：' + $target.Name + '（' + (Format-Bytes $written) + '）')
@@ -1511,6 +1629,8 @@ function New-Runtime {
         PreferredSerial = ''
         PushedCacheAt = [long]0
         PushedCacheJson = $null
+        FoldersCache = $null
+        FoldersCacheAt = [long]0
     })
     $task = [hashtable]::Synchronized(@{
         active = $false
@@ -1534,6 +1654,9 @@ function New-Runtime {
         current = ''
         startedAt = [long]0
         lastAt = [long]0
+        speedBps = [long]0
+        winAt = [long]0
+        winBytes = [long]0
     })
     # 已接收记录：cat|uuid → 相对路径。按 uuid 记账：改名、改入库日期都不会重复接收
     $ledger = [hashtable]::Synchronized(@{ loaded = $false; map = [System.Collections.Concurrent.ConcurrentDictionary[string,string]]::new() })
@@ -1552,6 +1675,7 @@ function New-Runtime {
         CurrentWeb = $null
         CurrentAdb = $null
         Job = $null
+        FoldersLock = [object]::new()
         AuthLock = [object]::new()
         AuthNonces = [hashtable]::Synchronized(@{})
         AuthNonceQueue = [System.Collections.Generic.Queue[string]]::new()
@@ -2158,7 +2282,8 @@ function Start-MainWindow {
                 $script:Ui.Progress.Maximum = $pTotal
                 $script:Ui.Progress.Value = [Math]::Min($pTotal, [Math]::Max(0, [int]$push.done))
                 $script:Ui.Stage.Text = ('手机推送中 · ' + $push.done + '/' + $push.total + ' 个')
-                $script:Ui.Speed.Text = ('已收 ' + (Format-Bytes $push.bytes) + ' · 跳过 ' + $push.skipped + ' · 失败 ' + $push.failed + ' · 当前 ' + $push.current)
+                            $pushRateText = if ([long]$push.speedBps -gt 0) { (' · ' + (Format-Bytes $push.speedBps) + '/s') } else { '' }
+                $script:Ui.Speed.Text = ('已收 ' + (Format-Bytes $push.bytes) + $pushRateText + ' · 跳过 ' + $push.skipped + ' · 失败 ' + $push.failed + ' · 当前 ' + $push.current)
             } elseif ($task.active) {
                 if ($task.total -gt 0) {
                     $script:Ui.Progress.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
