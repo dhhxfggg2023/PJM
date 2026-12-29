@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.domain.transfer.PcFolder
 import com.dhhxfggg.pjm.domain.transfer.PcLinkClient
 import com.dhhxfggg.pjm.domain.transfer.PcTask
+import com.dhhxfggg.pjm.domain.transfer.PushResumeFilter
 import com.dhhxfggg.pjm.domain.transfer.TransferServerRuntime
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
 import com.dhhxfggg.pjm.domain.util.CabinetManager
@@ -260,14 +261,7 @@ class TransferViewModel
                                 runCatching { repository.getFilesByCategoryOnce(category) }.getOrDefault(emptyList())
                             }
                         }
-                    // 数万条实体逐条格式化日期必须放在 IO：留在主线程会明显掉帧甚至 ANR
-                    val chosen =
-                        withContext(Dispatchers.IO) {
-                            all.filter { entity ->
-                                val stamp = entity.importedAt.takeIf { it > 0 } ?: entity.lastModified
-                                dates.isEmpty() || dates.contains(fmt.format(java.util.Date(stamp)))
-                            }
-                        }
+                    val chosen = withContext(Dispatchers.IO) { PushResumeFilter.pending(runtime.pcClient, all, dates) }
                     // 存在性与大小校验依赖磁盘 stat，同样在 IO 里一次性算好
                     val existsOnDisk =
                         withContext(Dispatchers.IO) {
@@ -596,14 +590,16 @@ class TransferViewModel
                 throw e
             }
             val stamp = folderDateMillis(date) ?: System.currentTimeMillis()
+            // 取回的是以前上传过的旧文件：把磁盘 mtime 也恢复为原文件日期，
+            // 列表日期、文件图与热力图三处口径一致，之后再上传仍回到同一日期目录。
+            part.setLastModified(stamp)
             val entity =
                 FileEntity(
                     relativePath = category + "/" + final.name,
                     name = name,
                     size = part.length(),
                     category = category,
-                    // lastModified 只有一个含义：磁盘上这个文件的真实 mtime。
-                    // 写取回日期会让「重建索引」把这一列改写成真实 mtime，缓存键随之漂移。
+                    // 与 importedAt / importedDay 同源：重建索引不会把日期改回下载当天
                     lastModified = part.lastModified(),
                     isImage = FileUtils.isImageFile(name),
                     extension = ext,

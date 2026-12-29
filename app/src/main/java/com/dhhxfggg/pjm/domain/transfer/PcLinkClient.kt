@@ -473,7 +473,7 @@ class PcLinkClient(
         }
     }
 
-    private fun get(path: String): String {
+    internal fun get(path: String): String {
         val conn = (URL(base + path).openConnection() as HttpURLConnection)
         conn.connectTimeout = 1500
         conn.readTimeout = 8000

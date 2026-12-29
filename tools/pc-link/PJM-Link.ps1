@@ -1286,6 +1286,19 @@ function Invoke-ServerLoop {
                         Write-Log ('手机推送结束：完成 ' + $p.done + '/' + $p.total + ' · ' + (Format-Bytes $p.bytes) + ' · 跳过 ' + $p.skipped + ' · 失败 ' + $p.failed)
                         Write-HttpText $ctx 200 '{"ok":true}'
                     }
+                    '/api/pc/pushed' {
+                        # 手机端续传计划：先取已有文件键（cat|uuid），只发未传过的文件；
+                        # 仍逐文件 stat 磁盘确认，避免账本残留导致静默跳过。
+                        Initialize-PushLedger -Runtime $Runtime
+                        $keys = @()
+                        [void](Invoke-WithLedgerLock {
+                            foreach ($kv in $Runtime.Ledger.map.GetEnumerator()) {
+                                $full = Join-Path $script:Data ([string]$kv.Value)
+                                if (Test-Path -LiteralPath $full -PathType Leaf) { $keys += [string]$kv.Key }
+                            }
+                        })
+                        Write-HttpText $ctx 200 (ConvertTo-Json -InputObject @($keys) -Depth 2 -Compress)
+                    }
                     '/api/pc/pull' {
                         # 电脑端可选：主动把手机文件拉过来（手机推送不在进行时）
                         $dates = @()
