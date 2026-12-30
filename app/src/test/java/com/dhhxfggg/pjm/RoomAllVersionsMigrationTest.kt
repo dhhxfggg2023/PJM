@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 
-/** 用 Room 导出的 schema JSON 建出 9..28 每个中间版本的真实老库，逐条执行 MIGRATIONS 并校验最终列。 */
+/** 用 Room 导出的 schema JSON 建出 9..29 每个中间版本的真实老库，逐条执行 MIGRATIONS 并校验最终列。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class RoomAllVersionsMigrationTest {
@@ -22,10 +22,10 @@ class RoomAllVersionsMigrationTest {
             .first { it.isDirectory }
 
     @Test
-    fun everyIntermediateVersion9To28MigratesToLatest() {
+    fun everyIntermediateVersion9To29MigratesToLatest() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val placeholder = "$" + "{TABLE_NAME}"
-        for (from in 9..28) {
+        for (from in 9..29) {
             val dbFile = File(context.filesDir, "migration-$from.db")
             dbFile.delete()
             val oldSchema = schemaOf(from).getJSONObject("database")

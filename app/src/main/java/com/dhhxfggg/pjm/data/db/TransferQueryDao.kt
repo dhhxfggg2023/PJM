@@ -144,18 +144,18 @@ interface TransferQueryDao {
     ): List<TransferFileRow>
 
     /** 全部出现过的入库日（不再写死 LIMIT 40 天，界面按月分组一次只渲染一个月） */
-    @Query("SELECT DISTINCT importedDay FROM files ORDER BY importedDay DESC")
+    @Query("SELECT DISTINCT importedDay FROM files WHERE deletedAt IS NULL ORDER BY importedDay DESC")
     suspend fun allImportDays(): List<Int>
 
     /** 全部入库日聚合（含体积），供「按日期选」界面直接显示每天多少文件、多少 MB */
-    @Query("SELECT '' AS category, importedDay AS epochDay, COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes FROM files GROUP BY importedDay ORDER BY importedDay DESC")
+    @Query("SELECT '' AS category, importedDay AS epochDay, COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes FROM files WHERE deletedAt IS NULL GROUP BY importedDay ORDER BY importedDay DESC")
     suspend fun dayTotals(): List<TransferDayCategorySummary>
 
     /** 指定日期集合内按分类聚合数量与体积（界面摘要栏实时显示选中的分类/日期共有多少、多大） */
-    @Query("SELECT category AS category, importedDay AS epochDay, COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes FROM files GROUP BY category, importedDay")
+    @Query("SELECT category AS category, importedDay AS epochDay, COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes FROM files WHERE deletedAt IS NULL GROUP BY category, importedDay")
     suspend fun summarizeAllDayCategoryPairs(): List<TransferDayCategorySummary>
 
     /** 全部日期的分类汇总（ALL 模式下摘要栏直接汇总，不读实体进内存） */
-    @Query("SELECT category AS category, 0 AS epochDay, COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes FROM files GROUP BY category")
+    @Query("SELECT category AS category, 0 AS epochDay, COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes FROM files WHERE deletedAt IS NULL GROUP BY category")
     suspend fun summarizeAllByCategory(): List<TransferDayCategorySummary>
 }

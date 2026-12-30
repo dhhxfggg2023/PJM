@@ -273,8 +273,8 @@ class DatabaseMigrationTest {
         raw.execSQL("DELETE FROM `chat_messages`")
         raw.execSQL("DELETE FROM `chat_sessions`")
         raw.execSQL(
-            "INSERT INTO `chat_sessions` (id, title, createdAt, updatedAt, archived) " +
-                "VALUES ('s-old', '老会话', 1700000000000, 1700000000000, 0)",
+            "INSERT INTO `chat_sessions` (id, title, createdAt, updatedAt, archived, pinned) " +
+                "VALUES ('s-old', '老会话', 1700000000000, 1700000000000, 0, 0)",
         )
         raw.execSQL(
             "INSERT INTO `chat_messages` " +

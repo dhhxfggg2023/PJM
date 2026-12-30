@@ -31,10 +31,7 @@ interface FileDao {
      * importedAt 为 0 的老行由迁移按同一规则（退回 lastModified）回填，因此这里不再写
      * COALESCE 兜底 —— 保留表达式会让索引重新失效，等于白改。
      */
-    @Query(
-        "SELECT importedDay AS epochDay, COUNT(*) AS count FROM files " +
-            "GROUP BY importedDay ORDER BY importedDay",
-    )
+    @Query("SELECT importedDay AS epochDay, COUNT(*) AS count FROM files WHERE deletedAt IS NULL GROUP BY importedDay ORDER BY importedDay")
     suspend fun getImportCountsByDay(): List<ImportDayCount>
 
     /**
@@ -43,15 +40,15 @@ interface FileDao {
      * 走 importedDay 索引：DISTINCT + ORDER BY DESC 可直接沿索引反向扫描，
      * 取满 limit 条即停，不必先给全表算一遍日期再排序。
      */
-    @Query("SELECT DISTINCT importedDay AS epochDay FROM files ORDER BY importedDay DESC LIMIT :limit")
+    @Query("SELECT DISTINCT importedDay AS epochDay FROM files WHERE deletedAt IS NULL ORDER BY importedDay DESC LIMIT :limit")
     suspend fun getRecentImportDays(limit: Int): List<Int>
 
     /** 分类内全部文件，按最近修改倒序；id 作为次序的第二排序键保证稳定 */
-    @Query("SELECT * FROM files WHERE category = :category ORDER BY lastModified DESC, id DESC")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND category = :category ORDER BY lastModified DESC, id DESC")
     fun getFilesByCategory(category: String): Flow<List<FileEntity>>
 
     /** 一次性读取（迁移/批处理用，不走 Flow） */
-    @Query("SELECT * FROM files WHERE category = :category ORDER BY lastModified DESC, id DESC")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND category = :category ORDER BY lastModified DESC, id DESC")
     suspend fun getFilesByCategoryOnce(category: String): List<FileEntity>
 
     /**
@@ -66,12 +63,20 @@ interface FileDao {
      * size 上不建索引：index_files_category_id 已把范围收敛到单个分类，分类内行数在万级以下，
      * WHERE 过滤足够；不在内存中二次筛选，避免把整个分类的实体读进内存。
      */
-    @Query("SELECT * FROM files WHERE category = :category AND size >= :minSize AND size < :maxSize ORDER BY lastModified DESC, id DESC")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND category = :category AND size >= :minSize AND size < :maxSize ORDER BY lastModified DESC, id DESC")
     fun getFilesByCategoryAndSizeRange(
         category: String,
         minSize: Long,
         maxSize: Long,
     ): Flow<List<FileEntity>>
+
+    /** 软删除：仅改数据库行，物理文件留在 pjm_vault/ 原位置不动 */
+    @Query("UPDATE files SET deletedAt = :deletedAt, originalCategory = :originalCategory WHERE relativePath = :relativePath AND deletedAt IS NULL")
+    suspend fun markDeleted(
+        relativePath: String,
+        deletedAt: Long,
+        originalCategory: String,
+    )
 
     /** 只改库内显示名；磁盘文件名（relativePath）保持不变 */
     @Query("UPDATE files SET name = :name WHERE relativePath = :relativePath")
@@ -119,6 +124,10 @@ interface FileDao {
         hash: String,
     )
 
+    /** 按唯一相对路径查一条活跃文件，未命中返回 null */
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND relativePath = :relativePath LIMIT 1")
+    suspend fun findByRelativePath(relativePath: String): FileEntity?
+
     /** 只改分类标签，不动磁盘路径（relativePath 才是定位依据） */
     @Query("UPDATE files SET category = :category WHERE relativePath = :relativePath")
     suspend fun updateCategory(
@@ -127,7 +136,7 @@ interface FileDao {
     )
 
     /** 全库文件，按最近修改倒序 */
-    @Query("SELECT * FROM files ORDER BY lastModified DESC, id DESC")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL ORDER BY lastModified DESC, id DESC")
     fun getAllFiles(): Flow<List<FileEntity>>
 
     /** 批量写入：以 relativePath 唯一索引为冲突键插入或覆盖，单事务完成 */
@@ -138,11 +147,7 @@ interface FileDao {
     @Upsert
     suspend fun upsert(file: FileEntity)
 
-    /** 按唯一相对路径查一条，未命中返回 null */
-    @Query("SELECT * FROM files WHERE relativePath = :relativePath LIMIT 1")
-    suspend fun findByRelativePath(relativePath: String): FileEntity?
-
-    @Query("SELECT * FROM files WHERE name = :name ORDER BY id LIMIT 1")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND name = :name ORDER BY id LIMIT 1")
     suspend fun findFirstByName(name: String): FileEntity?
 
     /**
@@ -152,18 +157,18 @@ interface FileDao {
      * 那个是入库去重（名字 + 大小，再比内容哈希），这里只回答
      * 「这个文件我们灌过没有」—— 两份同名不同大小的样本是两件独立的事。
      */
-    @Query("SELECT EXISTS(SELECT 1 FROM files WHERE name = :name)")
+    @Query("SELECT EXISTS(SELECT 1 FROM files WHERE deletedAt IS NULL AND name = :name)")
     suspend fun existsByName(name: String): Boolean
 
     /** 是否存在同名同大小的记录（去重预判） */
-    @Query("SELECT EXISTS(SELECT 1 FROM files WHERE name = :name AND size = :size)")
+    @Query("SELECT EXISTS(SELECT 1 FROM files WHERE deletedAt IS NULL AND name = :name AND size = :size)")
     suspend fun isDuplicate(
         name: String,
         size: Long,
     ): Boolean
 
     /** 取一条同名同大小的记录作为候选，供入库前按内容哈希确认为真重复 */
-    @Query("SELECT * FROM files WHERE name = :name AND size = :size LIMIT 1")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND name = :name AND size = :size LIMIT 1")
     suspend fun findDuplicateCandidate(
         name: String,
         size: Long,
@@ -178,7 +183,7 @@ interface FileDao {
      * 判定依据取数据库而非旁路账本：数据库行随文件一起删除，手机上删掉的文件
      * 下次取回能重新下载；只增不减的账本做不到。
      */
-    @Query("SELECT name, size FROM files WHERE category = :category")
+    @Query("SELECT name, size FROM files WHERE deletedAt IS NULL AND category = :category")
     suspend fun getNameSizesByCategory(category: String): List<NameSize>
 
     /** 按相对路径删除单条记录 */
@@ -296,11 +301,11 @@ interface FileDao {
      * 用户点进「音频」发现是空的 —— 而他其实只是没有音频文件。
      * 只列有内容的分类，每一个点进去都有东西。
      */
-    @Query("SELECT DISTINCT category FROM files ORDER BY category")
+    @Query("SELECT DISTINCT category FROM files WHERE deletedAt IS NULL ORDER BY category")
     suspend fun getDistinctCategories(): List<String>
 
     /** 分类到文件数的映射流 */
-    @Query("SELECT category, COUNT(*) as count FROM files GROUP BY category")
+    @Query("SELECT category, COUNT(*) as count FROM files WHERE deletedAt IS NULL GROUP BY category")
     fun getCategoryCountsFlow(): Flow<
         Map<
             @MapColumn(columnName = "category")
@@ -311,7 +316,7 @@ interface FileDao {
     >
 
     /** 分类到累计字节数的映射流 */
-    @Query("SELECT category, SUM(size) as totalSize FROM files GROUP BY category")
+    @Query("SELECT category, SUM(size) as totalSize FROM files WHERE deletedAt IS NULL GROUP BY category")
     fun getCategorySizesFlow(): Flow<
         Map<
             @MapColumn(columnName = "category")
@@ -322,41 +327,35 @@ interface FileDao {
     >
 
     /** 分类内每个文件的字节数；热力图按大小分档统计时一次性取回 */
-    @Query("SELECT size FROM files WHERE category = :category")
+    @Query("SELECT size FROM files WHERE deletedAt IS NULL AND category = :category")
     suspend fun getSizesByCategory(category: String): List<Long>
 
     /** 只返回「至少出现两次」的大小，供查重先缩小候选集，避免把全库实体读进内存 */
-    @Query("SELECT size FROM files GROUP BY size HAVING COUNT(*) > 1")
+    @Query("SELECT size FROM files WHERE deletedAt IS NULL GROUP BY size HAVING COUNT(*) > 1")
     suspend fun getDuplicateSizes(): List<Long>
 
     /** 只返回「至少出现两次」的 MD5 */
-    @Query(
-        "SELECT contentHash FROM files WHERE contentHash IS NOT NULL " +
-            "GROUP BY contentHash HAVING COUNT(*) > 1",
-    )
+    @Query("SELECT contentHash FROM files WHERE deletedAt IS NULL AND contentHash IS NOT NULL GROUP BY contentHash HAVING COUNT(*) > 1")
     suspend fun getDuplicateContentHashes(): List<String>
 
     /** 只返回「至少出现两次」的感知指纹（视频） */
-    @Query(
-        "SELECT perceptualHash FROM files WHERE perceptualHash IS NOT NULL " +
-            "GROUP BY perceptualHash HAVING COUNT(*) > 1",
-    )
+    @Query("SELECT perceptualHash FROM files WHERE deletedAt IS NULL AND perceptualHash IS NOT NULL GROUP BY perceptualHash HAVING COUNT(*) > 1")
     suspend fun getDuplicatePerceptualHashes(): List<String>
 
     /** 按大小批量取候选实体；调用方负责分块，避免 SQLite 变量数上限 */
-    @Query("SELECT * FROM files WHERE size IN (:sizes)")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND size IN (:sizes)")
     suspend fun getFilesBySizes(sizes: List<Long>): List<FileEntity>
 
     /** 按 MD5 批量取候选实体；调用方负责分块 */
-    @Query("SELECT * FROM files WHERE contentHash IN (:hashes)")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND contentHash IN (:hashes)")
     suspend fun getFilesByContentHashes(hashes: List<String>): List<FileEntity>
 
     /** 按感知指纹批量取候选实体；调用方负责分块 */
-    @Query("SELECT * FROM files WHERE perceptualHash IN (:hashes)")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND perceptualHash IN (:hashes)")
     suspend fun getFilesByPerceptualHashes(hashes: List<String>): List<FileEntity>
 
     /** 分类内文件数，随机抽取按它计算 offset 上界与均匀分布 */
-    @Query("SELECT COUNT(*) FROM files WHERE category = :category")
+    @Query("SELECT COUNT(*) FROM files WHERE deletedAt IS NULL AND category = :category")
     suspend fun getCountByCategory(category: String): Int
 
     /** 总文件数：启动时判断库是否为空（避免把 4 万条实体全读进内存） */
@@ -373,7 +372,7 @@ interface FileDao {
      * 不走 `ORDER BY RANDOM()`：它要对该分类全表排序并建临时表，大分类下每次抽取都卡顿，
      * 索引也完全用不上。随机性的均匀与去重由调用方负责。
      */
-    @Query("SELECT * FROM files WHERE category = :category ORDER BY id LIMIT 1 OFFSET :offset")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND category = :category ORDER BY id LIMIT 1 OFFSET :offset")
     suspend fun getFileByOffset(
         category: String,
         offset: Int,
@@ -385,22 +384,22 @@ interface FileDao {
      * `ORDER BY id LIMIT 1 OFFSET n` 要逐条跳过 n 行，抽取批量大时退化成反复扫描；
      * `id >= :startId` 借助 (category, id) 复合索引直接 seek，复杂度为 O(log n)。
      */
-    @Query("SELECT * FROM files WHERE category = :category AND id >= :startId ORDER BY id LIMIT 1")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND category = :category AND id >= :startId ORDER BY id LIMIT 1")
     suspend fun getFirstFileAtOrAfterId(
         category: String,
         startId: Long,
     ): FileEntity?
 
     /** 分类内最小 id（随机起点的下界 + 游标到尾部时的绕回） */
-    @Query("SELECT MIN(id) FROM files WHERE category = :category")
+    @Query("SELECT MIN(id) FROM files WHERE deletedAt IS NULL AND category = :category")
     suspend fun getMinIdByCategory(category: String): Long?
 
     /** 分类内最大 id（随机起点的上界） */
-    @Query("SELECT MAX(id) FROM files WHERE category = :category")
+    @Query("SELECT MAX(id) FROM files WHERE deletedAt IS NULL AND category = :category")
     suspend fun getMaxIdByCategory(category: String): Long?
 
     /** 主键键集分页：按 id 顺序取一页，发现页看完全部后翻页浏览使用 */
-    @Query("SELECT * FROM files WHERE category = :category AND id > :afterId ORDER BY id LIMIT :limit")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND category = :category AND id > :afterId ORDER BY id LIMIT :limit")
     suspend fun getFilesByCategoryPage(
         category: String,
         afterId: Long,
@@ -414,7 +413,7 @@ interface FileDao {
      * 库到几万行时，一次抽查就分配几十 MB 实体（用户明确要求按「无限大库」设计）。
      * `relativePath` 有唯一索引，这条查询只回 [limit] 行。
      */
-    @Query("SELECT * FROM files WHERE relativePath > :afterPath ORDER BY relativePath LIMIT :limit")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND relativePath > :afterPath ORDER BY relativePath LIMIT :limit")
     suspend fun getFilesByPathPage(
         afterPath: String,
         limit: Int,
@@ -436,7 +435,7 @@ interface FileDao {
      * （与 `isHashComparable` 共用同一个常量），不写死在 SQL 里。
      */
     @Query(
-        "SELECT * FROM files WHERE id > :afterId " +
+        "SELECT * FROM files WHERE deletedAt IS NULL AND id > :afterId " +
             "AND (contentHash IS NULL OR substr(contentHash, 1, :prefixLength) = :perceptualPrefix) " +
             "ORDER BY id LIMIT :limit",
     )
@@ -449,7 +448,7 @@ interface FileDao {
 
     /** 与 [getFilesMissingContentHash] 同一判据的计数：只用于进度分母，不读行 */
     @Query(
-        "SELECT COUNT(*) FROM files WHERE contentHash IS NULL " +
+        "SELECT COUNT(*) FROM files WHERE deletedAt IS NULL AND contentHash IS NULL " +
             "OR substr(contentHash, 1, :prefixLength) = :perceptualPrefix",
     )
     suspend fun countFilesMissingContentHash(
@@ -475,7 +474,7 @@ interface FileDao {
      * @param nameFilter 名称子串；空串表示不过滤
      */
     @Query(
-        "SELECT * FROM files WHERE (:category = '' OR category = :category) " +
+        "SELECT * FROM files WHERE deletedAt IS NULL AND (:category = '' OR category = :category) " +
             "AND (:nameFilter = '' OR name LIKE '%' || :nameFilter || '%') " +
             "AND id > :afterId ORDER BY id LIMIT :limit",
     )
@@ -493,7 +492,7 @@ interface FileDao {
      * 否则它会把第一页当成全部，会基于不完整的清单下结论。
      */
     @Query(
-        "SELECT COUNT(*) FROM files WHERE (:category = '' OR category = :category) " +
+        "SELECT COUNT(*) FROM files WHERE deletedAt IS NULL AND (:category = '' OR category = :category) " +
             "AND (:nameFilter = '' OR name LIKE '%' || :nameFilter || '%')",
     )
     suspend fun countFilesByQuery(
@@ -502,11 +501,11 @@ interface FileDao {
     ): Int
 
     /** 取分类内 id 最大的文件，作为「最新」封面候选；走主键，O(log n) */
-    @Query("SELECT * FROM files WHERE category = :category ORDER BY id DESC LIMIT 1")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND category = :category ORDER BY id DESC LIMIT 1")
     suspend fun getLatestFileByCategory(category: String): FileEntity?
 
     /** 分类内全部相对路径（只取一列，供目录比对与批量删除） */
-    @Query("SELECT relativePath FROM files WHERE category = :category")
+    @Query("SELECT relativePath FROM files WHERE deletedAt IS NULL AND category = :category")
     suspend fun getAllPathsByCategory(category: String): List<String>
 
     /**
@@ -517,7 +516,7 @@ interface FileDao {
     @Transaction
     suspend fun getFilesByPaths(paths: List<String>): List<FileEntity> = paths.chunked(900).flatMap { _internalGetFilesByPaths(it) }
 
-    @Query("SELECT * FROM files WHERE relativePath IN (:paths)")
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND relativePath IN (:paths)")
     suspend fun _internalGetFilesByPaths(paths: List<String>): List<FileEntity>
 
     /** 整库替换：清空后写入新集合，单事务原子完成 */

@@ -29,6 +29,9 @@ import androidx.room.PrimaryKey
         Index(value = ["importedDay"]),
         // 查重先按 size 分组/IN 过滤；单列索引让 GROUP BY size 走有序扫描并重命中候选行
         Index(value = ["size"]),
+        // 软删除过滤必须能走索引前缀，避免常规查询退化成全表扫
+        Index(value = ["deletedAt", "category", "lastModified", "id"]),
+        Index(value = ["deletedAt", "importedDay"]),
     ],
 )
 @Immutable
@@ -59,6 +62,10 @@ data class FileEntity(
     // 那是「每行现算」的表达式，任何索引都用不上，四万行要全表扫 + 建临时表。
     // 老行由迁移回填，正常写入路径必须写入非 0 值；0 只会出现在异常数据上，会被计入 1970 分组。
     val importedDay: Int = 0,
+    // 回收站软删除：非 null 即处于回收站，物理文件仍留在 pjm_vault/ 原位置不动
+    val deletedAt: Long? = null,
+    // 入回收站前的原分类，恢复时还原
+    val originalCategory: String? = null,
 ) {
     companion object {
         /**

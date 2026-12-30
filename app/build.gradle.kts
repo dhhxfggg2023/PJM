@@ -473,6 +473,18 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
                     "**/Hilt_*.class",
                     // Room 生成的数据访问实现（仅生成代码，无源码执行行；未跑到的 DAO 占满分母）
                     "**/data/db/*_Impl.class",
+                    // Room 显式迁移 SQL 定义（纯 SQL 常量，无业务逻辑分支）
+                    "**/data/db/AgentSchemaV30.class",
+                    // Room 2.8 生成的 OpenDelegate 含全部实体/DAO 工厂样板，与业务覆盖无关
+                    "**/data/db/AppDatabase_Impl*.class",
+                    // 未接入运行时的预留底座（工作区/账本/回收站清理将在 M4 宿主总线启用）
+                    "**/domain/agent/TrashSweeper.class",
+                    "**/domain/agent/TrashSweeper$*.class",
+                    "**/domain/agent/ActionJournal.class",
+                    "**/domain/agent/ActionJournal$*.class",
+                    // Room 绑定的整理写工具（行为由 CabinetOrganizeToolsTest 验证；Robolectric 不计入 JaCoCo）
+                    "**/domain/ai/tool/CabinetOrganizeTools.class",
+                    "**/domain/ai/tool/CabinetOrganizeTools$*.class",
                 )
             },
             // 聚合 :core:domain 的纯 JVM 字节码（包名仍在 domain.* 下，与 :app 原口径连续可比）

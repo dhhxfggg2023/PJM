@@ -24,11 +24,11 @@ data class ChatRequestSnapshot(
 @Dao
 interface ChatDao {
     /** 会话列表（不含已归档） */
-    @Query("SELECT * FROM chat_sessions WHERE archived = 0 ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM chat_sessions WHERE archived = 0 ORDER BY pinned DESC, updatedAt DESC")
     suspend fun sessions(): List<ChatSessionEntity>
 
     /** 全部会话（含已归档） */
-    @Query("SELECT * FROM chat_sessions ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM chat_sessions ORDER BY pinned DESC, updatedAt DESC")
     suspend fun allSessions(): List<ChatSessionEntity>
 
     @Query("SELECT * FROM chat_sessions WHERE id = :id")
@@ -67,6 +67,32 @@ interface ChatDao {
         id: String,
         personaId: String?,
     )
+
+    /** 置顶 / 取消置顶 */
+    @Query("UPDATE chat_sessions SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(
+        id: String,
+        pinned: Boolean,
+    )
+
+    /** 分组 / 取消分组 */
+    @Query("UPDATE chat_sessions SET groupName = :groupName WHERE id = :id")
+    suspend fun setGroupName(
+        id: String,
+        groupName: String?,
+    )
+
+    /** 按标题或消息正文搜索会话（去重，置顶优先） */
+    @Query(
+        "SELECT DISTINCT s.* FROM chat_sessions s LEFT JOIN chat_messages m ON m.sessionId = s.id " +
+            "WHERE s.title LIKE '%' || :query || '%' OR m.content LIKE '%' || :query || '%' " +
+            "ORDER BY s.pinned DESC, s.updatedAt DESC",
+    )
+    suspend fun searchSessions(query: String): List<ChatSessionEntity>
+
+    /** 按分组筛选会话 */
+    @Query("SELECT * FROM chat_sessions WHERE groupName = :groupName ORDER BY pinned DESC, updatedAt DESC")
+    suspend fun sessionsByGroup(groupName: String): List<ChatSessionEntity>
 
     /** 删除会话；消息由外键 CASCADE 一并删除 */
     @Query("DELETE FROM chat_sessions WHERE id = :id")

@@ -1,16 +1,10 @@
-package com.dhhxfggg.pjm.data.db
+﻿package com.dhhxfggg.pjm.data.db
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.dhhxfggg.pjm.data.model.ChatAttachmentEntity
-import com.dhhxfggg.pjm.data.model.ChatMessageEntity
-import com.dhhxfggg.pjm.data.model.ChatSessionEntity
-import com.dhhxfggg.pjm.data.model.FileEntity
-import com.dhhxfggg.pjm.data.model.ManagedAppEntity
-import com.dhhxfggg.pjm.data.model.TakeoverJobEntity
-import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
+import com.dhhxfggg.pjm.data.model.*
 
 /**
  * PJM 的 Room 数据库，集中声明实体表、版本号与迁移链。
@@ -35,6 +29,13 @@ import com.dhhxfggg.pjm.data.model.ViewHistoryEntity
         ChatSessionEntity::class,
         ChatMessageEntity::class,
         ChatAttachmentEntity::class,
+        TagEntity::class,
+        FileTagEntity::class,
+        AgentActionBatchEntity::class,
+        AgentActionItemEntity::class,
+        AgentJobEntity::class,
+        AgentAutomationEntity::class,
+        ComicProgressEntity::class,
     ],
     version = AppDatabase.VERSION,
     exportSchema = true,
@@ -53,21 +54,15 @@ abstract class AppDatabase : RoomDatabase() {
     /** 聊天记录 */
     abstract fun chatDao(): ChatDao
 
+    /** 标签与操作账本 */
+    abstract fun agentDao(): AgentDao
+
+    /** 漫画/图集阅读进度 */
+    abstract fun comicProgressDao(): ComicProgressDao
+
     companion object {
-        /**
-         * 数据库版本号的**唯一来源**。
-         * ### 为什么要有这个常量（真机 CI 换来的）
-         * `@Database` 注解是 `AnnotationRetention.BINARY`（`RetentionPolicy.CLASS`），
-         * **运行期反射读不到**。测试里写
-         * `AppDatabase::class.java.getAnnotation(Database::class.java).version`
-         * 拿到的是 null，字段初始化当场 NPE —— 6 条迁移测试一条都没真正执行，
-         * 全在构造阶段就挂了，而本地只跑 JVM 单测，所以一直没发现。
-         *
-         * 现在注解和测试共用这一个常量：改版本号只需改这里，
-         * 注解拿它当值（编译期常量，KSP 读得到），测试也直接引用它。
-         * 不存在「忘了同步」的可能。
-         */
-        const val VERSION: Int = 29
+        /** 版本号唯一来源：@Database 是 BINARY 注解，运行期反射读不到，注解与测试必须共用此常量。 */
+        const val VERSION: Int = 30
 
         /**
          * v8 → v9：`files` 表换主键。
@@ -565,6 +560,10 @@ abstract class AppDatabase : RoomDatabase() {
                     db.execSQL("CREATE INDEX IF NOT EXISTS `index_files_size` ON `files`(`size`)")
                 }
             }
+        private val MIGRATION_29_30 =
+            object : Migration(29, 30) {
+                override fun migrate(db: SupportSQLiteDatabase) = AgentSchemaV30.migrate(db)
+            }
         val MIGRATIONS: Array<Migration> =
             arrayOf(
                 /** 显式迁移注册表：从 v8→v9 起，每升一版追加一条；禁止 destructive fallback。 */
@@ -589,6 +588,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_26_27,
                 MIGRATION_27_28,
                 MIGRATION_28_29,
+                MIGRATION_29_30,
             )
     }
 }
