@@ -51,12 +51,14 @@ class ArchiveCabinetExtractorTest {
             .cabinetRoot(context)
             .walkTopDown()
             .filter { it.isFile && !it.name.contains(com.dhhxfggg.pjm.domain.util.CryptoUtils.TEMP_FILE_MARKER) }
-            .map { it.absolutePath }
+            // 统一用 canonicalPath：CI runner 用户名 runneradmin 的临时目录可能是 8.3 短路径（RUNNER~1），
+            // absolutePath 保留短名而 getFileFromEntity 返回 canonicalFile 长名，字符串比较会把同一文件误判为孤儿。
+            .map { it.canonicalPath }
             .toSet()
 
     private fun assertNoNewOrphanFilesOnDisk(vararg inputArchivesToKeep: String) {
-        val keepPaths = inputArchivesToKeep.toSet()
-        val added = (currentVaultFiles() - preexistingDiskPaths).filter { File(it).absolutePath !in keepPaths }
+        val keepPaths = inputArchivesToKeep.map { File(it).canonicalPath }.toSet()
+        val added = (currentVaultFiles() - preexistingDiskPaths).filter { File(it).canonicalPath !in keepPaths }
         assertTrue("失败/密码错时磁盘绝不能残留孤儿文件，多出来的是：$added", added.isEmpty())
     }
 

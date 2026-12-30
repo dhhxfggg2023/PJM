@@ -2,6 +2,7 @@ package com.dhhxfggg.pjm.domain.net
 
 import com.dhhxfggg.pjm.domain.ai.search.PublicOnlyDns
 import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
+import com.dhhxfggg.pjm.domain.util.DurableFiles
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -323,38 +324,30 @@ class SegmentedDownloader(
                 .header("Accept-Encoding", "identity")
                 .get()
                 .build()
-        val tooLarge =
-            client.awaitCall(req) { response ->
-                if (!response.isSuccessful) throw HttpStatusException(response.code)
-                val body = response.body ?: throw IOException("响应没有正文")
-                val total = body.contentLength().takeIf { it >= 0 } ?: probe.total ?: 0L
-                body.byteStream().use { input ->
-                    temp.outputStream().use { output ->
-                        val buffer = ByteArray(BUFFER_SIZE)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            written += read
-                            if (written > request.maxBytes) {
-                                temp.delete()
-                                return@awaitCall true
-                            }
-                            output.write(buffer, 0, read)
-                            if (throttler.shouldEmit()) onProgress(DownloadProgress(written, total))
-                        }
+        client.awaitCall(req) { response ->
+            if (!response.isSuccessful) throw HttpStatusException(response.code)
+            val body = response.body ?: throw IOException("响应没有正文")
+            val total = body.contentLength().takeIf { it >= 0 } ?: probe.total ?: 0L
+            body.byteStream().use { input ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        written += read
+                        if (written > request.maxBytes) break
+                        output.write(buffer, 0, read)
+                        if (throttler.shouldEmit()) onProgress(DownloadProgress(written, total))
                     }
                 }
-                false
             }
-        if (tooLarge) return DownloadResult.Failure(DownloadFailure.TOO_LARGE, null)
-        if (written == 0L) {
-            temp.delete()
-            return DownloadResult.Failure(DownloadFailure.EMPTY)
         }
-        val replace = com.dhhxfggg.pjm.domain.util.DurableFiles::replaceFile
-        val moved = runCatching { replace(temp, request.target) }.isSuccess
-        if (!moved && !temp.renameTo(request.target)) {
+        if (written > request.maxBytes || written == 0L) {
+            temp.delete()
+            return DownloadResult.Failure(if (written > request.maxBytes) DownloadFailure.TOO_LARGE else DownloadFailure.EMPTY, null)
+        }
+        if (runCatching { DurableFiles.replaceFile(temp, request.target) }.isFailure && !temp.renameTo(request.target)) {
             // 改名失败（跨分区、目标被占用）：退回复制，别把已经下好的内容丢掉
             temp.copyTo(request.target, overwrite = true)
             temp.delete()

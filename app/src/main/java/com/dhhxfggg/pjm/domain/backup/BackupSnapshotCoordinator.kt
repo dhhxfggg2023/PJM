@@ -12,6 +12,7 @@ import com.dhhxfggg.pjm.domain.ai.knowledge.KnowledgeStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryArchive
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryCandidateStore
 import com.dhhxfggg.pjm.domain.ai.memory.MemoryStore
+import com.dhhxfggg.pjm.domain.util.DurableFiles
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -78,113 +79,116 @@ class BackupSnapshotCoordinator
                         val staging = File(appContext.getDir("s", 0), "d" + (System.nanoTime() % 1_000_000)).apply { mkdirs() }
                         try {
                             val counts = mutableMapOf<String, Int>()
-                            ZipOutputStream(FileOutputStream(temp).buffered()).use { zip ->
-                                // 1. Room 一致性快照
-                                val dbSnap = File(staging, "pjm_room_snapshot.db")
-                                writeRoomConsistentSnapshot(dbSnap)
-                                writeFileEntry(zip, BackupSnapshotFormat.ROOM_DB_ENTRY, dbSnap, hashes)
-                                dbSnap.delete()
+                            val manifest =
+                                ZipOutputStream(FileOutputStream(temp).buffered()).use { zip ->
+                                    // 1. Room 一致性快照
+                                    val dbSnap = File(staging, "pjm_room_snapshot.db")
+                                    writeRoomConsistentSnapshot(dbSnap)
+                                    writeFileEntry(zip, BackupSnapshotFormat.ROOM_DB_ENTRY, dbSnap, hashes)
+                                    dbSnap.delete()
 
-                                // 2. 记忆冷库
-                                val archive = MemoryArchive.read(appContext)
-                                val archiveLines =
-                                    archive.joinToString("\n") { entry ->
-                                        // 复用与冷库完全一致的行编码格式：{"e":{...}}
-                                        "{\"e\":" +
-                                            com.dhhxfggg.pjm.domain.ai.memory.MemoryCodec
-                                                .encodeEntry(entry)
-                                                .toString() + "}"
-                                    } + if (archive.isEmpty()) "" else "\n"
-                                writeBytesEntry(zip, BackupSnapshotFormat.ARCHIVE_ENTRY, archiveLines.toByteArray(Charsets.UTF_8), hashes)
+                                    // 2. 记忆冷库
+                                    val archive = MemoryArchive.read(appContext)
+                                    val archiveLines =
+                                        archive.joinToString("\n") { entry ->
+                                            // 复用与冷库完全一致的行编码格式：{"e":{...}}
+                                            "{\"e\":" +
+                                                com.dhhxfggg.pjm.domain.ai.memory.MemoryCodec
+                                                    .encodeEntry(entry)
+                                                    .toString() + "}"
+                                        } + if (archive.isEmpty()) "" else "\n"
+                                    writeBytesEntry(zip, BackupSnapshotFormat.ARCHIVE_ENTRY, archiveLines.toByteArray(Charsets.UTF_8), hashes)
 
-                                // 3. 记忆与配置计数（来自各 Store 的当前读取结果）
-                                val book = MemoryStore(appContext).load()
-                                val candidates = MemoryCandidateStore(appContext).load()
-                                val digestsCount = SessionDigestStore(appContext).all.first().size
-                                val personas = AiPersonaStore(appContext).load()
-                                val providers = AiProviderStore(appContext).load()
-                                counts["memoryHot"] = book.entries.size
-                                counts["memoryArchive"] = archive.size
-                                counts["memoryCandidates"] = candidates.pending.size
-                                counts["digests"] = digestsCount
-                                counts["personas"] = personas.personas.size
-                                counts["providers"] = providers.size
+                                    // 3. 记忆与配置计数（来自各 Store 的当前读取结果）
+                                    val book = MemoryStore(appContext).load()
+                                    val candidates = MemoryCandidateStore(appContext).load()
+                                    val digestsCount = SessionDigestStore(appContext).all.first().size
+                                    val personas = AiPersonaStore(appContext).load()
+                                    val providers = AiProviderStore(appContext).load()
+                                    counts["memoryHot"] = book.entries.size
+                                    counts["memoryArchive"] = archive.size
+                                    counts["memoryCandidates"] = candidates.pending.size
+                                    counts["digests"] = digestsCount
+                                    counts["personas"] = personas.personas.size
+                                    counts["providers"] = providers.size
 
-                                // 4. 白名单 DataStore（经 DataStore 自身读流再序列化：只含当前有效键，凭据键强制剔除）
-                                for (storeName in BackupSnapshotFormat.ALLOWED_DATASTORES) {
-                                    val prefs = readDataStorePreferences(storeName)
-                                    val clean = stripForbiddenKeys(prefs)
-                                    if (clean.asMap().isEmpty() && prefs.asMap().isNotEmpty()) {
-                                        PjmLogger.w(TAG, "DataStore $storeName 仅有敏感键，跳过写入快照")
-                                        continue
+                                    // 4. 白名单 DataStore（经 DataStore 自身读流再序列化：只含当前有效键，凭据键强制剔除）
+                                    for (storeName in BackupSnapshotFormat.ALLOWED_DATASTORES) {
+                                        val prefs = readDataStorePreferences(storeName)
+                                        val clean = stripForbiddenKeys(prefs)
+                                        if (clean.asMap().isEmpty() && prefs.asMap().isNotEmpty()) {
+                                            PjmLogger.w(TAG, "DataStore $storeName 仅有敏感键，跳过写入快照")
+                                            continue
+                                        }
+                                        val outBytes = java.io.ByteArrayOutputStream()
+                                        PreferencesFileSerializer.writeTo(clean, outBytes)
+                                        writeBytesEntry(
+                                            zip,
+                                            BackupSnapshotFormat.PREFERENCES_PREFIX + storeName + BackupSnapshotFormat.PREFERENCES_SUFFIX,
+                                            outBytes.toByteArray(),
+                                            hashes,
+                                        )
                                     }
-                                    val outBytes = java.io.ByteArrayOutputStream()
-                                    PreferencesFileSerializer.writeTo(clean, outBytes)
+
+                                    // 5. 知识库原文（按元数据里的 id 精确收，不把孤儿文件带进备份）
+                                    val docs = KnowledgeStore(appContext).load()
+                                    var knowledgeCount = 0
+                                    val knowledgeDir = File(appContext.filesDir, "knowledge")
+                                    for (doc in docs) {
+                                        val f = File(knowledgeDir, doc.id + ".txt")
+                                        if (!f.isFile) continue
+                                        val entryName = BackupSnapshotFormat.KNOWLEDGE_PREFIX + doc.id + ".txt"
+                                        if (!BackupSnapshotFormat.isAllowedEntryName(entryName)) continue
+                                        writeFileEntry(zip, entryName, f, hashes)
+                                        knowledgeCount++
+                                    }
+                                    counts["knowledge"] = knowledgeCount
+
+                                    // 6. 可选凭据（默认关闭；仅用户显式要求时导出，且只存在于整体口令加密的内层 zip）
+                                    if (includeCredentials) {
+                                        val creds = collectCredentials(providers.map { it.id })
+                                        counts["credentials"] = creds.size
+                                        if (creds.isNotEmpty()) {
+                                            val json =
+                                                kotlinx.serialization.json
+                                                    .buildJsonObject {
+                                                        put("v", JsonPrimitive(1))
+                                                        put(
+                                                            "profiles",
+                                                            kotlinx.serialization.json.buildJsonObject {
+                                                                creds.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
+                                                            },
+                                                        )
+                                                    }.toString()
+                                                    .toByteArray(Charsets.UTF_8)
+                                            writeBytesEntry(zip, BackupSnapshotFormat.CREDENTIALS_ENTRY, json, hashes)
+                                        }
+                                    }
+
+                                    val builtManifest =
+                                        BackupSnapshotFormat.Manifest(
+                                            format = BackupSnapshotFormat.FORMAT,
+                                            version = BackupSnapshotFormat.VERSION,
+                                            createdAt = now,
+                                            roomSchemaVersion = AppDatabase.VERSION,
+                                            appVersionName = appVersionName(),
+                                            counts = counts.toSortedMap(),
+                                            entrySha256 = hashes.toMap(),
+                                        )
                                     writeBytesEntry(
                                         zip,
-                                        BackupSnapshotFormat.PREFERENCES_PREFIX + storeName + BackupSnapshotFormat.PREFERENCES_SUFFIX,
-                                        outBytes.toByteArray(),
-                                        hashes,
+                                        BackupSnapshotFormat.MANIFEST_ENTRY,
+                                        BackupSnapshotFormat.encodeManifest(builtManifest).toByteArray(Charsets.UTF_8),
+                                        null,
                                     )
+                                    zip.finish()
+                                    // 把 manifest 的哈希表回填到返回对象（zip 内的 manifest 不含自身哈希）
+                                    builtManifest
                                 }
-
-                                // 5. 知识库原文（按元数据里的 id 精确收，不把孤儿文件带进备份）
-                                val docs = KnowledgeStore(appContext).load()
-                                var knowledgeCount = 0
-                                val knowledgeDir = File(appContext.filesDir, "knowledge")
-                                for (doc in docs) {
-                                    val f = File(knowledgeDir, doc.id + ".txt")
-                                    if (!f.isFile) continue
-                                    val entryName = BackupSnapshotFormat.KNOWLEDGE_PREFIX + doc.id + ".txt"
-                                    if (!BackupSnapshotFormat.isAllowedEntryName(entryName)) continue
-                                    writeFileEntry(zip, entryName, f, hashes)
-                                    knowledgeCount++
-                                }
-                                counts["knowledge"] = knowledgeCount
-
-                                // 6. 可选凭据（默认关闭；仅用户显式要求时导出，且只存在于整体口令加密的内层 zip）
-                                if (includeCredentials) {
-                                    val creds = collectCredentials(providers.map { it.id })
-                                    counts["credentials"] = creds.size
-                                    if (creds.isNotEmpty()) {
-                                        val json =
-                                            kotlinx.serialization.json
-                                                .buildJsonObject {
-                                                    put("v", JsonPrimitive(1))
-                                                    put(
-                                                        "profiles",
-                                                        kotlinx.serialization.json.buildJsonObject {
-                                                            creds.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
-                                                        },
-                                                    )
-                                                }.toString()
-                                                .toByteArray(Charsets.UTF_8)
-                                        writeBytesEntry(zip, BackupSnapshotFormat.CREDENTIALS_ENTRY, json, hashes)
-                                    }
-                                }
-
-                                val manifest =
-                                    BackupSnapshotFormat.Manifest(
-                                        format = BackupSnapshotFormat.FORMAT,
-                                        version = BackupSnapshotFormat.VERSION,
-                                        createdAt = now,
-                                        roomSchemaVersion = AppDatabase.VERSION,
-                                        appVersionName = appVersionName(),
-                                        counts = counts.toSortedMap(),
-                                        entrySha256 = hashes.toMap(),
-                                    )
-                                writeBytesEntry(
-                                    zip,
-                                    BackupSnapshotFormat.MANIFEST_ENTRY,
-                                    BackupSnapshotFormat.encodeManifest(manifest).toByteArray(Charsets.UTF_8),
-                                    null,
-                                )
-                                zip.finish()
-                                // 把 manifest 的哈希表回填到返回对象（zip 内的 manifest 不含自身哈希）
-                                val ok = temp.renameTo(target) || (target.exists() && target.delete() && temp.renameTo(target))
-                                if (!ok) throw java.io.IOException("快照文件落盘失败：$target")
-                                return@withLock manifest
-                            }
+                            // 必须等 use 关闭 ZipOutputStream 之后再替换目标文件：在 use 内 rename 时句柄尚未关闭，
+                            // JDK 17 等 Windows 环境会因文件被占用导致 renameTo 返回 false。
+                            DurableFiles.replaceFile(temp, target)
+                            return@withLock manifest
                         } finally {
                             staging.deleteRecursively()
                         }
