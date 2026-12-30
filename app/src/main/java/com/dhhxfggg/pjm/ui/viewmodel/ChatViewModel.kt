@@ -9,6 +9,7 @@ import com.dhhxfggg.pjm.domain.ai.AiPersonaStore
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AiTokenUsage
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.ChatSessionControls
 import com.dhhxfggg.pjm.domain.ai.OutgoingAttachment
 import com.dhhxfggg.pjm.domain.ai.ToolStreamEvent
 import com.dhhxfggg.pjm.domain.ai.digest.SessionDigestService
@@ -31,20 +32,10 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 /**
- * 聊天页的状态层。
- *
- * 界面只认这里的 [UiState]，不直接碰 [ChatService] ——
- * 状态组合多（未配置 / 空 / 生成中 / 不可用 / 失败 / 有内容），
- * 散在界面里判断会很快变成一堆 if。
- *
- * ### 会话列表挂在 VM 上而不是界面上
- * 会话列表要跨页面保留（切到设置页再回来还在），挂在界面上的 remember 会丢。
- *
- * ### 流式文本**单独**一个流
- * 流式正文在 [streaming] 里，**不在** [UiState.messages] 里。
- * 混在一起会有个具体的坏处：每来一个 token 都要复制整份消息列表，
- * 列表里的每条消息都要重新算一次 equals —— 白白浪费。
- * 单独一个流之后，token 到达只重组「正在生成的那一条」。
+ * 聊天页的状态层。界面只认这里的 [UiState]，不直接碰 [ChatService]：
+ * 状态组合多（未配置 / 空 / 生成中 / 不可用 / 失败 / 有内容），散在界面里判断会很快变成一堆 if。
+ * 会话列表挂在 VM 上跨页面保留；流式正文在 [streaming] 里，**不在** [UiState.messages] 里，
+ * 否则每来一个 token 都要复制整份消息列表并逐条重算 equals —— 单独一个流之后只重组「正在生成的那一条」。
  */
 @HiltViewModel
 class ChatViewModel
@@ -58,12 +49,14 @@ class ChatViewModel
         private val memoryStore: MemoryStore,
         private val moodAnalyzer: MoodAnalyzer,
         private val consolidator: MemoryConsolidator,
+        private val sessionControls: ChatSessionControls,
     ) : ViewModel() {
         private val _state = MutableStateFlow(UiState())
         val state: StateFlow<UiState> = _state.asStateFlow()
 
         private val _sessions = MutableStateFlow<List<ChatSessionEntity>>(emptyList())
         val sessions: StateFlow<List<ChatSessionEntity>> = _sessions.asStateFlow()
+        val sessionActions = ChatSessionActions(sessionControls, viewModelScope, _sessions, chatService::sessions)
 
         /**
          * 正在流式输出的正文。

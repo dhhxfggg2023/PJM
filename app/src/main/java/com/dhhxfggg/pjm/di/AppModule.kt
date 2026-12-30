@@ -2,8 +2,10 @@ package com.dhhxfggg.pjm.di
 
 import android.content.Context
 import androidx.room.Room
+import com.dhhxfggg.pjm.data.db.AgentDao
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.data.db.ChatDao
+import com.dhhxfggg.pjm.data.db.ComicProgressDao
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.data.db.ManagedAppDao
 import com.dhhxfggg.pjm.data.db.TakeoverJobDao
@@ -15,6 +17,7 @@ import com.dhhxfggg.pjm.domain.ai.AiEngine
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AndroidCabinetFileLocator
 import com.dhhxfggg.pjm.domain.ai.CabinetFileLocator
+import com.dhhxfggg.pjm.domain.ai.ChatSessionControls
 import com.dhhxfggg.pjm.domain.ai.RegistryAiEngine
 import com.dhhxfggg.pjm.domain.ai.RemoteAiProvider
 import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
@@ -107,6 +110,18 @@ abstract class AppModule {
         @Provides
         @Singleton
         fun provideChatDao(database: AppDatabase): ChatDao = database.chatDao()
+
+        @Provides
+        @Singleton
+        fun provideChatSessionControls(chatDao: ChatDao): ChatSessionControls = ChatSessionControls(chatDao)
+
+        @Provides
+        @Singleton
+        fun provideAgentDao(database: AppDatabase): AgentDao = database.agentDao()
+
+        @Provides
+        @Singleton
+        fun provideComicProgressDao(database: AppDatabase): ComicProgressDao = database.comicProgressDao()
 
         /**
          * 提供分段下载器。

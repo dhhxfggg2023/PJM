@@ -203,6 +203,14 @@ class SettingsManager
             store.edit { preferences -> preferences[KEY_PJM_NAMING_MIGRATION_V2] = done }
         }
 
+        /** 备份提醒：读取当前 app_settings 偏好（含基线、稍后提醒与开关）。 */
+        suspend fun backupReminderPreferences(): Preferences = store.data.first()
+
+        /** 备份提醒：写入任意状态键（均属 app_settings，已列入备份白名单）。 */
+        suspend fun editBackupReminder(block: (MutablePreferences) -> Unit) {
+            store.edit(block)
+        }
+
         suspend fun updateBooleanSetting(
             key: SettingKey<Boolean>,
             value: Boolean,

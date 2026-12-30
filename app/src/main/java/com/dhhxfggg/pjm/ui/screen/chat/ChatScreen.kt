@@ -70,9 +70,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 「记住这条」的编辑弹窗。
- *
- * 草稿**预填**这条回答的开头，但用户可以改：记忆是索引不是原文，
+ * 「记住这条」的编辑弹窗。草稿预填回答开头，但用户可以改：记忆是索引不是原文，
  * 存的应该是「他认可的那一句」而不是「模型说的前 160 个字」。
  */
 @Composable
@@ -564,6 +562,8 @@ fun ChatScreen(
             currentSessionId = state.sessionId,
             iconPack = iconPack,
             onOpen = viewModel::openSession,
+            onPin = viewModel.sessionActions::setSessionPinned,
+            onGroup = viewModel.sessionActions::setSessionGroup,
             onDelete = viewModel::deleteSession,
             onClearAll = viewModel::clearAll,
             onDismiss = { showSessionList = false },

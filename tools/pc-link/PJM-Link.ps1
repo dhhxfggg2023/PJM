@@ -1742,6 +1742,61 @@ function Invoke-ServerLoop {
                         Write-Log ('手机推送结束：完成 ' + $p.done + '/' + $p.total + ' · ' + (Format-Bytes $p.bytes) + ' · 跳过 ' + $p.skipped + ' · 失败 ' + $p.failed)
                         Write-HttpText $ctx 200 '{"ok":true}'
                     }
+                    '/api/pc/diff' {
+                        # Dry-run diff: pushed ledger keys present on PC for candidate scope.
+                        $dCat = [string]$query['cat']
+                        $dDate = [string]$query['date']
+                        $hasScope = -not [string]::IsNullOrWhiteSpace($dCat) -and ($script:Categories -contains $dCat)
+                        if ($hasScope -and -not [string]::IsNullOrWhiteSpace($dDate) -and $dDate -notmatch '^\d{4}-\d{2}-\d{2}$') { $hasScope = $false }
+                        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                        $scopeKey = 'diff|' + $(if ($hasScope) { $dCat + '|' + $dDate } else { '*' })
+                        if ($Runtime.State.PushedScopeCache -isnot [hashtable]) { $Runtime.State.PushedScopeCache = @{} }
+                        $cachedEntry = $null
+                        if ($Runtime.State.PushedScopeCache.ContainsKey($scopeKey)) { $cachedEntry = $Runtime.State.PushedScopeCache[$scopeKey] }
+                        if ($null -ne $cachedEntry -and ($nowMs - [long]$cachedEntry.At) -lt 10000) {
+                            Write-HttpText $ctx 200 ([string]$cachedEntry.Json)
+                            break
+                        }
+                        Initialize-PushLedger -Runtime $Runtime
+                        $snapshot = @()
+                        [void](Invoke-WithLedgerLock {
+                            if ($hasScope) {
+                                $prefix = $dCat + '|'
+                                $snapshot = @($Runtime.Ledger.map.GetEnumerator() | Where-Object { ([string]$_.Key).StartsWith($prefix, [StringComparison]::Ordinal) } | ForEach-Object { ([string]$_.Key) + [char]1 + ([string]$_.Value) })
+                            } else {
+                                $snapshot = @($Runtime.Ledger.map.GetEnumerator() | ForEach-Object { ([string]$_.Key) + [char]1 + ([string]$_.Value) })
+                            }
+                        })
+                        $presentRel = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                        $catsToScan = if ($hasScope) { @($dCat) } else { $script:Categories }
+                        foreach ($sc in $catsToScan) {
+                            $catDir = Join-Path $script:Data $sc
+                            if (-not (Test-Path -LiteralPath $catDir -PathType Container)) { continue }
+                            if ($hasScope -and -not [string]::IsNullOrWhiteSpace($dDate)) {
+                                $dayDir = Join-Path $catDir $dDate
+                                if (-not (Test-Path -LiteralPath $dayDir -PathType Container)) { continue }
+                                foreach ($fp in [IO.Directory]::EnumerateFiles($dayDir, '*', [IO.SearchOption]::TopDirectoryOnly)) {
+                                    [void]$presentRel.Add($sc + '/' + $dDate + '/' + [IO.Path]::GetFileName($fp))
+                                }
+                            } else {
+                                foreach ($fp in [IO.Directory]::EnumerateFiles($catDir, '*', [IO.SearchOption]::AllDirectories)) {
+                                    [void]$presentRel.Add($fp.Substring($script:Data.Length).TrimStart('\\', '/').Replace('\\', '/'))
+                                }
+                            }
+                        }
+                        $keys = [System.Collections.Generic.List[string]]::new()
+                        foreach ($entry in $snapshot) {
+                            $sep = $entry.IndexOf([char]1)
+                            if ($sep -le 0) { continue }
+                            $k = $entry.Substring(0, $sep)
+                            $rel = $entry.Substring($sep + 1)
+                            if ($presentRel.Contains($rel)) { $keys.Add($k) }
+                        }
+                        $jsonOut = ConvertTo-JsonArray $keys.ToArray()
+                        $Runtime.State.PushedScopeCache[$scopeKey] = @{ At = $nowMs; Json = $jsonOut }
+                        Write-HttpText $ctx 200 $jsonOut
+                    }
+
                     '/api/pc/pushed' {
                         # 支持按分类（cat）或目录（cat+date）范围只返回该分类/目录已传键，手机端预筛不再拉全电脑几十万条账本。
                         $qCat = [string]$query['cat']

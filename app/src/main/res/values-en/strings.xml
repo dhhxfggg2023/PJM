@@ -1721,4 +1721,20 @@
     <string name="transfer_phone_space_line">Phone free %1$s · System reserve %2$s</string>
     <string name="transfer_push_days_with_records">%1$d days with files</string>
     <string name="transfer_default_pc_label">Current PC</string>
+    <string name="chat_session_search_hint">Search titles or messages</string>
+    <string name="chat_session_pin">Pin</string>
+    <string name="chat_session_unpin">Unpin</string>
+    <string name="chat_session_group">Group</string>
+    <string name="chat_session_group_hint">Group name (blank clears)</string>
+    <string name="chat_session_group_ok">Save group</string>
+    <string name="backup_reminder_text">No full backup recently. Export a .pjmbak now.</string>
+    <string name="backup_reminder_now">Back up now</string>
+    <string name="backup_reminder_later">Remind in 7 days</string>
+    <string name="backup_reminder_disable">Stop reminding</string>
+    <string name="transfer_dryrun_title">Transfer diff preview</string>
+    <string name="transfer_dryrun_hint">Compare with files already on the PC before sending.</string>
+    <string name="transfer_dryrun_result">New %1$d · Skipped %2$d · Estimated %3$s · Problems %4$d</string>
+    <string name="transfer_dryrun_unsupported">This PC version does not support diff preview; continuing with direct transfer.</string>
+    <string name="transfer_dryrun_preview">Preview diff</string>
+    <string name="transfer_dryrun_confirm">Start transfer</string>
 </resources>

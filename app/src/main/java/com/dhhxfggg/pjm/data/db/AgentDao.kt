@@ -124,6 +124,14 @@ interface AgentDao {
         failures: Int,
     )
 
+    /** 活跃文件数（跳过回收站）：备份提醒的增量分母。 */
+    @Query("SELECT COUNT(*) FROM files WHERE deletedAt IS NULL")
+    suspend fun activeFileCount(): Long
+
+    /** 按内容哈希查重（跳过回收站），供下载入库去重使用。 */
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL AND contentHash = :hash LIMIT 1")
+    suspend fun findByContentHash(hash: String): FileEntity?
+
     /** 回收站：分页列出软删除文件，绝不在此处删物理文件。 */
     @Query("SELECT * FROM files WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC LIMIT :limit OFFSET :offset")
     suspend fun trashPage(

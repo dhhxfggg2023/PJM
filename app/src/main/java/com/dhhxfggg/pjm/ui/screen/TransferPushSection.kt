@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,7 +70,6 @@ internal fun TransferPushSection(
 ) {
     val task = state.push ?: state.task
     val summary = state.pushSummary
-
     Column(Modifier.fillMaxWidth().padding(top = PjmSpacing.Tight)) {
         // 1. 发送分类：显式每行 4 列等宽 Row，避免 FlowRow weight 在第二行不足 4 个时宽度不一
         Row(
@@ -173,6 +173,18 @@ internal fun TransferPushActionBar(
     viewModel: TransferViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val dryRun =
+        remember(viewModel) {
+            com.dhhxfggg.pjm.ui.viewmodel.TransferDryRunController(
+                context = context.applicationContext,
+                client = viewModel.pcClientForDryRun(),
+                dao = viewModel.transferDaoForDryRun(),
+                identityStore = viewModel.identityStoreForDryRun(),
+                scope = viewModel.dryRunScope(),
+            )
+        }
+
     var showPushConfirm by remember { mutableStateOf(false) }
     val task = state.push ?: state.task
     val summary = state.pushSummary
@@ -227,16 +239,37 @@ internal fun TransferPushActionBar(
         }
     }
     if (showPushConfirm && summary != null) {
-        TransferPushConfirmDialog(
-            summary = summary,
-            pcRoot = state.pcRoot,
-            pcFree = state.pcFree,
-            onDismiss = { showPushConfirm = false },
-            onConfirm = {
-                showPushConfirm = false
-                viewModel.startPushCurrent()
-            },
-        )
+        // 旧版 PJM-Link 无 /api/pc/diff 时平滑降级到此确认弹窗，直接开始传输
+        if (dryRun.summary.value?.supported == false || state.pcRoot.isBlank()) {
+            TransferPushConfirmDialog(
+                summary = summary,
+                pcRoot = state.pcRoot,
+                pcFree = state.pcFree,
+                onDismiss = { showPushConfirm = false },
+                onConfirm = {
+                    showPushConfirm = false
+                    viewModel.startPushCurrent()
+                },
+            )
+        }
+        if (dryRun.summary.value?.supported != false && state.pcRoot.isNotBlank()) {
+            TransferDryRunDialog(
+                summary = dryRun.summary.value,
+                onPreview = {
+                    dryRun.preview(
+                        categories = PushScopePolicy.normalizeCategories(state.selectedPushCategories),
+                        dates = PushScopePolicy.effectiveDates(state.pushDateMode, state.selectedDates),
+                        pcFreeBytes = state.pcFree,
+                        onMessage = { msg: String -> viewModel.showMessage(msg) },
+                    )
+                },
+                onDismiss = { showPushConfirm = false },
+                onConfirm = {
+                    showPushConfirm = false
+                    viewModel.startPushCurrent()
+                },
+            )
+        }
     }
 }
 

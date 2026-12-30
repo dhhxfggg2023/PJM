@@ -32,6 +32,7 @@ import com.dhhxfggg.pjm.domain.ai.textPayload
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
+import com.dhhxfggg.pjm.domain.ai.tool.CabinetOrganizeTools
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityPack
 import com.dhhxfggg.pjm.domain.ai.tool.DownloadUrlTool
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
@@ -468,7 +469,7 @@ class OutboundLeakGuardTest {
 
     @Test
     fun productionDownloadToolDeclaresUrlAsOutbound() {
-        val tool = DownloadUrlTool(context, SegmentedDownloader(), db.fileDao())
+        val tool = DownloadUrlTool(context, SegmentedDownloader(), db.fileDao(), db.agentDao(), CabinetOrganizeTools(db.fileDao(), db.agentDao()))
         assertEquals(
             "download_url 必须把 URL 声明为外发载荷；否则出站审查看不见它",
             "https://example.com/file.bin",

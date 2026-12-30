@@ -1,17 +1,20 @@
 package com.dhhxfggg.pjm.domain.ai.tool
 
 import android.content.Context
+import com.dhhxfggg.pjm.data.db.AgentDao
 import com.dhhxfggg.pjm.data.db.FileDao
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.net.DownloadNames
 import com.dhhxfggg.pjm.domain.net.DownloadRequest
 import com.dhhxfggg.pjm.domain.net.DownloadResult
 import com.dhhxfggg.pjm.domain.net.SegmentedDownloader
+import com.dhhxfggg.pjm.domain.util.CabinetCategories
 import com.dhhxfggg.pjm.domain.util.CabinetManager
 import com.dhhxfggg.pjm.domain.util.PjmResult
 import com.dhhxfggg.pjm.domain.util.upsertLocked
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
@@ -50,6 +53,8 @@ class DownloadUrlTool
         @ApplicationContext private val context: Context,
         private val downloader: SegmentedDownloader,
         private val fileDao: FileDao,
+        private val agentDao: AgentDao,
+        private val organizeTools: CabinetOrganizeTools,
     ) : AiTool {
         override val name: String = "download_url"
 
@@ -68,6 +73,10 @@ class DownloadUrlTool
                 mapOf(
                     "url" to prop(ToolParameters.Type.STRING, "http 或 https 直链"),
                     "name" to prop(ToolParameters.Type.STRING, "保存用的文件名（含扩展名）；不给就按地址推断"),
+                    "headers" to prop(ToolParameters.Type.STRING, "可选请求头 Map；含 <pjm-credential> 时仅 HTTPS 443 同域注入"),
+                    "category" to prop(ToolParameters.Type.STRING, "可选目标分类，须在现有分类白名单内"),
+                    "tags" to prop(ToolParameters.Type.ARRAY, "可选标签列表，入库后自动打标", ToolParameters.Type.STRING),
+                    "skipIfDuplicate" to prop(ToolParameters.Type.BOOLEAN, "按内容哈希查重，命中时跳过下载并返回已有路径（默认 true）"),
                 ),
                 required = listOf("url"),
             )
@@ -78,6 +87,16 @@ class DownloadUrlTool
         override suspend fun execute(args: Map<String, JsonElement>): ToolEnvelope {
             val url = args.string("url") ?: return ToolEnvelope.Error(toolName = name, message = "缺少 url")
             val wanted = args.string("name")
+            val headers = readHeaders(args) ?: return ToolEnvelope.Error(toolName = name, message = "headers 格式错误：值不能含换行")
+            val category = args.string("category")?.takeIf { it.isNotBlank() }
+            if (category != null && category !in CabinetCategories.CATEGORIES) {
+                return ToolEnvelope.Error(toolName = name, message = "分类不合法：$category")
+            }
+            val tags =
+                (args["tags"] as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { v -> v.isNotEmpty() } }
+                    .orEmpty()
+            val skipIfDuplicate = (args["skipIfDuplicate"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() != false
 
             val workDir = File(context.cacheDir, CACHE_DIR)
             if (!workDir.isDirectory && !workDir.mkdirs()) {
@@ -93,7 +112,7 @@ class DownloadUrlTool
                 val placeholder = File(work, PLACEHOLDER)
                 val result =
                     downloader.download(
-                        DownloadRequest(url = url, target = placeholder, maxBytes = MAX_BYTES),
+                        DownloadRequest(url = url, target = placeholder, maxBytes = MAX_BYTES, headers = headers),
                     )
                 return when (result) {
                     is DownloadResult.Failure -> ToolEnvelope.Error(toolName = name, message = result.message())
@@ -107,7 +126,7 @@ class DownloadUrlTool
                             } else {
                                 result.file
                             }
-                        import(file, fileName.ifBlank { file.name }, bytes = result.bytes, connections = result.connections)
+                        import(file, fileName.ifBlank { file.name }, bytes = result.bytes, connections = result.connections, category = category, tags = tags, skipIfDuplicate = skipIfDuplicate)
                     }
                 }
             } finally {
@@ -127,6 +146,9 @@ class DownloadUrlTool
             fileName: String,
             bytes: Long,
             connections: Int,
+            category: String?,
+            tags: List<String>,
+            skipIfDuplicate: Boolean,
         ): ToolEnvelope {
             val outcome =
                 FileInputStream(file).use { input ->
@@ -142,21 +164,50 @@ class DownloadUrlTool
                     is PjmResult.Failure -> return ToolEnvelope.Error(toolName = name, message = "下载完成但入库失败：" + outcome.message)
                     is PjmResult.Success -> outcome.data
                 }
-            fileDao.upsertLocked(entity)
+            if (skipIfDuplicate) {
+                val dup = entity.contentHash?.let { agentDao.findByContentHash(it) }
+                if (dup != null) {
+                    return ToolEnvelope.Ok(
+                        toolName = name,
+                        payload =
+                            buildJsonObject {
+                                put("path", JsonPrimitive(dup.relativePath))
+                                put("name", JsonPrimitive(dup.name))
+                                put("category", JsonPrimitive(dup.category))
+                                put("size", JsonPrimitive(dup.size))
+                                put("duplicate", JsonPrimitive(true))
+                            },
+                    )
+                }
+            }
+            val saved = if (category != null) entity.copy(category = category) else entity
+            fileDao.upsertLocked(saved)
+            if (tags.isNotEmpty()) organizeTools.manageTags(listOf(saved.relativePath), tags, emptyList())
             CabinetManager.triggerRefresh()
             return ToolEnvelope.Ok(
                 toolName = name,
                 payload =
                     buildJsonObject {
                         // 隐性契约：path 必须能被 read_cabinet_file / delete_cabinet_file 直接用
-                        put("path", JsonPrimitive(entity.relativePath))
-                        put("name", JsonPrimitive(entity.name))
-                        put("category", JsonPrimitive(entity.category))
-                        put("size", JsonPrimitive(entity.size))
+                        put("path", JsonPrimitive(saved.relativePath))
+                        put("name", JsonPrimitive(saved.name))
+                        put("category", JsonPrimitive(saved.category))
+                        put("size", JsonPrimitive(saved.size))
                         put("downloadedBytes", JsonPrimitive(bytes))
                         put("connections", JsonPrimitive(connections))
                     },
             )
+        }
+
+        private fun readHeaders(args: Map<String, JsonElement>): Map<String, String>? {
+            val obj = args["headers"] as? JsonObject ?: return emptyMap()
+            val out = mutableMapOf<String, String>()
+            for ((key, value) in obj) {
+                val v = (value as? JsonPrimitive)?.content ?: return null
+                if (key.isBlank() || v.contains('\r') || v.contains('\n')) return null
+                out[key] = v
+            }
+            return out
         }
 
         private fun Map<String, JsonElement>.string(key: String): String? {

@@ -30,6 +30,7 @@ import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.transfer.PushScopePolicy
 import com.dhhxfggg.pjm.domain.transfer.PushSelectionSummary
+import com.dhhxfggg.pjm.domain.transfer.TransferDryRun
 import com.dhhxfggg.pjm.domain.util.FileUtils
 import com.dhhxfggg.pjm.ui.component.FileThumbnail
 import com.dhhxfggg.pjm.ui.component.PjmAeroDialog
@@ -133,6 +134,50 @@ internal fun PushFailedListDialog(
             ) {
                 items(items, key = { it.entity?.relativePath ?: it.name }) { item -> FailedFileRow(item) }
             }
+        }
+    }
+}
+
+/**
+ * 发送前差异预览（Dry-run，功能 5）。
+ *
+ * 「新增 X 个 / 已存在跳过 Y 个 / 预计字节 Z / 异常 W 个」；
+ * 旧版 PJM-Link 无 /api/pc/diff 时 [summary.supported] 为 false，按钮文案降级为直接传输。
+ */
+@Composable
+internal fun TransferDryRunDialog(
+    summary: TransferDryRun.Summary?,
+    onPreview: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    PjmAeroDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.transfer_dryrun_title),
+        confirmButton = {
+            PrimaryActionButton(text = stringResource(R.string.transfer_dryrun_confirm), onClick = onConfirm)
+        },
+        dismissButton = { TextActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss) },
+    ) {
+        if (summary == null) {
+            Text(stringResource(R.string.transfer_dryrun_hint), style = MaterialTheme.typography.bodyMedium)
+        } else if (!summary.supported) {
+            Text(stringResource(R.string.transfer_dryrun_unsupported), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text(
+                stringResource(
+                    R.string.transfer_dryrun_result,
+                    summary.newCount,
+                    summary.skipCount,
+                    FileUtils.formatFileSize(summary.wouldTransferBytes),
+                    summary.problemCount,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (summary == null || !summary.supported) {
+            Spacer(Modifier.height(PjmSpacing.Tight))
+            TextActionButton(text = stringResource(R.string.transfer_dryrun_preview), onClick = onPreview)
         }
     }
 }

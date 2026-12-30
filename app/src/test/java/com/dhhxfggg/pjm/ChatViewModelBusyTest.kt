@@ -21,6 +21,7 @@ import com.dhhxfggg.pjm.domain.ai.ChatAttachmentStore
 import com.dhhxfggg.pjm.domain.ai.ChatContextBudgetStore
 import com.dhhxfggg.pjm.domain.ai.ChatImageStore
 import com.dhhxfggg.pjm.domain.ai.ChatService
+import com.dhhxfggg.pjm.domain.ai.ChatSessionControls
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.ai.digest.AiTaskModelStore
 import com.dhhxfggg.pjm.domain.ai.digest.OneShotCompletion
@@ -218,6 +219,7 @@ class ChatViewModelBusyTest {
                     AiTaskModelStore(context),
                     OneShotCompletion(context, AiProviderStore(context)),
                 ),
+                ChatSessionControls(db.chatDao()),
             )
         return service
     }

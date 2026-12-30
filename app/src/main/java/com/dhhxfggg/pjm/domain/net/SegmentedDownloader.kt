@@ -2,7 +2,6 @@ package com.dhhxfggg.pjm.domain.net
 
 import com.dhhxfggg.pjm.domain.ai.search.PublicOnlyDns
 import com.dhhxfggg.pjm.domain.ai.search.WebUrlGuard
-import com.dhhxfggg.pjm.domain.util.DurableFiles
 import com.dhhxfggg.pjm.domain.util.PjmLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +49,7 @@ data class DownloadRequest(
     val connections: Int = DEFAULT_CONNECTIONS,
     val maxBytes: Long = MAX_BYTES,
     val resume: Boolean = true,
+    val headers: Map<String, String> = emptyMap(),
 ) {
     companion object {
         const val DEFAULT_CONNECTIONS = 4
@@ -174,7 +174,7 @@ class SegmentedDownloader(
     private val allowUrl: (String) -> Boolean = { true },
 ) {
     // 跳转由 [probe] 手动跟（OkHttp 自动跳转不再过 WebUrlGuard，公网 302 到内网就能绕过）。
-    private val client = client.newBuilder().followRedirects(false).build()
+    internal val client = client.newBuilder().followRedirects(false).build()
 
     /**
      * 开始下载。
@@ -207,7 +207,7 @@ class SegmentedDownloader(
 
             val probe =
                 try {
-                    probe(url)
+                    probe(url, request)
                 } catch (e: IOException) {
                     return@withContext DownloadResult.Failure(e.failureKind(), e.message)
                 }
@@ -238,17 +238,6 @@ class SegmentedDownloader(
 
     // ---- 探测 ----
 
-    /** 探测结果 */
-    private class Probe(
-        /** 跟随重定向之后的最终地址；后续探测与分段都用它，不能再用入口地址 */
-        val url: HttpUrl,
-        /** 支持 Range 且拿得到总长 */
-        val ranged: Boolean,
-        val total: Long?,
-        val etag: String?,
-        val disposition: String?,
-    )
-
     /**
      * 用 1 字节的 Range 探测。
      *
@@ -256,19 +245,23 @@ class SegmentedDownloader(
      * 拿到 200 说明它忽略了 Range —— 那这一次响应就是**整个文件**，
      * 直接关掉、改走单连接，不必再发一次请求去确认。
      */
-    private suspend fun probe(startUrl: HttpUrl): Probe {
+    private suspend fun probe(
+        startUrl: HttpUrl,
+        request: DownloadRequest,
+    ): Probe {
         var url = startUrl
         var redirects = 0
         while (true) {
             val request =
-                Request
-                    .Builder()
-                    .url(url)
-                    // 只要 1 字节：这是一次能力探测，不是为了取内容
-                    .header("Range", "bytes=0-0")
-                    .header("Accept-Encoding", "identity")
-                    .get()
-                    .build()
+                applyHeaders(
+                    Request
+                        .Builder()
+                        .url(url)
+                        // 只要 1 字节：这是一次能力探测，不是为了取内容
+                        .header("Range", "bytes=0-0")
+                        .header("Accept-Encoding", "identity"),
+                    request,
+                ).get().build()
             val probe: Probe? =
                 client.awaitCall(request) { response ->
                     if (response.code in REDIRECT_CODES) {
@@ -307,67 +300,6 @@ class SegmentedDownloader(
      *
      * 写进临时文件再改名：中途失败时目标文件要么不存在、要么是上一次的完整文件，
      * 不会留下一个「看起来下完了」的半截文件（这类文件最容易被当成完整的去打开）。
-     */
-    private suspend fun streamSingle(
-        url: HttpUrl,
-        request: DownloadRequest,
-        probe: Probe,
-        onProgress: (DownloadProgress) -> Unit,
-    ): DownloadResult {
-        val temp = File(request.target.parentFile, request.target.name + PART_SUFFIX)
-        val throttler = ProgressThrottle()
-        var written = 0L
-        val req =
-            Request
-                .Builder()
-                .url(url)
-                .header("Accept-Encoding", "identity")
-                .get()
-                .build()
-        client.awaitCall(req) { response ->
-            if (!response.isSuccessful) throw HttpStatusException(response.code)
-            val body = response.body ?: throw IOException("响应没有正文")
-            val total = body.contentLength().takeIf { it >= 0 } ?: probe.total ?: 0L
-            body.byteStream().use { input ->
-                temp.outputStream().use { output ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        written += read
-                        if (written > request.maxBytes) break
-                        output.write(buffer, 0, read)
-                        if (throttler.shouldEmit()) onProgress(DownloadProgress(written, total))
-                    }
-                }
-            }
-        }
-        if (written > request.maxBytes || written == 0L) {
-            temp.delete()
-            return DownloadResult.Failure(if (written > request.maxBytes) DownloadFailure.TOO_LARGE else DownloadFailure.EMPTY, null)
-        }
-        if (runCatching { DurableFiles.replaceFile(temp, request.target) }.isFailure && !temp.renameTo(request.target)) {
-            // 改名失败（跨分区、目标被占用）：退回复制，别把已经下好的内容丢掉
-            temp.copyTo(request.target, overwrite = true)
-            temp.delete()
-        }
-        onProgress(DownloadProgress(written, written))
-        return DownloadResult.Success(
-            file = request.target,
-            bytes = written,
-            connections = 1,
-            suggestedName = DownloadNames.suggest(url, probe.disposition),
-        )
-    }
-
-    // ---- 分段 ----
-
-    /**
-     * 切段并行下载。
-     *
-     * 先用 setLength 把目标文件撑到总长：每段在自己的偏移上写，
-     * 互不重叠，也就不需要锁。续传时按 meta 里记的「每段写了多少」接着写。
      */
     private suspend fun streamSegmented(
         url: HttpUrl,
@@ -424,6 +356,7 @@ class SegmentedDownloader(
                                     target = request.target,
                                     already = written[segment.index],
                                     maxBytes = request.maxBytes,
+                                    request = request,
                                     onProgressBytes = { bytes ->
                                         val sum =
                                             synchronized(writtenLock) {
@@ -480,6 +413,7 @@ class SegmentedDownloader(
         target: File,
         already: Long,
         maxBytes: Long,
+        request: DownloadRequest,
         onProgressBytes: (Long) -> Unit = {},
     ): Long {
         if (already >= segment.size) return already
@@ -487,7 +421,7 @@ class SegmentedDownloader(
         var attempt = 0
         while (true) {
             try {
-                return streamSegmentOnce(url, segment, target, written, maxBytes, onProgressBytes)
+                return streamSegmentOnce(url, segment, target, written, maxBytes, request, onProgressBytes)
             } catch (e: IOException) {
                 // 瞬时断流很常见（移动网络切换、服务端限流）。重试两次，
                 // 每次从**当前写入位置**续 —— 已写的字节不重下。
@@ -506,18 +440,20 @@ class SegmentedDownloader(
         target: File,
         already: Long,
         maxBytes: Long,
+        request: DownloadRequest,
         onProgressBytes: (Long) -> Unit = {},
     ): Long {
         val from = segment.start + already
         val request =
-            Request
-                .Builder()
-                .url(url)
-                .header("Range", "bytes=" + from + "-" + segment.endInclusive)
-                // 见类注释第 2 条：压缩会毁掉字节偏移
-                .header("Accept-Encoding", "identity")
-                .get()
-                .build()
+            applyHeaders(
+                Request
+                    .Builder()
+                    .url(url)
+                    .header("Range", "bytes=" + from + "-" + segment.endInclusive)
+                    // 见类注释第 2 条：压缩会毁掉字节偏移
+                    .header("Accept-Encoding", "identity"),
+                request,
+            ).get().build()
         return client.awaitCall(request) { response ->
             if (response.code == HTTP_OK) throw IOException("服务端不支持断点续传（对 Range 请求回了 200）")
             if (response.code != HTTP_PARTIAL) throw HttpStatusException(response.code)
@@ -606,7 +542,7 @@ class SegmentedDownloader(
 
         private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
 
-        private const val BUFFER_SIZE = 64 * 1024
+        internal const val BUFFER_SIZE = 64 * 1024
         private const val MAX_RETRIES = 2
         private const val RETRY_DELAY_MS = 400L
 
@@ -614,7 +550,7 @@ class SegmentedDownloader(
 
         const val PART_MARKER_SUFFIX = ".part"
 
-        private const val PART_SUFFIX = ".part"
+        internal const val PART_SUFFIX = ".part"
 
         fun hasIncompleteMarker(target: File): Boolean = File(target.parentFile, target.name + PART_MARKER_SUFFIX).exists()
 
@@ -671,18 +607,6 @@ class SegmentedDownloader(
                 ?.trim()
                 ?.toLongOrNull()
                 ?.takeIf { it > 0 }
-
-        /** 进度节流：每 200ms 最多回调一次 —— 64 KB 一块的回调频率会让界面每帧重组好几次 */
-        private class ProgressThrottle {
-            private var last = 0L
-
-            fun shouldEmit(): Boolean {
-                val now = System.currentTimeMillis()
-                if (now - last < 200L) return false
-                last = now
-                return true
-            }
-        }
     }
 }
 
@@ -702,7 +626,7 @@ internal data class Segment(
  * 「地址写错了 / 文件不存在」和「网络断了」对用户是两个完全不同的下一步，
  * 都报成「网络中断」会让人一直在查网络。
  */
-private class HttpStatusException(
+internal class HttpStatusException(
     val code: Int,
 ) : IOException("HTTP " + code)
 
@@ -749,7 +673,7 @@ private suspend fun Call.await(): Response =
  * 只在 `await()` 里监听取消是不够的：响应返回之后，读响应体仍是阻塞 IO；
  * 不把取消接到 [Call.cancel] 上，用户点取消后还会卡在 socket 上直到超时。
  */
-private suspend fun <T> OkHttpClient.awaitCall(
+internal suspend fun <T> OkHttpClient.awaitCall(
     request: Request,
     block: suspend (Response) -> T,
 ): T =
@@ -785,3 +709,26 @@ internal fun WebUrlGuard.Verdict.describe(): String =
                 WebUrlGuard.Reason.QUERY_TOO_LONG -> "地址里带了太多内容"
             }
     }
+
+/** 探测结果 */
+internal class Probe(
+    /** 跟随重定向之后的最终地址；后续探测与分段都用它，不能再用入口地址 */
+    val url: HttpUrl,
+    /** 支持 Range 且拿得到总长 */
+    val ranged: Boolean,
+    val total: Long?,
+    val etag: String?,
+    val disposition: String?,
+)
+
+/** 进度节流：每 200ms 最多回调一次 —— 64 KB 一块的回调频率会让界面每帧重组好几次 */
+internal class ProgressThrottle {
+    private var last = 0L
+
+    fun shouldEmit(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - last < 200L) return false
+        last = now
+        return true
+    }
+}

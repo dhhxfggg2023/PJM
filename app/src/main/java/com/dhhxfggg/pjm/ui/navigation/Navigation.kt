@@ -260,6 +260,7 @@ fun AppNavHost(
                         navController.navigate(Screen.FileViewer.createRoute(category))
                     },
                     onOpenHeatmap = { navController.navigate(Screen.CabinetHeatmap.route) },
+                    onOpenBackup = { navController.navigate(Screen.Settings.route) },
                 )
             }
             composable(Screen.CabinetHeatmap.route) {

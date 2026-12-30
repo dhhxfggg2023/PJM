@@ -1736,4 +1736,20 @@
     <string name="transfer_phone_space_line">手机可用 %1$s · 系统安全底线预留 %2$s</string>
     <string name="transfer_push_days_with_records">%1$d 天有入库记录</string>
     <string name="transfer_default_pc_label">当前电脑</string>
+    <string name="chat_session_search_hint">搜索会话标题或内容</string>
+    <string name="chat_session_pin">置顶</string>
+    <string name="chat_session_unpin">取消置顶</string>
+    <string name="chat_session_group">分组</string>
+    <string name="chat_session_group_hint">分组名（留空取消分组）</string>
+    <string name="chat_session_group_ok">保存分组</string>
+    <string name="backup_reminder_text">好久没有全量备份了，建议现在导出一份 .pjmbak</string>
+    <string name="backup_reminder_now">立即备份</string>
+    <string name="backup_reminder_later">7 天后再说</string>
+    <string name="backup_reminder_disable">不再提醒</string>
+    <string name="transfer_dryrun_title">传输差异预览</string>
+    <string name="transfer_dryrun_hint">先对比电脑端已存在的文件，再决定是否发送。</string>
+    <string name="transfer_dryrun_result">新增 %1$d 个 · 已存在跳过 %2$d 个 · 预计传输 %3$s · 异常/缺文件 %4$d 个</string>
+    <string name="transfer_dryrun_unsupported">当前电脑端版本不支持差异预览，将按原流程直接传输。</string>
+    <string name="transfer_dryrun_preview">先预览差异</string>
+    <string name="transfer_dryrun_confirm">开始传输</string>
 </resources>

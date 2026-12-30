@@ -364,6 +364,16 @@ class TransferViewModel
                 }.invokeOnCompletion { runtime.markActivity(false) }
         }
 
+        internal fun pcClientForDryRun() = runtime.pcClient
+
+        internal fun transferDaoForDryRun() = runtime.transferQueryDaoOrNull()
+
+        internal fun identityStoreForDryRun() = identityStore
+
+        internal fun showMessage(msg: String) = updateState { it.copy(message = msg) }
+
+        internal fun dryRunScope() = viewModelScope
+
         fun stopPush() {
             if (_state.value.push?.active == true) {
                 pushCancel = true

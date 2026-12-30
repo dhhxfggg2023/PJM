@@ -8,10 +8,12 @@ import androidx.lifecycle.viewModelScope
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.data.db.AppDatabase
 import com.dhhxfggg.pjm.domain.backup.AppRestarter
+import com.dhhxfggg.pjm.domain.backup.BackupReminderPolicy
 import com.dhhxfggg.pjm.domain.backup.BackupRestoreEngine
 import com.dhhxfggg.pjm.domain.backup.LiveDatabaseHandle
 import com.dhhxfggg.pjm.domain.backup.RestoreFailureReason
 import com.dhhxfggg.pjm.domain.util.AppNoticeBus
+import com.dhhxfggg.pjm.domain.util.SettingsManager
 import com.dhhxfggg.pjm.ui.screen.FullBackupUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -31,6 +33,7 @@ class FullBackupViewModel
     constructor(
         @ApplicationContext private val appContext: Context,
         private val database: AppDatabase,
+        private val settingsManager: SettingsManager,
     ) : ViewModel() {
         private val _state = MutableStateFlow(FullBackupUiState())
         val state = _state.asStateFlow()
@@ -89,6 +92,10 @@ class FullBackupViewModel
                 result.fold(
                     onSuccess = { file ->
                         _state.value = FullBackupUiState()
+                        runCatching {
+                            val count = database.agentDao().activeFileCount()
+                            settingsManager.editBackupReminder { BackupReminderPolicy.recordBackup(it, System.currentTimeMillis(), count) }
+                        }
                         AppNoticeBus.info(title = appContext.getString(R.string.pjm_backup_export_success))
                         onExportReady?.invoke(file)
                     },

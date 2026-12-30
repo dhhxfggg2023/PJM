@@ -33,6 +33,7 @@ import com.composables.icons.lucide.HardDrive
 import com.composables.icons.lucide.Lucide
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.util.*
+import com.dhhxfggg.pjm.ui.component.BackupReminderBanner
 import com.dhhxfggg.pjm.ui.theme.AppShapes
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
 import com.dhhxfggg.pjm.ui.theme.PresetAmber
@@ -54,6 +55,7 @@ fun MainScreen(
     mainViewModel: MainViewModel = hiltViewModel(),
     onNavigateToCategory: (String) -> Unit,
     onOpenHeatmap: () -> Unit = {},
+    onOpenBackup: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -93,6 +95,8 @@ fun MainScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
+            Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
+            BackupReminderBanner(onGoToBackup = onOpenBackup)
             Spacer(modifier = Modifier.height(PjmSpacing.ScreenGutter))
 
             StorageUsageModule(

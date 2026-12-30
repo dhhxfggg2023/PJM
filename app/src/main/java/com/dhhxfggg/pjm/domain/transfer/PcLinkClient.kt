@@ -394,6 +394,24 @@ class PcLinkClient(
         PcRangeDownloader(base, authClient, activeConnections).download(path, target, expectedSize, onBytes, isCancelled)
     }
 
+    /** Dry-run 差异预览：查询电脑端已存在的 category|uuid 键；旧版 PJM-Link 返回 404 时降级为 null。 */
+    fun diffKeys(
+        cat: String,
+        date: String,
+    ): Set<String>? =
+        try {
+            val path = PushResumeFilter.scopeQuery(cat, date).replace("/api/pc/pushed", TransferDryRun.ENDPOINT)
+            val json = get(path)
+            val arr = org.json.JSONArray(json)
+            val out = HashSet<String>()
+            for (i in 0 until arr.length()) out.add(arr.getString(i))
+            out
+        } catch (e: TransferUploadException) {
+            throw e
+        } catch (e: Exception) {
+            if (e.message?.contains("HTTP 404") == true) null else throw e
+        }
+
     /** 流式打开 GET 响应的 UTF-8 Reader（供预筛流式解析，不把整段大 JSON 复制进内存） */
     internal fun openGet(path: String): java.io.Reader = PcLinkHttpUploader.openGetStream(base, authClient, activeConnections, path)
 
