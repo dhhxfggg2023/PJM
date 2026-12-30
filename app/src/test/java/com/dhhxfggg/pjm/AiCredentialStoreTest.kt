@@ -116,6 +116,16 @@ class AiCredentialStoreTest {
     }
 
     @Test
+    fun save_writesNonEmptyCiphertext_whenKeystoreAvailable() {
+        if (!keystoreWorks()) return
+        val key = AiCredentialStore.prefsKeyOf("a")
+        assertTrue(AiCredentialStore.saveForProfile(context, "a", "original-key"))
+        val raw = context.getSharedPreferences("ai_credential_store", Context.MODE_PRIVATE).getString(key, "")
+        assertTrue("密文不得为空串（seal 失败绝不能静默清空槽位）", !raw.isNullOrEmpty())
+        assertEquals("original-key", AiCredentialStore.loadForProfile(context, "a"))
+    }
+
+    @Test
     fun emptyKeyMeansNoKey() {
         // 空字符串表示「不使用 Key」（本机 Ollama）——
         // 不能当成「配了但 Key 是空的」。

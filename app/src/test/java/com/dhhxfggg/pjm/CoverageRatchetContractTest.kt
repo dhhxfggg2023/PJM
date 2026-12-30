@@ -24,6 +24,7 @@ class CoverageRatchetContractTest {
             .lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .filter { it.contains('=') }
             .associate { line ->
                 val (name, value) = line.split("=", limit = 2)
                 name to value.toDouble()
@@ -39,8 +40,10 @@ class CoverageRatchetContractTest {
     }
 
     @Test
-    fun totalLineCoverageFloorIsRaisedTo14Percent() {
-        assertTrue("总行覆盖率底线必须提高到 0.14", Regex("ratio >= 0\\.14\\b").containsMatchIn(appBuild))
+    fun totalLineCoverageFloorIsReadFromBaseline() {
+        assertTrue("总行覆盖率底线必须达到 0.14", (domainBaseline["total"] ?: 0.0) >= 0.14)
+        assertTrue("build.gradle.kts 必须从 coverage-domain-baseline.txt 读取 total 底线", appBuild.contains("startsWith(\"total=\")"))
+        assertFalse("不得保留硬编码的 0.14 底线", Regex("ratio >= 0\\.14\\b").containsMatchIn(appBuild))
         assertFalse("不得保留旧的 0.11 底线", Regex("ratio >= 0\\.11\\b").containsMatchIn(appBuild))
     }
 

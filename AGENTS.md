@@ -30,7 +30,7 @@ app/src/main/java/com/dhhxfggg/pjm/
     ├── theme/           #   设计令牌与主题
     └── viewmodel/       #   页面状态与控制器
 app/src/main/cpp/        # JNI 字节变换实现
-app/src/test/            # JVM / Robolectric 单测（当前 282 个 *Test.kt；测试条数以 test-results XML 为准）
+app/src/test/            # JVM / Robolectric 单测（当前 393 个 *Test.kt；测试条数以 test-results XML 为准）
 app/src/androidTest/     # 设备测试（原生路径、数据库迁移）
 app/schemas/             # Room schema JSON（入库，迁移测试使用）
 tools/                   # 仓库级辅助脚本（见 tools/verify.bat）
@@ -92,7 +92,7 @@ core/domain/              # 纯 Kotlin/JVM 模块 :core:domain（O17）：自定
 | `:app:checkSourceEncoding` | 源文件编码 | 必须合法 UTF-8，无 U+FFFD / 私用区 / 欧元符号残留，不混用 CRLF/LF |
 | `:app:checkDesignTokens` | 设计令牌棘轮 | 裸 dp 总数不得高于 `app/design-tokens-baseline.txt`；间距/圆角/图标尺寸用 `PjmSpacing` 等令牌。迁移降低后用 `-PdesignTokensUpdateBaseline=true` 更新基线 |
 
-**类大小棘轮怎么用**：新增逻辑优先放到已有协作者或新文件；确需改动基线内大文件时，尽量同时拆出等量逻辑让行数不增长。拆小/删除文件后跑 `cmd /c "app\build\g.bat :app:checkClassSizes -PclassSizesUpdateBaseline=true"` 收紧基线。当前基线是存量债务清单（43 个文件，以 `app/class-sizes-baseline.txt` 为准），不是新增大文件的许可证。
+**类大小棘轮怎么用**：新增逻辑优先放到已有协作者或新文件；确需改动基线内大文件时，尽量同时拆出等量逻辑让行数不增长。拆小/删除文件后跑 `cmd /c "app\build\g.bat :app:checkClassSizes -PclassSizesUpdateBaseline=true"` 收紧基线。当前基线是存量债务清单（40 个文件，以 `app/class-sizes-baseline.txt` 为准），不是新增大文件的许可证。
 
 ## 5. 编码与工具约定
 

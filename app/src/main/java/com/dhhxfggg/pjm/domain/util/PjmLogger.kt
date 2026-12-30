@@ -66,7 +66,6 @@ object PjmLogger {
             .substring(0, 8)
             .uppercase()
 
-    @Synchronized
     private fun log(
         level: String,
         tag: String,

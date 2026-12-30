@@ -215,7 +215,6 @@ class CabinetTransferServer(
                         activeSockets.remove(client)
                         break
                     }
-                    runCatching { client.soTimeout = 15000 }
                     val queued =
                         runCatching {
                             executor.execute {
@@ -231,6 +230,7 @@ class CabinetTransferServer(
                         lastTransferError = reason
                         PjmLogger.w("Transfer", "connection rejected: $reason")
                         runCatching { client.close() }
+                        activeSockets.remove(client)
                     }
                 }
             }, "pjm-transfer-accept")

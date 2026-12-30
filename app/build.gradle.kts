@@ -380,13 +380,12 @@ dependencies {
     // 「上传被取消」这类**只在真连接上才暴露**的路径。test 专用，不进正式包。
     testImplementation(libs.mockwebserver)
     // Compose UI 测试（#261）：Robolectric 下跑 Compose 界面断言。
-    // ui-test-manifest 提供测试需要的 ComponentActivity。
-    // 注意：必须给**所有**变体加，只加 debug 的话 release 变体的单测
-    // 会因为「找不到 Activity」而整类失败（#264 要求 release 变体也跑单测）。
-    // ui-test-manifest 是 test 专用的空壳 Activity，不进正式包。
+    // ui-test-manifest 提供测试需要的 ComponentActivity；只在 debug 与 release 单测编译期挂载，
+    // 不进 Release APK 的合并 Manifest（此前 releaseImplementation 会把 exported=true 的
+    // ComponentActivity 打进正式包）。
     testImplementation(libs.androidx.compose.ui.test.junit4)
     add("debugImplementation", libs.androidx.compose.ui.test.manifest)
-    add("releaseImplementation", libs.androidx.compose.ui.test.manifest)
+    add("testReleaseImplementation", libs.androidx.compose.ui.test.manifest)
 
     // 仪器化测试（ExampleInstrumentedTest 需要 AndroidJUnit4 + InstrumentationRegistry）
     androidTestImplementation(libs.androidx.test.core)
@@ -505,6 +504,8 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
     // 配置缓存：参数在配置期求值并声明为任务输入，doLast 里不得访问 project。
     val skipCoverageRatchet = providers.gradleProperty("skipCoverageRatchet").map { it.toBoolean() }.orElse(false)
     inputs.property("skipCoverageRatchet", skipCoverageRatchet)
+    val coverageUpdateBaseline = providers.gradleProperty("coverageUpdateBaseline").map { it.toBoolean() }.orElse(false)
+    inputs.property("coverageUpdateBaseline", coverageUpdateBaseline)
     val coverageDomainBaselineFile = layout.projectDirectory.file("coverage-domain-baseline.txt").asFile
     doLast {
         // 仅供定向调试（例如 -Ptests 跑部分测试类时）临时跳过棘轮断言；完整门禁不传该参数，默认严格检查。
@@ -525,9 +526,19 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         val missed = lineMatch.groupValues[1].toLong()
         val covered = lineMatch.groupValues[2].toLong()
         val ratio = covered.toDouble() / (missed + covered).coerceAtLeast(1L)
-        if (!skipRatchet) {
-            require(ratio >= 0.14) {
-                "行覆盖率低于基线 14%：实际 ${String.format("%.2f", ratio * 100)}%（covered=$covered missed=$missed）"
+        val totalFloorLine =
+            coverageDomainBaselineFile
+                .readLines()
+                .firstOrNull { it.trim().startsWith("total=") }
+        val totalFloor =
+            totalFloorLine
+                ?.substringAfter('=')
+                ?.trim()
+                ?.toDoubleOrNull()
+                ?.div(100.0) ?: 0.14
+        if (!skipRatchet && !coverageUpdateBaseline.get()) {
+            require(ratio >= totalFloor) {
+                "行覆盖率低于基线 ${String.format("%.2f", totalFloor * 100)}%：实际 ${String.format("%.2f", ratio * 100)}%（covered=$covered missed=$missed）"
             }
         }
 
@@ -552,6 +563,7 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         for (line in baselineFile.readLines()) {
             val entry = line.trim().takeIf { it.isNotEmpty() && !it.startsWith('#') } ?: continue
             val (name, floorText) = entry.split('=', limit = 2)
+            if (name == "total") continue
             val floor = floorText.toDoubleOrNull() ?: error("覆盖率基线格式错误：$entry")
             val (m, c) = totals[name] ?: error("覆盖率报告缺少 domain 分组：$name")
             val actual = c.toDouble() / (m + c).coerceAtLeast(1L) * 100.0
@@ -559,7 +571,19 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
                 regressions += "$name 实际 ${String.format("%.2f", actual)}% < 基线 ${String.format("%.2f", floor)}%"
             }
         }
-        if (!skipRatchet) {
+        if (coverageUpdateBaseline.get()) {
+            val updated =
+                totals.toSortedMap().map { (name, pair) ->
+                    val (m, c) = pair
+                    "$name=${String.format("%.2f", c.toDouble() / (m + c).coerceAtLeast(1L) * 100.0)}"
+                }
+            val header = coverageDomainBaselineFile.readLines().takeWhile { it.isBlank() || it.startsWith("#") }
+            coverageDomainBaselineFile.writeText(
+                (header + "total=${String.format("%.2f", ratio * 100)}" + updated).joinToString("\n") + "\n",
+                Charsets.UTF_8,
+            )
+            logger.lifecycle("[coverageUpdateBaseline] 已更新 ${coverageDomainBaselineFile.name}（total=${String.format("%.2f", ratio * 100)}%）")
+        } else if (!skipRatchet) {
             require(regressions.isEmpty()) { "domain 分组覆盖率低于基线：${regressions.joinToString("；")}" }
         } else if (regressions.isNotEmpty()) {
             logger.lifecycle("[skipCoverageRatchet] " + regressions.joinToString("；"))

@@ -2,15 +2,18 @@
 # 数值取自 :app:jacocoTestReport 的 jacocoTestReport.xml，按 domain.<group> 汇总 LINE 计数。
 # 不统计 Compose UI / 生成代码，避免拿测不到的界面字节码凑数。
 # S17：排除 Room 生成类后重新测量；新增 backup 分组；并为 ai/plugin/service/shizuku 等补测后收紧。
-ai=36.62
+# 2026-12-30：按最新 jacocoTestReport.xml 收紧（total=17.06%，transfer 47.63%）；
+# 可用 -PcoverageUpdateBaseline=true 一键根据当前报告更新基线。
+total=17.06
+ai=36.96
 audio=38.91
-backup=7.97
-capability=88.88
-net=93.84
-plugin=21.34
-reader=81.87
-sandbox=57.43
-service=11.52
+backup=7.98
+capability=88.89
+net=96.77
+plugin=23.00
+reader=81.88
+sandbox=58.06
+service=11.53
 shizuku=17.83
-transfer=2.86
-util=18.17
+transfer=47.63
+util=18.67

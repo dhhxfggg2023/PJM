@@ -1,5 +1,10 @@
 package com.dhhxfggg.pjm.domain.transfer
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
 /**
  * 手机端传输服务（8787）的 HMAC 双向认证守卫：校验客户端证明、阻止重放并生成本次响应的服务端回证。
  *
@@ -120,18 +125,21 @@ internal class TransferAuthClient(
         text: String,
         serverTime: String?,
     ): Boolean {
-        val okTrue = Regex("\"ok\"\\s*:\\s*true").containsMatchIn(text)
-        val okFalse = Regex("\"ok\"\\s*:\\s*false").containsMatchIn(text)
-        if (code == 401 || Regex("\"error\"\\s*:\\s*\"auth\"").containsMatchIn(text)) {
+        // kotlinx.serialization 是纯 Kotlin/JVM，非 Robolectric JVM 下同样可测；
+        // 相比正则不会因为 error 文案里含 "ok": true 或转义字符而误判/截断。
+        val obj = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
+        val field = { name: String -> obj?.get(name)?.jsonPrimitive?.contentOrNull }
+        val errorText = field("error")
+        if (code == 401 || errorText == "auth") {
             throw TransferUploadException(TransferErrorKind.FATAL_AUTH, TransferErrorPolicy.describeAuthError(serverTime))
         }
-        if (code != 200 || okFalse || !okTrue) {
-            // 用正则提取 error 而不依赖 org.json：parseUploadReply 保持纯 Kotlin/JVM 可测（org.json 在非 Robolectric JVM 下是 stub）
-            val m = Regex("\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)
-            val reason = m?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "快速通道响应异常：HTTP $code"
-            throw TransferUploadException(TransferErrorPolicy.classify(reason), reason)
+        val ok = obj?.get("ok")?.jsonPrimitive?.contentOrNull == "true"
+        if (code != 200 || !ok) {
+            val reason = errorText?.takeIf { it.isNotBlank() } ?: "快速通道响应异常：HTTP $code"
+            val kind = if (errorText == "auth") TransferErrorKind.FATAL_AUTH else TransferErrorPolicy.classify(reason)
+            throw TransferUploadException(kind, reason)
         }
-        return Regex("\"skipped\"\\s*:\\s*true").containsMatchIn(text)
+        return obj?.get("skipped")?.jsonPrimitive?.contentOrNull == "true"
     }
 
     fun sign(

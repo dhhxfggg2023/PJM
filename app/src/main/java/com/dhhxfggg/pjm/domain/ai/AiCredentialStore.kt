@@ -62,7 +62,8 @@ object AiCredentialStore {
             if (trimmed.isEmpty()) {
                 prefs(context).edit { remove(prefsKeyOf(profileId)) }
             } else {
-                prefs(context).edit { putString(prefsKeyOf(profileId), encrypt(profileId, trimmed)) }
+                val sealed = encrypt(profileId, trimmed) ?: return false
+                prefs(context).edit { putString(prefsKeyOf(profileId), sealed) }
             }
             true
         }.getOrElse {
@@ -111,10 +112,11 @@ object AiCredentialStore {
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
+    /** 加密失败返回 null：调用方必须保留旧值，绝不能把空串写进槽位。 */
     private fun encrypt(
         profileId: String,
         plain: String,
-    ): String = KeystoreCipher.seal(aliasOf(profileId), plain).orEmpty()
+    ): String? = KeystoreCipher.seal(aliasOf(profileId), plain)
 
     private fun decrypt(
         profileId: String,
