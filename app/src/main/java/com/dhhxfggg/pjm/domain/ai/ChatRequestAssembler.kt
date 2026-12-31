@@ -24,6 +24,7 @@ internal class ChatRequestAssembler(
     private val loadContextBlocks: suspend (String?) -> List<String>,
     private val injectContext: (List<AiMessage>, List<String>) -> List<AiMessage>,
     private val attachmentNotes: (List<ChatAttachmentEntity>) -> String?,
+    private val pluginHints: (String?) -> List<String> = { emptyList() },
 ) {
     constructor(
         chatDao: ChatDao,
@@ -31,6 +32,7 @@ internal class ChatRequestAssembler(
         personaStore: AiPersonaStore,
         contextProvider: ChatContextProvider,
         attachmentNotes: (List<ChatAttachmentEntity>) -> String?,
+        pluginHints: (String?) -> List<String> = { emptyList() },
     ) : this(
         loadSnapshot = { sessionId, limit -> chatDao.requestSnapshot(sessionId, limit) },
         loadDigest = { sessionId -> digestStore.load(sessionId) },
@@ -38,6 +40,7 @@ internal class ChatRequestAssembler(
         loadContextBlocks = { cue -> contextProvider.blocks(cue) },
         injectContext = { messages, blocks -> contextProvider.inject(messages, blocks) },
         attachmentNotes = attachmentNotes,
+        pluginHints = pluginHints,
     )
 
     suspend fun build(
@@ -133,6 +136,7 @@ internal class ChatRequestAssembler(
             buildList {
                 moodBlock?.let(::add)
                 addAll(loadContextBlocks(cue))
+                addAll(pluginHints(cue))
                 if (streak != null && streak.shouldWarn()) add(streak.warningText())
             }
         val historyWithExtras = injectContext(messages, dynamicBlocks)

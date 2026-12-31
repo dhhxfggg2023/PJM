@@ -30,6 +30,18 @@ data class SandboxPlugin(
     val credentialHosts: List<String> = emptyList(),
     /** JS 源码；约定导出一个 run(input) 函数作为入口 */
     val script: String,
+    /** 插件版本；重装同名插件时用于审批卡展示与权限 Diff */
+    val version: String = "1.0.0",
+    /** 声明的权限集合（见 PluginPermission），审批卡与动态工具推导共用 */
+    val permissions: List<String> = listOf("net:http"),
+    /** URL 匹配模式，命中后自动提示模型使用本插件 */
+    val matchUrls: List<String> = emptyList(),
+    /** 精简 JSON Schema；给模型工具调用时替代默认 input 参数 */
+    val inputSchema: String? = null,
+    /** 单次运行超时（毫秒），受 SandboxHttpPolicy.RUN_TIMEOUT_MS 上限约束 */
+    val timeoutMs: Int = SandboxHttpPolicy.RUN_TIMEOUT_MS,
+    /** 宿主能力总线最低版本；高于当前版本时拒绝运行 */
+    val minHostApi: Int = 1,
 ) {
     /**
      * 自检：manifest 自身是否自洽。
@@ -48,6 +60,27 @@ data class SandboxPlugin(
         // 带空格/大写/标点的 id 会让「模型照着清单再念一遍」变成一个静默的失配。
         if (id.isNotBlank() && !ID_PATTERN.matches(id)) {
             problems += "id 只能用小写字母、数字、点、下划线与连字符（例如 net.example.bili），实际是 " + id
+        }
+        if (version.isBlank() || !VERSION_PATTERN.matches(version)) {
+            problems += "version 格式不合法（示例 1.0.0）"
+        }
+        val unknownPermissions = permissions.filterNot { it in PluginPermission.ALL }
+        if (unknownPermissions.isNotEmpty()) {
+            problems += "permissions 含未知权限：" + unknownPermissions.joinToString("、")
+        }
+        if (minHostApi < 1 || minHostApi > HOST_API_VERSION) {
+            problems += "minHostApi 超出支持范围（1..$HOST_API_VERSION）"
+        }
+        if (timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+            problems += "timeoutMs 超出范围（1..$MAX_TIMEOUT_MS）"
+        }
+        if (inputSchema != null &&
+            runCatching {
+                kotlinx.serialization.json.Json
+                    .parseToJsonElement(inputSchema.orEmpty())
+            }.isFailure
+        ) {
+            problems += "input_schema 不是合法 JSON"
         }
         if (script.length > MAX_SCRIPT_CHARS) {
             problems += "脚本过长（" + script.length + " 字符，上限 " + MAX_SCRIPT_CHARS + "）"
@@ -78,6 +111,14 @@ data class SandboxPlugin(
     fun normalizedCredentialHosts(): Set<String> = credentialHosts.mapNotNull { normalizeHostKey(it) }.toSet()
 
     companion object {
+        /** 当前宿主能力总线版本 */
+        const val HOST_API_VERSION = 1
+
+        /** 插件可声明的最长运行时间（毫秒） */
+        const val MAX_TIMEOUT_MS = 120_000
+
+        private val VERSION_PATTERN = Regex("^[0-9]+\\.[0-9]+\\.[0-9]+$")
+
         /** id 的字符集：小写、数字、点、下划线、连字符。别的地方按它做匹配与展示。 */
         private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
 

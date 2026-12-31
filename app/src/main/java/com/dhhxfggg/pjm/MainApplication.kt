@@ -29,6 +29,7 @@ import com.dhhxfggg.pjm.domain.ai.gate.AgentPolicyStore
 import com.dhhxfggg.pjm.domain.ai.tool.AiToolRegistry
 import com.dhhxfggg.pjm.domain.ai.tool.CapabilityBootstrap
 import com.dhhxfggg.pjm.domain.ai.tool.ToolPreferencesStore
+import com.dhhxfggg.pjm.domain.ai.tool.registerDynamicPlugins
 import com.dhhxfggg.pjm.domain.plugin.PjmPluginManager
 import com.dhhxfggg.pjm.domain.plugin.PluginIsolationPolicy
 import com.dhhxfggg.pjm.domain.service.TakeoverStarter
@@ -259,6 +260,7 @@ class MainApplication :
                 runCatching { entry.pjmPluginManager().loadAll() }
                     .onFailure { e -> PjmLogger.w("MainApplication", "插件加载失败（不影响内置服务）: ${e.message}", e) }
                 // 能力包必须早于任何一次对话：聊天装配请求时会枚举能力清单。
+                registerDynamicPlugins(this@MainApplication, entry.aiToolRegistry())
                 val failed = entry.capabilityBootstrap().install()
                 if (failed.isNotEmpty()) {
                     AppNoticeBus.warning(

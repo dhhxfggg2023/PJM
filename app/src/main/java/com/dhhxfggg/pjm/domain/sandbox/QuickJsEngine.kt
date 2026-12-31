@@ -115,8 +115,10 @@ internal object QuickJsEngine {
  * GetMethodID 看到的 `(String,String,String,String)String` 契约保持不变。
  */
 @Keep
-internal class HostHttpBridge(
+internal open class HostHttpBridge(
     private val fetcher: HttpFetcher,
+    /** 仅测试/干跑使用：每次请求完成后回调（url, method, headersJson, body, responseJson），不参与反射契约。 */
+    private val onExchange: ((String, String, String, String?, String) -> Unit)? = null,
 ) {
     // 0 = 没有求值在进行；native 只在同步 http.request 期间读取它。
     @Volatile
@@ -184,6 +186,6 @@ internal class HostHttpBridge(
                         put("ok", false)
                         put("error", outcome.reason)
                     }.toString()
-            }
+            }.also { responseJson -> onExchange?.invoke(url, method, headersJson, body, responseJson) }
         }
 }

@@ -18,6 +18,7 @@ import com.dhhxfggg.pjm.data.model.ChatMessageEntity
 import com.dhhxfggg.pjm.domain.ai.ChatService
 import com.dhhxfggg.pjm.domain.ai.ToolStreamEvent
 import com.dhhxfggg.pjm.domain.util.UiText
+import com.dhhxfggg.pjm.ui.component.PluginCredentialPromptHost
 import com.dhhxfggg.pjm.ui.component.asString
 import com.dhhxfggg.pjm.ui.theme.IconPack
 import com.dhhxfggg.pjm.ui.theme.PjmSpacing
@@ -75,6 +76,15 @@ internal fun ChatMessageList(
     val onApprove = remember(viewModel) { { viewModel.respondToApproval(true) } }
     val onApproveForSession = remember(viewModel) { { viewModel.respondToApproval(true, rememberForSession = true) } }
     val onReject = remember(viewModel) { { viewModel.respondToApproval(false) } }
+    // 插件回执里若带 missingCredentialHost，弹掩码输入框直接加密保存；明文不进聊天记录。
+    val toolMessages = remember(messages) { messages.filter { it.role == ChatViewModel.ROLE_TOOL }.map { it.content } }
+    PluginCredentialPromptHost(
+        toolMessages = toolMessages,
+        onNotice = {
+            com.dhhxfggg.pjm.domain.util.AppNoticeBus
+                .info(title = it)
+        },
+    )
 
     LazyColumn(
         state = listState,

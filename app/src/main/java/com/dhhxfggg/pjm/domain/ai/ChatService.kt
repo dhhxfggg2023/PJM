@@ -31,12 +31,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  *
  * 裁决由 [PolicyGate] 做（确定性本地规则，不依赖模型判断）；
- * 执行只走已注册的工具 —— 第一阶段全是只读的。
- *
- * ### 对话历史只有一个所有者
- * 历史**一律从数据库读**，不另存一份内存副本。
- * 工具结果也落库，工具那一轮结束后的下一次请求重新读库就能带上它 ——
- * 内存副本与数据库并存时，两边迟早不一致。
+ * 执行只走已注册的工具。
+ * 对话历史只有一个所有者：历史一律从数据库读，不另存内存副本；工具结果也落库。
  *
  * ### 轮次上限与结束原因
  * 模型可能反复要求调工具。没有上限就会变成死循环（每次都「再查一条」），
@@ -156,7 +152,6 @@ class ChatService
             )
 
         private val contextProvider = ChatContextProvider(memoryStore, knowledgeStore, semanticRetrieval)
-
         private val requestAssembler =
             ChatRequestAssembler(
                 chatDao = chatDao,
@@ -164,7 +159,10 @@ class ChatService
                 personaStore = personaStore,
                 contextProvider = contextProvider,
                 attachmentNotes = { rows -> attachmentPreparer.attachmentNotes(rows) },
+                pluginHints = ::pluginHintBlocks,
             )
+
+        private fun pluginHintBlocks(cue: String?): List<String> = listOfNotNull(PluginMatchHint.render(PluginMatchHint.match(PluginHintRegistry.current(), cue)))
 
         /** 新建会话 */
         suspend fun createSession(firstMessage: String): ChatSessionEntity {

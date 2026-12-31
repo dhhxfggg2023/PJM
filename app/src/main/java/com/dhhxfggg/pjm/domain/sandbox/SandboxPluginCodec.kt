@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -33,7 +34,27 @@ object SandboxPluginCodec {
     private const val F_ALLOW_HOSTS = "allow_hosts"
     private const val F_CREDENTIAL_HOSTS = "credential_hosts"
     private const val F_SCRIPT = "script"
-    private val FIELDS = setOf(F_ID, F_NAME, F_DESCRIPTION, F_ALLOW_HOSTS, F_CREDENTIAL_HOSTS, F_SCRIPT)
+    private const val F_VERSION = "version"
+    private const val F_PERMISSIONS = "permissions"
+    private const val F_MATCH_URLS = "match_urls"
+    private const val F_INPUT_SCHEMA = "input_schema"
+    private const val F_TIMEOUT_MS = "timeout_ms"
+    private const val F_MIN_HOST_API = "min_host_api"
+    private val FIELDS =
+        setOf(
+            F_ID,
+            F_NAME,
+            F_DESCRIPTION,
+            F_ALLOW_HOSTS,
+            F_CREDENTIAL_HOSTS,
+            F_SCRIPT,
+            F_VERSION,
+            F_PERMISSIONS,
+            F_MATCH_URLS,
+            F_INPUT_SCHEMA,
+            F_TIMEOUT_MS,
+            F_MIN_HOST_API,
+        )
 
     sealed interface Parsed {
         data class Ok(
@@ -55,6 +76,12 @@ object SandboxPluginCodec {
             put(F_ALLOW_HOSTS, JsonArray(plugin.allowHosts.map(::JsonPrimitive)))
             put(F_CREDENTIAL_HOSTS, JsonArray(plugin.credentialHosts.map(::JsonPrimitive)))
             put(F_SCRIPT, JsonPrimitive(plugin.script))
+            put(F_VERSION, JsonPrimitive(plugin.version))
+            put(F_PERMISSIONS, JsonArray(plugin.permissions.map(::JsonPrimitive)))
+            put(F_MATCH_URLS, JsonArray(plugin.matchUrls.map(::JsonPrimitive)))
+            plugin.inputSchema?.let { put(F_INPUT_SCHEMA, JsonPrimitive(it)) }
+            put(F_TIMEOUT_MS, JsonPrimitive(plugin.timeoutMs))
+            put(F_MIN_HOST_API, JsonPrimitive(plugin.minHostApi))
         }.toString()
 
     /**
@@ -87,6 +114,12 @@ object SandboxPluginCodec {
                 allowHosts = obj.stringList(F_ALLOW_HOSTS) ?: return Parsed.Invalid("$F_ALLOW_HOSTS 必须是字符串数组"),
                 credentialHosts = obj.stringList(F_CREDENTIAL_HOSTS) ?: return Parsed.Invalid("$F_CREDENTIAL_HOSTS 必须是字符串数组"),
                 script = obj.string(F_SCRIPT).orEmpty(),
+                version = obj.string(F_VERSION) ?: "1.0.0",
+                permissions = obj.stringList(F_PERMISSIONS) ?: return Parsed.Invalid("$F_PERMISSIONS 必须是字符串数组"),
+                matchUrls = obj.stringList(F_MATCH_URLS) ?: return Parsed.Invalid("$F_MATCH_URLS 必须是字符串数组"),
+                inputSchema = obj.string(F_INPUT_SCHEMA),
+                timeoutMs = obj.int(F_TIMEOUT_MS) ?: SandboxPlugin.MAX_TIMEOUT_MS,
+                minHostApi = obj.int(F_MIN_HOST_API) ?: 1,
             )
         val problems = plugin.validate()
         if (problems.isNotEmpty()) return Parsed.Invalid(problems.joinToString("；"))
@@ -101,6 +134,8 @@ object SandboxPluginCodec {
      * 「缺少 X」报出来，比抛一个类型异常更好读。
      */
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
 
     /** 读字符串数组：缺失按空数组；存在但不是字符串数组时返回 null（调用方必须报错） */
     private fun JsonObject.stringList(key: String): List<String>? {

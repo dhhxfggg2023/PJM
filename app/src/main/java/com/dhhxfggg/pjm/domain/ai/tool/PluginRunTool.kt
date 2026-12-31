@@ -3,6 +3,7 @@ package com.dhhxfggg.pjm.domain.ai.tool
 import android.content.Context
 import com.dhhxfggg.pjm.R
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
+import com.dhhxfggg.pjm.domain.sandbox.PluginPermission
 import com.dhhxfggg.pjm.domain.sandbox.SandboxCredentialStore
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPlugin
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginCodec
@@ -197,6 +198,19 @@ class InstallPluginTool
 
             val hosts = plugin.normalizedAllowHosts().sorted()
             val creds = plugin.normalizedCredentialHosts().sorted()
+            val previous = SandboxPluginStore(context).find(plugin.id)
+            val diff = PluginPermission.diff(previous, plugin)
+            val upgradeLines =
+                buildList {
+                    if (previous == null) {
+                        add(UiText.DynamicString("新安装插件 v" + plugin.version))
+                    } else {
+                        add(UiText.DynamicString("升级安装：" + previous.version + " → " + plugin.version))
+                        if (diff.hasExpansion) {
+                            add(UiText.DynamicString("升级新增权限（请重点确认）：" + diff.added.joinToString("、")))
+                        }
+                    }
+                }
             return listOf(
                 UiText.Template(R.string.ai_highlight_plugin_name, UiText.Param.Literal(plugin.name.ifBlank { plugin.id })),
                 UiText.Template(
@@ -225,7 +239,7 @@ class InstallPluginTool
                         UiText.Param.Nested(UiText.Join(creds, R.string.ai_highlight_list_separator)),
                     )
                 },
-            )
+            ) + upgradeLines
         }
 
         /** 无 Context 时的纯文本回退（中文标签，与旧输出一致）：给仍按字符串消费的调用方/测试。 */

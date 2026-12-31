@@ -41,19 +41,3 @@ class GetPluginSpecTool
                     },
             )
     }
-
-/** 插件能力包：目前只有规范查询；安装与凭据录入的人工审批入口在设置页。 */
-@Singleton
-class PluginAuthoringPack
-    @Inject
-    constructor(
-        private val specTool: GetPluginSpecTool,
-    ) : CapabilityPack {
-        override val id: String = ID
-
-        override val tools: List<AiTool> = listOf(specTool)
-
-        companion object {
-            const val ID = "plugin_authoring"
-        }
-    }
