@@ -2,6 +2,40 @@
 
 面向使用者的变化记录。技术细节见提交记录。
 
+## 2.3.8 — 2026-12-31
+
+### AI 插件宿主能力总线（M4）
+  - 新增统一的 `pjm.__call(method, argsJson)` 宿主能力入口与 `pjm.hostApiVersion`（整型 1）：脚本声明权限后可使用 `pjm.utils / html / kv / cabinet / workspace / archive / media / doc / kb / ui / http` 命名空间；未声明的权限一律拒绝。
+  - 资源柜能力：`pjm.cabinet.query` 强制分页（单页上限 200 条 + `cursor` 游标，不提供一次返回全部文件的接口）；支持按路径读取正文、`importUrl` / `importBatch` / `importFromHandle` 入库（单批最多 20 项、单文件上限 16MB）、改名、移动分类、打标签与软删（进回收站，可撤销）。
+  - 工作区与多媒体：`pjm.workspace.*` 在独立沙箱工作区读写（`canonicalFile` 边界校验防路径穿越与符号链接逃逸）；支持列出/解压压缩包（单次最多 500 条目）、图片转码、文档取文本（单次最多 2 万字）、知识库入库（单文档上限 20 万字）与向界面发文件/进度。
+  - 大对象句柄：`read_content` / `http.requestToHandle` / `workspace.readText` / `doc.extractText` 返回短句柄与摘要，正文留在宿主侧，单次运行最多 64 个句柄、总计 32MB，运行结束统一释放。
+  - HTML 只用 jsoup 离线解析：单次最多返回 500 个节点、字段截断，严禁联网抓取；`pjm.html.selectByRef` 可直接对句柄里的页面做选择。
+  - 出站防泄露联动：`read_content` / `doc.extractText` / `workspace.exportFromCabinet` 读过的正文记入污点集合，之后 `http.request`、`importUrl`、`importBatch`、`http.requestToHandle` 的 URL / 请求头 / 请求体都会先过 `OutboundLeakDetector`，命中即拦截且不会发出网络请求。
+  - 干跑调试（`test_plugin`）只记录 `wouldImport` / `wouldTrash` / `wouldSetTags` 等模拟动作，不真正改库；写库/删除操作的错误信息统一脱敏，不把裸凭据带回脚本或日志。
+  - 给 AI 的插件编写规范追加 3 个黄金模板（公开接口解析→`importUrl`、带 `Referer` 与 `<pjm-credential>` 的多图解析→`importBatch`、纯本地 `query`→`setTags`，最后一个不需要 `net:http`）；`minHostApi` 高于当前宿主版本时拒绝运行并明确提示升级应用。
+
+### 插件一等公民化与调试闭环（M3）
+  - 插件 manifest 扩展并向后兼容：`version`、`permissions`、`match_urls`、`input_schema`、`timeout_ms`、`min_host_api`；新增按最严一档推导动态工具动作类别（删除/系统级权限永不静默放行）与升级安装时的权限 Diff 高亮。
+  - 新增插件作者工具链：`get_plugin_spec`、`test_plugin`（干跑自调试，HTTP trace 脱敏，401/403 且主机在 `credential_hosts` 时提示补凭据）、`inspect_plugin`、`delete_plugin`；已安装插件自动包装为动态工具，用户发出的 URL 命中 `match_urls` 时提示模型优先用对应插件。
+  - 对话内检测到缺失凭据时弹出掩码输入框，加密保存到凭据库，明文不进上下文。
+  - 插件导入前展示声明的权限、主机与说明并要求确认；同名重装展示新增权限。
+
+### 下载增强、会话整理与增量备份提醒（M2）
+  - `download_url` 新增可选 `headers`、`category`、`tags`、`skip_if_duplicate`：请求头支持 `<pjm-credential>` 占位符（仅 HTTPS 443 同域注入），下载完成后可直接归入分类并自动打标；拆分单连接下载逻辑以守住类大小棘轮。
+  - 会话支持搜索、置顶与分组，聊天会话管理独立为 `ChatSessionDialog`。
+  - 按需备份提醒：首页轻量提示条（不发系统通知），距上次全量备份超过 30 天或新增文件超过 200 个时提醒，可「立即备份 / 稍后（7 天）/ 不再提醒」，提醒开关与基线随 `.pjmbak` 备份恢复。
+  - 电脑端与手机端新增传输差异预览 `/api/pc/diff`（旧版电脑端 404 时平滑降级）。
+
+### 安全底座与稳定性（M1/M0）
+  - Room v30 安全底座：新增回收站（软删与清理）、标签、操作账本（改名/移动/打标/软删可撤销）、AI 沙箱工作区与整理工具（`manage_file_tags`、`trash` 等）；含显式迁移与全版本迁移测试。
+  - 凭据加密失败不再把空串写回槽位（保留旧值并返回失败）；传输认证回复改为 kotlinx.serialization 解析，修复 `ok`/`error` 子串误判；日志锁与传输队列细节加固。
+
+### 电脑端 PJM Link
+  - 新版电脑端 `/api/pc/diff` 差异预览接口，用于上传前比对电脑上已有的文件，避免重复传输。
+
+### 质量与回归
+  - 新增宿主能力总线、红队六类（间接提示词注入、SSRF 逐跳、工作区路径穿越与符号链接、JS 原型污染/逃逸、超大响应与句柄池上限、凭据防泄露）、黄金模板与 jsoup 联网守卫的纯 JVM 单测；QuickJS 设备测试补充 `pjm.__call` 与权限拒绝断言。
+  - 覆盖率基线收紧：total 17.06% → 18.51%，新增 `agent=94.00%`，`sandbox` 58.06% → 61.00%；完整 gate4 十二项 `X_*` 全 0。
 ## 2.3.7 — 2026-12-29
 
 ### 电脑传输（PJM Link）安全与大批量保护
