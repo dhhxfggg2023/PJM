@@ -56,17 +56,25 @@ internal object QuickJsEngine {
         timeoutMs: Int = 5000,
         memoryLimitMb: Int = SandboxHttpPolicy.RUN_MEMORY_MB,
         http: HostHttpBridge? = null,
+        capability: HostCapabilityBridge? = null,
     ): Result {
-        val handle = http?.let { nativeCreateBridge(it) } ?: 0L
+        val handle =
+            if (http != null || capability != null) {
+                nativeCreateBridge(http, capability)
+            } else {
+                0L
+            }
         // native 的中断回调只能掐 JS 指令，掐不断宿主 OkHttp 的 connect/read；
-        // 同一份墙钟预算必须写进 bridge 实例，JNI 保持四参数签名不变。
+        // 同一份墙钟预算必须写进 bridge 实例，JNI 侧两座桥的参数个数保持不变。
         val safeTimeoutMs = timeoutMs.coerceIn(1, 60_000).toLong()
         http?.beginEvaluation(System.nanoTime() + safeTimeoutMs * 1_000_000L)
+        capability?.beginEvaluation(System.nanoTime() + safeTimeoutMs * 1_000_000L)
         try {
             val raw = nativeEvaluate(source, timeoutMs, memoryLimitMb, handle)
             return parseResult(raw)
         } finally {
             http?.endEvaluation()
+            capability?.endEvaluation()
             if (handle != 0L) nativeDestroyBridge(handle)
         }
     }
@@ -97,7 +105,10 @@ internal object QuickJsEngine {
     ): String
 
     @JvmStatic
-    private external fun nativeCreateBridge(bridge: HostHttpBridge): Long
+    private external fun nativeCreateBridge(
+        http: HostHttpBridge?,
+        capability: HostCapabilityBridge?,
+    ): Long
 
     @JvmStatic
     private external fun nativeDestroyBridge(handle: Long)

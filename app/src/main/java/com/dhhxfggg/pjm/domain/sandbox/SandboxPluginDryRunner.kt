@@ -1,5 +1,8 @@
 package com.dhhxfggg.pjm.domain.sandbox
 
+import com.dhhxfggg.pjm.domain.agent.host.HostCapabilityBus
+import com.dhhxfggg.pjm.domain.agent.host.TaintSet
+import com.dhhxfggg.pjm.domain.agent.host.UnavailableHostPlatform
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -13,6 +16,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 internal class SandboxPluginDryRunner(
     private val credentials: CredentialSource? = null,
+    private val hostFactory: SandboxHostFactory? = null,
 ) {
     data class Diagnostic(
         val ok: Boolean,
@@ -33,16 +37,17 @@ internal class SandboxPluginDryRunner(
             return Diagnostic(ok = false, kind = "MANIFEST", error = problems.joinToString("；"))
         }
         if (plugin.minHostApi > SandboxPlugin.HOST_API_VERSION) {
-            return Diagnostic(ok = false, kind = "HOST_API", error = "插件要求宿主 API ${plugin.minHostApi}，当前 ${SandboxPlugin.HOST_API_VERSION}")
+            return Diagnostic(ok = false, kind = "HOST_API", error = "插件要求宿主 API ${plugin.minHostApi}，当前 ${SandboxPlugin.HOST_API_VERSION}（请升级 PJM 应用）")
         }
         val trace = DryRunTrace()
-        val dryActions = mutableListOf<String>()
-        val fetcher =
+        val taint = TaintSet()
+        val rawFetcher =
             SandboxHttpFetcher(
                 policy = SandboxHttpPolicy(allowlist = plugin.normalizedAllowHosts()),
                 credentials = credentials,
                 credentialScope = plugin.normalizedCredentialHosts(),
             )
+        val fetcher = TaintingHttpFetcher(rawFetcher, taint)
         var missingHost: String? = null
         val bridge =
             HostHttpBridge(fetcher) { _, _, _, _, responseJson ->
@@ -57,32 +62,48 @@ internal class SandboxPluginDryRunner(
                     if (host != null && host in plugin.normalizedCredentialHosts()) missingHost = host
                 }
             }
+        // 干跑模式下总线只记模拟动作、不写库：真实写操作全部在 dryRun 分支短路。
+        val bus =
+            HostCapabilityBus(
+                pluginId = plugin.id,
+                permissions = plugin.permissions,
+                platform = hostFactory?.platformFor(plugin) ?: UnavailableHostPlatform,
+                allowHosts = plugin.normalizedAllowHosts(),
+                taint = taint,
+                dryRun = true,
+                netFetch = fetcher.asHostNetFetch(),
+            )
+        val capability = HostCapabilityBridge(bus)
         // 干跑严禁真实写库：脚本里若出现写操作关键字，只记模拟动作，仍照常求值以暴露语法错误。
         val wrapped =
-            "\"use strict\";\n" + plugin.script + "\n" +
+            "\"use strict\";\n" + SandboxHostFacade.SOURCE + "\n" + plugin.script + "\n" +
                 "if (typeof run !== 'function') { throw new Error('插件没有定义 run(input)'); }\n" +
                 "run(" + JsonPrimitive(sampleInput).toString() + ");"
-        return when (val result = QuickJsEngine.evaluate(wrapped, timeoutMs = plugin.timeoutMs, http = bridge)) {
-            is QuickJsEngine.Result.Ok -> {
-                val missing = missingHost
-                Diagnostic(
-                    ok = missing == null,
-                    kind = if (missing == null) "OK" else "MISSING_CREDENTIAL",
-                    error = missing?.let { "主机 $it 需要凭据，请先在对话内补充" },
-                    httpTrace = trace.entries,
-                    dryRunActions = dryActions + dryRunActionsOf(plugin.script),
-                    missingCredentialHost = missing,
-                )
+        return try {
+            when (val result = QuickJsEngine.evaluate(wrapped, timeoutMs = plugin.timeoutMs, http = bridge, capability = capability)) {
+                is QuickJsEngine.Result.Ok -> {
+                    val missing = missingHost
+                    Diagnostic(
+                        ok = missing == null,
+                        kind = if (missing == null) "OK" else "MISSING_CREDENTIAL",
+                        error = missing?.let { "主机 $it 需要凭据，请先在对话内补充" },
+                        httpTrace = trace.entries,
+                        dryRunActions = dryRunActionsOf(plugin.script) + bus.dryRunActions,
+                        missingCredentialHost = missing,
+                    )
+                }
+                is QuickJsEngine.Result.Failure ->
+                    Diagnostic(
+                        ok = false,
+                        kind = result.kind.name,
+                        error = DryRunTrace.redact(result.message),
+                        httpTrace = trace.entries,
+                        dryRunActions = dryRunActionsOf(plugin.script) + bus.dryRunActions,
+                        missingCredentialHost = missingHost,
+                    )
             }
-            is QuickJsEngine.Result.Failure ->
-                Diagnostic(
-                    ok = false,
-                    kind = result.kind.name,
-                    error = DryRunTrace.redact(result.message),
-                    httpTrace = trace.entries,
-                    dryRunActions = dryRunActionsOf(plugin.script),
-                    missingCredentialHost = missingHost,
-                )
+        } finally {
+            bus.release()
         }
     }
 

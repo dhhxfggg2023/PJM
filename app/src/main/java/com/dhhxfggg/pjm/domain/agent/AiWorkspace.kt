@@ -41,11 +41,32 @@ class AiWorkspace(
         }
     }
 
-    fun readText(relPath: String): String? {
+    fun readText(relPath: String): String? = readBytes(relPath)?.toString(Charsets.UTF_8)
+
+    /** 写二进制内容（导出/缓存），与 [writeText] 共用同一份路径边界与配额检查。 */
+    fun writeBytes(
+        relPath: String,
+        data: ByteArray,
+    ) {
+        require(data.size.toLong() <= maxEntryBytes) { "超过单文件配额：${data.size} > $maxEntryBytes" }
+        val target = resolve(relPath)
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        try {
+            tmp.outputStream().use { it.write(data) }
+            if (target.exists()) target.delete()
+            require(tmp.renameTo(target)) { "写入工作区失败：$relPath" }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** 读二进制内容；不存在返回 null，超过配额或越界直接抛。 */
+    fun readBytes(relPath: String): ByteArray? {
         val target = resolve(relPath)
         if (!target.isFile) return null
         require(target.length() <= maxEntryBytes) { "文件超过读取上限：$relPath" }
-        return target.readText(Charsets.UTF_8)
+        return target.readBytes()
     }
 
     fun list(relDir: String = ""): List<String> {

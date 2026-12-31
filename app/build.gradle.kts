@@ -366,6 +366,8 @@ dependencies {
     implementation(libs.commonmark)
     // 表格扩展：默认 CommonMark 不认 `| a | b |`，模型常输出表格，不解析就是一串竖线
     implementation(libs.commonmark.ext.gfm.tables)
+    // jsoup：纯 Java HTML 解析器，只用于 pjm.html.* 的离线 DOM 选择；联网入口被守卫禁止
+    implementation(libs.jsoup)
 
     // Shizuku：以 shell/root 身份访问 Android/data（突破 Android 14 SAF 限制）
     implementation(libs.shizuku.api)

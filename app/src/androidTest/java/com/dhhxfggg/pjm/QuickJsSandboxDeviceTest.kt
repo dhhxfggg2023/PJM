@@ -190,4 +190,59 @@ class QuickJsSandboxDeviceTest {
         val result = QuickJsEngine.evaluate(script, http = bridge)
         assertEquals(QuickJsEngine.Result.Ok("blocked"), result)
     }
+
+    // M4：不传 capability 时 pjm 整个不存在 —— 宿主能力总线是构造期事实，不是运行期开关。
+    @Test
+    fun pjmIsAbsentWithoutCapabilityBridge() {
+        assertEquals(QuickJsEngine.Result.Ok("undefined"), QuickJsEngine.evaluate("typeof pjm"))
+    }
+
+    // M4：传了 capability 才有唯一的 pjm.__call 与整型 hostApiVersion。
+    @Test
+    fun pjmExposesSingleCallEntryAndHostApiVersion() {
+        val bus =
+            com.dhhxfggg.pjm.domain.agent.host.HostCapabilityBus(
+                pluginId = "device.test",
+                permissions = emptyList(),
+                platform = com.dhhxfggg.pjm.domain.agent.host.UnavailableHostPlatform,
+            )
+        val capability =
+            com.dhhxfggg.pjm.domain.sandbox
+                .HostCapabilityBridge(bus)
+                .also { it.beginEvaluation(System.nanoTime() + 5_000_000_000L) }
+        try {
+            val result = QuickJsEngine.evaluate("typeof pjm.__call + ':' + typeof pjm.hostApiVersion + ':' + pjm.hostApiVersion", capability = capability)
+            assertEquals(QuickJsEngine.Result.Ok("function:number:1"), result)
+        } finally {
+            capability.endEvaluation()
+            bus.release()
+        }
+    }
+
+    // M4：未声明权限的能力调用，Kotlin 侧返回 {ok:false,error}，而不是放行或崩掉。
+    @Test
+    fun undeclaredCapabilityReturnsPermissionDenied() {
+        val bus =
+            com.dhhxfggg.pjm.domain.agent.host.HostCapabilityBus(
+                pluginId = "device.test",
+                permissions = emptyList(),
+                platform = com.dhhxfggg.pjm.domain.agent.host.UnavailableHostPlatform,
+            )
+        val capability =
+            com.dhhxfggg.pjm.domain.sandbox
+                .HostCapabilityBridge(bus)
+        try {
+            val script =
+                """
+                var r = pjm.__call('cabinet.query', {});
+                (r.ok === false ? 'denied' : 'allowed') + ':' + r.error;
+                """.trimIndent()
+            val result = QuickJsEngine.evaluate(script, capability = capability)
+            assertTrue("result=$result", result is QuickJsEngine.Result.Ok)
+            val text = (result as QuickJsEngine.Result.Ok).value
+            assertTrue("未声明权限必须被拒：$text", text.startsWith("denied:") && text.contains("权限不足"))
+        } finally {
+            bus.release()
+        }
+    }
 }

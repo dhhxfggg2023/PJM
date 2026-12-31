@@ -1,6 +1,5 @@
 package com.dhhxfggg.pjm.domain.ai
 
-import android.util.Base64
 import com.dhhxfggg.pjm.domain.ai.tool.AiActionClass
 import com.dhhxfggg.pjm.domain.ai.tool.AiTool
 import kotlinx.serialization.json.Json
@@ -8,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okio.ByteString.Companion.decodeBase64
 import java.net.URLDecoder
 import java.text.Normalizer
 import java.util.Locale
@@ -175,10 +175,11 @@ internal object OutboundLeakDetector {
             // 16 字符阈值覆盖「受保护短行（12..23 字符）」的 Base64 形态（约 16..32 字符）。
             Regex("[A-Za-z0-9+/_-]{16,}={0,2}").findAll(candidate).forEach { match ->
                 val token = match.value
+                // okio 的 Base64 解码同时接受标准与 URL-safe 字母表，纯 JVM 可执行，
+                // 不再依赖 android.util.Base64（否则纯 JVM 单测无法直接驱动本分支）。
                 runCatching {
-                    val flags = if (token.contains('-') || token.contains('_')) Base64.URL_SAFE or Base64.NO_WRAP else Base64.DEFAULT or Base64.NO_WRAP
-                    val bytes = Base64.decode(token, flags)
-                    val text = String(bytes, Charsets.UTF_8)
+                    val bytes = token.decodeBase64() ?: return@runCatching
+                    val text = String(bytes.toByteArray(), Charsets.UTF_8)
                     if (text.isNotBlank()) decoded.add(text)
                 }
             }

@@ -46,6 +46,24 @@ class SandboxJniKeepRulesTest {
         assertTrue("request 本身必须带 @Keep", Regex("@Keep\\s+@Suppress[^\\n]*\\n\\s+fun request\\(").containsMatchIn(source))
     }
 
+    @Test
+    fun hostCapabilityCallAndClassNameAreKept() {
+        assertTrue(
+            "HostCapabilityBridge 类名必须保留，GetObjectClass/GetMethodID 才稳定",
+            rules.contains("-keep,includedescriptorclasses class com.dhhxfggg.pjm.domain.sandbox.HostCapabilityBridge {"),
+        )
+        assertTrue(
+            "call 的两 String 描述符必须原样保留（M4 单点转发）",
+            rules.contains("public java.lang.String call(java.lang.String, java.lang.String);"),
+        )
+        val cpp = File("src/main/cpp/quickjs_bridge.cpp").readText(Charsets.UTF_8)
+        assertTrue("native 侧必须安装唯一通用入口 __call（不能按 API 各写一个 JNI 函数）", cpp.contains("\"__call\""))
+        assertTrue("native 侧必须按固定描述符查 call", cpp.contains("\"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;\""))
+        assertTrue("native 必须暴露 pjm.hostApiVersion", cpp.contains("\"hostApiVersion\""))
+        val bridge = File("src/main/java/com/dhhxfggg/pjm/domain/sandbox/HostCapabilityBridge.kt").readText(Charsets.UTF_8)
+        assertTrue("call 本身必须带 @Keep", Regex("@Keep\\s+@Suppress[^\\n]*\\n\\s+fun call\\(").containsMatchIn(bridge))
+    }
+
     /**
      * 动态代码生成硬封堵源码契约（无需设备，在每次 gate4 单测里守护）。
      *

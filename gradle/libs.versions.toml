@@ -21,6 +21,10 @@ benchmark = "1.5.0"
 uiAutomator = "2.4.0"
 # CommonMark 规范的标准实现：纯 Java、**零运行时依赖**、Apache-2.0
 commonmark = "0.33.0"
+# jsoup：纯 Java HTML 解析器（MIT）。仅用于 pjm.html.* 的离线 DOM 选择，
+# 严禁调用任何 Jsoup.connect / Jsoup.parse(url) 联网入口（网络统一走 SandboxHttpFetcher）。
+# 1.24.1 是当前稳定版，POM 主源 target=source 8，Android minSdk 24 可用。
+jsoup = "1.24.1"
 
 # AndroidX 核心
 coreKtx = "1.19.1"
@@ -148,6 +152,10 @@ commonmark = { group = "org.commonmark", name = "commonmark", version.ref = "com
 # 不加这个扩展时 `| 时间 | 异常 |` 会原样显示成一串竖线（实测就是这样）。
 # 只引表格这一项，不带别的扩展（任务列表/删除线等用不上，多引一个就多一份体积）。
 commonmark-ext-gfm-tables = { group = "org.commonmark", name = "commonmark-ext-gfm-tables", version.ref = "commonmark" }
+
+# ---- HTML 解析 ----
+# 仅用于 pjm.html.select/text 的离线解析；联网入口被 JsoupNetworkGuardTest 源码守卫禁止。
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 
 # ---- HTTP ----
 # okhttp 已由 coil-network-okhttp 间接带进 runtime classpath，

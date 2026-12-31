@@ -4,16 +4,17 @@
 # S17：排除 Room 生成类后重新测量；新增 backup 分组；并为 ai/plugin/service/shizuku 等补测后收紧。
 # 2026-12-30：按最新 jacocoTestReport.xml 收紧（total=17.06%，transfer 47.63%）；
 # 可用 -PcoverageUpdateBaseline=true 一键根据当前报告更新基线。
-total=17.06
-ai=36.96
+total=18.51
+agent=94.00
+ai=37.16
 audio=38.91
-backup=7.98
+backup=9.51
 capability=88.89
-net=96.77
+net=96.88
 plugin=23.00
 reader=81.88
-sandbox=58.06
+sandbox=61.00
 service=11.53
 shizuku=17.83
-transfer=47.63
-util=18.67
+transfer=48.23
+util=18.87

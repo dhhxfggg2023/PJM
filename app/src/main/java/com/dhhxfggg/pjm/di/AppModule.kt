@@ -13,6 +13,8 @@ import com.dhhxfggg.pjm.data.db.TransferQueryDao
 import com.dhhxfggg.pjm.data.db.ViewHistoryDao
 import com.dhhxfggg.pjm.data.repository.FileRepository
 import com.dhhxfggg.pjm.data.repository.FileRepositoryImpl
+import com.dhhxfggg.pjm.domain.agent.host.HostKvFactory
+import com.dhhxfggg.pjm.domain.agent.host.HostPlatform
 import com.dhhxfggg.pjm.domain.ai.AiEngine
 import com.dhhxfggg.pjm.domain.ai.AiProviderStore
 import com.dhhxfggg.pjm.domain.ai.AndroidCabinetFileLocator
@@ -50,6 +52,16 @@ abstract class AppModule {
     @Binds
     @Singleton
     abstract fun bindCabinetFileLocator(locator: AndroidCabinetFileLocator): CabinetFileLocator
+
+    /** 宿主能力总线（`pjm.*`）的生产平台适配器：资源柜/归档/阅读/知识库/媒体的薄适配层。 */
+    @Binds
+    @Singleton
+    abstract fun bindHostPlatform(platform: AndroidHostPlatform): HostPlatform
+
+    /** `pjm.kv.*` 的落盘实现：按插件分库的 SharedPreferences，额度由 HostKvStore 约束。 */
+    @Binds
+    @Singleton
+    abstract fun bindHostKvFactory(factory: AndroidHostKvFactory): HostKvFactory
 
     /**
      * 把 [RegistryAiEngine] 绑定到 [AiEngine] 接口。

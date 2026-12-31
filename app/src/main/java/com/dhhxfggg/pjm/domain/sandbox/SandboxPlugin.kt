@@ -189,6 +189,37 @@ data class SandboxPlugin(
               "script": "function run(input) { var r = http.request('https://api.example.com/items'); if (!r.ok) return '失败:' + r.error; var d = JSON.parse(r.body); return '共 ' + d.items.length + ' 项'; }"
             }
             需要登录时，把主机同时写进 allow_hosts 与 credential_hosts，并在请求头里写Authorization: <pjm-credential>。
+            宿主能力总线（M4）：脚本可用 pjm.utils/html/kv/cabinet/workspace/archive/media/doc/kb/ui/http 命名空间（如 pjm.cabinet.query({limit:20})、pjm.html.select(html, 'a')、pjm.kv.set('k','v')）。pjm.hostApiVersion === 1。每个能力都必须在 permissions 里声明所需权限，未声明的调用会被拒绝并返回 {ok:false,error}；capability 名称见 PluginPermission（如 cabinet:read_meta、cabinet:write、workspace:rw、storage:kv）。
+            黄金模板 1（公开接口解析 → pjm.cabinet.importUrl 分类入库，需要 permissions: ["net:http","cabinet:write"]）：
+            {
+              "id": "net.example.feedsave",
+              "name": "公开接口入库器",
+              "description": "解析公开 JSON 接口并把文件导入指定分类",
+              "allow_hosts": ["api.example.com"],
+              "credential_hosts": [],
+              "permissions": ["net:http", "cabinet:write"],
+              "script": "function run(input) { var url = input; var r = pjm.cabinet.importUrl('https://api.example.com/file.pdf', { name: 'report.pdf', category: 'others', tags: ['ai-import'] }); return r.ok ? ('已入库:' + r.path) : ('失败:' + r.error); }"
+            }
+            黄金模板 2（带 Referer 防盗链的多图解析 → pjm.cabinet.importBatch 批量入库，演示 headers 与 <pjm-credential>）：
+            {
+              "id": "net.example.gallery",
+              "name": "图库批量入库",
+              "description": "带 Referer 请求头解析图库并批量导入",
+              "allow_hosts": ["img.example.com"],
+              "credential_hosts": ["img.example.com"],
+              "permissions": ["net:http", "cabinet:write"],
+              "script": "function run(input) { var r = pjm.cabinet.importBatch([{ url: 'https://img.example.com/a.jpg', headers: { Referer: 'https://img.example.com/', Authorization: '<pjm-credential>' }, category: 'images', tags: ['gallery'] }, { url: 'https://img.example.com/b.jpg', headers: { Referer: 'https://img.example.com/' }, category: 'images', tags: ['gallery'] }]); return r.ok ? ('已导入 ' + r.count + ' 项') : ('失败:' + r.error); }"
+            }
+            黄金模板 3（纯本地资源柜批处理，无需 net:http；query 按扩展名/大小筛选后改名/移动分类/打标签）：
+            {
+              "id": "local.example.organizer",
+              "name": "本地整理器",
+              "description": "按扩展名筛选资源柜文件并批量打标签",
+              "allow_hosts": [],
+              "credential_hosts": [],
+              "permissions": ["cabinet:read_meta", "cabinet:write"],
+              "script": "function run(input) { var q = pjm.cabinet.query({ ext: 'pdf', minSize: 1000, limit: 20 }); if (!q.ok) return '失败:' + q.error; var paths = q.items.map(function (i) { return i.path; }); if (paths.length === 0) return '没有匹配的 PDF'; var t = pjm.cabinet.setTags(paths, { add: ['待整理'] }); return t.ok ? ('已打标 ' + t.affected + ' 项，还有更多:' + q.hasMore) : ('失败:' + t.error); }"
+            }
             安装后：用 list_plugins 看已装了什么，用 run_plugin 调用（input 是 JSON 字符串）。
             重新提交同一个 id 会覆盖旧插件；用户每次都会重新看到权限清单，所以不要指望偷偷扩权。
             """.trimIndent()

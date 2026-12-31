@@ -185,8 +185,10 @@ constexpr size_t MAX_OUTPUT_BYTES = 64 * 1024;
 /** 一次求值里跨 native/Kotlin 边界的调用上下文 */
 struct HostBridge {
     JavaVM* vm = nullptr;
-    jobject bridge = nullptr;  // GlobalRef -> Kotlin 侧回调对象
+    jobject bridge = nullptr;  // GlobalRef -> Kotlin 侧 HostHttpBridge
     jmethodID requestMethod = nullptr;
+    jobject capability = nullptr;  // GlobalRef -> Kotlin 侧 HostCapabilityBridge
+    jmethodID callMethod = nullptr;
 };
 
 /** 把 JS 值转成 UTF-8 字符串；失败时返回空串 */
@@ -285,31 +287,121 @@ JSValue jsHttpRequest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     return parsed;
 }
 
+/** pjm.__call(method, argsJson) -> 宿主能力总线返回的 JSON 对象（单点转发，路由/权限都在 Kotlin） */
+JSValue jsPjmCall(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* bridge = static_cast<HostBridge*>(JS_GetContextOpaque(ctx));
+    if (!bridge || !bridge->capability || !bridge->callMethod) {
+        return JS_ThrowTypeError(ctx, "host capability bridge unavailable");
+    }
+    if (argc < 1) return JS_ThrowTypeError(ctx, "pjm.__call(method, argsJson) needs a method");
+    const std::string method = jsToString(ctx, argv[0]);
+    std::string argsJson = "{}";
+    if (argc >= 2) {
+        JSValue a = argv[1];
+        if (JS_IsString(a)) {
+            argsJson = jsToString(ctx, a);
+        } else if (!JS_IsUndefined(a) && !JS_IsNull(a)) {
+            JSValue stringified = JS_JSONStringify(ctx, a, JS_UNDEFINED, JS_UNDEFINED);
+            if (JS_IsException(stringified)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                return JS_ThrowTypeError(ctx, "pjm.__call args must be JSON-serializable");
+            }
+            if (!JS_IsUndefined(stringified)) argsJson = jsToString(ctx, stringified);
+            JS_FreeValue(ctx, stringified);
+        }
+    }
+
+    JNIEnv* env = nullptr;
+    if (bridge->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) {
+        return JS_ThrowTypeError(ctx, "no JNI env");
+    }
+
+    std::vector<jstring> localRefs;
+    auto track = [&](jstring value) {
+        if (value) localRefs.push_back(value);
+        return value;
+    };
+    jstring jMethod = track(utf8ToJString(env, method));
+    jstring jArgs = track(utf8ToJString(env, argsJson));
+
+    jstring result = nullptr;
+    try {
+        result = static_cast<jstring>(
+            env->CallObjectMethod(bridge->capability, bridge->callMethod, jMethod, jArgs));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            result = nullptr;
+        }
+    } catch (const std::exception&) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        result = nullptr;
+    }
+
+    std::string payload = "{\"ok\":false,\"error\":\"宿主能力调用失败\"}";
+    if (result) {
+        const jchar* chars = env->GetStringChars(result, nullptr);
+        if (chars) {
+            payload = utf16ToUtf8(chars, env->GetStringLength(result));
+            env->ReleaseStringChars(result, chars);
+        }
+        env->DeleteLocalRef(result);
+    }
+    for (jstring ref : localRefs) env->DeleteLocalRef(ref);
+
+    JSValue parsed = JS_ParseJSON(ctx, payload.c_str(), payload.size(), "<pjm>");
+    if (JS_IsException(parsed)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return JS_NewStringLen(ctx, payload.c_str(), payload.size());
+    }
+    return parsed;
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeCreateBridge(
         JNIEnv* env,
         jclass,
-        jobject bridge) {
-    if (!env || !bridge) return 0;
+        jobject bridge,
+        jobject capability) {
+    if (!env || (!bridge && !capability)) return 0;
     auto* host = new HostBridge();
     env->GetJavaVM(&host->vm);
-    host->bridge = env->NewGlobalRef(bridge);
 
-    jclass cls = env->GetObjectClass(bridge);
-    // Kotlin 签名：fun request(url: String, method: String, headersJson: String, body: String?): String
-    host->requestMethod = env->GetMethodID(
-        cls,
-        "request",
-        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
-    );
-    env->DeleteLocalRef(cls);
-
-    if (!host->requestMethod) {
-        env->DeleteGlobalRef(host->bridge);
-        delete host;
-        return 0;
+    if (bridge) {
+        host->bridge = env->NewGlobalRef(bridge);
+        jclass cls = env->GetObjectClass(bridge);
+        // Kotlin 签名：fun request(url: String, method: String, headersJson: String, body: String?): String
+        host->requestMethod = env->GetMethodID(
+            cls,
+            "request",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+        );
+        env->DeleteLocalRef(cls);
+        if (!host->requestMethod) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteGlobalRef(host->bridge);
+            delete host;
+            return 0;
+        }
+    }
+    if (capability) {
+        host->capability = env->NewGlobalRef(capability);
+        jclass capCls = env->GetObjectClass(capability);
+        // Kotlin 签名：fun call(method: String, argsJson: String): String
+        host->callMethod = env->GetMethodID(
+            capCls,
+            "call",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+        );
+        env->DeleteLocalRef(capCls);
+        if (!host->callMethod) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            if (host->bridge) env->DeleteGlobalRef(host->bridge);
+            env->DeleteGlobalRef(host->capability);
+            delete host;
+            return 0;
+        }
     }
     return reinterpret_cast<jlong>(host);
 }
@@ -321,7 +413,10 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeDestroyBridge(
         jlong handle) {
     auto* host = reinterpret_cast<HostBridge*>(handle);
     if (!host) return;
-    if (env && host->bridge) env->DeleteGlobalRef(host->bridge);
+    if (env) {
+        if (host->bridge) env->DeleteGlobalRef(host->bridge);
+        if (host->capability) env->DeleteGlobalRef(host->capability);
+    }
     delete host;
 }
 
@@ -421,16 +516,31 @@ Java_com_dhhxfggg_pjm_domain_sandbox_QuickJsEngine_nativeEvaluate(
     auto* hostBridge = reinterpret_cast<HostBridge*>(bridgeHandle);
     if (hostBridge) {
         JS_SetContextOpaque(context, hostBridge);
-        JSValue httpObj = JS_NewObject(context);
-        JS_SetPropertyStr(
-            context,
-            httpObj,
-            "request",
-            JS_NewCFunction(context, jsHttpRequest, "request", 2)
-        );
-        JSValue globalForHttp = JS_GetGlobalObject(context);
-        JS_SetPropertyStr(context, globalForHttp, "http", httpObj);
-        JS_FreeValue(context, globalForHttp);
+        if (hostBridge->requestMethod) {
+            JSValue httpObj = JS_NewObject(context);
+            JS_SetPropertyStr(
+                context,
+                httpObj,
+                "request",
+                JS_NewCFunction(context, jsHttpRequest, "request", 2)
+            );
+            JSValue globalForHttp = JS_GetGlobalObject(context);
+            JS_SetPropertyStr(context, globalForHttp, "http", httpObj);
+            JS_FreeValue(context, globalForHttp);
+        }
+        if (hostBridge->callMethod) {
+            JSValue pjmObj = JS_NewObject(context);
+            JS_SetPropertyStr(
+                context,
+                pjmObj,
+                "__call",
+                JS_NewCFunction(context, jsPjmCall, "__call", 2)
+            );
+            JS_SetPropertyStr(context, pjmObj, "hostApiVersion", JS_NewInt32(context, 1));
+            JSValue globalForPjm = JS_GetGlobalObject(context);
+            JS_SetPropertyStr(context, globalForPjm, "pjm", pjmObj);
+            JS_FreeValue(context, globalForPjm);
+        }
     }
 
     std::string resultJson;

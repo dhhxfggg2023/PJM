@@ -115,10 +115,10 @@ object SandboxPluginCodec {
                 credentialHosts = obj.stringList(F_CREDENTIAL_HOSTS) ?: return Parsed.Invalid("$F_CREDENTIAL_HOSTS 必须是字符串数组"),
                 script = obj.string(F_SCRIPT).orEmpty(),
                 version = obj.string(F_VERSION) ?: "1.0.0",
-                permissions = obj.stringList(F_PERMISSIONS) ?: return Parsed.Invalid("$F_PERMISSIONS 必须是字符串数组"),
+                permissions = obj.stringList(F_PERMISSIONS, default = listOf(PluginPermission.NET_HTTP)) ?: return Parsed.Invalid("$F_PERMISSIONS 必须是字符串数组"),
                 matchUrls = obj.stringList(F_MATCH_URLS) ?: return Parsed.Invalid("$F_MATCH_URLS 必须是字符串数组"),
                 inputSchema = obj.string(F_INPUT_SCHEMA),
-                timeoutMs = obj.int(F_TIMEOUT_MS) ?: SandboxPlugin.MAX_TIMEOUT_MS,
+                timeoutMs = obj.int(F_TIMEOUT_MS) ?: SandboxHttpPolicy.RUN_TIMEOUT_MS,
                 minHostApi = obj.int(F_MIN_HOST_API) ?: 1,
             )
         val problems = plugin.validate()
@@ -137,9 +137,12 @@ object SandboxPluginCodec {
 
     private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
 
-    /** 读字符串数组：缺失按空数组；存在但不是字符串数组时返回 null（调用方必须报错） */
-    private fun JsonObject.stringList(key: String): List<String>? {
-        val element = this[key] ?: return emptyList()
+    /** 读字符串数组：缺失按 [default]；存在但不是字符串数组时返回 null（调用方必须报错） */
+    private fun JsonObject.stringList(
+        key: String,
+        default: List<String> = emptyList(),
+    ): List<String>? {
+        val element = this[key] ?: return default
         val array = element as? JsonArray ?: return null
         return array.map { item ->
             val primitive = item as? JsonPrimitive ?: return null

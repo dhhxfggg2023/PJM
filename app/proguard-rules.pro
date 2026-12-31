@@ -56,6 +56,11 @@
 -keep,includedescriptorclasses class com.dhhxfggg.pjm.domain.sandbox.HostHttpBridge {
     public java.lang.String request(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
 }
+# M4: 宿主能力总线单点转发 pjm.__call(method, argsJson)。
+# HostCapabilityBridge 同样由 GetMethodID 反射调用，类名/方法名/两 String 描述符不可改。
+-keep,includedescriptorclasses class com.dhhxfggg.pjm.domain.sandbox.HostCapabilityBridge {
+    public java.lang.String call(java.lang.String, java.lang.String);
+}
 
 # [PJM Shizuku/特权服务] 关键：FileServerMain 由 app_process 反射启动，
 # 类名/入口绝不能混淆（否则 release 版特权服务无法启动）

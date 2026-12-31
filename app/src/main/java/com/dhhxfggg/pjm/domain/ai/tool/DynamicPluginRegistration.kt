@@ -1,7 +1,9 @@
 package com.dhhxfggg.pjm.domain.ai.tool
 
 import android.content.Context
+import com.dhhxfggg.pjm.domain.agent.host.hostPlatformOrNull
 import com.dhhxfggg.pjm.domain.sandbox.SandboxCredentialStore
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHostFactory
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginRunner
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginStore
 import com.dhhxfggg.pjm.domain.util.PjmLogger
@@ -17,7 +19,8 @@ fun registerDynamicPlugins(
             .update(installed)
         val packs =
             DynamicPluginPack.fromStore(SandboxPluginStore(context)) { plugin, input ->
-                when (val outcome = SandboxPluginRunner(SandboxCredentialStore(context)).run(plugin, input, plugin.timeoutMs)) {
+                val hostFactory = SandboxHostFactory { hostPlatformOrNull(context) }
+                when (val outcome = SandboxPluginRunner(SandboxCredentialStore(context), hostFactory).run(plugin, input, plugin.timeoutMs)) {
                     is SandboxPluginRunner.Outcome.Ok -> outcome.output
                     is SandboxPluginRunner.Outcome.Failed -> "插件运行失败：" + outcome.reason
                 }

@@ -87,6 +87,9 @@ internal class SandboxHttpFetcher(
             val status: Int,
             val body: String,
             val finalUrl: String,
+            /** 响应原始字节（与 body 同一份，M4 `http.requestToHandle`/`importUrl` 需要按字节入库）。 */
+            val bytes: ByteArray = body.toByteArray(Charsets.UTF_8),
+            val contentType: String? = null,
         ) : Outcome
 
         data class Failed(
@@ -174,6 +177,8 @@ internal class SandboxHttpFetcher(
                             status = resp.code,
                             body = bytes.toString(Charsets.UTF_8),
                             finalUrl = current,
+                            bytes = bytes,
+                            contentType = resp.header("Content-Type"),
                         )
                     }
                 }

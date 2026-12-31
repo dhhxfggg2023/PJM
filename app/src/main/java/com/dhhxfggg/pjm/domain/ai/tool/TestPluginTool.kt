@@ -1,8 +1,10 @@
 package com.dhhxfggg.pjm.domain.ai.tool
 
 import android.content.Context
+import com.dhhxfggg.pjm.domain.agent.host.hostPlatformOrNull
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.sandbox.SandboxCredentialStore
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHostFactory
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginCodec
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginDryRunner
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -53,7 +55,8 @@ class TestPluginTool
                     is SandboxPluginCodec.Parsed.Ok -> parsed.plugin
                 }
             val sample = args["sampleInput"]?.let { (it as? JsonPrimitive)?.content } ?: "{}"
-            val diag = SandboxPluginDryRunner(SandboxCredentialStore(context)).run(plugin, sample)
+            val hostFactory = SandboxHostFactory { hostPlatformOrNull(context) }
+            val diag = SandboxPluginDryRunner(SandboxCredentialStore(context), hostFactory).run(plugin, sample)
             return ToolEnvelope.Ok(
                 toolName = name,
                 payload =

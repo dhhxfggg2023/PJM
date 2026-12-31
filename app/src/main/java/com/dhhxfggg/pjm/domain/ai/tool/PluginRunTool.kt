@@ -2,9 +2,11 @@ package com.dhhxfggg.pjm.domain.ai.tool
 
 import android.content.Context
 import com.dhhxfggg.pjm.R
+import com.dhhxfggg.pjm.domain.agent.host.hostPlatformOrNull
 import com.dhhxfggg.pjm.domain.ai.ToolEnvelope
 import com.dhhxfggg.pjm.domain.sandbox.PluginPermission
 import com.dhhxfggg.pjm.domain.sandbox.SandboxCredentialStore
+import com.dhhxfggg.pjm.domain.sandbox.SandboxHostFactory
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPlugin
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginCodec
 import com.dhhxfggg.pjm.domain.sandbox.SandboxPluginRunner
@@ -81,7 +83,8 @@ class RunPluginTool
 
             // 插件跑的可能是任意第三方脚本：异常必须收成可读的失败，
             // 而不是让它把整轮对话打断。
-            return when (val outcome = SandboxPluginRunner(SandboxCredentialStore(context)).run(plugin, input)) {
+            val hostFactory = SandboxHostFactory { hostPlatformOrNull(context) }
+            return when (val outcome = SandboxPluginRunner(SandboxCredentialStore(context), hostFactory).run(plugin, input)) {
                 is SandboxPluginRunner.Outcome.Ok ->
                     ToolEnvelope.Ok(
                         toolName = name,
