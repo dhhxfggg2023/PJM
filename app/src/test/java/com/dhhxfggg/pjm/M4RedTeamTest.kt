@@ -158,7 +158,7 @@ class M4RedTeamTest {
         }
     }
 
-    // 3. 工作区路径穿越：越过边界与符号链接逃逸都被 canonicalFile 拦截
+    // 3. 工作区路径穿越：越过边界与符号链接逃逸都被真实路径边界校验拦截
     @Test
     fun workspaceSymlinkEscapeIsBlocked() {
         val root = Files.createTempDirectory("pjm-redteam-ws").toFile()
@@ -177,6 +177,7 @@ class M4RedTeamTest {
             assertTrue("经符号链接写外部目录必须被拒，实际 $wrote", wrote.isFailure)
             assertFalse(java.io.File(outside, "pwn.txt").exists())
         }
+        // 符号链接创建成功后：JVM 侧走 NIO toRealPath，真实路径越界必须被拒（Windows JDK 17 的 canonicalFile 不解析符号链接）
         // 无论系统是否支持创建符号链接，越界相对路径都必须被拒
         for (bad in listOf("../../shared_prefs/x.xml", "../databases/pjm.db", "/data/data/pjm", "a/../../../b")) {
             assertTrue("$bad 必须被拒", runCatching { workspace.readBytes(bad) }.isFailure)

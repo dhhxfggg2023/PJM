@@ -101,6 +101,7 @@ core/domain/              # 纯 Kotlin/JVM 模块 :core:domain（O17）：自定
 - ktlint 规则较严：import 字典序、链式调用换行、无多余空行、文件以换行结尾。改完跑 `ktlintFormat` 或按报错修。
 - 测试坑：Robolectric 主 Looper 为 PAUSED，等异步状态用 `Thread.sleep` 让出 CPU，**不要** idle（会与 DataStore 写互锁）。DataStore 按 Context 缓存，单测不要加回 `forkEvery = 1`。测试若依赖 Activity/声明，记得覆盖 release 源集（门禁会跑 `:app:testReleaseUnitTest`）。覆盖率注意：AGP 的 JaCoCo agent 在 **Robolectric** 下因字节码被改写（classId 偏移）**不计入行覆盖**，要提升覆盖率棘轮须写纯 JVM 单测（如 `SegmentedDownloaderTest`）；`jacocoTestReport` 统计 `built_in_kotlinc` 纯 Kotlin 字节码（不要换成混入 AIDL/Hilt 生成类的 `classes.jar`）。另外 `Test` 任务已禁用构建缓存复用（`.exec` 不在声明输出里，FROM-CACHE 会跳过测试导致覆盖率变 0）。
 - 不要修改 `.git` 历史、不要强推、不要动签名凭据；发布/推送/改历史前先读本机发布流程（见用户级技能说明）。
+- **发布后必须确认 GitHub Actions 绿灯**：push/tag/Release 后要等这次提交的 CI 运行结束并核对结论为 success（失败要查日志修复、重新验证后再发布），不能只看本机门禁通过就宣布发布完成。
 
 ## 6. 硬红线（不可破坏的契约）
 

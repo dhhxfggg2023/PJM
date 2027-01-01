@@ -277,7 +277,7 @@ app/schemas/               # Room schema JSON（入库，供迁移测试使用�
 
 ## 版本与更新
 
-应用内更新检查读取本仓库的 [Releases](https://github.com/dhhxfggg2023/PJM/releases/latest)，比较 tag 与当前版本号，并从 Release 附件中取第一个 `.apk` 下载安装。因此发布新版本时需要：更新 `versionCode` / `versionName` → 构建 → 打 tag → 创建 Release 并上传 APK。
+应用内更新检查读取本仓库的 [Releases](https://github.com/dhhxfggg2023/PJM/releases/latest)，比较 tag 与当前版本号，并从 Release 附件中取第一个 `.apk` 下载安装。因此发布新版本时需要：更新 `versionCode` / `versionName` → 构建 → 打 tag → 创建 Release 并上传 APK，并在推送后确认该提交的 GitHub Actions CI 运行成功（失败要修复后重新发布）。
 
 主要版本变化：
 
